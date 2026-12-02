@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier — type and colour</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#0e0f13;font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
+a{color:#7c9cff}a:hover{color:#a3b8ff}
+.row{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));column-gap:24px;align-items:baseline;padding:24px 0;border-bottom:1px solid #1d1e24}
+.s{font-size:12px;color:#8b8d98}
+</style>
+</head>
+<body>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; padding: 80px 96px; background: #0e0f13; color: #e6e6ea; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column; gap: 64px">
+
+<div style="display: flex; align-items: baseline; gap: 24px">
+<div style="font-weight: 500">Type and colour</div>
+<div class="s">one family · two sizes · two weights · two tones</div>
+</div>
+
+<div>
+<div class="row" style="padding-top: 0"><span class="s" style="grid-column: span 2">size · weight</span><span class="s" style="grid-column: span 4">primary</span><span class="s" style="grid-column: span 3">secondary</span><span class="s" style="grid-column: span 3">used for</span></div>
+<div class="row"><span class="s" style="grid-column: span 2">14 · 400</span><span style="grid-column: span 4">Persist pane layout per task</span><span style="grid-column: span 3; color: #8b8d98">Resize the PTY</span><span class="s" style="grid-column: span 3">task titles, boards, body</span></div>
+<div class="row"><span class="s" style="grid-column: span 2">12 · 600</span><span style="grid-column: span 4; font-size: 12px; font-weight: 600">Drag tasks between columns</span><span style="grid-column: span 3; font-size: 12px; font-weight: 600; color: #8b8d98">Resize the PTY</span><span class="s" style="grid-column: span 3">task titles on cards</span></div>
+<div class="row"><span class="s" style="grid-column: span 2">12 · 400</span><span style="grid-column: span 4; font-size: 12px">$ cargo check</span><span style="grid-column: span 3; font-size: 12px; color: #8b8d98">drag-cards · 12m</span><span class="s" style="grid-column: span 3">meta, terminals, status bar</span></div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px">
+<div style="grid-column: span 7; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 16px">
+<div style="display: flex; flex-direction: column; gap: 12px"><div style="height: 48px; background: #0e0f13; box-shadow: inset 0 0 0 1px #2a2b32"></div><div class="s">ground<br>#0E0F13</div></div>
+<div style="display: flex; flex-direction: column; gap: 12px"><div style="height: 48px; background: #1d1e24"></div><div class="s">hairline<br>#1D1E24</div></div>
+<div style="display: flex; flex-direction: column; gap: 12px"><div style="height: 48px; background: #e6e6ea"></div><div class="s">primary<br>#E6E6EA</div></div>
+<div style="display: flex; flex-direction: column; gap: 12px"><div style="height: 48px; background: #8b8d98"></div><div class="s">secondary<br>#8B8D98</div></div>
+<div style="display: flex; flex-direction: column; gap: 12px"><div style="height: 48px; background: #c9ff3b"></div><div class="s">agent<br>#C9FF3B</div></div>
+<div style="display: flex; flex-direction: column; gap: 12px"><div style="height: 48px; background: #7c9cff"></div><div class="s">you<br>#7C9CFF</div></div>
+<div style="display: flex; flex-direction: column; gap: 12px"><div style="height: 48px; background: #ff7a6b"></div><div class="s">failed<br>#FF7A6B</div></div>
+</div>
+<div class="s" style="grid-column: 9 / -1; display: flex; flex-direction: column; gap: 8px; line-height: 1.7">
+<span>Tone first. Size only when tone is not enough.</span>
+<span>Lime only where an agent is working.</span>
+<span>Blue only where you can act.</span>
+<span>Coral only for what failed. Text and dots, never fills.</span>
+<span>A hairline before a box. Space before a hairline.</span>
+<span>Spacing in 4 · 8 · 16 · 24 · 32 · 48.</span>
+</div>
+</div>
+
+</div>
+</body>
+</html>

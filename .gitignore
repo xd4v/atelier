@@ -1,0 +1,4 @@
+/target/
+.atelier/
+.DS_Store
+.claude/settings.local.json

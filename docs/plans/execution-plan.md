@@ -1,0 +1,292 @@
+# Atelier: execution plan (TDD milestones)
+
+- **Status:** draft for review, 2 December 2026. Derived from `decisions.md` (the *what*, and §17's
+  build order) and the mockups.
+- **Purpose:** turn the spec into dependency-ordered bricks. Each milestone is sized to **one fresh
+  Claude Code conversation** and leaves the workspace green and committed.
+
+## How to execute a milestone (read this every time)
+
+1. Open a **fresh** conversation. Read `CLAUDE.md`, this file, and the `decisions.md` sections and
+   mockups the milestone cites. Do not rely on a previous conversation's context.
+2. Check the milestone's **Mode**. `GO`: build now, red/green, the tests are the guardrail.
+   `PLAN FIRST`: propose the approach (crates, structure, which user files are touched) and get a
+   nod before writing much code. `DESIGN FIRST`: the screen is not drawn yet (§18); the mockup
+   comes before the code.
+3. Red/green TDD, one behavior per cycle, pure logic split from IO.
+4. Finish with the `quality-check` skill, then commit per `CLAUDE.md`.
+5. Tick the milestone's box here and note anything that shifted. If a decision changed, update
+   `decisions.md` in the same commit.
+
+## What changed from §17's build order, and why
+
+- **`atl` moves up to Phase 0.** File-only commands need just `core`, they make `core`'s API real
+  before any UI depends on it, and from M0.4 on, **Atelier's own build is tracked in an Atelier
+  vault** (these milestones become its tasks). Dogfooding starts on day three, not month two.
+- **Theme tokens and the dot come before the terminal.** Every surface renders through them,
+  including the terminal's colours.
+- **The hooks runner moves before sign-off.** Sign-off *is* running the `done` hooks.
+- **A phase for the remaining surfaces** (views, search, go to, palette, settings), which §17 does
+  not list.
+- **Risk first inside each phase.** GPUI building without Xcode, and a terminal good enough to live
+  in, are the two things that could sink the stack choice. They are proven before anything is built
+  on top.
+
+## Budgets (proposed; they become acceptance criteria once agreed)
+
+| What | Budget |
+|---|---|
+| Keystroke to glyph in a pane | under one frame (8 ms on 120 Hz) |
+| Sustained output (`yes`, a big `cargo build`) | no dropped input, at most one repaint per frame |
+| Open a task's space | under 50 ms to first paint |
+| Cold launch to an interactive board | under 300 ms |
+| Board with 1,000 tasks | scrolls and drags at full frame rate |
+| Vault of 10,000 tasks | initial load under 200 ms, then incremental only |
+| Status change on drag | one line rewritten, on disk within one frame |
+
+Each budget gets a benchmark or a measured harness the first time its milestone touches it, so a
+regression is a number, not a feeling.
+
+---
+
+## Phase 0: Foundations
+
+### M0.1 Workspace, git, and an empty window · PLAN FIRST · §13
+- `git init`, `.gitignore` (`target/`, `.atelier/`), the four crates (`core`, `cli`, `mcp`, `app`).
+- Pin one GPUI version (crates.io release or a Zed git rev) and a compatible `gpui-component`;
+  record the pin and the reason in `decisions.md` §13.
+- `app` opens one empty window, ground `#0E0F13`, built with `runtime_shaders` and Command Line
+  Tools only.
+- CI on macOS: `cargo fmt --check`, test, clippy `-D warnings`, build.
+- **Done when:** `cargo build --workspace` succeeds with no Xcode on the machine; David launches the
+  window; CI is green.
+- **Plan first because:** the GPUI pin is the most expensive choice to reverse in the project.
+
+### M0.2 The task file · PLAN FIRST · §3
+- `Task::from_raw` / `to_raw` / `load` in `core`: frontmatter fields, the four sections, unknown
+  keys preserved.
+- Surgical edits: `set_status`, `set_field`, `append_decision`, `write_section(Commands)` change only
+  the lines they own; everything else round-trips byte for byte.
+- Task ids: slug validation, collision handling.
+- Atomic write (temp file in the same directory + rename).
+- **Done when:** round-trip tests over a fixture corpus (hand-edited files, comments, odd spacing,
+  CRLF, missing sections) pass byte for byte; a status change diffs as one line.
+- **Plan first because:** the YAML strategy (a library plus a line-level editor, or a
+  format-preserving parser) decides how every later write behaves, and the merge driver (M4.4)
+  builds on it.
+
+### M0.3 Vault and boards · GO · §4, §11
+- Vault discovery (`~/Atelier`, overridable), `boards/<board>/board.yml` (columns, hooks), list
+  boards and tasks; `Vault::from_raw` over an in-memory tree vs `Vault::load` from disk.
+- Incremental update API: `apply(FsEvent)` changes one task without a rescan (the watcher plugs
+  into it in M2.1).
+- **Done when:** a 10,000-task generated vault loads within budget (benchmark committed);
+  malformed `board.yml` or task files are reported per file, never fatal for the board.
+
+### M0.4 `atl`, file commands · GO · §10
+- `atl board list|new`, `atl task list|new|show|move|edit`, all over `core`, no app needed.
+- Human output by default, `--json` for scripts and agents.
+- **Done when:** the Atelier vault exists and this plan's milestones live in it as tasks.
+
+---
+
+## Phase 1: A terminal worth living in
+
+### M1.1 Tokens, the dot, the chrome · GO · §16, §7, `atelier-type-and-colour`, `atelier-task-states`
+- One theme module: colours, the two sizes, two weights, spacing scale, durations. Golden test on
+  the values.
+- The 6 px dot in its four states; breathing honours macOS reduce motion.
+- Window chrome: title bar with the breadcrumb slot, sidebar slot, status bar slot. Empty, but
+  pixel-faithful to `atelier-board`.
+- **Done when:** a screenshot of the chrome overlays `screenshots/atelier-board.png` with no drift
+  in spacing or colour.
+
+### M1.2 One terminal pane · PLAN FIRST · §13
+- `portable-pty` + `alacritty_terminal`, output read and parsed off-thread, rendered by our own
+  GPUI element (grid, colours from tokens, cursor), keyboard input, resize.
+- **Done when:** `zsh`, `vim`, `htop`, `less` and `claude` all render and respond correctly; the
+  sustained-output and keystroke budgets hold, measured.
+- **Plan first because:** the render architecture (damage tracking, glyph cache, how output reaches
+  the frame) is the heart of the product and expensive to redo. Zed's terminal view is GPL:
+  reference only.
+
+### M1.3 Terminal fidelity · GO
+- Selection and copy, paste (bracketed), scrollback with a cap, mouse reporting, cursor shapes
+  (block, bar, underline), wide characters and emoji-width glyphs from programs, IME, the bell.
+- **Done when:** each item has a test or a scripted check (`vttest` sections where they apply),
+  and the reference list of programs from M1.2 still passes.
+
+### M1.4 Panes · GO · §6 Space
+- A pure pane tree (split right ⌘D, down ⇧⌘D, close ⌘W, next ⌘], resize by ratio) with tests,
+  then GPUI wiring and draggable hairline dividers.
+- Pane headers: `zsh`, or harness + model + state (the state comes in M3.2).
+- **Done when:** the layout math is fully unit-tested; splitting and resizing resize each PTY once
+  per settled size.
+
+### M1.5 Layout persistence · GO · §6 Space
+- `.atelier/spaces/<task-id>.json`: tree, ratios, cwd per pane, agent session ids; saved on every
+  change (debounced), restored on reopen. A missing cwd falls back to the task folder.
+- **Done when:** serialize/restore round-trips in tests, and a schema version is written so later
+  changes can migrate.
+
+### M1.6 OSC 133 and shell integration · PLAN FIRST · §8
+- Pure OSC 133 parser over byte slices: prompt start, command start, command end with exit code;
+  timing and pane id attached.
+- Shell integration injected without editing the user's rc files (the zsh `ZDOTDIR` shim, bash
+  `--rcfile`, fish `XDG_DATA_DIRS`), still sourcing their own config.
+- **Done when:** bash, zsh and fish each report command text, cwd, exit code and duration in an
+  integration test.
+- **Plan first because:** it sits in every user's shell startup; a mistake there breaks their
+  terminal.
+
+---
+
+## Phase 2: Boards
+
+### M2.1 Sidebar and board · GO · §6 Board, `atelier-board`
+- Read-only board from the vault: columns, counts, task rows (dot, title, avatar, meta line), signed
+  tasks grey; sidebar of boards.
+- File watcher feeding `Vault::apply`; our own writes don't bounce.
+- **Done when:** matches `atelier-board` by screenshot; editing a task file in another editor
+  updates its row within a frame of the watcher event; the 1,000-task board scrolls within budget.
+
+### M2.2 Moving tasks · GO · §6 Board
+- Drag and drop between columns, ⌥← / ⌥→, column `+`; status written surgically (M0.2).
+- **Done when:** a drag is one line in one file; Escape cancels; order inside a column is kept.
+
+### M2.3 Opening a task · PLAN FIRST · §6 Space, `atelier-space`
+- Task → space, ⌘[ back, breadcrumb.
+- The markdown pane: plain-text editing with highlighting, rendered preview on ⇧⌘V (our own
+  renderer over `pulldown-cmark`; Zed's is GPL).
+- **Done when:** matches `atelier-space` by screenshot (preview is DESIGN FIRST, §18 item 3, and
+  ships behind it); edits save atomically and are not clobbered by an agent editing the same file
+  (external change while dirty is surfaced, never lost).
+- **Plan first because:** text editing in GPUI (`gpui-component`'s input vs our own) is a big,
+  sticky choice.
+
+### M2.4 Task folders and worktrees · PLAN FIRST · §5
+- Remote URL → local clone config (per machine, outside the vault); ask once or offer to clone.
+- `~/Atelier/work/<board>/<task-id>/`, one worktree per repo on `task/<id>`; panes open in the
+  right place; `TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD` in every pane.
+- **Done when:** the no-repo, one-repo and several-repo cases each have an integration test against
+  throwaway repos.
+- **Plan first because:** it creates branches and worktrees in the user's real repos.
+
+### M2.5 New task and first run · GO · `atelier-new-task`, `atelier-first-run`
+- ⌘N sheet (title, column, repo, branch, start an agent, spec), Create and Create and open.
+- First run: start fresh (choose the vault) or join a team (clone a remote).
+- **Done when:** both match their mockups; Create and open lands in a ready space.
+
+---
+
+## Phase 3: Agents (the loop comes alive)
+
+### M3.1 Socket and protocol · PLAN FIRST · §10
+- Local Unix socket in the app (background thread, channel to the UI); versioned, line-delimited
+  JSON protocol types in `core`, shared by `app`, `cli`, `mcp`.
+- **Done when:** protocol round-trip tests; a client against a stopped app fails fast with a clear
+  message; a stale socket file is recovered.
+- **Plan first because:** three binaries depend on this protocol; changing it later is a migration.
+
+### M3.2 `atl status` and the dots everywhere · GO · §7
+- `atl status working|waiting|done` reads `TASK_ID` and the pane id from the env.
+- One rollup function: pane → task → board → app-wide. Dots in pane headers, task rows, sidebar;
+  "3 agents working · 4 waiting on you" in the status bar, the blue half clickable.
+- **Done when:** the rollup is unit-tested; a scripted fake agent flips every surface within one
+  frame. **This is the first build that replaces tabs for daily work.**
+
+### M3.3 Connecting agents · PLAN FIRST · §6 Settings → Agents, `atelier-settings-agents`
+- Detect Claude Code, pi and Codex (version, status). Connect writes the three hooks into
+  `~/.claude/settings.json`; disconnect removes exactly those.
+- **Done when:** connect is idempotent, preserves every unrelated key and hook, backs up first, and
+  disconnect restores the original byte for byte (tested on real-world settings fixtures).
+- **Plan first because:** it writes the user's real config.
+
+### M3.4 MCP server, file tools · GO · §10
+- `rmcp`; `list_boards`, `create_board`, `list_tasks`, `get_task`, `create_task`, `update_task`,
+  `append_log`, `add_decision`, all over `core`, working with the app closed.
+- **Done when:** each tool has a test; a Claude Code session can create and move a task.
+
+### M3.5 MCP server, live tools · GO · §10
+- `open_space`, `open_pane`, `run`, `read_pane`, `wait_for_exit` (OSC 133 exit code),
+  `close_pane`, over the socket.
+- **Done when:** an agent opens a pane, runs `cargo test` visibly, and gets the exit code back.
+
+### M3.6 The command log · GO · §8
+- Append-only JSONL per task in `.atelier/`, from OSC 133 and agent hooks (`PostToolUse`); fields
+  per §8; secrets redacted before the write; no output stored.
+- **Done when:** redaction has a test corpus (tokens, keys, URLs with credentials, `export`
+  lines); appends are O(1); reading is bounded.
+
+### M3.7 Lifecycle hooks · GO · §11
+- `board.yml` hooks per status, app defaults, once per repo, in order, stop at the first failure,
+  output tail kept, timeouts.
+- **Done when:** the runner is tested with fake hooks (pass, fail, hang, several repos).
+
+### M3.8 Sign-off · PLAN FIRST · §9, `atelier-sign-off`, `atelier-sign-off-failed`
+- The screen: summary, decisions, the distilled commands, changes (diff stats), hooks in order;
+  Sign off ⌘↵ and Send back ⇧⌘↵; the failed state and its flipped actions.
+- Distillation: a pure function from the log to the `## Commands` list.
+- **Done when:** both mockups match by screenshot; distillation is tested on recorded logs; a
+  failing hook pushes nothing and leaves the task in review.
+- **Plan first because:** where the summary comes from is still open (see below), and the
+  distillation rules define what every task file will say forever.
+
+---
+
+## Phase 4: Git and sync
+
+### M4.1 Vault auto-commit · GO · §12
+- Debounced commits on meaningful events, structured messages, agent author, `Task-Id` trailer.
+- **Done when:** a burst of 20 moves makes one commit; the vault never has a half-written file
+  committed.
+
+### M4.2 Pull, push, sync states · GO · §12, `atelier-sync-states`
+- Interval and focus-triggered pull/push, never prompting; the six status bar states.
+- **Done when:** each state is reproduced in an integration test against a local bare remote.
+
+### M4.3 Frontmatter merge driver · PLAN FIRST · §12
+- `atl merge-driver`, field-level merge of frontmatter; registered in the vault's
+  `.gitattributes` and git config.
+- **Done when:** concurrent status changes on two clones merge cleanly; true conflicts surface as
+  the blue "conflict in … · resolve" state.
+- **Plan first because:** it writes git config, and a wrong merge loses someone's work silently.
+
+### M4.4 Code state, read only · GO · §12 Code
+- Branch, ahead/behind, diff stats per repo, on cards and in the status bar; refreshed from
+  watcher events on `.git`, not polled.
+- **Done when:** a commit in a worktree shows on its card without a manual refresh.
+
+---
+
+## Phase 5: The rest of the surfaces
+
+Each matches its mockup by screenshot.
+
+- [ ] **M5.1 Go to (⌘P) and commands (⇧⌘P)** · GO · `atelier-go-to`, `atelier-commands`
+- [ ] **M5.2 Views and the filter query** · PLAN FIRST (the query grammar) · `atelier-board-views-menu`, `atelier-new-view`
+- [ ] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`
+- [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu`
+- [ ] **M5.5 Settings: shortcuts and theme** · GO · `atelier-settings-shortcuts`, `atelier-settings-theme`
+- [ ] **M5.6 Away from the window**, notification and Dock badge · DESIGN FIRST (§18 item 7)
+- [ ] **M5.7 Board settings, new board, empty states, full log, diff, General, light theme** · DESIGN FIRST (§18)
+
+## Phase 6: Ship
+
+- [ ] **M6.1 Signing, notarization, DMG, Homebrew cask** · PLAN FIRST · §14
+- [ ] **M6.2 Auto-update** · PLAN FIRST (open in §14)
+- [ ] **M6.3 Domain, landing page, brand assets** · §2 Open
+
+---
+
+## Open questions that block a milestone
+
+Settled 2 December 2026: `rustfmt` from day one (`rustfmt.toml`, `decisions.md` §13).
+
+| Question | Blocks |
+|---|---|
+| GPUI pin: crates.io release vs a Zed git rev, and which `gpui-component` matches | M0.1 |
+| Who writes the sign-off summary, and when: the agent through MCP `append_log` on its Stop hook, or Atelier prompting it at review | M3.8 |
+| Distillation rules: which commands "mattered" (last passing run per command, anything touching migrations or deploys, ...) | M3.8 |
+| Is `atl status` when the app is closed a no-op, or written to a file the app reads at launch | M3.2 |
+| Budgets above: agreed as written, or adjusted | Phase 1 |

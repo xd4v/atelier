@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier — sign-off stopped</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0e0f13;font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
+a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
+button{font:inherit}
+@keyframes breathe{0%,100%{opacity:.3}50%{opacity:1}}
+.dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+.idle{box-shadow:inset 0 0 0 1px #5c5f6b}
+.thinking{background:#c9ff3b;animation:breathe 2.4s ease-in-out infinite}
+.waiting{background:#7c9cff}
+.signed{background:#4a4c55}
+.signed-t{color:#8b8d98}
+.mi{all:unset;cursor:pointer;display:flex;gap:16px;padding:6px 10px;border-radius:4px;font-size:14px;color:#e6e6ea}.mi:hover{background:#1a1b21}.mi span{margin-left:auto;font-size:12px;color:#8b8d98}
+.tl{width:12px;height:12px;border-radius:50%;display:inline-block}.ic{all:unset;cursor:pointer;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;border-radius:4px;color:#8b8d98}.ic:hover{background:#1a1b21;color:#e6e6ea}
+@media (prefers-reduced-motion:reduce){.thinking{animation:none}}
+.lab{font-size:12px;color:#8b8d98;padding-bottom:8px;border-bottom:1px solid #1d1e24;margin:0 0 12px;font-weight:400}
+.kv{display:flex;gap:16px;font-size:12px;padding:4px 0}.kv span:last-child{margin-left:auto;color:#8b8d98}
+</style>
+</head>
+<body>
+<div style="min-height: 900px; display: flex; flex-direction: column; background: #0e0f13; color: #e6e6ea; font-size: 14px; line-height: 1.5">
+<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid #1d1e24; font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><a href="atelier-board.html" style="color: #8b8d98">monom-core</a><span aria-hidden="true" style="color: #4a4c55">/</span><span>Persist pane layout per task</span></span></header>
+<div style="flex: 1; display: flex; flex-wrap: wrap">
+
+<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid #1d1e24; display: flex; flex-direction: column; position: relative">
+<nav style="flex: 1; padding: 16px 16px 20px; display: flex; flex-direction: column">
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: #16171c; color: #e6e6ea">monom-core<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span><span class="dot thinking"></span><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="padding: 6px 8px; color: #8b8d98">website</a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">infra<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">experiments<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span></span></a>
+</nav>
+
+<div style="border-top: 1px solid #1d1e24; padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: #8b8d98"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
+</aside>
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+
+<main style="flex: 1; box-sizing: border-box; padding: 32px 48px 48px; display: flex; flex-direction: column; gap: 40px">
+<div style="display: flex; align-items: center; gap: 12px"><span class="dot" style="background: #ff7a6b"></span><span>Sign-off stopped: cargo test <span style="color: #ff7a6b">failed</span></span><span style="font-size: 12px; color: #8b8d98">still in review · nothing was pushed</span></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 48px; max-width: 1100px">
+<div style="display: flex; flex-direction: column; gap: 32px">
+<section><h2 class="lab">summary</h2>
+<p style="margin: 0; max-width: 60ch">Pane layout now saves to .atelier/spaces/pane-layout.json on every change and comes back when the task is reopened. Splits, sizes and each pane’s working directory are kept. Agent sessions reattach when the harness supports it; otherwise the pane reopens on a shell in the same folder.</p>
+</section>
+<section><h2 class="lab">decisions</h2>
+<div style="display: flex; flex-direction: column; gap: 4px"><span>Save on every change, not on close</span><span>Store sizes as ratios, not pixels</span><span style="color: #8b8d98">Skip saving scrollback — size and secrets</span></div>
+</section>
+<section><h2 class="lab">work log</h2>
+<div class="kv"><span>cargo test space::layout</span><span>ok · 12 passed</span></div>
+<div class="kv"><span>cargo test</span><span>ok · 41 passed</span></div>
+<div class="kv"><span>cargo clippy</span><span>ok</span></div>
+<div class="kv"><span style="color: #8b8d98">48 commands · 2 agents · 1h 12m</span><span>open log</span></div>
+</section>
+</div>
+<div style="display: flex; flex-direction: column; gap: 32px">
+<section><h2 class="lab">changes · task/pane-layout · 4 commits</h2>
+<div class="kv"><span>src/space/layout.rs</span><span>+96 −4</span></div>
+<div class="kv"><span>src/space/serialize.rs</span><span>+61</span></div>
+<div class="kv"><span>src/app/window.rs</span><span>+19 −14</span></div>
+<div class="kv"><span>tests/space_layout.rs</span><span>+8 −4</span></div>
+<div class="kv"><span style="color: #8b8d98">4 files</span><span>+184 −22 · <a href="#">open diff</a></span></div>
+</section>
+<section><h2 class="lab">on sign off · from board.yml</h2>
+<div class="kv"><span>cargo test</span><span style="color: #ff7a6b">failed · exit 101 · 6.2s</span></div>
+<div class="kv"><span style="color: #8b8d98">gh pr create --fill</span><span>not run</span></div>
+<div class="kv"><span style="color: #8b8d98">git worktree remove</span><span>not run</span></div>
+<pre style="margin: 12px 0 0; padding: 12px; border: 1px solid #1d1e24; border-radius: 4px; font: inherit; font-size: 12px; line-height: 1.7; white-space: pre-wrap; color: #e6e6ea"><span style="color: #8b8d98">---- space::layout::restores_cwd stdout ----</span>
+panicked at tests/space_layout.rs:42:5
+assertion `left == right` failed
+  left: "/tmp/wt/pane-layout"
+ right: "/Users/david/code/monom"
+
+test result: <span style="color: #ff7a6b">FAILED</span>. 40 passed; 1 failed</pre>
+</section>
+</div>
+</div>
+<div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap">
+<button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: #7c9cff; color: #0e0f13; display: inline-flex; align-items: center; gap: 12px">Send back<span style="font-size: 12px; opacity: 0.7">⌘↵</span></button>
+<button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 4px; color: #7c9cff; display: inline-flex; align-items: center">Retry hooks</button>
+<button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 4px; color: #8b8d98">Sign off without hooks</button>
+</div>
+</main>
+
+<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid #1d1e24; font-size: 12px">
+<span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span>
+<span aria-hidden="true" style="color: #4a4c55">·</span>
+<a href="atelier-board.html" style="display: inline-flex; align-items: center; gap: 8px"><span class="dot waiting"></span>4 waiting on you</a>
+<span style="margin-left: auto; color: #8b8d98">task/pane-layout · 4 ahead of main</span>
+</footer>
+</div>
+</div>
+</div>
+</body>
+</html>

@@ -1,0 +1,491 @@
+# Atelier: product and technical decisions
+
+> Status: everything decided as of 2 December 2026, including the mockups in `mockups/`. Atelier is the next version of Monom, rebuilt from scratch.
+> Audience: whoever implements it, human or agent. **Decided** is fixed; **Open** needs a call before or during the relevant phase.
+
+---
+
+## 1. Product
+
+Atelier is a fast, native desktop workspace for developers running coding agents. The **task** is the unit of work, not the tab. A sidebar lists **boards**; each board is a kanban of **tasks**; each task is a markdown file. Opening a task opens its **space**: a terminal (splittable into panes) plus the task's markdown. Agents work *visibly* in panes rather than in the background, and can manage boards, tasks and panes through an MCP server. Everything is plain files versioned in git.
+
+**Positioning:** cmux is a terminal primitive with tabs; Atelier gives every workspace a purpose, a status and a memory. The human is the master who composes and signs off; agents are the many hands.
+
+**Where it came from:** too many things in flight to keep track of, across projects and agent sessions. The one line that matters most on screen: **"2 agents working · 1 waiting on you"**.
+
+---
+
+## 2. Name and brand: Decided
+
+- **Name:** Atelier.
+- **CLI:** `atl` (free on the dev machine; `at` is avoided, it's an existing Unix command).
+- **Vocabulary stays plain:** boards, tasks, panes. The brand carries the theme; nouns are not themed.
+- **Direction:** a craft studio. Dieter Rams, "less, but better", Swiss grid. Draft lines: "The master composes. The atelier paints. You sign." / "Your atelier."
+- **Flattery lives in the product:** possessive copy ("your atelier"), and a **sign-off** moment when a task is completed.
+- **Logotype:** the word `atelier`, lowercase, JetBrains Mono. No mark; an icon comes later, drawn separately.
+- Visual system: see §16.
+
+### Open
+- [ ] Domain: try `atelier.sh`, then `atelier.dev`, `getatelier.com`
+- [ ] GitHub org (`atelier` / `atelier-sh`), crates.io names, Homebrew formula/cask name, social handles
+- [ ] Trademark search for "Atelier" in software (EUIPO, INPI, USPTO; classes 9 and 42)
+
+---
+
+## 3. Core model: Decided
+
+| Concept | What it is | Stored where | Synced? |
+|---|---|---|---|
+| Board | A project: a folder of tasks, shown as a kanban. Not tied to a repo. | Vault (§4) | Yes (git) |
+| Task | One markdown file: frontmatter + spec + work log + decisions + commands | Board folder | Yes (git) |
+| Space | Runtime view of a task: pane layout, pane cwd, agent session IDs | `.atelier/spaces/<task-id>.json` (gitignored) | No, per machine |
+| Task folder | Where a task's worktrees live | `~/Atelier/work/<board>/<task-id>/` | No, per machine |
+| Worktree | One git worktree + branch per repo the task touches | Inside the task folder | Via normal code git |
+| Command log | Every command run in the task's panes | Local JSONL, gitignored | No (only the distilled list, §8) |
+
+### Task file format
+
+```markdown
+---
+id: fix-auth
+title: Fix token refresh race
+status: in-progress          # columns are defined per board
+tags: [auth, backend]
+assignee: david
+repos: [github.com/org/api, github.com/org/web]   # zero, one or several; remote URLs, never local paths
+branch: task/fix-auth
+agent_sessions: [claude:abc123]
+created: 2026-12-01
+---
+
+## Spec
+Requirements and acceptance criteria.
+
+## Work log
+Summary written by an agent at sign-off (§9).
+
+## Decisions
+- 2026-12-02: chose X over Y because …
+
+## Commands
+Written by Atelier at sign-off (§8). Fixed structure.
+- `cargo test` · ok · 41 passed
+- `sqlx migrate run` · ok
+```
+
+---
+
+## 4. Where boards live: Decided
+
+**Boards live in a vault, not inside code repos.**
+
+- Path: `~/Atelier/boards/<board>/<task>.md`, plus `board.yml` per board.
+- **A board is a project, not a repo.** Its tasks can work in any repos.
+- Tasks reference code repos by **remote URL** (paths differ per machine; resolved locally, §5).
+- Why: avoids the branch trap (status changes invisible until merged), supports cross-repo and non-code tasks, keeps card-move commits out of code history, one sync for all boards.
+
+---
+
+## 5. Repos and worktrees: Decided
+
+- Every task gets its own **task folder**, per machine, outside the vault: `~/Atelier/work/<board>/<task-id>/`. Created the first time the task opens.
+- **One worktree per repo** inside it, all on the same branch name `task/<task-id>`:
+
+  ```
+  ~/Atelier/work/<board>/<task-id>/
+    api/   → worktree of github.com/org/api, branch task/<task-id>
+    web/   → worktree of github.com/org/web, branch task/<task-id>
+  ```
+
+| Task | Worktrees | Panes open in |
+|---|---|---|
+| No repo (writing, research) | none | the task folder |
+| One repo | one | that worktree, directly |
+| Several repos | one per repo, side by side | the task folder |
+
+- **Why one task can span repos** (rather than one task per repo): most multi-repo work is one change (an endpoint in `api` used in `web`), and the agent needs both at once to keep them consistent.
+- **One PR per repo**, linked to each other. The task is done when all are merged.
+- Commits in every repo carry the `Task-Id: <id>` trailer, so code links back to tasks.
+- Lifecycle hooks (§11) run **once per repo**.
+- **Remote URL → local clone:** a small per-machine config. If a repo isn't known, Atelier asks once or offers to clone it.
+
+---
+
+## 6. Screens and UI: Decided
+
+Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
+
+### Window
+- **Title bar:** sidebar toggle, `+` (new task), then a breadcrumb: `board / view ▾ · 9 tasks` on a board, `board / task title` in a space or at sign-off.
+- **Sidebar:** the boards (projects), the current one highlighted. Each board shows **one dot per live agent** (lime working, blue waiting on you), so `monom-core ●●●●` reads at a glance. Settings icon at the bottom.
+- **Status bar:** left, app-wide: `● 3 agents working · ● 4 waiting on you` (blue part is clickable). Right, in a space or at sign-off: the branch and its state (`task/drag-cards · 12m`, `task/pane-layout · 4 ahead of main`). Sync notes appear here too (§12).
+
+### Board
+- Columns come from `board.yml` (`todo`, `in-progress`, `review`, `done`). Each column header: name, count, `···` menu, `+` to add a task there.
+- **Column menu:** Rename, Sort by (updated ▸), Collapse, Hide, **When a task lands here** (its hooks, e.g. "2 hooks"), Delete column.
+- **A task row:** state dot, title, assignee avatar on the right, then one grey meta line: `<id> · <latest activity> · <age>`. Examples: `shortcuts · by pi · 2m ago`, `drag-cards · 2 agents, 1 needs permission · 12m`, `task-store · cargo test · 4m`, `pane-layout · +184 −22 · done 6m ago`, `pty-resize · signed 2d ago`.
+- A task in review shows a blue **"review and sign off ↵"** link.
+- Signed tasks go quiet: grey title.
+- Drag and drop between columns.
+
+### Views (the `▾` in the breadcrumb)
+- Saved filters over the board: **all**, **needs me** (`state:waiting`), **mine** (`assignee:me`), and **New view** (⌘F): type a filter query, see "4 of 9 tasks", **Save view**.
+- Views can span all boards (go-to shows `needs me · all boards · state:waiting`).
+
+### Space (opening a task)
+- **A terminal pane by default**; panes split right (⌘D) and down (⇧⌘D).
+- **Pane header:** for an agent, its harness and model plus its state on the right (`● Claude Opus 5.5 high · thinking`, `● Claude Haiku 5.5 · needs permission`); for a shell, `zsh`; for the task file, `drag-cards.md` with edit and preview icons.
+- Several agents can work in one space; each pane carries its own state.
+- **Markdown pane:** plain-text editing with highlighting + a rendered preview toggle (⇧⌘V). No WYSIWYG.
+- **Pane layout auto-saves on every change** (sizes stored as ratios, not pixels) and restores on reopen. Agent sessions reattach when the harness supports it; otherwise the pane reopens on a shell in the same folder. Scrollback isn't saved (size and secrets).
+- Every pane gets env vars: `TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`.
+- **Out of scope:** embedded browser pane (GPUI can't embed a webview).
+
+### New task (⌘N)
+- A sheet over the board, "new task in <board>": **title**, **column**, **repo** (picker), **branch**, **start an agent** (harness · model, e.g. `pi · Claude Opus 5.5`), **spec** (free text).
+- **Create**, or **Create and open** (⌘↵) straight into its space.
+
+### Go to (⌘P)
+- One field over everything: **recent** tasks (with board · column), **boards** (with task counts), **views**.
+
+### Search the vault (⇧⌘F)
+- Matches across all boards in **titles · bodies · commands**, each hit with its board · column and the line it matched (`body :8`, `cmd :41`). Footer: "7 matches in 4 tasks · 2 boards".
+
+### Commands (⇧⌘P)
+- A command palette: Split pane right (⌘D), Split pane down (⇧⌘D), Close pane (⌘W), Move pane to a new window, Rename pane, Sync now, …
+
+### App menu
+- Settings (⌘,), Shortcuts (⌘/), Theme (dark), Agents (claude · pi), Check for updates, Quit (⌘Q).
+
+### Settings
+- Tabs: **General, Agents, Boards, Shortcuts, Theme**.
+- **Agents:** one row per harness with version and status:
+  - Claude Code (`claude · 2.1.4`, connected, disconnect). Its hooks, written to `~/.claude/settings.json`: `UserPromptSubmit → atl status working`, `Notification → atl status waiting`, `Stop → atl status done`.
+  - pi (`pi · 0.84.2`, not connected, connect). Codex (not found, install).
+  - **Other, any CLI agent:** call `atl status working | waiting | done` from the agent's own hooks. `TASK_ID` is already set in every pane.
+- **Shortcuts:** click a shortcut to change it ("press keys · esc to cancel"), Reset all. Defaults:
+
+  | | |
+  |---|---|
+  | Go to task or board | ⌘P |
+  | Commands | ⇧⌘P |
+  | Back to board | ⌘[ |
+  | Toggle sidebar | ⌘\\ |
+  | New task | ⌘N |
+  | Move task left / right | ⌥← / ⌥→ |
+  | Sign off | ⌘↵ |
+  | Send back | ⇧⌘↵ |
+  | Split right / down | ⌘D / ⇧⌘D |
+  | Close pane | ⌘W |
+  | Next pane | ⌘] |
+  | Edit or preview | ⇧⌘V |
+  | Settings | ⌘, |
+  | Quit | ⌘Q |
+
+- **Theme:** appearance Dark / Light / Match system; font (JetBrains Mono) and size pair (12/14, 13/15, 14/16); terminal font (same as app); the three colours (agent, you, failed) editable; breathing dot (off when macOS reduces motion); terminal uses Atelier colours; cursor block / bar / underline.
+
+### First run
+- "Your atelier". **Start fresh:** choose where the vault lives (movable later), Create (⌘↵). **Or join a team:** paste the git remote of an existing vault, Clone.
+
+---
+
+## 7. Agent signals: Decided
+
+The product's job is to make agents' state felt at a glance. **One 6px dot, four meanings**, used everywhere (sidebar, task rows, pane headers, status bar):
+
+| State | Dot | Meaning |
+|---|---|---|
+| idle | hollow grey ring | Queued. No agent yet. |
+| thinking | lime, breathing slowly | An agent is working. |
+| waiting on you | blue | Done or stuck: your move (review, a question, a permission). |
+| signed off | solid dark grey | You signed. It goes quiet. |
+
+- **Lime only where an agent is working. Blue only where you can act.** Coral only for what failed.
+- Agents report their state through **`atl status working | waiting | done`**, called from their own hooks (§6, Settings → Agents). `TASK_ID` in the pane's env tells `atl` which task.
+- A task can have several agents; its meta line says so (`2 agents, 1 needs permission`). The sidebar shows one dot per live agent.
+- The status bar always says it app-wide: **"3 agents working · 4 waiting on you"**.
+
+---
+
+## 8. Work log and commands: Decided
+
+- **Capture sources:**
+  1. Terminal-level shell integration via **OSC 133** semantic prompt marks → command text, cwd, exit code, timing, pane id. (Do not rely on zsh `preexec`; must work for bash, zsh, fish.)
+  2. **Agent hooks** (e.g. Claude Code `PostToolUse` for Bash calls) → structured agent commands.
+- **While working:** every command goes to an append-only **JSONL log on the local machine, gitignored, never synced.**
+  Fields: `ts, pane, source (shell|agent), cmd, cwd, exit, duration_ms, git_sha_before, git_sha_after`.
+- **Never store command output** (size + secrets). Redact secrets before writing.
+- **Keep only what really matters for the task.** At sign-off, Atelier **distils the log into a short `## Commands` list** in the task's markdown, next to the agent's summary: the commands that mattered (the final passing test run, migrations, the deploy), without repeats or noise, each with its result (`cargo test · ok · 41 passed`).
+- **Only that list is synced**, as part of the task file: small, reviewed by the human at sign-off, through the same secret clean-up.
+- `## Commands` is written by Atelier itself, so unlike Spec or Decisions it has a **fixed structure search can rely on**.
+- **Search** (`cmd` filter) matches that list on every machine, plus the full local log on yours.
+
+---
+
+## 9. Sign-off: Decided
+
+The product's key moment. When an agent finishes, the task moves to **review** and turns blue: "review and sign off ↵".
+
+### The screen (`atelier-sign-off`)
+- Header: `● Ready to sign off · review · Claude Opus 5.5 finished 6m ago`.
+- Left column:
+  - **summary:** the agent's summary of what was done (goes into `## Work log`).
+  - **decisions:** the task's decisions (the last one can still be in progress, greyed).
+  - **work log:** the key commands with their results (`cargo test · ok · 41 passed`), then `48 commands · 2 agents · 1h 12m · open log`.
+- Right column:
+  - **changes:** `task/pane-layout · 4 commits`, files with `+/−`, total, **open diff**.
+  - **on sign off · from board.yml:** the hooks, numbered in the order they'll run (`cargo test`, `gh pr create --fill`, `git worktree remove`).
+- Actions: **Sign off** (⌘↵, the one solid blue button) and **Send back** (⇧⌘↵). Under them: "Signing moves the task to done, runs the hooks in order and writes the summary and key commands to pane-layout.md."
+
+### When a hook fails (`atelier-sign-off-failed`)
+- Hooks run in order and **stop at the first failure**. Nothing after it runs, **nothing is pushed**, the task stays in review.
+- Header: `Sign-off stopped: cargo test failed · still in review · nothing was pushed` (coral).
+- The failed hook shows `failed · exit 101 · 6.2s` and the tail of its output; the next ones say `not run`.
+- Actions flip: **Send back** becomes the default (⌘↵), then **Retry hooks**, then **Sign off without hooks**.
+
+**Signing off is the push button** for code: the `done` hooks push and open the PRs.
+
+---
+
+## 10. MCP server: Decided
+
+Agents manipulate everything through MCP; they run commands **in visible panes**, not background processes.
+
+Minimum tool surface:
+- Boards: `list_boards`, `create_board`
+- Tasks: `list_tasks`, `get_task`, `create_task`, `update_task` (frontmatter/status), `append_log`, `add_decision`
+- Spaces/panes: `open_space`, `open_pane` (split dir, cwd), `run` (send command to pane), `read_pane` (scrollback), `wait_for_exit` (uses OSC 133 to return the exit code), `close_pane`
+
+Rules:
+- File-only operations (tasks, boards) work **without the app running**; they act on files directly.
+- Live operations (panes, run, read) need the app; they go over a **local socket** to the running app.
+- MCP server and CLI share the same core crate and the same socket protocol.
+
+---
+
+## 11. Automation and extensibility: Decided
+
+- **Lifecycle hooks** per board in `board.yml`, with app-level defaults. Triggered on task events (status change, open, close). Run once per repo of the task.
+
+  ```yaml
+  # board.yml
+  columns: [backlog, todo, in-progress, review, done]
+  hooks:
+    on_status:
+      in-progress: ["git worktree add …", "npm run dev"]
+      done: ["cargo test", "gh pr create --fill", "git worktree remove"]   # run in order at sign-off, stop at the first failure
+  ```
+
+- **No plugin system in v1.** The extension surface is **MCP + CLI (`atl`) + hooks**. Revisit a plugin API only after seeing what users build.
+
+---
+
+## 12. Git and sync: Decided
+
+### Board data (the vault)
+- **The app owns git for boards** (not the MCP).
+- Auto-commits on meaningful events (status change, sign-off), **debounced**, with structured messages.
+- Agent-originated edits get an agent author and a `Task-Id: <id>` trailer.
+- Background pull/push on an interval and on window focus. You never push or pull by hand.
+- Custom **git merge driver for frontmatter** so concurrent status changes rarely conflict.
+
+### Code (worktrees)
+- Git happens in the terminal, where you or the agent commit as usual. Atelier **only reads it**: branch, ahead/behind, diff stats, on the card and in the status bar (per repo when a task has several).
+- Code commits carry `Task-Id:` trailers → traceability code ↔ task.
+- Pushing and opening the PR are the `done` hook's job at sign-off.
+
+### In the interface: no git panel
+- **"The sync you don't see is the good sync."** The status bar speaks only when something is off (`atelier-sync-states`):
+
+| State | Status bar | Notes |
+|---|---|---|
+| in sync | nothing | Nothing to say, so nothing is shown. |
+| syncing | `pushing 2 changes…` | Only while it takes longer than a second. |
+| offline | `3 changes not pushed · offline` | Work carries on; commits wait locally. |
+| pulled | `pulled 2 changes · 1 task assigned to you` | A teammate's changes arrived. Fades after 10s. |
+| conflict | `conflict in drag-cards.md · resolve` | Blue: the merge driver couldn't settle it, your move. |
+| code, in a space | `task/drag-cards · 2 ahead · 1 behind main` | The task's worktree, read from git. |
+
+- "Sync now" in the ⇧⌘P command palette for the rare time you want it at once.
+
+### Team sync
+- **Free:** the board vault is a shared git repo; tasks with `assignee: <me>` surface with a badge after a pull.
+- **Paid (later):** hosted relay with instant fan-out, field-level frontmatter merge, notifications, web/mobile triage, GitHub Issues/Linear import, remote agent runs. Per seat.
+
+---
+
+## 13. Tech stack: Decided
+
+- **Language:** Rust, one Cargo workspace:
+
+  ```
+  crates/
+    core/   # boards, tasks, frontmatter, git, logs, socket protocol, no UI deps
+    cli/    # `atl` binary (clap), depends on core
+    mcp/    # MCP server (rmcp), depends on core
+    app/    # GPUI desktop app, depends on core
+  ```
+
+- **UI:** GPUI (Zed's framework, Apache-2.0) + `gpui-component`. **Pin one version**; upgrade deliberately. Keep all non-UI logic out of `app/`. (GPUI over Tauri.)
+- **Terminal:** `alacritty_terminal` for emulation, rendered by a custom GPUI view; `portable-pty` for PTYs. (libghostty-vt is a possible later swap via C FFI.)
+- **Git:** shell out to the `git` CLI (respects user config and SSH keys, simple worktrees). Not libgit2.
+- **No Xcode:** build GPUI with the `runtime_shaders` feature (Command Line Tools only).
+- **Platforms:** macOS first; Linux later from the same codebase (GPUI supports Wayland/X11).
+- **Formatting:** `rustfmt` from day one, configured wide in `rustfmt.toml`, enforced in CI. The formatter owns layout, so a diff only ever shows a real change.
+
+### Licensing caution
+Zed's terminal view and markdown preview are **GPL**. Reference only; write our own. GPUI itself is Apache-2.0. cmux is GPL too: don't copy code.
+
+---
+
+## 14. Distribution: Decided
+
+- Outside the Mac App Store (its sandbox is incompatible with a terminal).
+- Apple Developer ID signing + notarization via **`rcodesign`** (no Xcode). Hardened runtime.
+- Package `.app`/`.dmg` with `cargo-packager` (or `cargo-bundle`); ship via direct download + Homebrew cask.
+
+### Open
+- [ ] Auto-update for a Rust app (cargo-packager's updater vs. Sparkle via FFI)
+
+---
+
+## 15. Business model: Direction
+
+- Free: solo use + self-served git sync.
+- Paid: team sync relay and related services (§12). Pricing TBD.
+
+---
+
+## 16. Visual system: Decided
+
+From `mockups/atelier-type-and-colour.html`. Dark first, Monom's palette, Rams' restraint.
+
+### Colour
+
+| Role | Hex |
+|---|---|
+| ground | `#0E0F13` |
+| hairline | `#1D1E24` |
+| primary text | `#E6E6EA` |
+| secondary text | `#8B8D98` |
+| agent | `#C9FF3B` |
+| you | `#7C9CFF` |
+| failed | `#FF7A6B` |
+
+Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `#2A2B32`, `#1A1B21`, `#16171C`. Link hover `#A3B8FF`.
+
+### Type
+**One family · two sizes · two weights · two tones.** JetBrains Mono.
+
+| Size · weight | Used for |
+|---|---|
+| 14 · 400 | task titles, boards, body |
+| 12 · 600 | task titles on cards |
+| 12 · 400 | meta, terminals, status bar |
+
+### Rules
+- Tone first. Size only when tone is not enough.
+- Lime only where an agent is working.
+- Blue only where you can act.
+- Coral only for what failed. Text and dots, never fills.
+- A hairline before a box. Space before a hairline.
+- Spacing in 4 · 8 · 16 · 24 · 32 · 48.
+- The one solid fill in the product: the blue **Sign off** button.
+
+### Logotype
+- The word `atelier`, lowercase, JetBrains Mono. No mark; an icon comes later.
+
+### Open
+- [ ] The light theme's palette (Settings offers Light; no light mockup yet). A candidate: paper `#F2F1EC`, ink `#1D1D1B`, grey `#8C8B86`, rule `#DDDBD4`, agent `#7FA800`, you `#3A5BD9` (from `~/mockups/atelier-brand/quiet.html`).
+
+---
+
+## 17. Build order
+
+Refined into one-conversation TDD milestones in `docs/plans/execution-plan.md`, which is the working checklist.
+
+**Phase 0: Foundations**
+- [ ] Cargo workspace skeleton; pin GPUI; `runtime_shaders` build verified without Xcode
+- [ ] `core`: task file parse/write (frontmatter round-trip), board discovery in the vault, `board.yml`
+
+**Phase 1: Terminal space**
+- [ ] GPUI window with one terminal pane (`alacritty_terminal` + `portable-pty`)
+- [ ] Pane splitting; layout serialize/restore to `.atelier/spaces/`
+- [ ] OSC 133 parsing → command boundaries + exit codes
+
+**Phase 2: Boards**
+- [ ] Sidebar + kanban with drag-and-drop status changes
+- [ ] Open task → space; markdown pane (edit + preview toggle)
+- [ ] Task folder with a worktree per repo; remote-URL → local-clone config; env vars in panes
+
+**Phase 3: Agents**
+- [ ] Local socket server in the app (background thread → channel to UI)
+- [ ] `atl` CLI over core + socket, incl. `atl status working | waiting | done` for agent hooks
+- [ ] Settings → Agents: connect Claude Code (writes its hooks to `~/.claude/settings.json`), pi, Codex
+- [ ] MCP server (rmcp) exposing §10
+- [ ] Local command log + agent hooks; summary and Commands list at sign-off
+
+**Phase 4: Git and hooks**
+- [ ] Debounced auto-commit, `Task-Id` trailers, background pull/push, sync states in the status bar
+- [ ] Frontmatter merge driver
+- [ ] Lifecycle hooks from `board.yml`
+
+**Phase 5: Ship**
+- [ ] Signing/notarization with `rcodesign`, DMG, Homebrew cask, auto-update
+- [ ] Domain, landing page, brand assets
+
+---
+
+## 18. Screens still to design
+
+Drawn so far: board (+ app, column and views menus, new view), space, new task, go to, search, commands, sign-off (+ failed), sync states, task states, settings (agents, shortcuts, theme), first run, type and colour.
+
+Still to draw:
+1. **Board settings** (Settings → Boards): `board.yml`, columns and their hooks.
+2. **New board** (the sidebar's way to add one).
+3. **Markdown preview** (only the edit · preview icons exist).
+4. **The full work log** ("open log" at sign-off).
+5. **The diff** ("open diff" at sign-off).
+6. **Empty board**, and **no agents connected**.
+7. **Away from the window:** the macOS notification and Dock badge when an agent starts waiting.
+8. **Settings → General.**
+9. **Light theme.**
+
+---
+
+## 19. Prior art
+
+- **cmux** (manaflow-ai/cmux): Ghostty-based terminal for agents; reference for notifications, agent hooks, socket/CLI design. GPL, don't copy code.
+- **Backlog.md:** markdown-native kanban in git; reference for task file conventions.
+- **Zed:** reference for GPUI patterns, terminal rendering, workspace/pane serialization (GPL parts: reference only).
+- **npm `kanban`:** gives each card its own terminal + worktree. Study it for scope and gaps.
+
+---
+
+## 20. Mockups
+
+All in this folder. Each HTML file has a matching PNG in `screenshots/`. The HTML loads JetBrains Mono from Google Fonts; avatars are in `mockups/avatars/`.
+
+| File | Screen |
+|---|---|
+| `atelier-board` | the board: sidebar with live dots, four columns, task rows, status bar |
+| `atelier-board-app-menu` | app menu |
+| `atelier-board-column-menu` | column `···` menu, incl. "when a task lands here" hooks |
+| `atelier-board-views-menu` | views: all, needs me, mine, new view |
+| `atelier-new-view` | building a view with a filter query, save view |
+| `atelier-new-task` | new task sheet |
+| `atelier-go-to` | ⌘P go to |
+| `atelier-search` | ⇧⌘F search the vault |
+| `atelier-commands` | ⇧⌘P commands |
+| `atelier-space` | a space: two agent panes, the task's markdown, a shell |
+| `atelier-sign-off` | ready to sign off |
+| `atelier-sign-off-failed` | sign-off stopped by a failing hook |
+| `atelier-sync-states` | the status bar's six sync states |
+| `atelier-task-states` | the four dots |
+| `atelier-settings-agents` | connecting Claude Code, pi, Codex, any CLI agent |
+| `atelier-settings-shortcuts` | shortcuts |
+| `atelier-settings-theme` | theme |
+| `atelier-first-run` | choosing or cloning the vault |
+| `atelier-type-and-colour` | the type and colour sheet |
+
+Earlier explorations, superseded by the above: `~/mockups/control-center/kanban.html` (first interactive prototype), `~/mockups/atelier-brand/quiet.html` and `directions.html` (brand directions).
