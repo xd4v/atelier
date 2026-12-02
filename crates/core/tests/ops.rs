@@ -33,7 +33,8 @@ fn vault_with_a_task() -> TempDir {
 fn create_board_writes_its_columns_and_creates_the_vault_if_needed() {
     let dir = TempDir::new();
     let root = dir.0.join("vault");
-    let path = ops::create_board(&root, &Vault::default(), "monom-core", None).unwrap();
+    let (path, columns) = ops::create_board(&root, &Vault::default(), "monom-core", None).unwrap();
+    assert_eq!(columns, ["todo", "in-progress", "review", "done"]);
     assert_eq!(fs::read_to_string(path).unwrap(), "columns: [todo, in-progress, review, done]\n");
     let vault = Vault::load(&root).unwrap();
     assert_eq!(vault.board("monom-core").unwrap().config().columns, ["todo", "in-progress", "review", "done"]);

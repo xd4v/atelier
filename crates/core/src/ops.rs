@@ -57,7 +57,13 @@ pub fn task_path(root: &Path, board: &str, id: &TaskId) -> PathBuf {
 }
 
 /// Creates a board folder with its `board.yml`. Creates the vault folder too if it is not there.
-pub fn create_board(root: &Path, vault: &Vault, name: &str, columns: Option<&[String]>) -> Result<PathBuf, OpError> {
+/// Returns the `board.yml` path and the columns written to it.
+pub fn create_board(
+    root: &Path,
+    vault: &Vault,
+    name: &str,
+    columns: Option<&[String]>,
+) -> Result<(PathBuf, Vec<String>), OpError> {
     if !is_slug(name) {
         return Err(OpError::Invalid(format!(
             "`{name}` is not a valid board name: use lowercase letters, digits and single hyphens"
@@ -69,11 +75,11 @@ pub fn create_board(root: &Path, vault: &Vault, name: &str, columns: Option<&[St
     }
     let columns = columns.map_or_else(|| BoardConfig::default().columns, <[String]>::to_vec);
     let raw = format!("columns: {}\n", Value::List(columns).to_inline());
-    BoardConfig::from_raw(&raw).map_err(|e| OpError::Invalid(e.message))?;
+    let config = BoardConfig::from_raw(&raw).map_err(|e| OpError::Invalid(e.message))?;
     std::fs::create_dir_all(&folder).map_err(OpError::Io)?;
     let path = folder.join("board.yml");
     write_new(&path, raw.as_bytes()).map_err(OpError::Io)?;
-    Ok(path)
+    Ok((path, config.columns))
 }
 
 /// Creates a task file. Returns its id and path.

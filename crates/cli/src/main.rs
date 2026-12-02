@@ -71,9 +71,9 @@ fn run(root: &Path, cli: Cli) -> Result<String, String> {
         Command::Help => Ok(args::HELP.to_string()),
         Command::BoardList => Ok(output::boards(&vault, json)),
         Command::BoardNew { name, columns } => {
-            let path = ops::create_board(root, &vault, &name, columns.as_deref()).map_err(|e| e.to_string())?;
-            let columns = Vault::load(root).ok().and_then(|v| v.board(&name).map(|b| b.config().columns.clone()));
-            Ok(output::created_board(&name, &columns.unwrap_or_default(), &path, json))
+            let (path, columns) =
+                ops::create_board(root, &vault, &name, columns.as_deref()).map_err(|e| e.to_string())?;
+            Ok(output::created_board(&name, &columns, &path, json))
         }
         Command::TaskList { board, status } => output::tasks(&vault, board.as_deref(), status.as_deref(), json)
             .ok_or_else(|| format!("no board `{}` in this vault", board.unwrap_or_default())),
