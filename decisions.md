@@ -138,6 +138,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - Several agents can work in one space; each pane carries its own state.
 - **Markdown pane:** plain-text editing with highlighting + a rendered preview toggle (⇧⌘V). No WYSIWYG.
 - **Pane layout auto-saves on every change** (sizes stored as ratios, not pixels) and restores on reopen. Agent sessions reattach when the harness supports it; otherwise the pane reopens on a shell in the same folder. Scrollback isn't saved (size and secrets).
+- **Quitting Atelier ends every pane's process, agents included.** PTYs live in the app process, as cmux's ordinary terminals do; there is no background daemon in v1. Relaunching restores the layout and resumes agent sessions (above).
 - Every pane gets env vars: `TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`.
 - **Out of scope:** embedded browser pane (GPUI can't embed a webview).
 
@@ -202,6 +203,8 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 
 - **Lime only where an agent is working. Blue only where you can act.** Coral only for what failed.
 - Agents report their state through **`atl status working | waiting | done`**, called from their own hooks (§6, Settings → Agents). `TASK_ID` in the pane's env tells `atl` which task.
+- **A dot never moves a card.** `done` (Claude Code's `Stop`, which fires after every turn) turns the dot blue and nothing else. Moving a task to review is explicit (§9).
+- **`atl status` is a fast, silent no-op** (exit 0, no file written) when `TASK_ID` is unset or the app isn't running. The Claude Code hooks are global, so it runs in every Claude session on the machine, inside Atelier or not.
 - A task can have several agents; its meta line says so (`2 agents, 1 needs permission`). The sidebar shows one dot per live agent.
 - The status bar always says it app-wide: **"3 agents working · 4 waiting on you"**.
 
@@ -224,7 +227,7 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 
 ## 9. Sign-off: Decided
 
-The product's key moment. When an agent finishes, the task moves to **review** and turns blue: "review and sign off ↵".
+The product's key moment. When an agent finishes the task, it moves it to **review** through MCP `update_task`, passing its summary (written to `## Work log`); you can also drag it there. The task turns blue: "review and sign off ↵". Atelier never has to prompt for the summary.
 
 ### The screen (`atelier-sign-off`)
 - Header: `● Ready to sign off · review · Claude Opus 5.5 finished 6m ago`.
@@ -259,6 +262,7 @@ Minimum tool surface:
 Rules:
 - File-only operations (tasks, boards) work **without the app running**; they act on files directly.
 - Live operations (panes, run, read) need the app; they go over a **local socket** to the running app.
+- The server is served by **`atl mcp`** (the `mcp` crate is a library), so there is one binary to install and one line in an agent's MCP config.
 - MCP server and CLI share the same core crate and the same socket protocol.
 
 ---
@@ -322,7 +326,7 @@ Rules:
   crates/
     core/   # boards, tasks, frontmatter, git, logs, socket protocol, no UI deps
     cli/    # `atl` binary (clap), depends on core
-    mcp/    # MCP server (rmcp), depends on core
+    mcp/    # MCP server (rmcp) as a library, served by `atl mcp`; depends on core
     app/    # GPUI desktop app, depends on core
   ```
 
@@ -375,7 +379,7 @@ From `mockups/atelier-type-and-colour.html`. Dark first, Monom's palette, Rams' 
 Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `#2A2B32`, `#1A1B21`, `#16171C`. Link hover `#A3B8FF`.
 
 ### Type
-**One family · two sizes · two weights · two tones.** JetBrains Mono.
+**One family · two sizes · two weights · two tones.** JetBrains Mono, bundled with the app (OFL), never assumed installed.
 
 | Size · weight | Used for |
 |---|---|

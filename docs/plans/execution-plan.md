@@ -15,8 +15,12 @@
    comes before the code.
 3. Red/green TDD, one behavior per cycle, pure logic split from IO.
 4. Finish with the `quality-check` skill, then commit per `CLAUDE.md`.
-5. Tick the milestone's box here and note anything that shifted. If a decision changed, update
-   `decisions.md` in the same commit.
+5. Note here anything that shifted. Progress lives in the dogfood vault from M0.4 on (`~/vault`):
+   move the milestone's task to done there; this file's checkboxes are not the record. If a
+   decision changed, update `decisions.md` in the same commit.
+
+"Matches its mockup by screenshot" means loyal to it, not pixel for pixel: same layout, spacing,
+colours and states. David launches the build and confirms.
 
 ## What changed from §17's build order, and why
 
@@ -32,7 +36,7 @@
   in, are the two things that could sink the stack choice. They are proven before anything is built
   on top.
 
-## Budgets (proposed; they become acceptance criteria once agreed)
+## Budgets (agreed 2 December 2026; acceptance criteria)
 
 | What | Budget |
 |---|---|
@@ -41,7 +45,7 @@
 | Open a task's space | under 50 ms to first paint |
 | Cold launch to an interactive board | under 300 ms |
 | Board with 1,000 tasks | scrolls and drags at full frame rate |
-| Vault of 10,000 tasks | initial load under 200 ms, then incremental only |
+| Vault of 10,000 tasks | initial load under 200 ms with a warm file cache, then incremental only (cold load measured and reported, not gating) |
 | Status change on drag | one line rewritten, on disk within one frame |
 
 Each budget gets a benchmark or a measured harness the first time its milestone touches it, so a
@@ -58,8 +62,9 @@ regression is a number, not a feeling.
 - `app` opens one empty window, ground `#0E0F13`, built with `runtime_shaders` and Command Line
   Tools only.
 - CI on macOS: `cargo fmt --check`, test, clippy `-D warnings`, build.
-- **Done when:** `cargo build --workspace` succeeds with no Xcode on the machine; David launches the
-  window; CI is green.
+- **Done when:** `cargo build --workspace` succeeds with the Command Line Tools as the active
+  developer directory (Xcode is installed on the dev machine; not proven further for now); David
+  launches the window; CI is green.
 - **Plan first because:** the GPUI pin is the most expensive choice to reverse in the project.
 
 ### M0.2 The task file · PLAN FIRST · §3
@@ -86,7 +91,8 @@ regression is a number, not a feeling.
 ### M0.4 `atl`, file commands · GO · §10
 - `atl board list|new`, `atl task list|new|show|move|edit`, all over `core`, no app needed.
 - Human output by default, `--json` for scripts and agents.
-- **Done when:** the Atelier vault exists and this plan's milestones live in it as tasks.
+- **Done when:** the dogfood vault exists at `~/vault` (separate from the default `~/Atelier`) and
+  this plan's milestones live in it as tasks.
 
 ---
 
@@ -98,8 +104,8 @@ regression is a number, not a feeling.
 - The 6 px dot in its four states; breathing honours macOS reduce motion.
 - Window chrome: title bar with the breadcrumb slot, sidebar slot, status bar slot. Empty, but
   pixel-faithful to `atelier-board`.
-- **Done when:** a screenshot of the chrome overlays `screenshots/atelier-board.png` with no drift
-  in spacing or colour.
+- **Done when:** David confirms the chrome is loyal to `screenshots/atelier-board.png` in spacing
+  and colour.
 
 ### M1.2 One terminal pane · PLAN FIRST · §13
 - `portable-pty` + `alacritty_terminal`, output read and parsed off-thread, rendered by our own
@@ -189,7 +195,10 @@ regression is a number, not a feeling.
 - **Plan first because:** three binaries depend on this protocol; changing it later is a migration.
 
 ### M3.2 `atl status` and the dots everywhere · GO · §7
-- `atl status working|waiting|done` reads `TASK_ID` and the pane id from the env.
+- `atl status working|waiting|done` reads `TASK_ID` and the pane id from the env. With no
+  `TASK_ID` or no app running it is a fast, silent no-op (exit 0, no file written): the Claude Code
+  hooks are global, so it runs in every Claude session on the machine. No status ever moves a card
+  (§7).
 - One rollup function: pane → task → board → app-wide. Dots in pane headers, task rows, sidebar;
   "3 agents working · 4 waiting on you" in the status bar, the blue half clickable.
 - **Done when:** the rollup is unit-tested; a scripted fake agent flips every surface within one
@@ -203,8 +212,9 @@ regression is a number, not a feeling.
 - **Plan first because:** it writes the user's real config.
 
 ### M3.4 MCP server, file tools · GO · §10
-- `rmcp`; `list_boards`, `create_board`, `list_tasks`, `get_task`, `create_task`, `update_task`,
-  `append_log`, `add_decision`, all over `core`, working with the app closed.
+- `rmcp`, served by `atl mcp` (the `mcp` crate is a library); `list_boards`, `create_board`,
+  `list_tasks`, `get_task`, `create_task`, `update_task`, `append_log`, `add_decision`, all over
+  `core`, working with the app closed. `update_task` to `review` carries the agent's summary (§9).
 - **Done when:** each tool has a test; a Claude Code session can create and move a task.
 
 ### M3.5 MCP server, live tools · GO · §10
@@ -229,8 +239,8 @@ regression is a number, not a feeling.
 - Distillation: a pure function from the log to the `## Commands` list.
 - **Done when:** both mockups match by screenshot; distillation is tested on recorded logs; a
   failing hook pushes nothing and leaves the task in review.
-- **Plan first because:** where the summary comes from is still open (see below), and the
-  distillation rules define what every task file will say forever.
+- **Plan first because:** the distillation rules define what every task file will say forever.
+  (The summary arrives with the agent's move to review, §9.)
 
 ---
 
@@ -281,12 +291,12 @@ Each matches its mockup by screenshot.
 
 ## Open questions that block a milestone
 
-Settled 2 December 2026: `rustfmt` from day one (`rustfmt.toml`, `decisions.md` §13).
+Settled 2 December 2026: `rustfmt` from day one (`decisions.md` §13); the budgets above; `atl
+status` with the app closed is a no-op (§7); the agent writes the summary when it moves the task to
+review (§9); quitting the app ends every agent, no daemon (§6 Space); MCP served by `atl mcp`
+(§10); JetBrains Mono bundled (§16); the dogfood vault at `~/vault`.
 
 | Question | Blocks |
 |---|---|
 | GPUI pin: crates.io release vs a Zed git rev, and which `gpui-component` matches | M0.1 |
-| Who writes the sign-off summary, and when: the agent through MCP `append_log` on its Stop hook, or Atelier prompting it at review | M3.8 |
 | Distillation rules: which commands "mattered" (last passing run per command, anything touching migrations or deploys, ...) | M3.8 |
-| Is `atl status` when the app is closed a no-op, or written to a file the app reads at launch | M3.2 |
-| Budgets above: agreed as written, or adjusted | Phase 1 |
