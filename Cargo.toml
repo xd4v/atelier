@@ -14,3 +14,8 @@ publish = false
 gpui = { package = "gpui-pre", version = "=0.3.15", default-features = false, features = ["font-kit"] }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", features = ["font-kit", "runtime_shaders"] }
 gpui-base = "=0.12.0"
+
+# Dependencies (GPUI, and later the terminal emulator) run optimized even in dev builds, so the app
+# judged by feel from `cargo run` behaves like the real one. Our own crates stay fast to compile.
+[profile.dev.package."*"]
+opt-level = 2
