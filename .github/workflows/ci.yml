@@ -28,3 +28,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --locked
+      - name: vault load budget
+        run: cargo test --release --locked -p atelier-core --test vault_budget -- --ignored --nocapture
+        env:
+          ATELIER_BUDGET_FACTOR: "2"
