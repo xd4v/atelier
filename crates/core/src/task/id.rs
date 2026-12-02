@@ -1,0 +1,204 @@
+//! Task ids: the filename of a task, unique across the vault and fixed at creation (§3).
+
+use std::fmt;
+
+/// A valid task id: lowercase ASCII words joined by single hyphens, so `task/<id>` is always a
+/// valid git branch and the id reads well in a path, an env var and a commit trailer.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TaskId(String);
+
+/// Longest id accepted, in bytes.
+pub const MAX_LEN: usize = 48;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvalidId(pub String);
+
+impl fmt::Display for InvalidId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "`{}` is not a valid task id: use lowercase letters, digits and single hyphens", self.0)
+    }
+}
+
+impl std::error::Error for InvalidId {}
+
+impl TaskId {
+    pub fn parse(raw: &str) -> Result<TaskId, InvalidId> {
+        let well_formed = raw.len() <= MAX_LEN
+            && !raw.is_empty()
+            && raw
+                .split('-')
+                .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
+        if well_formed { Ok(TaskId(raw.to_string())) } else { Err(InvalidId(raw.to_string())) }
+    }
+
+    /// Suggests an id from a title, URL-slug style (§3): the first three words that are not
+    /// filler; if taken, the title's next words one at a time; then `-2`, `-3`. `taken` says
+    /// whether an id is already used anywhere in the vault.
+    pub fn suggest(title: &str, taken: impl Fn(&str) -> bool) -> TaskId {
+        let words = slug_words(title);
+        let meaningful: Vec<&str> = words.iter().map(String::as_str).filter(|w| !FILLER.contains(w)).collect();
+        let words: Vec<&str> = match (meaningful.is_empty(), words.is_empty()) {
+            (false, _) => meaningful,
+            (true, false) => words.iter().map(String::as_str).collect(),
+            (true, true) => vec!["task"],
+        };
+
+        let mut base = String::new();
+        for (i, word) in words.iter().enumerate() {
+            let next = if base.is_empty() { word.to_string() } else { format!("{base}-{word}") };
+            if next.len() > MAX_LEN {
+                if base.is_empty() {
+                    base = word[..MAX_LEN].to_string();
+                }
+                break;
+            }
+            base = next;
+            if i + 1 >= 3 && !taken(&base) {
+                return TaskId(base);
+            }
+        }
+        if !taken(&base) {
+            return TaskId(base);
+        }
+        (2..)
+            .map(|n| {
+                let suffix = format!("-{n}");
+                let stem = base[..base.len().min(MAX_LEN - suffix.len())].trim_end_matches('-');
+                format!("{stem}{suffix}")
+            })
+            .find(|candidate| !taken(candidate))
+            .map(TaskId)
+            .expect("an unbounded range always finds a free id")
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Words a slug drops: they make an id longer without making it more recognisable. `task` is not
+/// here on purpose, it can be what a task is about.
+const FILLER: &[&str] = &[
+    "a", "an", "the", "for", "of", "to", "in", "on", "at", "by", "from", "into", "with", "and", "or", "is", "are",
+    "be", "our", "my", "your", "its", "their", "this", "that",
+];
+
+/// Lowercase ASCII words of a title: accents transliterated, apostrophes joined (`don't` is
+/// `dont`), everything else a separator.
+fn slug_words(title: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    for c in title.chars().flat_map(char::to_lowercase) {
+        if c == '\'' || c == '\u{2019}' {
+            continue;
+        }
+        match transliterate(c) {
+            Some(ascii) => word.push_str(ascii),
+            None if c.is_ascii_alphanumeric() => word.push(c),
+            None if !word.is_empty() => words.push(std::mem::take(&mut word)),
+            None => {}
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+/// ASCII for the accented lowercase Latin letters a title is likely to hold. Other scripts have
+/// no good ASCII form here; they drop out, and the user adjusts the id before Create.
+fn transliterate(c: char) -> Option<&'static str> {
+    Some(match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'č' => "c",
+        'ď' | 'đ' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' | 'ě' => "e",
+        'ğ' => "g",
+        'ì' | 'í' | 'î' | 'ï' | 'ī' | 'į' | 'ı' => "i",
+        'ł' | 'ľ' => "l",
+        'ñ' | 'ń' | 'ň' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => "o",
+        'œ' => "oe",
+        'ř' => "r",
+        'ś' | 'š' | 'ş' => "s",
+        'ß' => "ss",
+        'ť' | 'ţ' => "t",
+        'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' | 'ų' => "u",
+        'ý' | 'ÿ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        _ => return None,
+    })
+}
+
+impl fmt::Display for TaskId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn suggest(title: &str) -> String {
+        TaskId::suggest(title, |_| false).to_string()
+    }
+
+    #[test]
+    fn accepts_slugs() {
+        for ok in ["fix-auth", "a", "v2-api", "undo-task-moves", &"x".repeat(MAX_LEN)] {
+            assert!(TaskId::parse(ok).is_ok(), "{ok}");
+        }
+    }
+
+    #[test]
+    fn rejects_anything_else() {
+        for bad in ["", "Fix", "fix--auth", "-fix", "fix-", "fix_auth", "fix auth", "café", &"x".repeat(MAX_LEN + 1)] {
+            assert_eq!(TaskId::parse(bad), Err(InvalidId(bad.to_string())), "{bad}");
+        }
+    }
+
+    #[test]
+    fn suggests_the_first_three_words_without_filler() {
+        assert_eq!(suggest("Undo for task moves"), "undo-task-moves");
+        assert_eq!(suggest("Fix token refresh race"), "fix-token-refresh");
+        assert_eq!(suggest("Fix our server in production"), "fix-server-production");
+    }
+
+    #[test]
+    fn transliterates_accents_and_joins_apostrophes() {
+        assert_eq!(suggest("Café crème brûlée"), "cafe-creme-brulee");
+        assert_eq!(suggest("Don't crash on an empty vault"), "dont-crash-empty");
+        assert_eq!(suggest("Œuvre à l\u{2019}atelier"), "oeuvre-latelier");
+    }
+
+    #[test]
+    fn keeps_filler_when_nothing_else_is_left() {
+        assert_eq!(suggest("The"), "the");
+    }
+
+    #[test]
+    fn falls_back_to_task_for_a_title_with_no_letters() {
+        assert_eq!(suggest(""), "task");
+        assert_eq!(suggest("!!! ???"), "task");
+    }
+
+    #[test]
+    fn extends_with_the_next_word_then_numbers_when_taken() {
+        let taken = ["fix-token-refresh", "fix-token-refresh-race"];
+        let id = TaskId::suggest("Fix token refresh race", |id| taken.contains(&id));
+        assert_eq!(id.as_str(), "fix-token-refresh-race-2");
+
+        let taken = ["fix-token-refresh"];
+        let id = TaskId::suggest("Fix token refresh race", |id| taken.contains(&id));
+        assert_eq!(id.as_str(), "fix-token-refresh-race");
+    }
+
+    #[test]
+    fn suggestions_stay_within_the_length_limit() {
+        let id = TaskId::suggest(&"internationalization ".repeat(5), |_| false);
+        assert!(id.as_str().len() <= MAX_LEN, "{id}");
+        assert!(TaskId::parse(id.as_str()).is_ok());
+    }
+}

@@ -1,0 +1,448 @@
+//! A task: one markdown file in a board folder (decisions.md §3).
+//!
+//! A `Task` keeps the file's exact text. Reading it gives typed fields; every edit rewrites only
+//! the lines it owns, then reads the result back and refuses the edit if anything else changed.
+
+mod body;
+mod frontmatter;
+mod id;
+
+use std::path::Path;
+use std::{fmt, io};
+
+pub use body::Section;
+pub use frontmatter::{ParseError, Value};
+pub use id::{InvalidId, TaskId};
+
+use crate::fs::write_atomic;
+use body::Body;
+use frontmatter::Frontmatter;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Task {
+    raw: String,
+    frontmatter: Frontmatter,
+    body: Body,
+}
+
+/// An edit Atelier refused: the request was not valid, or the result would have changed more
+/// than the edit owns. The file is left untouched either way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditError {
+    Invalid(String),
+    Unverified(String),
+}
+
+impl fmt::Display for EditError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EditError::Invalid(why) => write!(f, "{why}"),
+            EditError::Unverified(why) => write!(f, "edit refused, it would have changed more than it should: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for EditError {}
+
+/// Reading or editing a task file on disk failed.
+#[derive(Debug)]
+pub enum FileError {
+    Io(io::Error),
+    Parse(ParseError),
+    Edit(EditError),
+}
+
+impl fmt::Display for FileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FileError::Io(e) => write!(f, "{e}"),
+            FileError::Parse(e) => write!(f, "{e}"),
+            FileError::Edit(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for FileError {}
+
+impl Task {
+    pub fn from_raw(raw: &str) -> Result<Task, ParseError> {
+        let frontmatter = frontmatter::parse(raw)?;
+        let body = body::parse(raw, frontmatter.body_start);
+        Ok(Task { raw: raw.to_string(), frontmatter, body })
+    }
+
+    pub fn load(path: &Path) -> Result<Task, FileError> {
+        let raw = std::fs::read_to_string(path).map_err(FileError::Io)?;
+        Task::from_raw(&raw).map_err(FileError::Parse)
+    }
+
+    /// Edits the file at `path`: reads it fresh from disk, applies `edit`, and writes it back
+    /// atomically right away, so a change made by someone else since Atelier last read it is never
+    /// lost. Nothing is written when the edit fails or changes nothing.
+    pub fn edit_file(path: &Path, edit: impl FnOnce(&mut Task) -> Result<(), EditError>) -> Result<Task, FileError> {
+        let before = Task::load(path)?;
+        let mut task = before.clone();
+        edit(&mut task).map_err(FileError::Edit)?;
+        if task.raw != before.raw {
+            write_atomic(path, task.raw.as_bytes()).map_err(FileError::Io)?;
+        }
+        Ok(task)
+    }
+
+    /// The file's exact text.
+    pub fn to_raw(&self) -> &str {
+        &self.raw
+    }
+
+    pub fn title(&self) -> Option<&str> {
+        self.body.title.as_ref().map(|t| t.text.as_str()).filter(|t| !t.is_empty())
+    }
+
+    /// A frontmatter value as written, for keys Atelier has no accessor for.
+    pub fn field(&self, key: &str) -> Option<&Value> {
+        self.frontmatter.get(key).map(|e| &e.value)
+    }
+
+    pub fn status(&self) -> Option<&str> {
+        self.text("status")
+    }
+
+    pub fn assignee(&self) -> Option<&str> {
+        self.text("assignee")
+    }
+
+    pub fn branch(&self) -> Option<&str> {
+        self.text("branch")
+    }
+
+    pub fn created(&self) -> Option<&str> {
+        self.text("created")
+    }
+
+    pub fn tags(&self) -> Vec<&str> {
+        self.list("tags")
+    }
+
+    pub fn repos(&self) -> Vec<&str> {
+        self.list("repos")
+    }
+
+    pub fn agent_sessions(&self) -> Vec<&str> {
+        self.list("agent_sessions")
+    }
+
+    /// The text under a section's heading, as written.
+    pub fn section(&self, section: Section) -> Option<&str> {
+        self.body.section(section).map(|s| &self.raw[s.content.clone()])
+    }
+
+    pub fn set_status(&mut self, status: &str) -> Result<(), EditError> {
+        let status = one_line(status, "a status")?;
+        self.set_field("status", Value::Text(status.to_string()))
+    }
+
+    pub fn set_field(&mut self, key: &str, value: Value) -> Result<(), EditError> {
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+            return Err(EditError::Invalid(format!("`{key}` is not a valid key: use letters, digits, `_` and `-`")));
+        }
+        let new_raw = frontmatter::set(&self.raw, &self.frontmatter, key, &value);
+        self.commit(new_raw, Change::Field(key), |task| task.field(key) == Some(&value))
+    }
+
+    pub fn set_title(&mut self, title: &str) -> Result<(), EditError> {
+        let title = folded(title, "a title")?;
+        let new_raw = body::set_title(&self.raw, self.frontmatter.body_start, &self.body, &title);
+        self.commit(new_raw, Change::Title, |task| task.title() == Some(title.as_str()))
+    }
+
+    /// Adds `- <date>: <text>` to `## Decisions`. `date` is `YYYY-MM-DD`.
+    pub fn append_decision(&mut self, date: &str, text: &str) -> Result<(), EditError> {
+        if !is_date(date) {
+            return Err(EditError::Invalid(format!("`{date}` is not a date: use YYYY-MM-DD")));
+        }
+        let line = format!("- {date}: {}", folded(text, "a decision")?);
+        let new_raw = body::append_line(&self.raw, &self.body, Section::Decisions, &line);
+        self.commit(new_raw, Change::Section(Section::Decisions), |task| {
+            task.section(Section::Decisions).and_then(|s| s.lines().rev().find(|l| !l.trim().is_empty()))
+                == Some(line.as_str())
+        })
+    }
+
+    pub fn write_section(&mut self, section: Section, content: &str) -> Result<(), EditError> {
+        let new_raw = body::write_section(&self.raw, &self.body, section, content);
+        let wanted: Vec<&str> = content.lines().map(str::trim_end).collect();
+        self.commit(new_raw, Change::Section(section), |task| {
+            let written: Vec<&str> = task.section(section).unwrap_or_default().lines().map(str::trim_end).collect();
+            written.join("\n").trim_end() == wanted.join("\n").trim_end()
+        })
+    }
+
+    /// Accepts `new_raw` only if, read back, it changed nothing but `change`, and `target_ok`
+    /// confirms the changed part says what the edit meant.
+    fn commit(
+        &mut self,
+        new_raw: String,
+        change: Change<'_>,
+        target_ok: impl FnOnce(&Task) -> bool,
+    ) -> Result<(), EditError> {
+        let unverified = |why: &str| Err(EditError::Unverified(why.to_string()));
+        let Ok(new) = Task::from_raw(&new_raw) else {
+            return unverified("the file would no longer read as a task");
+        };
+        match change {
+            Change::Field(key) => {
+                if self.body_text() != new.body_text() {
+                    return unverified("the body changed");
+                }
+                let others = |task: &Task| {
+                    task.frontmatter
+                        .entries
+                        .iter()
+                        .filter(|e| e.key != key)
+                        .map(|e| (e.key.clone(), e.value.clone()))
+                        .collect::<Vec<_>>()
+                };
+                if others(self) != others(&new) {
+                    return unverified("another frontmatter key changed");
+                }
+            }
+            Change::Title | Change::Section(_) => {
+                if self.frontmatter_text() != new.frontmatter_text() {
+                    return unverified("the frontmatter changed");
+                }
+                if !matches!(change, Change::Title) && self.title() != new.title() {
+                    return unverified("the title changed");
+                }
+                let edited = match change {
+                    Change::Section(section) => Some(section),
+                    _ => None,
+                };
+                if self.other_sections(edited) != new.other_sections(edited) {
+                    return unverified("another section changed");
+                }
+            }
+        }
+        if !target_ok(&new) {
+            return unverified("the result does not read back as intended");
+        }
+        *self = new;
+        Ok(())
+    }
+
+    fn text(&self, key: &str) -> Option<&str> {
+        match self.field(key)? {
+            Value::Text(text) if !text.is_empty() => Some(text),
+            _ => None,
+        }
+    }
+
+    fn list(&self, key: &str) -> Vec<&str> {
+        match self.field(key) {
+            Some(Value::List(items)) => items.iter().map(String::as_str).collect(),
+            Some(Value::Text(text)) if !text.is_empty() => vec![text],
+            _ => Vec::new(),
+        }
+    }
+
+    fn frontmatter_text(&self) -> &str {
+        &self.raw[..self.frontmatter.body_start]
+    }
+
+    fn body_text(&self) -> &str {
+        &self.raw[self.frontmatter.body_start..]
+    }
+
+    /// Every section but `except`, by name and content. Trailing blank lines do not count: adding
+    /// a section after another may put a blank line between them.
+    fn other_sections(&self, except: Option<Section>) -> Vec<(&str, &str)> {
+        self.body
+            .sections
+            .iter()
+            .filter(|s| {
+                except.is_none_or(|e| self.body.section(e).map(|t| t.heading.clone()) != Some(s.heading.clone()))
+            })
+            .map(|s| (s.name.as_str(), self.raw[s.content.clone()].trim_end()))
+            .collect()
+    }
+}
+
+/// `text` trimmed, refused if empty or if it spans lines.
+fn one_line<'a>(text: &'a str, what: &str) -> Result<&'a str, EditError> {
+    let text = text.trim();
+    if text.is_empty() || text.contains(['\n', '\r']) {
+        return Err(EditError::Invalid(format!("{what} is one non-empty line")));
+    }
+    Ok(text)
+}
+
+/// `text` with every run of whitespace, line breaks included, folded into one space.
+fn folded(text: &str, what: &str) -> Result<String, EditError> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return Err(EditError::Invalid(format!("{what} cannot be empty")));
+    }
+    Ok(text)
+}
+
+fn is_date(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 10
+        && bytes.iter().enumerate().all(|(i, b)| if i == 4 || i == 7 { *b == b'-' } else { b.is_ascii_digit() })
+}
+
+/// The one part of a file an edit may change.
+#[derive(Clone, Copy, Debug)]
+enum Change<'a> {
+    Field(&'a str),
+    Title,
+    Section(Section),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXAMPLE: &str = "---
+status: in-progress          # columns are defined per board
+tags: [auth, backend]
+assignee: david
+repos: [github.com/org/api, github.com/org/web]   # zero, one or several
+branch: task/fix-auth
+agent_sessions: [claude:abc123]
+created: 2026-12-01
+---
+
+# Fix token refresh race
+
+## Spec
+Requirements.
+
+## Decisions
+- 2026-12-01: chose X over Y
+
+## Commands
+- `cargo test` · ok · 41 passed
+";
+
+    fn task() -> Task {
+        Task::from_raw(EXAMPLE).unwrap()
+    }
+
+    /// The lines that differ between two texts with the same number of lines.
+    fn changed_lines(before: &str, after: &str) -> Vec<String> {
+        assert_eq!(before.lines().count(), after.lines().count(), "{after}");
+        before.lines().zip(after.lines()).filter(|(a, b)| a != b).map(|(_, b)| b.to_string()).collect()
+    }
+
+    #[test]
+    fn reads_the_spec_example() {
+        let task = task();
+        assert_eq!(task.title(), Some("Fix token refresh race"));
+        assert_eq!(task.status(), Some("in-progress"));
+        assert_eq!(task.assignee(), Some("david"));
+        assert_eq!(task.branch(), Some("task/fix-auth"));
+        assert_eq!(task.created(), Some("2026-12-01"));
+        assert_eq!(task.tags(), ["auth", "backend"]);
+        assert_eq!(task.repos(), ["github.com/org/api", "github.com/org/web"]);
+        assert_eq!(task.agent_sessions(), ["claude:abc123"]);
+        assert_eq!(task.section(Section::Spec), Some("Requirements.\n\n"));
+        assert_eq!(task.section(Section::WorkLog), None);
+        assert_eq!(task.to_raw(), EXAMPLE);
+    }
+
+    #[test]
+    fn missing_and_empty_fields_read_as_absent() {
+        let task = Task::from_raw("---\nassignee:\ntags: solo\n---\n").unwrap();
+        assert_eq!((task.status(), task.assignee(), task.title()), (None, None, None));
+        assert_eq!(task.tags(), ["solo"]);
+        assert_eq!(task.repos(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_status_change_is_one_line() {
+        let mut task = task();
+        task.set_status("review").unwrap();
+        assert_eq!(task.status(), Some("review"));
+        assert_eq!(
+            changed_lines(EXAMPLE, task.to_raw()),
+            ["status: review               # columns are defined per board"]
+        );
+        task.set_status("in-progress").unwrap();
+        assert_eq!(task.to_raw(), EXAMPLE);
+    }
+
+    #[test]
+    fn set_field_keeps_unknown_keys_and_adds_new_ones_last() {
+        let mut task = Task::from_raw("---\nmine: [x]\nstatus: todo\n---\n").unwrap();
+        task.set_field("assignee", Value::Text("marie".into())).unwrap();
+        assert_eq!(task.to_raw(), "---\nmine: [x]\nstatus: todo\nassignee: marie\n---\n");
+        assert_eq!(task.field("mine"), Some(&Value::List(vec!["x".into()])));
+    }
+
+    #[test]
+    fn invalid_edits_are_refused_and_change_nothing() {
+        let mut task = task();
+        for result in [
+            task.set_status(""),
+            task.set_status("in progress\nnow"),
+            task.set_field("bad key", Value::Text("x".into())),
+            task.set_title("  "),
+            task.append_decision("2 Dec", "x"),
+            task.append_decision("2026-12-02", " \n "),
+        ] {
+            assert!(matches!(result, Err(EditError::Invalid(_))), "{result:?}");
+        }
+        assert_eq!(task.to_raw(), EXAMPLE);
+    }
+
+    #[test]
+    fn set_title_rewrites_the_heading() {
+        let mut task = task();
+        task.set_title("Fix the refresh race").unwrap();
+        assert_eq!(task.title(), Some("Fix the refresh race"));
+        assert_eq!(changed_lines(EXAMPLE, task.to_raw()), ["# Fix the refresh race"]);
+    }
+
+    #[test]
+    fn append_decision_adds_one_line_and_folds_whitespace() {
+        let mut task = task();
+        task.append_decision("2026-12-02", "kept the  line\nshort").unwrap();
+        assert_eq!(
+            task.to_raw(),
+            EXAMPLE.replace(
+                "- 2026-12-01: chose X over Y\n",
+                "- 2026-12-01: chose X over Y\n- 2026-12-02: kept the line short\n"
+            )
+        );
+    }
+
+    #[test]
+    fn write_section_replaces_only_that_section() {
+        let mut task = task();
+        task.write_section(Section::Commands, "- `cargo test` · ok · 42 passed").unwrap();
+        assert_eq!(changed_lines(EXAMPLE, task.to_raw()), ["- `cargo test` · ok · 42 passed"]);
+        assert_eq!(task.section(Section::Commands), Some("- `cargo test` · ok · 42 passed\n"));
+    }
+
+    #[test]
+    fn section_content_cannot_smuggle_in_a_heading() {
+        let mut task = task();
+        let result = task.write_section(Section::Commands, "- ok\n## Spec\nreplaced");
+        assert!(matches!(result, Err(EditError::Unverified(_))), "{result:?}");
+        assert_eq!(task.to_raw(), EXAMPLE);
+    }
+
+    #[test]
+    fn an_edit_that_would_touch_more_is_refused() {
+        let mut task = task();
+        let tampered =
+            EXAMPLE.replace("status: in-progress", "status: review").replace("assignee: david", "assignee: marie");
+        let result = task.commit(tampered, Change::Field("status"), |_| true);
+        assert!(matches!(result, Err(EditError::Unverified(_))), "{result:?}");
+        assert_eq!(task.to_raw(), EXAMPLE);
+
+        let tampered = EXAMPLE.replace("Requirements.", "Changed.").replace("- `cargo test`", "- `cargo build`");
+        let result = task.commit(tampered, Change::Section(Section::Commands), |_| true);
+        assert!(matches!(result, Err(EditError::Unverified(_))), "{result:?}");
+    }
+}

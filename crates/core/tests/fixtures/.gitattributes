@@ -1,0 +1,2 @@
+# Fixtures are byte-exact: CRLF, a BOM and a missing final newline must survive git.
+* -text

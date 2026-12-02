@@ -46,7 +46,7 @@ colours and states. David launches the build and confirms.
 | Cold launch to an interactive board | under 300 ms |
 | Board with 1,000 tasks | scrolls and drags at full frame rate |
 | Vault of 10,000 tasks | initial load under 200 ms with a warm file cache, then incremental only (cold load measured and reported, not gating) |
-| Status change on drag | one line rewritten, on disk within one frame |
+| Status change on drag | one line rewritten, visible to other readers within one frame (0.2 ms measured), flushed to disk off the UI thread (about 10 ms with macOS's full flush, measured in M0.2) |
 
 Each budget gets a benchmark or a measured harness the first time its milestone touches it, so a
 regression is a number, not a feeling.
@@ -76,10 +76,12 @@ regression is a number, not a feeling.
   the lines they own; everything else round-trips byte for byte.
 - Task ids: slug validation, collision handling.
 - Atomic write (temp file in the same directory + rename).
+- *Shifted:* no YAML library; our own reader for a documented frontmatter subset. The id is the
+  filename (no `id:` key), unique across the vault; the title is the body's `# heading` (§3).
 - **Done when:** round-trip tests over a fixture corpus (hand-edited files, comments, odd spacing,
   CRLF, missing sections) pass byte for byte; a status change diffs as one line.
 - **Plan first because:** the YAML strategy (a library plus a line-level editor, or a
-  format-preserving parser) decides how every later write behaves, and the merge driver (M4.4)
+  format-preserving parser) decides how every later write behaves, and the merge driver (M4.3)
   builds on it.
 
 ### M0.3 Vault and boards · GO · §4, §11

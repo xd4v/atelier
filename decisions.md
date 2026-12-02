@@ -45,10 +45,10 @@ Atelier is a fast, native desktop workspace for developers running coding agents
 
 ### Task file format
 
+`boards/<board>/fix-auth.md`:
+
 ```markdown
 ---
-id: fix-auth
-title: Fix token refresh race
 status: in-progress          # columns are defined per board
 tags: [auth, backend]
 assignee: david
@@ -57,6 +57,8 @@ branch: task/fix-auth
 agent_sessions: [claude:abc123]
 created: 2026-12-01
 ---
+
+# Fix token refresh race
 
 ## Spec
 Requirements and acceptance criteria.
@@ -72,6 +74,16 @@ Written by Atelier at sign-off (§8). Fixed structure.
 - `cargo test` · ok · 41 passed
 - `sqlx migrate run` · ok
 ```
+
+### Identity and title
+- **The id is the filename** (`fix-auth`), and there is no `id:` key: one source of truth. It names everything outside the file: the branch `task/<id>`, the task folder, `TASK_ID`, the `Task-Id:` trailer, `atl` and MCP calls.
+- **Ids are unique across the whole vault**, not per board, so `TASK_ID` alone names one task and two boards never claim the same branch. A duplicate made by hand (a copied file) is reported on that file; only then does `board/id` disambiguate.
+- **An id is fixed at creation.** It is suggested from the first title, can be adjusted before Create, and never changes after. A file renamed by hand is a different task, and Atelier says so.
+- **Suggesting an id**, URL-slug style: transliterate accents, lowercase, drop filler words (`a`, `the`, `for`, `of`, `to`, `our`, ...; `task` is not filler), keep the first three words. If taken, add the title's next word; when the title runs out, `-2`, `-3`. "Undo for task moves" gives `undo-task-moves`.
+- **The title is the first `# heading`** of the body, so the file reads as a document anywhere markdown renders. Renaming a task edits that line; the id does not move.
+
+### Frontmatter: a deliberate subset of YAML
+Atelier reads frontmatter with its own small reader, not a YAML library (fewer dependencies, and the code that reads a key is the code that edits it). Supported: `key: value` (plain, `"double"` or `'single'` quoted), lists as `[a, b]` or one `- item` per line, and `#` comments. Anything else (nested maps, anchors, multi-line strings) is reported on that file with its line number, never misread. Edits are surgical: a status change rewrites the value on the `status:` line and keeps its trailing comment in place.
 
 ---
 
