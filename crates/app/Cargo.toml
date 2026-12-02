@@ -1,0 +1,15 @@
+[package]
+name = "atelier-app"
+description = "The Atelier desktop app: thin GPUI wiring over atelier-core."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "atelier"
+path = "src/main.rs"
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+gpui-base.workspace = true

@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/cli", "crates/mcp", "crates/app"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# The GPUI pin (decisions.md §13). gpui-pre is a weekly crates.io snapshot of Zed; this one is
+# zed@a36d485. gpui-base is pinned against exactly this snapshot. Upgrade all three together,
+# deliberately, never by `cargo update` alone.
+gpui = { package = "gpui-pre", version = "=0.3.15", default-features = false, features = ["font-kit"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", features = ["font-kit", "runtime_shaders"] }
+gpui-base = "=0.12.0"

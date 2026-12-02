@@ -334,7 +334,11 @@ Rules:
     app/    # GPUI desktop app, depends on core
   ```
 
-- **UI:** GPUI (Zed's framework, Apache-2.0) + `gpui-component`. **Pin one version**; upgrade deliberately. Keep all non-UI logic out of `app/`. (GPUI over Tauri.)
+- **UI:** GPUI (Zed's framework, Apache-2.0) + `gpui-base`. **Pin one version**; upgrade deliberately. Keep all non-UI logic out of `app/`. (GPUI over Tauri.)
+- **The pin** (2 December 2026, M0.1), exact `=` versions in the workspace `Cargo.toml`, upgraded together:
+  - `gpui-pre =0.3.15` (as `gpui`) and `gpui-pre-platform =0.3.15` (as `gpui_platform`, features `font-kit`, `runtime_shaders`): the weekly crates.io snapshot of Zed, this one `zed@a36d485`, published by the gpui-kit maintainer. Chosen over crates.io `gpui 0.2.2` (stale, nothing current builds on it) and over a Zed git rev (gpui-kit pins `gpui-pre`, so a git rev would mean two GPUIs). If the snapshots stop, the fallback is the same Zed commit as a git dependency.
+  - `gpui-base =0.12.0`, not `gpui-component`: the same maintainers' unstyled layer (input, focus, virtual list, resizable splits, sheet, popover, reduce motion). The behaviour is theirs, every pixel is ours (§16). `gpui-component` can join on the same pin if a styled piece ever earns its place.
+  - Rust `1.100.1` in `rust-toolchain.toml`: `gpui-pre` needs a recent stable.
 - **Terminal:** `alacritty_terminal` for emulation, rendered by a custom GPUI view; `portable-pty` for PTYs. (libghostty-vt is a possible later swap via C FFI.)
 - **Git:** shell out to the `git` CLI (respects user config and SSH keys, simple worktrees). Not libgit2.
 - **No Xcode:** build GPUI with the `runtime_shaders` feature (Command Line Tools only).

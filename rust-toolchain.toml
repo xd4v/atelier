@@ -1,0 +1,5 @@
+[toolchain]
+# gpui-pre needs a recent stable (it uses `str::trim_prefix`). Bump deliberately, with the GPUI pin.
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

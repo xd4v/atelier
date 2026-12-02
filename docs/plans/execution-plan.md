@@ -59,6 +59,8 @@ regression is a number, not a feeling.
 - `git init`, `.gitignore` (`target/`, `.atelier/`), the four crates (`core`, `cli`, `mcp`, `app`).
 - Pin one GPUI version (crates.io release or a Zed git rev) and a compatible `gpui-component`;
   record the pin and the reason in `decisions.md` §13.
+- *Shifted:* pinned `gpui-pre =0.3.15` with `gpui-base =0.12.0` (the unstyled layer) instead of
+  `gpui-component`, and Rust 1.100.1 in `rust-toolchain.toml` (§13).
 - `app` opens one empty window, ground `#0E0F13`, built with `runtime_shaders` and Command Line
   Tools only.
 - CI on macOS: `cargo fmt --check`, test, clippy `-D warnings`, build.
@@ -169,7 +171,7 @@ regression is a number, not a feeling.
 - **Done when:** matches `atelier-space` by screenshot (preview is DESIGN FIRST, §18 item 3, and
   ships behind it); edits save atomically and are not clobbered by an agent editing the same file
   (external change while dirty is surfaced, never lost).
-- **Plan first because:** text editing in GPUI (`gpui-component`'s input vs our own) is a big,
+- **Plan first because:** text editing in GPUI (`gpui-base`'s input vs our own) is a big,
   sticky choice.
 
 ### M2.4 Task folders and worktrees · PLAN FIRST · §5
@@ -299,9 +301,8 @@ Each matches its mockup by screenshot.
 Settled 2 December 2026: `rustfmt` from day one (`decisions.md` §13); the budgets above; `atl
 status` with the app closed is a no-op (§7); the agent writes the summary when it moves the task to
 review (§9); quitting the app ends every agent, no daemon (§6 Space); MCP served by `atl mcp`
-(§10); JetBrains Mono bundled (§16); the dogfood vault at `~/vault`.
+(§10); JetBrains Mono bundled (§16); the dogfood vault at `~/vault`; the GPUI pin (§13).
 
 | Question | Blocks |
 |---|---|
-| GPUI pin: crates.io release vs a Zed git rev, and which `gpui-component` matches | M0.1 |
 | Distillation rules: which commands "mattered" (last passing run per command, anything touching migrations or deploys, ...) | M3.8 |

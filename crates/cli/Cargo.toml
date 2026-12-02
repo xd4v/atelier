@@ -1,0 +1,10 @@
+[package]
+name = "atelier-cli"
+description = "`atl`, the Atelier command line."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "atl"
+path = "src/main.rs"

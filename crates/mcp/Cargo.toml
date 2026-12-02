@@ -1,0 +1,6 @@
+[package]
+name = "atelier-mcp"
+description = "The MCP server, served by `atl mcp`."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
