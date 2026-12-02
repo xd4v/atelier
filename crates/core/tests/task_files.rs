@@ -117,3 +117,31 @@ fn a_refused_or_empty_edit_does_not_touch_the_file() {
     assert_eq!(modified(&path), long_ago);
     assert_eq!(fs::read_to_string(&path).unwrap(), TASK);
 }
+
+#[test]
+fn concurrent_edits_of_one_file_never_lose_each_other() {
+    // Two writers (the app moving a card, an agent's MCP call) editing the same file at once.
+    let dir = TempDir::new();
+    let path = dir.file("t.md", TASK);
+    let rounds = 40;
+    std::thread::scope(|scope| {
+        for writer in ["a", "b"] {
+            let path = &path;
+            scope.spawn(move || {
+                for round in 0..rounds {
+                    Task::edit_file(path, |task| {
+                        task.set_field(&format!("{writer}{round}"), atelier_core::task::Value::Text("x".into()))
+                    })
+                    .unwrap();
+                }
+            });
+        }
+    });
+    let task = Task::load(&path).unwrap();
+    let missing: Vec<String> = ["a", "b"]
+        .iter()
+        .flat_map(|w| (0..rounds).map(move |r| format!("{w}{r}")))
+        .filter(|key| task.field(key).is_none())
+        .collect();
+    assert!(missing.is_empty(), "lost edits: {missing:?}");
+}

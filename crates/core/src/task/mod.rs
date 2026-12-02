@@ -78,8 +78,10 @@ impl Task {
 
     /// Edits the file at `path`: reads it fresh from disk, applies `edit`, and writes it back
     /// atomically right away, so a change made by someone else since Atelier last read it is never
-    /// lost. Nothing is written when the edit fails or changes nothing.
+    /// lost. Atelier's writers hold a lock across the read and the write, so two of its edits never
+    /// overwrite each other. Nothing is written when the edit fails or changes nothing.
     pub fn edit_file(path: &Path, edit: impl FnOnce(&mut Task) -> Result<(), EditError>) -> Result<Task, FileError> {
+        let _lock = crate::fs::lock(path).map_err(FileError::Io)?;
         let before = Task::load(path)?;
         let mut task = before.clone();
         edit(&mut task).map_err(FileError::Edit)?;
@@ -284,10 +286,25 @@ fn folded(text: &str, what: &str) -> Result<String, EditError> {
     Ok(text)
 }
 
+/// A real calendar date written `YYYY-MM-DD`.
 fn is_date(text: &str) -> bool {
     let bytes = text.as_bytes();
-    bytes.len() == 10
-        && bytes.iter().enumerate().all(|(i, b)| if i == 4 || i == 7 { *b == b'-' } else { b.is_ascii_digit() })
+    let shaped = bytes.len() == 10
+        && bytes.iter().enumerate().all(|(i, b)| if i == 4 || i == 7 { *b == b'-' } else { b.is_ascii_digit() });
+    if !shaped {
+        return false;
+    }
+    let number = |range: std::ops::Range<usize>| text[range].parse::<u32>().unwrap_or(0);
+    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
 }
 
 /// The one part of a file an edit may change.
@@ -388,11 +405,22 @@ Requirements.
             task.set_field("bad key", Value::Text("x".into())),
             task.set_title("  "),
             task.append_decision("2 Dec", "x"),
+            task.append_decision("2026-13-01", "x"),
+            task.append_decision("2026-12-32", "x"),
+            task.append_decision("2026-00-10", "x"),
+            task.append_decision("2026-02-29", "x"),
             task.append_decision("2026-12-02", " \n "),
         ] {
             assert!(matches!(result, Err(EditError::Invalid(_))), "{result:?}");
         }
         assert_eq!(task.to_raw(), EXAMPLE);
+    }
+
+    #[test]
+    fn a_leap_day_is_a_date() {
+        let mut task = task();
+        task.append_decision("2028-02-29", "leap").unwrap();
+        assert!(task.to_raw().contains("- 2028-02-29: leap\n"));
     }
 
     #[test]

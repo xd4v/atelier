@@ -33,3 +33,29 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     }
     written
 }
+
+/// Takes an exclusive lock on the file at `path`, held until the returned `File` is dropped.
+/// Atelier's own writers (the app, `atl`, the MCP server) take it around a read and its write, so
+/// two edits of one file never both start from the same version. A writer that replaced the file
+/// (a rename, as `write_atomic` does) while this one waited leaves it holding a lock on a file no
+/// longer at `path`; it then retries on the new one.
+pub fn lock(path: &Path) -> io::Result<File> {
+    loop {
+        let file = File::open(path)?;
+        file.lock()?;
+        if same_file(&file.metadata()?, &fs::metadata(path)?) {
+            return Ok(file);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &fs::Metadata, _: &fs::Metadata) -> bool {
+    true
+}
