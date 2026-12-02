@@ -36,7 +36,7 @@ pub struct Problem {
     pub message: String,
 }
 
-/// A change to one file or folder, relative to the vault root.
+/// A change to one file or folder. Paths are relative to the vault root (`boards/core/fix-auth.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     Written { path: PathBuf, contents: String },
@@ -241,6 +241,8 @@ impl Vault {
     /// Updates the vault for one changed file or folder, without a rescan. Returns the board that
     /// changed, if any.
     pub fn apply(&mut self, change: Change) -> Option<String> {
+        let (Change::Written { path, .. } | Change::Removed { path }) = &change;
+        debug_assert!(path.is_relative(), "vault changes are relative to its root: {}", path.display());
         match change {
             Change::Written { path, contents } => self.insert(parse(&path, &contents)),
             Change::Removed { path } => self.remove(&path),
@@ -376,6 +378,13 @@ impl Vault {
             }
         }
         for board in self.boards.values() {
+            let columns = &board.config.columns;
+            for (status, _) in board.config.on_status.iter().filter(|(s, _)| !columns.contains(s)) {
+                add(
+                    config_path(&board.name),
+                    format!("hooks for `{status}` never run: `{status}` is not a column of this board"),
+                );
+            }
             for task in board.tasks.values() {
                 if let Some(status) = task.status.as_deref().filter(|s| !board.config.columns.iter().any(|c| c == s)) {
                     let shown = board.column_of(task);
@@ -582,6 +591,21 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].path, PathBuf::from("boards/b/c.md"));
         assert!(problems[0].message.contains("blocked"), "{}", problems[0].message);
+    }
+
+    #[test]
+    fn hooks_for_a_status_that_is_not_a_column_are_flagged() {
+        let mut vault = Vault::from_raw([(
+            "boards/b/board.yml",
+            "columns: [todo, done]\nhooks:\n  on_status:\n    done: [cargo test]\n    doen: [gh pr create --fill]\n",
+        )]);
+        let problems = vault.problems();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].path, PathBuf::from("boards/b/board.yml"));
+        assert!(problems[0].message.contains("`doen`"), "{}", problems[0].message);
+
+        vault.apply(written("boards/b/board.yml", "columns: [todo, done]\nhooks:\n  on_status:\n    done: [x]\n"));
+        assert!(vault.problems().is_empty());
     }
 
     #[test]
