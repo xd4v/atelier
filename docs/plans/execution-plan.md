@@ -15,7 +15,7 @@
    comes before the code.
 3. Red/green TDD, one behavior per cycle, pure logic split from IO.
 4. Finish with the `quality-check` skill, then commit per `CLAUDE.md`.
-5. Note here anything that shifted. Progress lives in the dogfood vault from M0.4 on (`~/vault`):
+5. Note here anything that shifted. Progress lives in the dogfood vault from M0.4 on (`~/atelier-vault`):
    move the milestone's task to done there; this file's checkboxes are not the record. If a
    decision changed, update `decisions.md` in the same commit.
 
@@ -100,7 +100,7 @@ regression is a number, not a feeling.
 - Human output by default, `--json` for scripts and agents.
 - *Shifted:* no `clap` and no `serde_json`: our own argument parser and JSON writer (CLAUDE.md,
   dependencies). The operations live in `core::ops`, so the MCP server (M3.4) reuses them as is.
-- **Done when:** the dogfood vault exists at `~/vault` (separate from the default `~/Atelier`) and
+- **Done when:** the dogfood vault exists at `~/atelier-vault` (separate from the default `~/Atelier`) and
   this plan's milestones live in it as tasks.
 
 ---
@@ -316,7 +316,7 @@ Each matches its mockup by screenshot.
 Settled 2 December 2026: `rustfmt` from day one (`decisions.md` §13); the budgets above; `atl
 status` with the app closed is a no-op (§7); the agent writes the summary when it moves the task to
 review (§9); quitting the app ends every agent, no daemon (§6 Space); MCP served by `atl mcp`
-(§10); JetBrains Mono bundled (§16); the dogfood vault at `~/vault`; the GPUI pin (§13).
+(§10); JetBrains Mono bundled (§16); the dogfood vault at `~/atelier-vault`; the GPUI pin (§13).
 
 | Question | Blocks |
 |---|---|
