@@ -2,7 +2,10 @@
 //! protocol. `cli`, `mcp` and `app` are thin layers over this crate.
 
 pub mod board;
+pub mod date;
 pub mod fs;
+pub mod json;
+pub mod ops;
 pub mod task;
 pub mod vault;
 

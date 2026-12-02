@@ -12,7 +12,7 @@ use std::{fmt, io};
 
 pub use body::Section;
 pub use frontmatter::{ParseError, Value};
-pub use id::{InvalidId, TaskId};
+pub use id::{InvalidId, TaskId, is_slug};
 
 use crate::fs::write_atomic;
 use body::Body;
@@ -69,6 +69,18 @@ impl Task {
         let frontmatter = frontmatter::parse(raw)?;
         let body = body::parse(raw, frontmatter.body_start);
         Ok(Task { raw: raw.to_string(), frontmatter, body })
+    }
+
+    /// The contents of a new task file: its status and creation date, its title, its spec.
+    pub fn template(title: &str, status: &str, created: &str, spec: &str) -> Result<String, EditError> {
+        let title = folded(title, "a title")?;
+        let status = Value::Text(one_line(status, "a status")?.to_string()).to_inline();
+        if !is_date(created) {
+            return Err(EditError::Invalid(format!("`{created}` is not a date: use YYYY-MM-DD")));
+        }
+        let spec = spec.trim_end();
+        let spec = if spec.is_empty() { String::new() } else { format!("{spec}\n") };
+        Ok(format!("---\nstatus: {status}\ncreated: {created}\n---\n\n# {title}\n\n## Spec\n{spec}"))
     }
 
     pub fn load(path: &Path) -> Result<Task, FileError> {
@@ -349,6 +361,25 @@ Requirements.
     fn changed_lines(before: &str, after: &str) -> Vec<String> {
         assert_eq!(before.lines().count(), after.lines().count(), "{after}");
         before.lines().zip(after.lines()).filter(|(a, b)| a != b).map(|(_, b)| b.to_string()).collect()
+    }
+
+    #[test]
+    fn a_template_reads_back_as_what_was_asked() {
+        let raw = Task::template("  Undo for\ntask moves ", "todo", "2026-12-02", "Moves can be undone.\n").unwrap();
+        assert_eq!(
+            raw,
+            "---\nstatus: todo\ncreated: 2026-12-02\n---\n\n# Undo for task moves\n\n## Spec\nMoves can be undone.\n"
+        );
+        let task = Task::from_raw(&raw).unwrap();
+        assert_eq!(
+            (task.title(), task.status(), task.created()),
+            (Some("Undo for task moves"), Some("todo"), Some("2026-12-02"))
+        );
+
+        let bare = Task::template("T", "no", "2026-12-02", "").unwrap();
+        assert_eq!(bare, "---\nstatus: \"no\"\ncreated: 2026-12-02\n---\n\n# T\n\n## Spec\n");
+        assert!(Task::template(" ", "todo", "2026-12-02", "").is_err());
+        assert!(Task::template("T", "todo", "02/12/2026", "").is_err());
     }
 
     #[test]

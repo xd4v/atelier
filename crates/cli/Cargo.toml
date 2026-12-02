@@ -8,3 +8,6 @@ publish.workspace = true
 [[bin]]
 name = "atl"
 path = "src/main.rs"
+
+[dependencies]
+atelier-core.workspace = true

@@ -16,6 +16,26 @@ pub enum Value {
     List(Vec<String>),
 }
 
+impl Value {
+    /// The value as written after `key: ` in a file, quoted where needed.
+    pub fn to_inline(&self) -> String {
+        inline(self)
+    }
+
+    /// A value as typed on a command line: `[a, b]` is a list, anything else is text as written.
+    pub fn parse_inline(text: &str) -> Result<Value, ParseError> {
+        let trimmed = text.trim();
+        if trimmed.starts_with('[') {
+            let (items, len) = yaml::flow_list(trimmed, 1)?;
+            if len != trimmed.len() {
+                return Err(error(1, "unexpected text after a list"));
+            }
+            return Ok(Value::List(items));
+        }
+        Ok(Value::Text(text.to_string()))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Frontmatter {
     pub entries: Vec<Entry>,
@@ -105,7 +125,7 @@ pub(crate) fn set(raw: &str, fm: &Frontmatter, key: &str, value: &Value) -> Stri
 }
 
 /// A value as it is written on its key's line.
-fn inline(value: &Value) -> String {
+pub(crate) fn inline(value: &Value) -> String {
     match value {
         Value::Text(text) => scalar_text(text, false),
         Value::List(items) => {
@@ -174,6 +194,14 @@ mod tests {
 
     fn error_line(raw: &str) -> usize {
         parse(raw).unwrap_err().line
+    }
+
+    #[test]
+    fn parse_inline_reads_lists_and_keeps_text_as_typed() {
+        assert_eq!(Value::parse_inline("[a, \"b, c\"]"), Ok(list(&["a", "b, c"])));
+        assert_eq!(Value::parse_inline("Fix: auth # really"), Ok(text("Fix: auth # really")));
+        assert_eq!(Value::parse_inline(""), Ok(text("")));
+        assert!(Value::parse_inline("[a, b").is_err());
     }
 
     #[test]

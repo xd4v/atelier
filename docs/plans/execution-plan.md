@@ -98,6 +98,8 @@ regression is a number, not a feeling.
 ### M0.4 `atl`, file commands · GO · §10
 - `atl board list|new`, `atl task list|new|show|move|edit`, all over `core`, no app needed.
 - Human output by default, `--json` for scripts and agents.
+- *Shifted:* no `clap` and no `serde_json`: our own argument parser and JSON writer (CLAUDE.md,
+  dependencies). The operations live in `core::ops`, so the MCP server (M3.4) reuses them as is.
 - **Done when:** the dogfood vault exists at `~/vault` (separate from the default `~/Atelier`) and
   this plan's milestones live in it as tasks.
 

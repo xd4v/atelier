@@ -1,0 +1,274 @@
+//! Reading `atl`'s command line. Our own parser: a handful of subcommands and flags do not need a
+//! dependency (CLAUDE.md).
+
+use std::fmt;
+
+pub const HELP: &str = "atl: boards and tasks in your Atelier vault
+
+usage: atl [--vault <path>] [--json] <command>
+
+  board list                          boards, with their tasks per column
+  board new <name> [--columns a,b,c]  a new board (columns default to todo, in-progress, review, done)
+  task list [--board <b>] [--status <s>]
+  task new <title> --board <b> [--status <s>] [--id <id>] [--spec <text>]
+  task show <task>                    the task file; <task> is an id, or board/id
+  task move <task> <status>
+  task edit <task> [--title <t>] [--set key=value]... [--decision <text>]...
+
+  --vault <path>  the vault (default: $ATELIER_VAULT, then ~/Atelier)
+  --json          machine-readable output, for scripts and agents
+";
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Cli {
+    pub vault: Option<String>,
+    pub json: bool,
+    pub command: Command,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Command {
+    Help,
+    BoardList,
+    BoardNew { name: String, columns: Option<Vec<String>> },
+    TaskList { board: Option<String>, status: Option<String> },
+    TaskNew { title: String, board: String, status: Option<String>, id: Option<String>, spec: Option<String> },
+    TaskShow { task: String },
+    TaskMove { task: String, status: String },
+    TaskEdit { task: String, edits: Vec<EditArg> },
+}
+
+/// One `task edit` flag, in the order given.
+#[derive(Debug, PartialEq, Eq)]
+pub enum EditArg {
+    Title(String),
+    /// `--set key=value`; the value is read by `Value::parse_inline`.
+    Set(String, String),
+    Decision(String),
+}
+
+/// A command line `atl` cannot run, and why.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Usage(pub String);
+
+impl fmt::Display for Usage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} (see `atl help`)", self.0)
+    }
+}
+
+pub fn parse(args: &[String]) -> Result<Cli, Usage> {
+    let (mut vault, mut json, mut help) = (None, false, false);
+    let mut words = Vec::new();
+    let mut flags = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name, Some(value.to_string())),
+            _ => (arg.as_str(), None),
+        };
+        match name {
+            "--json" => json = true,
+            "--help" | "-h" => help = true,
+            flag if flag.starts_with("--") => {
+                let value = match inline {
+                    Some(value) => value,
+                    None => args.next().cloned().ok_or_else(|| Usage(format!("`{flag}` needs a value")))?,
+                };
+                if flag == "--vault" {
+                    vault = Some(value);
+                } else {
+                    flags.push((flag.to_string(), value));
+                }
+            }
+            _ => words.push(arg.as_str()),
+        }
+    }
+    let command = if help { Command::Help } else { command(&words, flags)? };
+    Ok(Cli { vault, json, command })
+}
+
+fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usage> {
+    let usage = |message: &str| Err(Usage(message.to_string()));
+    Ok(match words {
+        [] | ["help"] => Command::Help,
+        ["board"] => return usage("`board` needs a subcommand: board list, board new <name>"),
+        ["board", "list"] => {
+            options(&flags, "board list", &[])?;
+            Command::BoardList
+        }
+        ["board", "new"] => return usage("`board new` needs a name"),
+        ["board", "new", name] => {
+            let mut columns = None;
+            for (flag, value) in options(&flags, "board new", &["--columns"])? {
+                if flag == "--columns" {
+                    columns =
+                        Some(value.split(',').map(str::trim).filter(|c| !c.is_empty()).map(String::from).collect());
+                }
+            }
+            Command::BoardNew { name: name.to_string(), columns }
+        }
+        ["task"] => return usage("`task` needs a subcommand: list, new, show, move, edit"),
+        ["task", "list"] => {
+            let (mut board, mut status) = (None, None);
+            for (flag, value) in options(&flags, "task list", &["--board", "--status"])? {
+                match flag.as_str() {
+                    "--board" => board = Some(value),
+                    _ => status = Some(value),
+                }
+            }
+            Command::TaskList { board, status }
+        }
+        ["task", "new", title @ ..] => {
+            let title = title.join(" ");
+            if title.trim().is_empty() {
+                return usage("`task new` needs a title");
+            }
+            let (mut board, mut status, mut id, mut spec) = (None, None, None, None);
+            for (flag, value) in options(&flags, "task new", &["--board", "--status", "--id", "--spec"])? {
+                match flag.as_str() {
+                    "--board" => board = Some(value),
+                    "--status" => status = Some(value),
+                    "--id" => id = Some(value),
+                    _ => spec = Some(value),
+                }
+            }
+            let Some(board) = board else { return usage("`task new` needs --board <board>") };
+            Command::TaskNew { title, board, status, id, spec }
+        }
+        ["task", "show", task] => {
+            options(&flags, "task show", &[])?;
+            Command::TaskShow { task: task.to_string() }
+        }
+        ["task", "move", _] => return usage("`task move` needs a status: task move <task> <status>"),
+        ["task", "move", task, status] => {
+            options(&flags, "task move", &[])?;
+            Command::TaskMove { task: task.to_string(), status: status.to_string() }
+        }
+        ["task", "edit", task] => {
+            let mut edits = Vec::new();
+            for (flag, value) in options(&flags, "task edit", &["--title", "--set", "--decision"])? {
+                edits.push(match flag.as_str() {
+                    "--title" => EditArg::Title(value),
+                    "--decision" => EditArg::Decision(value),
+                    _ => match value.split_once('=') {
+                        Some((key, value)) => EditArg::Set(key.to_string(), value.to_string()),
+                        None => return usage("`--set` takes key=value"),
+                    },
+                });
+            }
+            if edits.is_empty() {
+                return usage("nothing to edit: use --title, --set key=value or --decision");
+            }
+            Command::TaskEdit { task: task.to_string(), edits }
+        }
+        ["board" | "task", sub, ..] if !matches!(*sub, "list" | "new" | "show" | "move" | "edit") => {
+            return Err(Usage(format!("unknown command `{} {sub}`", words[0])));
+        }
+        ["board" | "task", _, rest @ ..] => {
+            return Err(Usage(format!("unexpected `{}`", rest.last().copied().unwrap_or_default())));
+        }
+        [word, ..] => return Err(Usage(format!("unknown command `{word}`"))),
+    })
+}
+
+/// `flags`, if each is one `command` takes.
+fn options(flags: &[(String, String)], command: &str, allowed: &[&str]) -> Result<Vec<(String, String)>, Usage> {
+    match flags.iter().find(|(flag, _)| !allowed.contains(&flag.as_str())) {
+        Some((flag, _)) => Err(Usage(format!("`{flag}` is not an option of `{command}`"))),
+        None => Ok(flags.to_vec()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cli(line: &str) -> Result<Cli, Usage> {
+        parse(&line.split_whitespace().map(String::from).collect::<Vec<_>>())
+    }
+
+    fn command(line: &str) -> Command {
+        cli(line).unwrap().command
+    }
+
+    fn usage(line: &str) -> String {
+        cli(line).unwrap_err().0
+    }
+
+    #[test]
+    fn no_command_or_help_is_help() {
+        assert_eq!(command(""), Command::Help);
+        assert_eq!(command("help"), Command::Help);
+        assert_eq!(command("--help"), Command::Help);
+        assert_eq!(command("task -h"), Command::Help);
+    }
+
+    #[test]
+    fn global_flags_go_anywhere() {
+        let parsed = cli("task --json list --vault ~/vault").unwrap();
+        assert_eq!((parsed.vault.as_deref(), parsed.json), (Some("~/vault"), true));
+        assert_eq!(cli("--vault=/v board list").unwrap().vault.as_deref(), Some("/v"));
+    }
+
+    #[test]
+    fn board_commands() {
+        assert_eq!(command("board list"), Command::BoardList);
+        assert_eq!(command("board new core"), Command::BoardNew { name: "core".into(), columns: None });
+        assert_eq!(
+            command("board new core --columns todo,doing,,done"),
+            Command::BoardNew {
+                name: "core".into(),
+                columns: Some(vec!["todo".into(), "doing".into(), "done".into()])
+            }
+        );
+    }
+
+    #[test]
+    fn task_new_joins_the_title_words() {
+        assert_eq!(
+            command("task new Undo for task moves --board core --id undo --status todo --spec=Moves"),
+            Command::TaskNew {
+                title: "Undo for task moves".into(),
+                board: "core".into(),
+                status: Some("todo".into()),
+                id: Some("undo".into()),
+                spec: Some("Moves".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn task_commands() {
+        assert_eq!(command("task list --board core"), Command::TaskList { board: Some("core".into()), status: None });
+        assert_eq!(command("task show core/undo"), Command::TaskShow { task: "core/undo".into() });
+        assert_eq!(command("task move undo done"), Command::TaskMove { task: "undo".into(), status: "done".into() });
+        assert_eq!(
+            command("task edit undo --set assignee=david --title New --decision kept --set tags=[a]"),
+            Command::TaskEdit {
+                task: "undo".into(),
+                edits: vec![
+                    EditArg::Set("assignee".into(), "david".into()),
+                    EditArg::Title("New".into()),
+                    EditArg::Decision("kept".into()),
+                    EditArg::Set("tags".into(), "[a]".into()),
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn says_what_is_wrong() {
+        assert!(usage("board").contains("board list"));
+        assert!(usage("bord list").contains("bord"));
+        assert!(usage("board new").contains("name"));
+        assert!(usage("task new Title").contains("--board"));
+        assert!(usage("task new --board core").contains("title"));
+        assert!(usage("task move undo").contains("status"));
+        assert!(usage("task show a b").contains("b"));
+        assert!(usage("task list --nope x").contains("--nope"));
+        assert!(usage("task list --board").contains("--board"));
+        assert!(usage("task edit undo").contains("nothing to edit"));
+        assert!(usage("task edit undo --set novalue").contains("key=value"));
+    }
+}

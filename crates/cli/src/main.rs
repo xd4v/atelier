@@ -1,4 +1,124 @@
-//! `atl`: boards, tasks and agent status from the command line (decisions.md §10). Commands land
-//! in M0.4.
+//! `atl`: boards and tasks from the command line (decisions.md §10). Thin: it reads the command
+//! line, runs one operation from `atelier-core`, and prints the result.
 
-fn main() {}
+mod args;
+mod output;
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use args::{Cli, Command, EditArg};
+use atelier_core::date::today;
+use atelier_core::ops::{self, Edit, NewTask};
+use atelier_core::task::{Task, Value};
+use atelier_core::vault::{Vault, default_root};
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cli = match args::parse(&args) {
+        Ok(cli) => cli,
+        Err(usage) => {
+            eprintln!("atl: {usage}");
+            return ExitCode::from(2);
+        }
+    };
+    if cli.command == Command::Help {
+        print!("{}", args::HELP);
+        return ExitCode::SUCCESS;
+    }
+    match vault_root(cli.vault.as_deref()).and_then(|root| run(&root, cli)) {
+        Ok(out) => {
+            print!("{out}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("atl: {message}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// `--vault`, else `ATELIER_VAULT`, else `~/Atelier`.
+fn vault_root(flag: Option<&str>) -> Result<PathBuf, String> {
+    let env = std::env::var("ATELIER_VAULT").ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    default_root(flag.or(env.as_deref()), home.as_deref())
+        .ok_or_else(|| "cannot find your home folder: pass --vault <path>".to_string())
+}
+
+fn run(root: &Path, cli: Cli) -> Result<String, String> {
+    let json = cli.json;
+    let vault = match Vault::load(root) {
+        Ok(vault) => vault,
+        // `board new` makes the first board of a new vault.
+        Err(e) if e.kind() == io::ErrorKind::NotFound && matches!(cli.command, Command::BoardNew { .. }) => {
+            Vault::default()
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(format!(
+                "no vault at {}: create a board with `atl board new <name>`, or set ATELIER_VAULT",
+                root.display()
+            ));
+        }
+        Err(e) => return Err(format!("cannot read the vault at {}: {e}", root.display())),
+    };
+    if let Some(problems) = output::problems(&vault) {
+        eprint!("{problems}");
+    }
+
+    match cli.command {
+        Command::Help => Ok(args::HELP.to_string()),
+        Command::BoardList => Ok(output::boards(&vault, json)),
+        Command::BoardNew { name, columns } => {
+            let path = ops::create_board(root, &vault, &name, columns.as_deref()).map_err(|e| e.to_string())?;
+            let columns = Vault::load(root).ok().and_then(|v| v.board(&name).map(|b| b.config().columns.clone()));
+            Ok(output::created_board(&name, &columns.unwrap_or_default(), &path, json))
+        }
+        Command::TaskList { board, status } => output::tasks(&vault, board.as_deref(), status.as_deref(), json)
+            .ok_or_else(|| format!("no board `{}` in this vault", board.unwrap_or_default())),
+        Command::TaskNew { title, board, status, id, spec } => {
+            let created = today();
+            let new = NewTask {
+                board: &board,
+                title: &title,
+                status: status.as_deref(),
+                id: id.as_deref(),
+                spec: spec.as_deref().unwrap_or_default(),
+                created: &created,
+            };
+            let (id, path) = ops::create_task(root, &vault, &new).map_err(|e| e.to_string())?;
+            let task = Task::load(&path).map_err(|e| e.to_string())?;
+            Ok(output::created_task(&board, &id, task.status().unwrap_or_default(), &path, json))
+        }
+        Command::TaskShow { task } => {
+            let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
+            let path = ops::task_path(root, board.name(), &summary.id);
+            let loaded = Task::load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(output::task(board.name(), &summary.id, &path, &loaded, json))
+        }
+        Command::TaskMove { task, status } => {
+            let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
+            let moved = ops::move_task(root, &vault, &task, &status).map_err(|e| e.to_string())?;
+            let path = ops::task_path(root, board.name(), &summary.id);
+            Ok(output::changed("moved", board.name(), &summary.id, &path, &moved, json))
+        }
+        Command::TaskEdit { task, edits } => {
+            let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
+            let today = today();
+            let edits = edits
+                .into_iter()
+                .map(|edit| match edit {
+                    EditArg::Title(title) => Ok(Edit::Title(title)),
+                    EditArg::Set(key, value) => Value::parse_inline(&value)
+                        .map(|value| Edit::Field(key.clone(), value))
+                        .map_err(|e| format!("--set {key}: {}", e.message)),
+                    EditArg::Decision(text) => Ok(Edit::Decision { date: today.clone(), text }),
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let edited = ops::edit_task(root, &vault, &task, &edits).map_err(|e| e.to_string())?;
+            let path = ops::task_path(root, board.name(), &summary.id);
+            Ok(output::changed("edited", board.name(), &summary.id, &path, &edited, json))
+        }
+    }
+}

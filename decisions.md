@@ -350,7 +350,7 @@ Rules:
   ```
   crates/
     core/   # boards, tasks, frontmatter, git, logs, socket protocol, no UI deps
-    cli/    # `atl` binary (clap), depends on core
+    cli/    # `atl` binary, its own small argument parser, depends on core
     mcp/    # MCP server (rmcp) as a library, served by `atl mcp`; depends on core
     app/    # GPUI desktop app, depends on core
   ```

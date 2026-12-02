@@ -350,6 +350,9 @@ dependencies = [
 [[package]]
 name = "atelier-cli"
 version = "0.0.0"
+dependencies = [
+ "atelier-core",
+]
 
 [[package]]
 name = "atelier-core"

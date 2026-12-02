@@ -356,6 +356,17 @@ impl Vault {
         Ok((board, task))
     }
 
+    /// The task a reference names: `id`, or `board/id` when an id is in several boards.
+    pub fn resolve(&self, reference: &str) -> Result<(&Board, &TaskSummary), FindError> {
+        let Some((board, id)) = reference.split_once('/') else {
+            return self.find(&TaskId::parse(reference).map_err(|_| FindError::Missing)?);
+        };
+        let id = TaskId::parse(id).map_err(|_| FindError::Missing)?;
+        let board = self.boards.get(board).ok_or(FindError::Missing)?;
+        let task = board.tasks.get(&id).ok_or(FindError::Missing)?;
+        Ok((board, task))
+    }
+
     /// Whether an id is used anywhere in the vault: new ids must not be (§3).
     pub fn is_taken(&self, id: &str) -> bool {
         TaskId::parse(id).is_ok_and(|id| self.ids.contains_key(&id))
@@ -486,6 +497,22 @@ mod tests {
         assert_eq!((board.name(), task.id.as_str()), ("website", "landing-page"));
         assert_eq!(vault.find(&id("nope")), Err(FindError::Missing));
         assert!(vault.is_taken("drag-cards") && !vault.is_taken("drag"));
+    }
+
+    #[test]
+    fn resolves_an_id_or_a_board_and_id() {
+        let t = task("T", "todo");
+        let vault = Vault::from_raw([
+            ("boards/a/copied.md", t.as_str()),
+            ("boards/b/copied.md", t.as_str()),
+            ("boards/a/solo.md", t.as_str()),
+        ]);
+        assert_eq!(vault.resolve("solo").unwrap().0.name(), "a");
+        assert_eq!(vault.resolve("b/copied").unwrap().0.name(), "b");
+        assert!(matches!(vault.resolve("copied"), Err(FindError::Ambiguous(_))));
+        assert_eq!(vault.resolve("b/solo"), Err(FindError::Missing));
+        assert_eq!(vault.resolve("Not An Id"), Err(FindError::Missing));
+        assert_eq!(vault.resolve("x/y/z"), Err(FindError::Missing));
     }
 
     #[test]

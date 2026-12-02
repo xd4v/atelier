@@ -1,0 +1,129 @@
+//! The operations `atl` and the MCP server share, against a vault on a real disk.
+
+mod common;
+
+use std::fs;
+
+use atelier_core::ops::{self, Edit, NewTask, OpError};
+use atelier_core::task::{Section, Task, TaskId, Value};
+use atelier_core::vault::Vault;
+use common::TempDir;
+
+fn new_task<'a>(board: &'a str, title: &'a str) -> NewTask<'a> {
+    NewTask { board, title, created: "2026-12-02", ..NewTask::default() }
+}
+
+fn invalid(result: Result<impl std::fmt::Debug, OpError>) -> String {
+    match result {
+        Err(OpError::Invalid(why)) => why,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// A vault with board `core` (todo, doing, done) and its task `undo-task-moves`.
+fn vault_with_a_task() -> TempDir {
+    let dir = TempDir::new();
+    ops::create_board(&dir.0, &Vault::default(), "core", Some(&["todo".into(), "doing".into(), "done".into()]))
+        .unwrap();
+    ops::create_task(&dir.0, &Vault::load(&dir.0).unwrap(), &new_task("core", "Undo for task moves")).unwrap();
+    dir
+}
+
+#[test]
+fn create_board_writes_its_columns_and_creates_the_vault_if_needed() {
+    let dir = TempDir::new();
+    let root = dir.0.join("vault");
+    let path = ops::create_board(&root, &Vault::default(), "monom-core", None).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), "columns: [todo, in-progress, review, done]\n");
+    let vault = Vault::load(&root).unwrap();
+    assert_eq!(vault.board("monom-core").unwrap().config().columns, ["todo", "in-progress", "review", "done"]);
+
+    assert!(invalid(ops::create_board(&root, &vault, "monom-core", None)).contains("already"));
+    assert!(invalid(ops::create_board(&root, &vault, "Monom Core", None)).contains("lowercase"));
+    assert!(invalid(ops::create_board(&root, &vault, "b", Some(&["x".into(), "x".into()]))).contains("twice"));
+}
+
+#[test]
+fn create_task_suggests_a_unique_id_and_starts_in_the_first_column() {
+    let dir = vault_with_a_task();
+    let vault = Vault::load(&dir.0).unwrap();
+    let (board, task) = vault.find(&TaskId::parse("undo-task-moves").unwrap()).unwrap();
+    assert_eq!((board.name(), task.status.as_deref()), ("core", Some("todo")));
+
+    let (id, path) = ops::create_task(&dir.0, &vault, &new_task("core", "Undo for task moves")).unwrap();
+    assert_eq!(id.as_str(), "undo-task-moves-2");
+    assert_eq!(Task::load(&path).unwrap().title(), Some("Undo for task moves"));
+}
+
+#[test]
+fn create_task_takes_an_id_status_and_spec_and_refuses_what_does_not_fit() {
+    let dir = vault_with_a_task();
+    let vault = Vault::load(&dir.0).unwrap();
+    let spec = NewTask { id: Some("m0-4"), status: Some("doing"), spec: "Ship `atl`.", ..new_task("core", "M0.4 atl") };
+    let (_, path) = ops::create_task(&dir.0, &vault, &spec).unwrap();
+    let task = Task::load(&path).unwrap();
+    assert_eq!((task.status(), task.section(Section::Spec)), (Some("doing"), Some("Ship `atl`.\n")));
+
+    assert!(invalid(ops::create_task(&dir.0, &vault, &new_task("nope", "T"))).contains("nope"));
+    let taken = NewTask { id: Some("undo-task-moves"), ..new_task("core", "T") };
+    assert!(invalid(ops::create_task(&dir.0, &vault, &taken)).contains("already"));
+    let bad_status = NewTask { status: Some("blocked"), ..new_task("core", "T") };
+    assert!(invalid(ops::create_task(&dir.0, &vault, &bad_status)).contains("todo, doing, done"));
+    let bad_id = NewTask { id: Some("Bad Id"), ..new_task("core", "T") };
+    assert!(invalid(ops::create_task(&dir.0, &vault, &bad_id)).contains("lowercase"));
+}
+
+#[test]
+fn create_task_never_overwrites_a_file_the_vault_could_not_read() {
+    let dir = vault_with_a_task();
+    let broken = dir.file("boards/core/broken.md", "not a task\n");
+    let vault = Vault::load(&dir.0).unwrap();
+    let clash = NewTask { id: Some("broken"), ..new_task("core", "T") };
+    assert!(ops::create_task(&dir.0, &vault, &clash).is_err());
+    assert_eq!(fs::read_to_string(broken).unwrap(), "not a task\n");
+}
+
+#[test]
+fn move_task_changes_one_line_to_a_column_of_its_board() {
+    let dir = vault_with_a_task();
+    let vault = Vault::load(&dir.0).unwrap();
+    let path = dir.0.join("boards/core/undo-task-moves.md");
+    let before = fs::read_to_string(&path).unwrap();
+
+    ops::move_task(&dir.0, &vault, "undo-task-moves", "doing").unwrap();
+    let after = fs::read_to_string(&path).unwrap();
+    assert_eq!(after, before.replace("status: todo", "status: doing"));
+
+    assert!(invalid(ops::move_task(&dir.0, &vault, "undo-task-moves", "blocked")).contains("todo, doing, done"));
+    assert!(invalid(ops::move_task(&dir.0, &vault, "missing", "done")).contains("missing"));
+}
+
+#[test]
+fn edit_task_applies_every_edit_or_none() {
+    let dir = vault_with_a_task();
+    let vault = Vault::load(&dir.0).unwrap();
+    let edits = [
+        Edit::Title("Undo any task move".into()),
+        Edit::Field("assignee".into(), Value::Text("david".into())),
+        Edit::Field("tags".into(), Value::List(vec!["ux".into()])),
+        Edit::Decision { date: "2026-12-02".into(), text: "per session, not in git".into() },
+    ];
+    let task = ops::edit_task(&dir.0, &vault, "core/undo-task-moves", &edits).unwrap();
+    assert_eq!((task.title(), task.assignee(), task.tags()), (Some("Undo any task move"), Some("david"), vec!["ux"]));
+    assert!(task.section(Section::Decisions).unwrap().contains("- 2026-12-02: per session, not in git"));
+
+    let path = dir.0.join("boards/core/undo-task-moves.md");
+    let before = fs::read_to_string(&path).unwrap();
+    let half_bad = [Edit::Field("assignee".into(), Value::Text("marie".into())), Edit::Title("  ".into())];
+    assert!(ops::edit_task(&dir.0, &vault, "undo-task-moves", &half_bad).is_err());
+    assert!(
+        invalid(ops::edit_task(
+            &dir.0,
+            &vault,
+            "undo-task-moves",
+            &[Edit::Field("status".into(), Value::Text("blocked".into()))]
+        ))
+        .contains("column")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+}

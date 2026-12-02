@@ -21,14 +21,19 @@ impl fmt::Display for InvalidId {
 
 impl std::error::Error for InvalidId {}
 
+/// Lowercase ASCII words joined by single hyphens, at most `MAX_LEN` bytes: the shape of a task id
+/// and of a board name, so both work as folder names, branch parts and env values.
+pub fn is_slug(text: &str) -> bool {
+    text.len() <= MAX_LEN
+        && !text.is_empty()
+        && text
+            .split('-')
+            .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+}
+
 impl TaskId {
     pub fn parse(raw: &str) -> Result<TaskId, InvalidId> {
-        let well_formed = raw.len() <= MAX_LEN
-            && !raw.is_empty()
-            && raw
-                .split('-')
-                .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
-        if well_formed { Ok(TaskId(raw.to_string())) } else { Err(InvalidId(raw.to_string())) }
+        if is_slug(raw) { Ok(TaskId(raw.to_string())) } else { Err(InvalidId(raw.to_string())) }
     }
 
     /// Suggests an id from a title, URL-slug style (§3): the first three words that are not
@@ -143,6 +148,12 @@ mod tests {
 
     fn suggest(title: &str) -> String {
         TaskId::suggest(title, |_| false).to_string()
+    }
+
+    #[test]
+    fn is_slug_is_the_id_rule() {
+        assert!(is_slug("monom-core") && is_slug("a1"));
+        assert!(!is_slug("Monom") && !is_slug("a--b") && !is_slug("") && !is_slug("a b"));
     }
 
     #[test]
