@@ -99,6 +99,8 @@ path is genuinely expensive or speculative.
 - **Tokens, no emoji, no em dashes:** colours, sizes and durations come from the theme module;
   never add emoji or em dashes anywhere (UI, code, comments, commits, docs).
 - **Licensing:** nothing copied from Zed's GPL crates or from cmux.
+- **Dependencies:** every crate added in this batch is genuinely out of reach to build ourselves,
+  and its commit says why. A crate used for one small function is replaced by our own code.
 
 ## Report format
 

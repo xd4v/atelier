@@ -56,6 +56,9 @@ on a big vault gets called "slow" once and never opened again.
 - **No silent failures.** A failed write, sync, hook or socket call reaches the user (the status
   bar, a pane header), never only a log line.
 - **Bound the unbounded:** scrollback, channels, caches, the command log reader.
+- **Keep dependencies to a bare minimum.** If we can build it ourselves, we most likely should:
+  our own code is smaller, fits exactly, and is tested by us. Take a crate only for what is
+  genuinely out of reach (GPUI, the terminal emulator, PTYs), and say why in the commit that adds it.
 
 Run the `quality-check` skill after each batch of work.
 
