@@ -200,7 +200,7 @@ fn scalar(text: &str, in_list: bool, line: usize) -> Result<(String, Option<usiz
             Err(error(line, "a quoted value is never closed; values stay on one line"))
         }
         Some(c)
-            if "&*!|>{%@`".contains(c)
+            if "&*!|>{}[]%@`".contains(c)
                 || (c == '-' && text[1..].starts_with(' '))
                 || (c == '?' && text[1..].starts_with(' ')) =>
         {
@@ -510,6 +510,8 @@ mod tests {
         assert_eq!(error_line("---\n\ta: b\n---\n"), 2); // tab indent
         assert_eq!(error_line("---\na: [b, c\n---\n"), 2); // multi-line flow list
         assert_eq!(error_line("---\n- a\n---\n"), 2); // a list item with no key
+        assert_eq!(error_line("---\nrepos:\n  - [a, b]\n---\n"), 3); // a list inside a list
+        assert_eq!(error_line("---\nrepos:\n  - {a: b}\n---\n"), 3);
     }
 
     fn edited(raw: &str, key: &str, value: Value) -> String {
