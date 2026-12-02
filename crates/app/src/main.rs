@@ -26,7 +26,8 @@ fn main() {
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.set_menus([Menu::new("atelier").items([MenuItem::action("Quit", Quit)])]);
 
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        let (width, height) = theme::WINDOW_SIZE;
+        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions { title: Some("atelier".into()), ..Default::default() }),
