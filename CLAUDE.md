@@ -92,6 +92,10 @@ built.
   commit; never hand-format against it.
 - **No GPL code.** Zed's terminal view and markdown preview, and cmux, are reference only. GPUI
   itself is Apache-2.0.
+- **Never wait silently for more than 60 seconds.** Builds, CI runs and benchmarks that take
+  longer are checked in short polls, never one long `sleep`; between polls, say what is running,
+  for how long, and what was last seen. When David asks whether things are fine, answer from a
+  fresh check, not a guess.
 - **Do not launch the app.** Build it and say what to look at; David runs it himself and judges by
   screenshot and by feel.
 - **Feel work (motion, the breathing dot, drag physics): one dial per round.** Name the constant
