@@ -138,7 +138,11 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - Several agents can work in one space; each pane carries its own state.
 - **Markdown pane:** plain-text editing with highlighting + a rendered preview toggle (⇧⌘V). No WYSIWYG.
 - **Pane layout auto-saves on every change** (sizes stored as ratios, not pixels) and restores on reopen. Agent sessions reattach when the harness supports it; otherwise the pane reopens on a shell in the same folder. Scrollback isn't saved (size and secrets).
-- **Quitting Atelier ends every pane's process, agents included.** PTYs live in the app process, as cmux's ordinary terminals do; there is no background daemon in v1. Relaunching restores the layout and resumes agent sessions (above).
+- **Quitting Atelier ends every pane's process, agents included.** PTYs live in the app process, as cmux's ordinary terminals do; there is no background daemon in v1.
+- **Restore on relaunch:**
+  1. Relaunching reopens where you left off: the board, or the space you had open.
+  2. Agents resume only when their task's space opens, never all at launch. The pane runs the harness's own resume command (`claude --resume <session>`, pi's equivalent) with the session id captured from its hooks; `atl status` forwards it into the space file. Shells reopen in their last folder.
+  3. A resumed agent comes back **waiting on you** (blue), not working: its interrupted turn does not continue, so your move is the truth.
 - Every pane gets env vars: `TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`.
 - **Out of scope:** embedded browser pane (GPUI can't embed a webview).
 

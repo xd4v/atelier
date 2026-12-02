@@ -132,6 +132,8 @@ regression is a number, not a feeling.
 ### M1.5 Layout persistence · GO · §6 Space
 - `.atelier/spaces/<task-id>.json`: tree, ratios, cwd per pane, agent session ids; saved on every
   change (debounced), restored on reopen. A missing cwd falls back to the task folder.
+- The last location (a board or a task's space) is saved and reopened on launch (§6 Space,
+  restore on relaunch). Agent panes store their session id; resuming them lands in M3.3.
 - **Done when:** serialize/restore round-trips in tests, and a schema version is written so later
   changes can migrate.
 
@@ -207,6 +209,9 @@ regression is a number, not a feeling.
 ### M3.3 Connecting agents · PLAN FIRST · §6 Settings → Agents, `atelier-settings-agents`
 - Detect Claude Code, pi and Codex (version, status). Connect writes the three hooks into
   `~/.claude/settings.json`; disconnect removes exactly those.
+- Resume per harness: `atl status` forwards the session id from the hook payload into the space
+  file; opening the space runs the harness's resume command (`claude --resume <session>`, pi's
+  equivalent) and the pane comes back waiting on you (§6 Space, restore on relaunch).
 - **Done when:** connect is idempotent, preserves every unrelated key and hook, backs up first, and
   disconnect restores the original byte for byte (tested on real-world settings fixtures).
 - **Plan first because:** it writes the user's real config.
