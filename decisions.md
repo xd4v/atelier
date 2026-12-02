@@ -13,6 +13,8 @@ Atelier is a fast, native desktop workspace for developers running coding agents
 
 **Where it came from:** too many things in flight to keep track of, across projects and agent sessions. The one line that matters most on screen: **"2 agents working · 1 waiting on you"**.
 
+**Your time is the scarcest thing on screen.** Nothing makes you wait without telling you what is happening, for how long, and whether it is still alive.
+
 ---
 
 ## 2. Name and brand: Decided
@@ -148,6 +150,9 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - **A terminal pane by default**; panes split right (⌘D) and down (⇧⌘D).
 - **Pane header:** for an agent, its harness and model plus its state on the right (`● Claude Opus 5.5 high · thinking`, `● Claude Haiku 5.5 · needs permission`); for a shell, `zsh`; for the task file, `drag-cards.md` with edit and preview icons.
 - Several agents can work in one space; each pane carries its own state.
+- **A running command says so.** The pane header shows it with its elapsed time (`cargo test · 2m 14s`), and `quiet 1m` in grey once it has printed nothing for 60 seconds: slow keeps printing, stuck goes quiet. The task row's meta line says the same (`task-store · cargo test · 4m`).
+- **Long runs pop into view.** A command an agent starts with MCP `run` gets a real terminal pane beside the agent's, shown once it has run for 10 seconds (quick commands never flash a pane), without taking keyboard focus. Ctrl-C stops it (twice insists), ⌘W closes and stops it. Its header settles to `ok · 2m 10s`, `failed · exit 101` in coral, or `stopped by you · 2m 14s` in grey. A successful run folds away when the agent's turn ends; a failed one stays until you close it.
+- **When an agent uses its own shell instead,** its `PreToolUse`/`PostToolUse` hooks still put `running cargo test · 1m 04s` in its pane header, and Esc in that pane interrupts it as the harness always does. Atelier only observes those commands; it never rewrites one.
 - **Markdown pane:** plain-text editing with highlighting + a rendered preview toggle (⇧⌘V). No WYSIWYG.
 - **Pane layout auto-saves on every change** (sizes stored as ratios, not pixels) and restores on reopen. Agent sessions reattach when the harness supports it; otherwise the pane reopens on a shell in the same folder. Scrollback isn't saved (size and secrets).
 - **Quitting Atelier ends every pane's process, agents included.** PTYs live in the app process, as cmux's ordinary terminals do; there is no background daemon in v1.
@@ -177,7 +182,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 ### Settings
 - Tabs: **General, Agents, Boards, Shortcuts, Theme**.
 - **Agents:** one row per harness with version and status:
-  - Claude Code (`claude · 2.1.4`, connected, disconnect). Its hooks, written to `~/.claude/settings.json`: `UserPromptSubmit → atl status working`, `Notification → atl status waiting`, `Stop → atl status done`.
+  - Claude Code (`claude · 2.1.4`, connected, disconnect). Its hooks, written to `~/.claude/settings.json`: `UserPromptSubmit → atl status working`, `Notification → atl status waiting`, `Stop → atl status done`, plus `PreToolUse` and `PostToolUse` on shell commands, observe-only, for the running command (§6 Space) and the command log (§8).
   - pi (`pi · 0.84.2`, not connected, connect). Codex (not found, install).
   - **Other, any CLI agent:** call `atl status working | waiting | done` from the agent's own hooks. `TASK_ID` is already set in every pane.
 - **Shortcuts:** click a shortcut to change it ("press keys · esc to cancel"), Reset all. Defaults:
@@ -280,6 +285,8 @@ Rules:
 - Live operations (panes, run, read) need the app; they go over a **local socket** to the running app.
 - The server is served by **`atl mcp`** (the `mcp` crate is a library), so there is one binary to install and one line in an agent's MCP config.
 - MCP server and CLI share the same core crate and the same socket protocol.
+- **No tool call waits longer than 60 seconds.** `run` returns at once; `wait_for_exit` waits at most 60 seconds, then returns `still running · 2m 14s` with the last output line, so the agent gets its turn back and can answer you. A run you stopped returns `stopped by the user after 2m 14s`, so the agent knows it was your call, not a failure.
+- The server's instructions tell agents to use `run` for anything that may take more than a few seconds, so long work lands in a pane you can see (§6 Space).
 
 ---
 

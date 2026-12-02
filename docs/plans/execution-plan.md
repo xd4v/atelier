@@ -207,12 +207,15 @@ regression is a number, not a feeling.
   (§7).
 - One rollup function: pane → task → board → app-wide. Dots in pane headers, task rows, sidebar;
   "3 agents working · 4 waiting on you" in the status bar, the blue half clickable.
+- A running command in a pane header and task row, with its elapsed time and `quiet 1m` after 60
+  seconds without output (§6 Space).
 - **Done when:** the rollup is unit-tested; a scripted fake agent flips every surface within one
   frame. **This is the first build that replaces tabs for daily work.**
 
 ### M3.3 Connecting agents · PLAN FIRST · §6 Settings → Agents, `atelier-settings-agents`
-- Detect Claude Code, pi and Codex (version, status). Connect writes the three hooks into
-  `~/.claude/settings.json`; disconnect removes exactly those.
+- Detect Claude Code, pi and Codex (version, status). Connect writes the three status hooks plus
+  observe-only `PreToolUse`/`PostToolUse` on shell commands into `~/.claude/settings.json`;
+  disconnect removes exactly those.
 - Resume per harness: `atl status` forwards the session id from the hook payload into the space
   file; opening the space runs the harness's resume command (`claude --resume <session>`, pi's
   equivalent) and the pane comes back waiting on you (§6 Space, restore on relaunch).
@@ -228,8 +231,13 @@ regression is a number, not a feeling.
 
 ### M3.5 MCP server, live tools · GO · §10
 - `open_space`, `open_pane`, `run`, `read_pane`, `wait_for_exit` (OSC 133 exit code),
-  `close_pane`, over the socket.
-- **Done when:** an agent opens a pane, runs `cargo test` visibly, and gets the exit code back.
+  `close_pane`, over the socket. No call waits longer than 60 seconds (§10).
+- Long runs pop into view (§6 Space): the `run` pane shows after 10 seconds, without focus;
+  Ctrl-C and ⌘W stop it; its header settles to ok, failed or stopped by you; success folds away
+  at the end of the agent's turn.
+- **Done when:** an agent opens a pane, runs `cargo test` visibly, and gets the exit code back; a
+  run longer than 60 seconds returns `still running` and the agent can answer in the meantime; a
+  run stopped with Ctrl-C reaches the agent as stopped by the user.
 
 ### M3.6 The command log · GO · §8
 - Append-only JSONL per task in `.atelier/`, from OSC 133 and agent hooks (`PostToolUse`); fields
