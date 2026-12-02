@@ -91,6 +91,9 @@ regression is a number, not a feeling.
   into it in M2.1).
 - **Done when:** a 10,000-task generated vault loads within budget (benchmark committed);
   malformed `board.yml` or task files are reported per file, never fatal for the board.
+- *Measured:* 130 ms median on the dev Mac (10 cores, warm cache). Reading the files is 123 ms of
+  it, the OS floor; parsing is under 10 ms. Faster needs a summary cache, not worth it while under
+  budget. `crates/core/tests/vault_budget.rs`, in CI at twice the budget.
 
 ### M0.4 `atl`, file commands · GO · §10
 - `atl board list|new`, `atl task list|new|show|move|edit`, all over `core`, no app needed.

@@ -1,0 +1,403 @@
+//! A deliberate subset of YAML, shared by task frontmatter and `board.yml` (decisions.md §3).
+//!
+//! Supported: `key: value` (plain, `"double"` or `'single'` quoted), nested keys indented with
+//! spaces, lists as `[a, b]` or one `- item` per line, and `#` comments. Anything else is reported
+//! with its line number, never misread. Every entry records the bytes it owns, so an editor can
+//! rewrite exactly those.
+
+use std::fmt;
+use std::ops::Range;
+
+use crate::text::Line;
+
+/// A file Atelier cannot read, and why. `line` is 1-based.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Node {
+    Text(String),
+    List(Vec<String>),
+    Map(Vec<Entry>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub key: String,
+    pub value: Node,
+    /// The 1-based line of the key.
+    pub line: usize,
+    /// Every byte this key owns: its line, plus the lines of its list items or nested keys.
+    pub span: Range<usize>,
+    pub layout: Layout,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Layout {
+    /// The value sits on the key's line. `value` is its bytes; `gap` is the whitespace between the
+    /// value and a trailing comment, if there is one.
+    Inline { value: Range<usize>, gap: Option<Range<usize>> },
+    /// One `- item` per line, each line starting with `indent`.
+    Block { indent: String },
+    /// Nested keys on the lines below.
+    Nested,
+}
+
+pub(crate) fn error(line: usize, message: &str) -> ParseError {
+    ParseError { line, message: message.to_string() }
+}
+
+/// Reads `lines` (numbered from 1) as a mapping of keys.
+pub(crate) fn parse_block(lines: &[(usize, Line<'_>)]) -> Result<Vec<Entry>, ParseError> {
+    let mut reader = Reader { lines, at: 0, last_end: lines.first().map_or(0, |(_, l)| l.start) };
+    let entries = reader.entries(0)?;
+    match reader.peek()? {
+        Some((number, _, _)) => Err(error(number, "unexpected indentation; nested keys line up under their parent")),
+        None => Ok(entries),
+    }
+}
+
+struct Reader<'l, 'a> {
+    lines: &'l [(usize, Line<'a>)],
+    /// The next line to read.
+    at: usize,
+    /// Byte offset just past the last line an entry took.
+    last_end: usize,
+}
+
+impl<'a> Reader<'_, 'a> {
+    /// The next line that is not blank or a comment, with its number and indentation, without
+    /// taking it.
+    fn peek(&mut self) -> Result<Option<(usize, Line<'a>, usize)>, ParseError> {
+        while let Some(&(number, line)) = self.lines.get(self.at) {
+            let trimmed = line.content.trim_start();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                self.at += 1;
+                continue;
+            }
+            let indent = &line.content[..line.content.len() - trimmed.len()];
+            if indent.contains('\t') {
+                return Err(error(number, "indent with spaces, not tabs"));
+            }
+            return Ok(Some((number, line, indent.len())));
+        }
+        Ok(None)
+    }
+
+    fn take(&mut self, line: &Line<'_>) {
+        self.at += 1;
+        self.last_end = line.end;
+    }
+
+    /// The keys at exactly `indent`, up to the first line indented less.
+    fn entries(&mut self, indent: usize) -> Result<Vec<Entry>, ParseError> {
+        let mut entries: Vec<Entry> = Vec::new();
+        while let Some((number, line, at)) = self.peek()? {
+            if at < indent {
+                break;
+            }
+            if at > indent {
+                return Err(error(number, "unexpected indentation; nested keys line up under their parent"));
+            }
+            let content = &line.content[indent..];
+            if is_item(content) {
+                return Err(error(number, "a `- item` line must follow a `key:` line"));
+            }
+            self.take(&line);
+
+            let Some((key, rest)) =
+                content.split_once(':').filter(|(_, rest)| rest.is_empty() || rest.starts_with([' ', '\t']))
+            else {
+                return Err(error(number, "expected `key: value`"));
+            };
+            if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+                return Err(error(number, "a key is letters, digits, `_` and `-`"));
+            }
+            if entries.iter().any(|e| e.key == key) {
+                return Err(error(number, &format!("`{key}` appears twice")));
+            }
+
+            let value_start = line.start + line.content.len() - rest.trim_start().len();
+            let rest = rest.trim_start();
+            let (value, layout) = if rest.is_empty() || rest.starts_with('#') {
+                self.nested(indent, value_start, rest)?
+            } else if rest.starts_with('[') {
+                let (items, len) = flow_list(rest, number)?;
+                (Node::List(items), inline(value_start, rest, len))
+            } else {
+                let (text, len) = scalar(rest, false, number)?;
+                let len = len.unwrap_or(rest.len());
+                (Node::Text(text), inline(value_start, rest, len))
+            };
+            entries.push(Entry { key: key.to_string(), value, line: number, span: line.start..self.last_end, layout });
+        }
+        Ok(entries)
+    }
+
+    /// What follows a `key:` line with no value: `- item` lines, nested keys, or nothing.
+    fn nested(&mut self, indent: usize, value_start: usize, rest: &str) -> Result<(Node, Layout), ParseError> {
+        let empty = (Node::Text(String::new()), inline(value_start, rest, 0));
+        let Some((_, line, at)) = self.peek()? else { return Ok(empty) };
+        if is_item(&line.content[at..]) && at >= indent {
+            let mut items = Vec::new();
+            while let Some((number, line, item_at)) = self.peek()? {
+                let content = &line.content[item_at..];
+                if !is_item(content) || item_at < at {
+                    break;
+                }
+                if item_at != at {
+                    return Err(error(number, "list items line up under each other"));
+                }
+                self.take(&line);
+                let item = content[1..].trim_start();
+                let (value, _) = if item.is_empty() { (String::new(), None) } else { scalar(item, false, number)? };
+                items.push(value);
+            }
+            return Ok((Node::List(items), Layout::Block { indent: " ".repeat(at) }));
+        }
+        if at > indent {
+            return Ok((Node::Map(self.entries(at)?), Layout::Nested));
+        }
+        Ok(empty)
+    }
+}
+
+fn is_item(content: &str) -> bool {
+    content.strip_prefix('-').is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
+fn inline(value_start: usize, rest: &str, len: usize) -> Layout {
+    let gap = comment_gap(rest, len).map(|r| value_start + r.start..value_start + r.end);
+    Layout::Inline { value: value_start..value_start + len, gap }
+}
+
+/// Where the whitespace before a trailing comment sits in `rest`, given the value took `len`
+/// bytes. Anything after the value other than a comment is not part of the subset.
+pub(crate) fn comment_gap(rest: &str, len: usize) -> Option<Range<usize>> {
+    let after = &rest[len..];
+    let hash = after.find('#')?;
+    Some(len..len + hash)
+}
+
+/// Reads one scalar at the start of `text`. Returns the value and, for a quoted one or a plain
+/// one followed by a comment, how many bytes it took (`None`: all of `text`).
+pub(crate) fn scalar(text: &str, in_list: bool, line: usize) -> Result<(String, Option<usize>), ParseError> {
+    let rest_is_comment_or_end = |after: &str| {
+        let trimmed = after.trim_start();
+        trimmed.is_empty() || (trimmed.starts_with('#') && after.len() > trimmed.len()) || in_list
+    };
+    match text.chars().next() {
+        Some('"') => {
+            let (value, len) = double_quoted(text, line)?;
+            if !rest_is_comment_or_end(&text[len..]) {
+                return Err(error(line, "unexpected text after a quoted value"));
+            }
+            Ok((value, Some(len)))
+        }
+        Some('\'') => {
+            let mut value = String::new();
+            let mut chars = text.char_indices().skip(1).peekable();
+            while let Some((i, c)) = chars.next() {
+                if c == '\'' {
+                    if chars.peek().map(|&(_, c)| c) == Some('\'') {
+                        chars.next();
+                        value.push('\'');
+                        continue;
+                    }
+                    if !rest_is_comment_or_end(&text[i + 1..]) {
+                        return Err(error(line, "unexpected text after a quoted value"));
+                    }
+                    return Ok((value, Some(i + 1)));
+                }
+                value.push(c);
+            }
+            Err(error(line, "a quoted value is never closed; values stay on one line"))
+        }
+        Some(c)
+            if "&*!|>{}[]%@`".contains(c)
+                || (c == '-' && text[1..].starts_with(' '))
+                || (c == '?' && text[1..].starts_with(' ')) =>
+        {
+            Err(error(line, "not supported in a task file: keep values to plain text, quotes and lists"))
+        }
+        _ => {
+            let end = plain_end(text);
+            let value = text[..end].trim_end();
+            if value.contains(": ") || value.ends_with(':') {
+                return Err(error(line, "a value with `: ` needs quotes"));
+            }
+            Ok((value.to_string(), (end < text.len()).then_some(value.len())))
+        }
+    }
+}
+
+/// Where a plain value ends: at a comment (` #`), or the end of the line.
+fn plain_end(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    (1..bytes.len())
+        .find(|&i| bytes[i] == b'#' && (bytes[i - 1] == b' ' || bytes[i - 1] == b'\t'))
+        .unwrap_or(text.len())
+}
+
+fn double_quoted(text: &str, line: usize) -> Result<(String, usize), ParseError> {
+    let mut value = String::new();
+    let mut chars = text.char_indices().skip(1);
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' => return Ok((value, i + 1)),
+            '\\' => {
+                let escaped = match chars.next().map(|(_, c)| c) {
+                    Some('"') => '"',
+                    Some('\\') => '\\',
+                    Some('/') => '/',
+                    Some('n') => '\n',
+                    Some('t') => '\t',
+                    Some('r') => '\r',
+                    Some('0') => '\0',
+                    Some('u') => {
+                        let hex: String = chars.by_ref().take(4).map(|(_, c)| c).collect();
+                        u32::from_str_radix(&hex, 16)
+                            .ok()
+                            .filter(|_| hex.len() == 4)
+                            .and_then(char::from_u32)
+                            .ok_or_else(|| error(line, "`\\u` takes four hex digits"))?
+                    }
+                    _ => return Err(error(line, "unknown escape in a quoted value")),
+                };
+                value.push(escaped);
+            }
+            c => value.push(c),
+        }
+    }
+    Err(error(line, "a quoted value is never closed; values stay on one line"))
+}
+
+/// Reads a one-line `[a, b]` list. Returns the items and how many bytes the list took.
+pub(crate) fn flow_list(text: &str, line: usize) -> Result<(Vec<String>, usize), ParseError> {
+    let mut items = Vec::new();
+    let mut at = 1;
+    loop {
+        let rest = &text[at..];
+        let trimmed = rest.trim_start();
+        at += rest.len() - trimmed.len();
+        if trimmed.starts_with(']') {
+            return finish_flow_list(text, at + 1, items, line);
+        }
+        if trimmed.is_empty() {
+            return Err(error(line, "a `[` list is never closed; lists stay on one line"));
+        }
+        let (item, len) = if trimmed.starts_with(['"', '\'']) {
+            let (item, len) = scalar(trimmed, true, line)?;
+            (item, len.expect("a quoted scalar knows its length"))
+        } else {
+            let len = trimmed.find([',', ']']).unwrap_or(trimmed.len());
+            let item = trimmed[..len].trim_end();
+            if item.is_empty() || item.contains(['[', '{', '}', '#']) {
+                return Err(error(line, "a list item is plain text or quoted"));
+            }
+            (item.to_string(), len)
+        };
+        items.push(item);
+        at += len;
+        let rest = &text[at..];
+        let trimmed = rest.trim_start();
+        at += rest.len() - trimmed.len();
+        match trimmed.chars().next() {
+            Some(',') => at += 1,
+            Some(']') => return finish_flow_list(text, at + 1, items, line),
+            _ => return Err(error(line, "a `[` list is never closed; lists stay on one line")),
+        }
+    }
+}
+
+fn finish_flow_list(
+    text: &str,
+    len: usize,
+    items: Vec<String>,
+    line: usize,
+) -> Result<(Vec<String>, usize), ParseError> {
+    let after = &text[len..];
+    let trimmed = after.trim_start();
+    if trimmed.is_empty() || (trimmed.starts_with('#') && after.len() > trimmed.len()) {
+        Ok((items, len))
+    } else {
+        Err(error(line, "unexpected text after a list"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::lines_from;
+
+    fn parse(raw: &str) -> Result<Vec<Entry>, ParseError> {
+        let lines: Vec<_> = lines_from(raw, 0).enumerate().map(|(i, l)| (i + 1, l)).collect();
+        parse_block(&lines)
+    }
+
+    fn shape(entries: &[Entry]) -> Vec<(String, String)> {
+        entries.iter().map(|e| (e.key.clone(), describe(&e.value))).collect()
+    }
+
+    fn describe(node: &Node) -> String {
+        match node {
+            Node::Text(t) => format!("{t:?}"),
+            Node::List(items) => format!("{items:?}"),
+            Node::Map(entries) => {
+                let inner: Vec<String> = entries.iter().map(|e| format!("{}: {}", e.key, describe(&e.value))).collect();
+                format!("{{{}}}", inner.join(", "))
+            }
+        }
+    }
+
+    #[test]
+    fn reads_nested_keys() {
+        let raw = "columns: [todo, done]\nhooks:\n  on_status:\n    in-progress: [\"git worktree add\"]\n    done:\n      - cargo test\n      - gh pr create --fill\n  on_open: x\n";
+        assert_eq!(
+            shape(&parse(raw).unwrap()),
+            [
+                ("columns".to_string(), "[\"todo\", \"done\"]".to_string()),
+                (
+                    "hooks".to_string(),
+                    "{on_status: {in-progress: [\"git worktree add\"], done: [\"cargo test\", \"gh pr create --fill\"]}, on_open: \"x\"}".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn list_items_may_sit_at_their_key_s_indent() {
+        let raw = "hooks:\n  done:\n  - cargo test\n  after: x\n";
+        assert_eq!(shape(&parse(raw).unwrap())[0].1, "{done: [\"cargo test\"], after: \"x\"}");
+    }
+
+    #[test]
+    fn a_nested_entry_owns_its_lines() {
+        let raw = "hooks:\n  done: [a]\n\n  # comment\n  open: b\nnext: c\n";
+        let entries = parse(raw).unwrap();
+        assert_eq!(&raw[entries[0].span.clone()], "hooks:\n  done: [a]\n\n  # comment\n  open: b\n");
+        assert_eq!(entries[0].layout, Layout::Nested);
+        assert_eq!(entries[1].line, 6);
+    }
+
+    #[test]
+    fn reports_bad_indentation_with_its_line() {
+        let line = |raw: &str| parse(raw).unwrap_err().line;
+        assert_eq!(line("a: b\n  c: d\n"), 2); // indented under a key that has a value
+        assert_eq!(line("a:\n    b: c\n  d: e\n"), 3); // does not line up with its siblings
+        assert_eq!(line("a:\n  - x\n    - y\n"), 3); // items that do not line up
+        assert_eq!(line("a:\n\tb: c\n"), 2);
+        assert_eq!(line("a:\n  b: c\n  b: d\n"), 3); // duplicate nested key
+    }
+}

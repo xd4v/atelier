@@ -1,0 +1,596 @@
+//! The vault: every board and a summary of every task, kept current one file at a time
+//! (decisions.md §4).
+//!
+//! Loading and updating share one path: each file is parsed on its own (in parallel when loading
+//! from disk), then inserted. A file Atelier cannot read becomes a problem reported on that file;
+//! it never stops its board from loading.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::{fmt, fs, io};
+
+use crate::board::BoardConfig;
+use crate::task::{Task, TaskId};
+
+/// What a board shows of a task: read once, updated when its file changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskSummary {
+    pub id: TaskId,
+    pub title: Option<String>,
+    pub status: Option<String>,
+    pub assignee: Option<String>,
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Board {
+    name: String,
+    config: BoardConfig,
+    tasks: BTreeMap<TaskId, TaskSummary>,
+}
+
+/// A file Atelier could not use, by its path relative to the vault root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub path: PathBuf,
+    pub message: String,
+}
+
+/// A change to one file or folder, relative to the vault root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    Written { path: PathBuf, contents: String },
+    Removed { path: PathBuf },
+}
+
+/// Why an id names no single task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FindError {
+    Missing,
+    /// The id is in several boards (a file copied by hand); name it `board/id`.
+    Ambiguous(Vec<String>),
+}
+
+impl fmt::Display for FindError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FindError::Missing => write!(f, "no task has this id"),
+            FindError::Ambiguous(boards) => {
+                write!(f, "this id is in several boards ({}): use board/id", boards.join(", "))
+            }
+        }
+    }
+}
+
+impl std::error::Error for FindError {}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Vault {
+    boards: BTreeMap<String, Board>,
+    /// The boards each id is in: one, unless a file was copied by hand.
+    ids: HashMap<TaskId, BTreeSet<String>>,
+    /// Files that could not be read, and why.
+    problems: BTreeMap<PathBuf, String>,
+}
+
+/// Where the vault lives: `ATELIER_VAULT` if set (a leading `~/` is the home folder), otherwise
+/// `~/Atelier`.
+pub fn default_root(override_root: Option<&str>, home: Option<&Path>) -> Option<PathBuf> {
+    match override_root.filter(|root| !root.is_empty()) {
+        Some("~") => home.map(Path::to_path_buf),
+        Some(root) => match root.strip_prefix("~/") {
+            Some(rest) => home.map(|home| home.join(rest)),
+            None => Some(PathBuf::from(root)),
+        },
+        None => home.map(|home| home.join("Atelier")),
+    }
+}
+
+/// What a path in the vault is.
+enum Kind<'a> {
+    Board(&'a str),
+    Config(&'a str),
+    /// A task file: its board and its file name without `.md`.
+    Task(&'a str, &'a str),
+    Other,
+}
+
+fn kind(path: &Path) -> Kind<'_> {
+    let parts: Option<Vec<&str>> = path.components().map(|c| c.as_os_str().to_str()).collect();
+    let visible = |name: &str| !name.starts_with('.');
+    match parts.as_deref() {
+        Some(["boards", board]) if visible(board) => Kind::Board(board),
+        Some(["boards", board, "board.yml"]) if visible(board) => Kind::Config(board),
+        Some(["boards", board, file]) if visible(board) && visible(file) => match file.strip_suffix(".md") {
+            Some(stem) => Kind::Task(board, stem),
+            None => Kind::Other,
+        },
+        _ => Kind::Other,
+    }
+}
+
+/// One file, parsed on its own so loading can parse many in parallel.
+enum Parsed {
+    Config { board: String, config: Result<BoardConfig, String> },
+    Task { board: String, path: PathBuf, stem: String, task: Result<TaskSummary, String> },
+    Other,
+}
+
+fn parse(path: &Path, contents: &str) -> Parsed {
+    match kind(path) {
+        Kind::Config(board) => Parsed::Config {
+            board: board.to_string(),
+            config: BoardConfig::from_raw(contents).map_err(|e| format!("{e}; the board uses the default columns")),
+        },
+        Kind::Task(board, stem) => {
+            let task = TaskId::parse(stem)
+                .map_err(|_| {
+                    "a task's file name is its id: lowercase letters, digits and single hyphens, like `fix-auth.md`"
+                        .to_string()
+                })
+                .and_then(|id| Ok(TaskSummary::new(id, &Task::from_raw(contents).map_err(|e| e.to_string())?)));
+            Parsed::Task { board: board.to_string(), path: path.to_path_buf(), stem: stem.to_string(), task }
+        }
+        Kind::Board(_) | Kind::Other => Parsed::Other,
+    }
+}
+
+/// Reads and parses `files` (relative to `root`) on every core, in their given order.
+fn parse_in_parallel(root: &Path, files: &[PathBuf]) -> Vec<Parsed> {
+    let read = |path: &PathBuf| match fs::read_to_string(root.join(path)) {
+        Ok(contents) => parse(path, &contents),
+        Err(e) => unreadable(path, &e),
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let chunk = files.len().div_ceil(threads).max(64);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> =
+            files.chunks(chunk).map(|chunk| scope.spawn(move || chunk.iter().map(read).collect::<Vec<_>>())).collect();
+        workers.into_iter().flat_map(|worker| worker.join().expect("parsing a file never panics")).collect()
+    })
+}
+
+/// A file that exists but cannot be read as text.
+fn unreadable(path: &Path, error: &io::Error) -> Parsed {
+    let message = format!("cannot read this file: {error}");
+    match kind(path) {
+        Kind::Config(board) => Parsed::Config { board: board.to_string(), config: Err(message) },
+        Kind::Task(board, stem) => Parsed::Task {
+            board: board.to_string(),
+            path: path.to_path_buf(),
+            stem: stem.to_string(),
+            task: Err(message),
+        },
+        Kind::Board(_) | Kind::Other => Parsed::Other,
+    }
+}
+
+impl TaskSummary {
+    fn new(id: TaskId, task: &Task) -> TaskSummary {
+        TaskSummary {
+            id,
+            title: task.title().map(str::to_string),
+            status: task.status().map(str::to_string),
+            assignee: task.assignee().map(str::to_string),
+            tags: task.tags().into_iter().map(str::to_string).collect(),
+        }
+    }
+}
+
+impl Vault {
+    /// A vault from files given as (path relative to the vault root, contents).
+    pub fn from_raw<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vault {
+        let mut vault = Vault::default();
+        for (path, contents) in files {
+            vault.insert(parse(Path::new(path), contents));
+        }
+        vault
+    }
+
+    /// Reads the vault at `root` from disk, parsing files in parallel. Fails only when `root` is
+    /// not there; every file it cannot use becomes a problem.
+    pub fn load(root: &Path) -> io::Result<Vault> {
+        let mut vault = Vault::default();
+        let boards = match fs::read_dir(root.join("boards")) {
+            Ok(boards) => boards,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && root.is_dir() => return Ok(vault),
+            Err(e) => return Err(e),
+        };
+
+        let mut files = Vec::new();
+        for entry in boards {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let relative = Path::new("boards").join(&name);
+            if !matches!(kind(&relative), Kind::Board(_)) || !entry.path().is_dir() {
+                continue;
+            }
+            vault.board_mut(&name);
+            match fs::read_dir(entry.path()) {
+                Ok(entries) => {
+                    for file in entries {
+                        let file = match file {
+                            Ok(file) => file,
+                            Err(e) => {
+                                vault.problems.insert(relative.clone(), format!("cannot list every file here: {e}"));
+                                continue;
+                            }
+                        };
+                        let Ok(file_name) = file.file_name().into_string() else { continue };
+                        let path = relative.join(file_name);
+                        // The listing already knows the type; only a symlink needs a look at its target.
+                        let is_file =
+                            file.file_type().is_ok_and(|t| t.is_file() || (t.is_symlink() && file.path().is_file()));
+                        if !matches!(kind(&path), Kind::Other) && is_file {
+                            files.push(path);
+                        }
+                    }
+                }
+                Err(e) => {
+                    vault.problems.insert(relative, format!("cannot read this board's folder: {e}"));
+                }
+            }
+        }
+
+        for parsed in parse_in_parallel(root, &files) {
+            vault.insert(parsed);
+        }
+        Ok(vault)
+    }
+
+    /// Updates the vault for one changed file or folder, without a rescan. Returns the board that
+    /// changed, if any.
+    pub fn apply(&mut self, change: Change) -> Option<String> {
+        match change {
+            Change::Written { path, contents } => self.insert(parse(&path, &contents)),
+            Change::Removed { path } => self.remove(&path),
+        }
+    }
+
+    fn insert(&mut self, parsed: Parsed) -> Option<String> {
+        match parsed {
+            Parsed::Config { board, config } => {
+                let path = config_path(&board);
+                let config = match config {
+                    Ok(config) => {
+                        self.problems.remove(&path);
+                        config
+                    }
+                    Err(message) => {
+                        self.problems.insert(path, message);
+                        BoardConfig::default()
+                    }
+                };
+                self.board_mut(&board).config = config;
+                Some(board)
+            }
+            Parsed::Task { board, path, stem, task } => {
+                self.forget_task(&board, &stem);
+                match task {
+                    Ok(summary) => {
+                        self.problems.remove(&path);
+                        self.ids.entry(summary.id.clone()).or_default().insert(board.clone());
+                        self.board_mut(&board).tasks.insert(summary.id.clone(), summary);
+                    }
+                    Err(message) => {
+                        self.problems.insert(path, message);
+                        self.board_mut(&board);
+                    }
+                }
+                Some(board)
+            }
+            Parsed::Other => None,
+        }
+    }
+
+    fn remove(&mut self, path: &Path) -> Option<String> {
+        match kind(path) {
+            Kind::Board(name) => {
+                let board = self.boards.remove(name)?;
+                for id in board.tasks.keys() {
+                    self.forget_id(id, name);
+                }
+                self.problems.retain(|problem, _| !problem.starts_with(path));
+                Some(board.name)
+            }
+            Kind::Config(name) => {
+                self.problems.remove(path);
+                let board = self.boards.get_mut(name)?;
+                board.config = BoardConfig::default();
+                Some(board.name.clone())
+            }
+            Kind::Task(name, stem) => {
+                self.problems.remove(path);
+                self.boards.contains_key(name).then(|| {
+                    self.forget_task(name, stem);
+                    name.to_string()
+                })
+            }
+            Kind::Other => None,
+        }
+    }
+
+    fn board_mut(&mut self, name: &str) -> &mut Board {
+        self.boards.entry(name.to_string()).or_insert_with(|| Board {
+            name: name.to_string(),
+            config: BoardConfig::default(),
+            tasks: BTreeMap::new(),
+        })
+    }
+
+    /// Drops the task a board holds under a file name, if any.
+    fn forget_task(&mut self, board: &str, stem: &str) {
+        let Ok(id) = TaskId::parse(stem) else { return };
+        if self.boards.get_mut(board).and_then(|b| b.tasks.remove(&id)).is_some() {
+            self.forget_id(&id, board);
+        }
+    }
+
+    fn forget_id(&mut self, id: &TaskId, board: &str) {
+        if let Some(boards) = self.ids.get_mut(id) {
+            boards.remove(board);
+            if boards.is_empty() {
+                self.ids.remove(id);
+            }
+        }
+    }
+
+    pub fn boards(&self) -> impl Iterator<Item = &Board> {
+        self.boards.values()
+    }
+
+    pub fn board(&self, name: &str) -> Option<&Board> {
+        self.boards.get(name)
+    }
+
+    /// The one task with this id, across every board.
+    pub fn find(&self, id: &TaskId) -> Result<(&Board, &TaskSummary), FindError> {
+        let boards = self.ids.get(id).ok_or(FindError::Missing)?;
+        if boards.len() > 1 {
+            return Err(FindError::Ambiguous(boards.iter().cloned().collect()));
+        }
+        let board = boards.iter().next().and_then(|name| self.boards.get(name)).ok_or(FindError::Missing)?;
+        let task = board.tasks.get(id).ok_or(FindError::Missing)?;
+        Ok((board, task))
+    }
+
+    /// Whether an id is used anywhere in the vault: new ids must not be (§3).
+    pub fn is_taken(&self, id: &str) -> bool {
+        TaskId::parse(id).is_ok_and(|id| self.ids.contains_key(&id))
+    }
+
+    /// Every file Atelier could not use, and why, in path order. Walks every task: for the status
+    /// bar and `atl`, not for a frame.
+    pub fn problems(&self) -> Vec<Problem> {
+        let mut problems = self.problems.clone();
+        let mut add = |path: PathBuf, message: String| {
+            problems.entry(path).and_modify(|m| *m = format!("{m}; {message}")).or_insert(message);
+        };
+        for (id, boards) in self.ids.iter().filter(|(_, boards)| boards.len() > 1) {
+            for board in boards {
+                let others: Vec<&str> = boards.iter().filter(|b| *b != board).map(String::as_str).collect();
+                add(
+                    task_path(board, id),
+                    format!("`{id}` is also a task in {}: ids are unique across the vault", others.join(", ")),
+                );
+            }
+        }
+        for board in self.boards.values() {
+            for task in board.tasks.values() {
+                if let Some(status) = task.status.as_deref().filter(|s| !board.config.columns.iter().any(|c| c == s)) {
+                    let shown = board.column_of(task);
+                    add(
+                        task_path(&board.name, &task.id),
+                        format!("status `{status}` is not a column of this board; it shows in `{shown}`"),
+                    );
+                }
+            }
+        }
+        problems.into_iter().map(|(path, message)| Problem { path, message }).collect()
+    }
+}
+
+impl Board {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn config(&self) -> &BoardConfig {
+        &self.config
+    }
+
+    pub fn tasks(&self) -> impl Iterator<Item = &TaskSummary> {
+        self.tasks.values()
+    }
+
+    pub fn task(&self, id: &TaskId) -> Option<&TaskSummary> {
+        self.tasks.get(id)
+    }
+
+    /// The column a task shows in: its status, or the first column when it has none or one this
+    /// board does not have.
+    pub fn column_of(&self, task: &TaskSummary) -> &str {
+        let first = &self.config.columns[0];
+        task.status.as_deref().and_then(|s| self.config.columns.iter().find(|c| *c == s)).unwrap_or(first)
+    }
+}
+
+fn config_path(board: &str) -> PathBuf {
+    Path::new("boards").join(board).join("board.yml")
+}
+
+fn task_path(board: &str, id: &TaskId) -> PathBuf {
+    Path::new("boards").join(board).join(format!("{id}.md"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(s: &str) -> TaskId {
+        TaskId::parse(s).unwrap()
+    }
+
+    fn task(title: &str, status: &str) -> String {
+        format!("---\nstatus: {status}\nassignee: david\ntags: [a]\n---\n\n# {title}\n")
+    }
+
+    fn written(path: &str, contents: &str) -> Change {
+        Change::Written { path: path.into(), contents: contents.into() }
+    }
+
+    fn problem_paths(vault: &Vault) -> Vec<String> {
+        vault.problems().into_iter().map(|p| p.path.to_string_lossy().into_owned()).collect()
+    }
+
+    fn sample() -> Vault {
+        let undo = task("Undo for task moves", "todo");
+        let drag = task("Drag cards", "in-progress");
+        let landing = task("Landing page", "todo");
+        Vault::from_raw([
+            ("boards/monom-core/board.yml", "columns: [todo, in-progress, done]\n"),
+            ("boards/monom-core/undo-task-moves.md", undo.as_str()),
+            ("boards/monom-core/drag-cards.md", drag.as_str()),
+            ("boards/website/landing-page.md", landing.as_str()),
+        ])
+    }
+
+    #[test]
+    fn lists_boards_and_their_tasks() {
+        let vault = sample();
+        assert_eq!(vault.boards().map(Board::name).collect::<Vec<_>>(), ["monom-core", "website"]);
+        let core = vault.board("monom-core").unwrap();
+        assert_eq!(core.config().columns, ["todo", "in-progress", "done"]);
+        let undo = core.task(&id("undo-task-moves")).unwrap();
+        assert_eq!(undo.title.as_deref(), Some("Undo for task moves"));
+        assert_eq!(undo.status.as_deref(), Some("todo"));
+        assert_eq!(undo.assignee.as_deref(), Some("david"));
+        assert_eq!(undo.tags, ["a"]);
+        assert_eq!(vault.board("website").unwrap().config(), &BoardConfig::default());
+        assert!(vault.problems().is_empty());
+    }
+
+    #[test]
+    fn finds_tasks_by_id_across_boards() {
+        let vault = sample();
+        let (board, task) = vault.find(&id("landing-page")).unwrap();
+        assert_eq!((board.name(), task.id.as_str()), ("website", "landing-page"));
+        assert_eq!(vault.find(&id("nope")), Err(FindError::Missing));
+        assert!(vault.is_taken("drag-cards") && !vault.is_taken("drag"));
+    }
+
+    #[test]
+    fn a_bad_file_is_a_problem_on_that_file_only() {
+        let good = task("Good", "todo");
+        let vault = Vault::from_raw([
+            ("boards/b/board.yml", "columns: [todo, todo]\n"),
+            ("boards/b/good.md", good.as_str()),
+            ("boards/b/broken.md", "no frontmatter\n"),
+            ("boards/b/Not An Id.md", good.as_str()),
+        ]);
+        let board = vault.board("b").unwrap();
+        assert_eq!(board.tasks().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["good"]);
+        assert_eq!(board.config(), &BoardConfig::default());
+        assert_eq!(problem_paths(&vault), ["boards/b/Not An Id.md", "boards/b/board.yml", "boards/b/broken.md"]);
+        let messages: Vec<String> = vault.problems().into_iter().map(|p| p.message).collect();
+        assert!(messages[1].contains("line 1"), "{messages:?}");
+    }
+
+    #[test]
+    fn ignores_what_is_not_a_board_file() {
+        let t = task("T", "todo");
+        let vault = Vault::from_raw([
+            ("README.md", t.as_str()),
+            ("boards/stray.md", t.as_str()),
+            ("boards/b/.t.md.123-0.atelier-tmp", t.as_str()),
+            ("boards/b/.hidden.md", t.as_str()),
+            ("boards/b/notes.txt", "x"),
+            ("boards/b/sub/deep.md", t.as_str()),
+            ("boards/.git/x.md", t.as_str()),
+            ("boards/b/real.md", t.as_str()),
+        ]);
+        assert_eq!(vault.boards().map(Board::name).collect::<Vec<_>>(), ["b"]);
+        assert_eq!(vault.board("b").unwrap().tasks().count(), 1);
+        assert!(vault.problems().is_empty());
+    }
+
+    #[test]
+    fn an_id_in_two_boards_is_reported_on_both_until_one_goes() {
+        let t = task("T", "todo");
+        let mut vault = Vault::from_raw([("boards/a/copied.md", t.as_str()), ("boards/b/copied.md", t.as_str())]);
+        assert_eq!(vault.find(&id("copied")), Err(FindError::Ambiguous(vec!["a".into(), "b".into()])));
+        assert_eq!(problem_paths(&vault), ["boards/a/copied.md", "boards/b/copied.md"]);
+
+        vault.apply(Change::Removed { path: "boards/b/copied.md".into() });
+        assert_eq!(vault.find(&id("copied")).unwrap().0.name(), "a");
+        assert!(vault.problems().is_empty());
+    }
+
+    #[test]
+    fn apply_updates_one_task() {
+        let mut vault = sample();
+        let changed = vault.apply(written("boards/monom-core/drag-cards.md", &task("Drag cards", "done")));
+        assert_eq!(changed.as_deref(), Some("monom-core"));
+        assert_eq!(vault.find(&id("drag-cards")).unwrap().1.status.as_deref(), Some("done"));
+
+        vault.apply(written("boards/website/new-page.md", &task("New page", "todo")));
+        assert!(vault.is_taken("new-page"));
+
+        vault.apply(Change::Removed { path: "boards/monom-core/undo-task-moves.md".into() });
+        assert!(!vault.is_taken("undo-task-moves"));
+        assert_eq!(vault.apply(written("boards/b/notes.txt", "x")), None);
+    }
+
+    #[test]
+    fn apply_clears_a_problem_once_the_file_is_fixed() {
+        let mut vault = Vault::from_raw([("boards/b/t.md", "broken\n")]);
+        assert_eq!(problem_paths(&vault), ["boards/b/t.md"]);
+        vault.apply(written("boards/b/t.md", &task("T", "todo")));
+        assert!(vault.problems().is_empty());
+        vault.apply(written("boards/b/t.md", "broken again\n"));
+        assert!(!vault.is_taken("t"));
+        assert_eq!(problem_paths(&vault), ["boards/b/t.md"]);
+    }
+
+    #[test]
+    fn apply_reads_a_new_board_yml_and_removing_a_board_removes_everything_in_it() {
+        let mut vault = sample();
+        vault.apply(written("boards/website/board.yml", "columns: [draft, live]\n"));
+        assert_eq!(vault.board("website").unwrap().config().columns, ["draft", "live"]);
+        vault.apply(Change::Removed { path: "boards/website/board.yml".into() });
+        assert_eq!(vault.board("website").unwrap().config(), &BoardConfig::default());
+
+        vault.apply(written("boards/website/broken.md", "x"));
+        assert_eq!(vault.apply(Change::Removed { path: "boards/website".into() }).as_deref(), Some("website"));
+        assert!(vault.board("website").is_none());
+        assert!(!vault.is_taken("landing-page"));
+        assert!(vault.problems().is_empty());
+    }
+
+    #[test]
+    fn a_task_shows_in_its_status_column_or_the_first() {
+        let vault = Vault::from_raw([
+            ("boards/b/board.yml", "columns: [todo, doing]\n"),
+            ("boards/b/a.md", "---\nstatus: doing\n---\n"),
+            ("boards/b/b.md", "---\n---\n"),
+            ("boards/b/c.md", "---\nstatus: blocked\n---\n"),
+        ]);
+        let board = vault.board("b").unwrap();
+        let column = |task: &str| board.column_of(board.task(&id(task)).unwrap()).to_string();
+        assert_eq!((column("a"), column("b"), column("c")), ("doing".into(), "todo".into(), "todo".into()));
+        let problems = vault.problems();
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].path, PathBuf::from("boards/b/c.md"));
+        assert!(problems[0].message.contains("blocked"), "{}", problems[0].message);
+    }
+
+    #[test]
+    fn the_default_root_is_atelier_in_home_unless_overridden() {
+        let home = Path::new("/Users/d");
+        assert_eq!(default_root(None, Some(home)), Some(PathBuf::from("/Users/d/Atelier")));
+        assert_eq!(default_root(Some(""), Some(home)), Some(PathBuf::from("/Users/d/Atelier")));
+        assert_eq!(default_root(Some("~/vault"), Some(home)), Some(PathBuf::from("/Users/d/vault")));
+        assert_eq!(default_root(Some("/data/v"), None), Some(PathBuf::from("/data/v")));
+        assert_eq!(default_root(None, None), None);
+    }
+}

@@ -93,7 +93,9 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 
 **Boards live in a vault, not inside code repos.**
 
-- Path: `~/Atelier/boards/<board>/<task>.md`, plus `board.yml` per board.
+- Path: `~/Atelier/boards/<board>/<task>.md`, plus `board.yml` per board. `ATELIER_VAULT` overrides the location (a leading `~/` is your home folder).
+- **A board is any folder in `boards/`.** `board.yml` is optional: without one, or without `columns`, a board has `todo`, `in-progress`, `review`, `done`. Unknown keys in it are ignored, so a newer file still loads.
+- **A file Atelier cannot read is reported on that file**, with its line, and never stops its board from loading: a malformed `board.yml` falls back to the default columns, a broken task is left out. A task whose `status` is not a column shows in the first column, and its file is flagged.
 - **A board is a project, not a repo.** Its tasks can work in any repos.
 - Tasks reference code repos by **remote URL** (paths differ per machine; resolved locally, §5).
 - Why: avoids the branch trap (status changes invisible until merged), supports cross-repo and non-code tasks, keeps card-move commits out of code history, one sync for all boards.
