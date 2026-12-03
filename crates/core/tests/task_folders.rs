@@ -211,3 +211,59 @@ fn a_repo_is_cloned_from_its_url_as_written_or_over_https() {
     assert_eq!(clone_url("git@github.com:org/api.git"), "git@github.com:org/api.git");
     assert_eq!(clone_url("https://github.com/org/api"), "https://github.com/org/api");
 }
+
+#[test]
+fn a_new_branch_starts_at_the_default_branch_not_at_what_the_clone_has_checked_out() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "github.com/org/api");
+    let main = git(&api, &["rev-parse", "HEAD"]);
+    git(&api, &["checkout", "-q", "-b", "my-feature"]);
+    std::fs::write(api.join("FEATURE"), "half done\n").unwrap();
+    git(&api, &["add", "FEATURE"]);
+    git(&api, &["commit", "-q", "-m", "half done"]);
+    let before = state(&api);
+    let work = dir.0.join("work");
+    let plan = plan(
+        &work,
+        "core",
+        &task(),
+        &["github.com/org/api"],
+        &Clones::from([("github.com/org/api".to_string(), api.clone())]),
+    );
+    assert_eq!(prepare(&work, &plan).errors, Vec::<String>::new());
+    assert_eq!(git(&plan.dir.join("api"), &["rev-parse", "HEAD"]), main, "from main, not from my-feature");
+    assert_eq!(state(&api), before, "still on my-feature, as it was");
+}
+
+#[test]
+fn the_remote_s_default_branch_comes_first() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "github.com/org/api");
+    git(&api, &["checkout", "-q", "-b", "trunk"]);
+    std::fs::write(api.join("TRUNK"), "the real default\n").unwrap();
+    git(&api, &["add", "TRUNK"]);
+    git(&api, &["commit", "-q", "-m", "trunk"]);
+    let trunk = git(&api, &["rev-parse", "HEAD"]);
+    git(&api, &["update-ref", "refs/remotes/origin/trunk", &trunk]);
+    git(&api, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+    git(&api, &["checkout", "-q", "main"]);
+    let work = dir.0.join("work");
+    let plan = plan(
+        &work,
+        "core",
+        &task(),
+        &["github.com/org/api"],
+        &Clones::from([("github.com/org/api".to_string(), api.clone())]),
+    );
+    assert_eq!(prepare(&work, &plan).errors, Vec::<String>::new());
+    assert_eq!(git(&plan.dir.join("api"), &["rev-parse", "HEAD"]), trunk, "origin/HEAD says trunk");
+}
+
+#[test]
+fn a_repo_that_looks_like_an_option_is_never_one() {
+    let dir = TempDir::new();
+    let marker = dir.0.join("ran");
+    let evil = format!("--upload-pack=touch {}", marker.display());
+    assert!(clone_into(&evil, &dir.0).is_err());
+    assert!(!marker.exists(), "nothing ran");
+}

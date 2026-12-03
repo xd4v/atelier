@@ -44,8 +44,13 @@ impl Machine {
     pub fn here(vault: &Path) -> Machine {
         let home = std::env::home_dir();
         let work = task_folder::work_root(vault, std::env::var("ATELIER_WORK").ok().as_deref(), home.as_deref());
-        let support = home.unwrap_or_default().join("Library/Application Support/Atelier");
-        Machine { work, clones: support.join("repos.json") }
+        // With no home folder, the vault's own state folder: never a path relative to wherever
+        // the app was started.
+        let clones = match home {
+            Some(home) => home.join("Library/Application Support/Atelier/repos.json"),
+            None => vault.join(atelier_core::state::STATE_DIR).join("repos.json"),
+        };
+        Machine { work, clones }
     }
 }
 

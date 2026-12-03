@@ -21,6 +21,8 @@ pub fn run_waiting(dir: &Path, args: &[&str], timeout: Duration) -> Result<Strin
         .arg(dir)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
+        // SSH never asks either (a host key, a passphrase helper), unless you set its command.
+        .env("GIT_SSH_COMMAND", std::env::var("GIT_SSH_COMMAND").unwrap_or_else(|_| "ssh -o BatchMode=yes".into()))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

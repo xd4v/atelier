@@ -175,16 +175,17 @@ fn ensure_worktree(worktree: &Planned, branch: &str) -> Result<bool, String> {
 }
 
 /// Where a new task branch starts: the clone's default branch as it is locally (its local branch
-/// if there is one, else the remote's), or its current commit when it has no default.
+/// if there is one, else the remote's), else `main` or `master`.
 fn default_base(clone: &Path) -> String {
-    let Ok(remote) = git::run(clone, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]) else {
-        return "HEAD".to_string();
-    };
-    let local = remote.strip_prefix("origin/").unwrap_or(&remote).to_string();
-    match git::run(clone, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{local}")]) {
-        Ok(_) => local,
-        Err(_) => remote,
+    let has =
+        |branch: &str| git::run(clone, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
+    if let Ok(remote) = git::run(clone, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]) {
+        let local = remote.strip_prefix("origin/").unwrap_or(&remote).to_string();
+        return if has(&local) { local } else { remote };
     }
+    // No word from the remote: the usual default names, never the clone's own checkout (a feature
+    // branch you are on); only with neither, its current commit.
+    ["main", "master"].into_iter().find(|branch| has(branch)).map_or_else(|| "HEAD".to_string(), String::from)
 }
 
 /// Remembers `folder` as this machine's clone of `repo`, once its `origin` says it is that repo.
@@ -216,7 +217,8 @@ pub fn clone_into(repo: &str, parent: &Path) -> Result<PathBuf, String> {
         return Err(format!("{} is already there: link it instead", dest.display()));
     }
     let target = dest.to_string_lossy().into_owned();
-    git::run_waiting(parent, &["clone", "--quiet", &clone_url(repo), &target], CLONE_TIMEOUT)?;
+    // `--`: whatever `repos:` says (agents write task files) is a URL, never an option.
+    git::run_waiting(parent, &["clone", "--quiet", "--", &clone_url(repo), &target], CLONE_TIMEOUT)?;
     Ok(dest)
 }
 
