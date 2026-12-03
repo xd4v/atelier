@@ -158,11 +158,14 @@ fn clears_to_the_prompt(session: &Session) {
 
 #[test]
 fn zsh_reports_its_commands() {
-    reports_commands(
+    let session = reports_commands(
         "/bin/zsh",
         (".zshrc", "export ATELIER_TEST_RC=yes\nPS1='$ '\n_mine() { MINE=1 }\nprecmd_functions+=(_mine)\n"),
         "(exit 3)",
     );
+    // In vi mode the key starts like Escape; zsh still reads it whole.
+    run(&session, "bindkey -v");
+    clears_to_the_prompt(&session);
 }
 
 #[test]

@@ -1101,6 +1101,20 @@ mod tests {
         false
     }
 
+    #[gpui::test]
+    fn your_shell_starts_the_way_the_app_prepared_it(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let program = ("/bin/sh".to_string(), vec!["-c".to_string(), "echo \"started $HOW\"; sleep 5".to_string()]);
+        let env = [("HOW".to_string(), "prepared".to_string())].into();
+        cx.update(|cx| cx.set_global(ShellStart { program, env }));
+        let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(None, None, window, cx));
+        let started = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.screen_text().contains("started prepared"))
+        };
+        assert!(wait_for(&view, cx, started), "{}", view.read_with(cx, |view, _| view.screen_text()));
+        assert_eq!(view.read_with(cx, |view, _| view.title.clone()), header_title(None), "the header names your shell");
+    }
+
     /// A pane running `sh -c script`, focused, drawn once the screen shows `ready`.
     fn pane<'a>(
         script: &str,
