@@ -187,6 +187,9 @@ regression is a number, not a feeling.
 - **Done when:** zsh, bash 3.2 and bash 5 each report command text, cwd, exit code and duration in
   an integration test, a failing command and a `cd` included, and the user's own rc file still
   runs.
+- ⌘K clears the pane, screen and scrollback, keeping the prompt being typed on: from its prompt
+  mark, so a two-line prompt survives whole; else the cursor's line. Nothing in a full-screen
+  program. Added to the M1.4 keymap (§16 Terminal).
 - **Plan first because:** it sits in every user's shell startup; a mistake there breaks their
   terminal.
 
@@ -356,7 +359,7 @@ Each matches its mockup by screenshot.
 - [ ] **M5.2 Views and the filter query**, New view on ⌘F from a board · PLAN FIRST (the query grammar) · `atelier-board-views-menu`, `atelier-new-view`
 - [ ] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu`
-- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 24 first (§18 item 10); rebinding edits the M1.4 keymap
+- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 25 first (§18 item 10); rebinding edits the M1.4 keymap
 - [ ] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · blocked on M3.2, M2.3 and a signed bundle: `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, diff, General, light theme** · DESIGN FIRST (§18)
 

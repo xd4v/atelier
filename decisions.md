@@ -220,6 +220,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Even out splits | ⌃⇧⌘= |
   | Rename pane | ⌘R |
   | Edit or preview | ⇧⌘V |
+  | Clear the pane, scrollback included | ⌘K |
   | Clear screen, keep scrollback | ⇧⌘K |
   | Terminal text bigger / smaller / reset | ⌃⌘= / ⌃⌘- / ⌃⌘0 |
   | **window** | |
@@ -465,7 +466,7 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `
 - The cursor is a blue block where you type (`#7C9CFF`), blinking every 1.1 s; still when macOS reduces motion.
 - Selecting: drag for characters, double-click for a word, triple-click for a line; Shift takes the mouse back from a program that asked for it. Selected text is washed in `#2A2B32`. ⌘C copies without a final newline, so pasting a copied line into a shell never runs it; ⌘V pastes bracketed when the program asks, with any escape byte removed so a paste cannot break out of its brackets.
 - A program's bell never notifies (only waiting does, §7). Nothing shows while you look at the pane that rang; when its task is out of view, its task row's meta line says `bell`.
-- ⌃⌘= and ⌃⌘- step the terminal text by 1 px in this window, from 8 to 32 px, rows keeping their proportion on whole pixels; ⌃⌘0 returns to the Theme setting. ⇧⌘K clears the screen and keeps the scrollback.
+- ⌃⌘= and ⌃⌘- step the terminal text by 1 px in this window, from 8 to 32 px, rows keeping their proportion on whole pixels; ⌃⌘0 returns to the Theme setting. ⌘K clears the pane, screen and scrollback, keeping the prompt you are typing on (its prompt mark says where it starts, multi-line prompts included; else the cursor's line); in a full-screen program it does nothing. ⇧⌘K clears the screen and keeps the scrollback.
 - The wheel scrolls history (10,000 lines); typing returns to the live screen. In a full-screen program it sends arrow keys, or mouse reports when the program asked for the mouse.
 - Programs' 16 colours are a muted set made for the ground, none of them lime, blue or coral, so program output never borrows the meaning of an agent working, your move, or a failure. The values live in the theme module.
 
@@ -527,7 +528,7 @@ Still to draw:
 7. ~~**Away from the window:** the macOS notification and Dock badge when an agent starts waiting.~~ Drawn: `atelier-notifications` (§7).
 8. **Settings → General.**
 9. **Light theme.**
-10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 24, in the same four groups.
+10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 25, in the same four groups.
 11. **Find in a terminal pane** (§6 Open).
 12. **The file reader** (§6 Space, ⌘-click). A brief: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).
 
