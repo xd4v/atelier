@@ -644,7 +644,8 @@ mod tests {
 
         // One file edited elsewhere, once the watcher has read it: applied, the columns rebuilt,
         // drawn. The UI thread's whole share of an edit.
-        let edited = (0..50).map(|i| {
+        // Every todo task once: 400 samples, so the p99 is a percentile and not one unlucky edit.
+        let edited = (0..400).map(|i| {
             let contents = format!("---\nstatus: review\n---\n# Edited {i}\n");
             let change = atelier_core::vault::Change::Written {
                 path: format!("boards/big/todo-{i}.md").into(),

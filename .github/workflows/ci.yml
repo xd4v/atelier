@@ -37,12 +37,12 @@ jobs:
           ATELIER_BUDGET_FACTOR: "2"
       - name: board budget
         # A 1,000-task board, drawn with the real text system: scrolling and an edited file.
-        run: cargo test --locked -p atelier-app a_thousand -- --ignored --nocapture
+        run: cargo test --profile budget --locked -p atelier-app a_thousand -- --ignored --nocapture
         env:
           ATELIER_BUDGET_FACTOR: "2"
       - name: file reader budget
         # An 8 MB file opened at its middle, drawn with the real text system.
-        run: cargo test --locked -p atelier-app a_large_file -- --ignored --nocapture
+        run: cargo test --profile budget --locked -p atelier-app a_large_file -- --ignored --nocapture
         env:
           ATELIER_BUDGET_FACTOR: "2"
       - name: vault load budget
