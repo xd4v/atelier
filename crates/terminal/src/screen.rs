@@ -39,6 +39,8 @@ pub struct Run {
     pub italic: bool,
     pub underline: bool,
     pub strikeout: bool,
+    /// Every character in it is two columns wide; otherwise every one is one column.
+    pub wide: bool,
 }
 
 /// Where the cursor is drawn, and how.
@@ -204,6 +206,7 @@ struct Style {
     italic: bool,
     underline: bool,
     strikeout: bool,
+    wide: bool,
 }
 
 impl Style {
@@ -235,6 +238,7 @@ impl Style {
             italic: flags.contains(Flags::ITALIC),
             underline: flags.intersects(Flags::ALL_UNDERLINES),
             strikeout: flags.contains(Flags::STRIKEOUT),
+            wide: flags.contains(Flags::WIDE_CHAR),
         }
     }
 
@@ -249,6 +253,7 @@ impl Style {
             italic: self.italic,
             underline: self.underline,
             strikeout: self.strikeout,
+            wide: self.wide,
         }
     }
 }
@@ -262,6 +267,7 @@ impl From<&Run> for Style {
             italic: run.italic,
             underline: run.underline,
             strikeout: run.strikeout,
+            wide: run.wide,
         }
     }
 }
@@ -339,10 +345,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn wide_characters_take_two_columns() {
+    fn wide_characters_take_two_columns_in_runs_of_their_own() {
+        // A view pins every glyph of a run to one width: wide and narrow never share a run.
         let runs = row(&term("a漢字b"), 0, &PALETTE);
-        assert_eq!(texts(&runs), [(0, "a漢字b")]);
-        assert_eq!(runs[0].columns, 6);
+        assert_eq!(texts(&runs), [(0, "a"), (1, "漢字"), (5, "b")]);
+        assert_eq!(runs.iter().map(|r| (r.columns, r.wide)).collect::<Vec<_>>(), [(1, false), (4, true), (1, false)]);
     }
 
     fn feed(term: &mut Term<VoidListener>, bytes: &str) {

@@ -131,6 +131,12 @@ regression is a number, not a feeling.
 - *Agreed:* a fifth crate `terminal` (no GPUI); alacritty's own PTY layer, no `portable-pty`; a
   muted 16-colour set; 20 px rows. Output wakes the UI through a coalescing signal, at most one
   pending; the view re-shapes only damaged rows.
+- *Measured* (`crates/terminal/tests/budget.rs`, dev Mac, release): a keystroke reaches the grid
+  in 53 µs median, 225 µs p99; 80-column output streams at 78 MB/s, the macOS PTY's own ceiling
+  for that stream (76 MB/s by `script`); a typed line reaches the program during a flood in
+  0.9 ms median, 2.3 ms p99, none dropped. `yes` runs at only 2 MB/s, as it does for `script`:
+  macOS's PTY spends that time on newlines, one every two bytes. Drawing cost per frame is logged
+  by the app with `ATELIER_FRAME_LOG=1`.
 
 ### M1.3 Terminal fidelity · GO
 - Selection and copy, paste (bracketed), scrollback with a cap, mouse reporting, cursor shapes
