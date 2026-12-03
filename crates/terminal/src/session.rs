@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use alacritty_terminal::Term;
@@ -46,6 +47,9 @@ pub struct Session {
     wakeup: Wakeup,
     size: GridSize,
     palette: Palette,
+    /// Whether history may be scrolled into view: typing then returns to the live screen. Most
+    /// keystrokes find it false and leave the emulator unlocked.
+    scrolled: AtomicBool,
 }
 
 /// What the reader thread reports, read by the view between frames.
@@ -160,7 +164,15 @@ impl Session {
         let sender = event_loop.channel();
         lock(&state).sender = Some(sender.clone());
         event_loop.spawn();
-        Ok(Session { term, sender, state, wakeup, size: options.size, palette: options.palette })
+        Ok(Session {
+            term,
+            sender,
+            state,
+            wakeup,
+            size: options.size,
+            palette: options.palette,
+            scrolled: AtomicBool::new(false),
+        })
     }
 
     /// Bytes for the program, in order. Typing returns the screen to its live end, as in any
@@ -169,7 +181,9 @@ impl Session {
         if self.exit_code().is_some() {
             return false;
         }
-        screen::scroll_to_bottom(&mut self.term.lock());
+        if self.scrolled.swap(false, Ordering::Relaxed) {
+            screen::scroll_to_bottom(&mut self.term.lock());
+        }
         self.sender.send(Msg::Input(bytes.into())).is_ok()
     }
 
@@ -238,7 +252,9 @@ impl Session {
 
     /// Scrolls through history: positive is up, into older lines.
     pub fn scroll(&self, lines: i32) {
-        screen::scroll(&mut self.term.lock(), lines);
+        let mut term = self.term.lock();
+        screen::scroll(&mut term, lines);
+        self.scrolled.store(term.grid().display_offset() > 0, Ordering::Relaxed);
     }
 }
 
