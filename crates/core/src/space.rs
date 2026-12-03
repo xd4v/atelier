@@ -77,6 +77,34 @@ impl Default for Layout {
 }
 
 impl Layout {
+    /// A layout rebuilt from a saved tree: duplicate ids are refused, ratios kept in range, a
+    /// focus on a pane that is not there moves to the first pane, and names are kept only for
+    /// panes that are.
+    pub fn restore(mut root: Node, focused: PaneId, mut names: BTreeMap<PaneId, String>) -> Result<Layout, String> {
+        let mut panes = Vec::new();
+        let mut splits = Vec::new();
+        root.ids(&mut panes, &mut splits);
+        let unique = |ids: &mut Vec<u64>| {
+            ids.sort_unstable();
+            ids.windows(2).all(|pair| pair[0] != pair[1])
+        };
+        let (mut pane_ids, mut split_ids): (Vec<u64>, Vec<u64>) =
+            (panes.iter().map(|p| p.0).collect(), splits.iter().map(|s| s.0).collect());
+        if !unique(&mut pane_ids) || !unique(&mut split_ids) {
+            return Err("a pane or a split appears twice".into());
+        }
+        root.clamp_ratios();
+        names.retain(|pane, name| panes.contains(pane) && !name.trim().is_empty());
+        let focused = if panes.contains(&focused) { focused } else { panes[0] };
+        let next_id = pane_ids.iter().chain(&split_ids).max().map_or(0, |max| max + 1);
+        Ok(Layout { root, focused, next_id, names })
+    }
+
+    /// Every pane's name, by pane.
+    pub fn names(&self) -> &BTreeMap<PaneId, String> {
+        &self.names
+    }
+
     pub fn root(&self) -> &Node {
         &self.root
     }
@@ -228,6 +256,25 @@ impl Split {
 }
 
 impl Node {
+    fn ids(&self, panes: &mut Vec<PaneId>, splits: &mut Vec<SplitId>) {
+        match self {
+            Node::Pane(pane) => panes.push(*pane),
+            Node::Split(split) => {
+                splits.push(split.id);
+                split.first.ids(panes, splits);
+                split.second.ids(panes, splits);
+            }
+        }
+    }
+
+    fn clamp_ratios(&mut self) {
+        if let Node::Split(split) = self {
+            split.ratio = split.ratio.clamp(MIN_RATIO, 1.0 - MIN_RATIO);
+            split.first.clamp_ratios();
+            split.second.clamp_ratios();
+        }
+    }
+
     fn place(&self, rect: Rect, rects: &mut Vec<(PaneId, Rect)>) {
         match self {
             Node::Pane(pane) => rects.push((*pane, rect)),

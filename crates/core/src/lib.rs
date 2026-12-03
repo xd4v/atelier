@@ -7,8 +7,10 @@ pub mod fs;
 pub mod json;
 pub mod ops;
 pub mod space;
+pub mod space_file;
 pub mod task;
 pub mod vault;
+pub mod windows;
 
 mod text;
 mod yaml;
