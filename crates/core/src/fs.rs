@@ -43,6 +43,20 @@ pub fn write_if_unchanged(path: &Path, read: Option<&str>, contents: &[u8]) -> i
     Ok(true)
 }
 
+/// Removes `path` only if it still holds `read`: whether it is gone. Gone already counts.
+pub fn remove_if_unchanged(path: &Path, read: &str) -> io::Result<bool> {
+    match fs::read_to_string(path) {
+        Ok(now) if now != read => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(e) => return Err(e),
+        Ok(_) => {}
+    }
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(true),
+    }
+}
+
 /// Creates `path` with `contents`, atomically, and only if nothing is there yet: never overwrites.
 /// The file is written in full beside `path`, then linked to it: a link fails rather than replaces
 /// when the name is taken, so two creators can never overwrite each other.

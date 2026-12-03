@@ -351,6 +351,12 @@ impl Profile {
     /// Adds Atelier's hooks. Before the first write, the file as it was (or that there was none) is
     /// kept in `backups`, with what was written; connecting again changes nothing.
     pub fn connect(&self, atl: &Path, backups: &Path) -> Result<(), String> {
+        self.connect_with(atl, backups, &mut || {})
+    }
+
+    /// `connect`, with `meanwhile` run between each read of the file and its write: where an
+    /// agent rewriting its own config lands, for tests.
+    fn connect_with(&self, atl: &Path, backups: &Path, meanwhile: &mut dyn FnMut()) -> Result<(), String> {
         if self.state(atl)? == Hooked::Yes {
             return Ok(());
         }
@@ -378,11 +384,17 @@ impl Profile {
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
             }
+            meanwhile();
             if crate::fs::write_if_unchanged(&target, current.as_deref(), written.as_bytes())
                 .map_err(|e| format!("cannot write {}: {e}", file.display()))?
             {
                 return Ok(());
             }
+        }
+        // Nothing was changed, so nothing is kept: a backup of a file as it no longer is would
+        // undo the agent's own writes on a later disconnect.
+        if earlier.is_none() {
+            let _ = std::fs::remove_file(&record);
         }
         Err(format!("{} kept changing while Atelier wrote to it: try again", file.display()))
     }
@@ -391,6 +403,11 @@ impl Profile {
     /// it was, byte for byte (or goes, if there was none); if something changed it since, only
     /// Atelier's hooks come out and the rest stays.
     pub fn disconnect(&self, backups: &Path) -> Result<(), String> {
+        self.disconnect_with(backups, &mut || {})
+    }
+
+    /// `disconnect`, with `meanwhile` run between each read of the file and its write.
+    fn disconnect_with(&self, backups: &Path, meanwhile: &mut dyn FnMut()) -> Result<(), String> {
         let file = self.file();
         let record = self.record(backups);
         let kept = Record::load(&record)?;
@@ -409,11 +426,13 @@ impl Profile {
                     Some(remove_hooks(current).map_err(|why| format!("{} was left as it is: {why}", file.display()))?)
                 }
             };
-            done = match next {
-                Some(text) => crate::fs::write_if_unchanged(&self.target(), current.as_deref(), text.as_bytes())
-                    .map_err(|e| format!("cannot write {}: {e}", file.display()))?,
-                None => remove(&file).map(|()| true)?,
-            };
+            meanwhile();
+            done = match (next, &current) {
+                (Some(text), _) => crate::fs::write_if_unchanged(&self.target(), current.as_deref(), text.as_bytes()),
+                (None, Some(current)) => crate::fs::remove_if_unchanged(&self.target(), current),
+                (None, None) => Ok(true),
+            }
+            .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
             if done {
                 break;
             }
@@ -534,6 +553,105 @@ pub fn profiles(home: &Path) -> Vec<Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Claude Code profile in a fresh folder, holding `settings`; and where its backups go.
+    fn claude_profile(settings: &str) -> (Profile, PathBuf) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("atelier-connect-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        std::fs::write(dir.join(".claude/settings.json"), settings).unwrap();
+        (Profile { harness: Harness::Claude, folder: dir.join(".claude") }, dir.join("backups"))
+    }
+
+    const BEFORE: &str = "{\n  \"model\": \"opus\"\n}\n";
+    /// What the agent writes meanwhile: a `/model` switch.
+    const SWITCHED: &str = "{\n  \"model\": \"sonnet\"\n}\n";
+
+    #[test]
+    fn an_agent_s_own_write_during_a_connect_is_kept_and_merged() {
+        let (profile, backups) = claude_profile(BEFORE);
+        let mut writes = 0;
+        let file = profile.file();
+        profile
+            .connect_with(atl(), &backups, &mut || {
+                if writes == 0 {
+                    std::fs::write(&file, SWITCHED).unwrap();
+                }
+                writes += 1;
+            })
+            .unwrap();
+        let now = std::fs::read_to_string(&file).unwrap();
+        assert!(now.contains("sonnet"), "the agent's switch survives: {now}");
+        assert_eq!(profile.state(atl()).unwrap(), Hooked::Yes, "and ours is in");
+        profile.disconnect(&backups).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), SWITCHED, "undone to the switch, not before it");
+        let _ = std::fs::remove_dir_all(backups.parent().unwrap());
+    }
+
+    #[test]
+    fn an_agent_that_keeps_writing_wins_and_nothing_is_kept_for_it() {
+        let (profile, backups) = claude_profile(BEFORE);
+        let file = profile.file();
+        let mut n = 0;
+        let why = profile
+            .connect_with(atl(), &backups, &mut || {
+                n += 1;
+                std::fs::write(&file, format!("{{\"model\": \"m{n}\"}}\n")).unwrap();
+            })
+            .unwrap_err();
+        assert!(why.contains("kept changing"), "{why}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{{\"model\": \"m{n}\"}}\n"),
+            "its last write stands"
+        );
+        // No backup of a file never changed: a later connect keeps the file as it is then.
+        assert_eq!(std::fs::read_dir(&backups).map_or(0, |dir| dir.count()), 0);
+        let _ = std::fs::remove_dir_all(backups.parent().unwrap());
+    }
+
+    #[test]
+    fn a_config_atelier_made_is_not_removed_over_an_agent_s_write() {
+        let (profile, backups) = claude_profile(BEFORE);
+        let file = profile.file();
+        std::fs::remove_file(&file).unwrap();
+        profile.connect(atl(), &backups).unwrap();
+        let mut once = true;
+        profile
+            .disconnect_with(&backups, &mut || {
+                if std::mem::take(&mut once) {
+                    let ours = std::fs::read_to_string(&file).unwrap();
+                    std::fs::write(&file, ours.replacen('{', "{\n  \"model\": \"sonnet\",", 1)).unwrap();
+                }
+            })
+            .unwrap();
+        let now = std::fs::read_to_string(&file).expect("the agent's file stays");
+        assert!(now.contains("sonnet"), "{now}");
+        assert_eq!(profile.state(atl()).unwrap(), Hooked::No);
+        let _ = std::fs::remove_dir_all(backups.parent().unwrap());
+    }
+
+    #[test]
+    fn an_agent_s_own_write_during_a_disconnect_is_kept() {
+        let (profile, backups) = claude_profile(BEFORE);
+        profile.connect(atl(), &backups).unwrap();
+        let file = profile.file();
+        let mut once = true;
+        profile
+            .disconnect_with(&backups, &mut || {
+                if std::mem::take(&mut once) {
+                    let ours = std::fs::read_to_string(&file).unwrap();
+                    std::fs::write(&file, ours.replace("opus", "sonnet")).unwrap();
+                }
+            })
+            .unwrap();
+        let now = std::fs::read_to_string(&file).unwrap();
+        assert!(now.contains("sonnet"), "the switch survives: {now}");
+        assert_eq!(profile.state(atl()).unwrap(), Hooked::No, "and ours is out");
+        let _ = std::fs::remove_dir_all(backups.parent().unwrap());
+    }
 
     const ATL: &str = "/Applications/Atelier.app/Contents/MacOS/atl";
 

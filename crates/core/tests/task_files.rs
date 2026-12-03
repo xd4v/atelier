@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use common::TempDir;
 
-use atelier_core::fs::{write_atomic, write_if_unchanged};
+use atelier_core::fs::{remove_if_unchanged, write_atomic, write_if_unchanged};
 use atelier_core::task::{EditError, FileError, Task};
 
 const TASK: &str = "---\nstatus: todo\n---\n\n# Undo for task moves\n";
@@ -35,6 +35,18 @@ fn write_if_unchanged_writes_only_over_what_was_read() {
     let missing = dir.0.join("missing.json");
     assert!(write_if_unchanged(&missing, None, b"new").unwrap(), "none read, none there");
     assert!(!write_if_unchanged(&missing, None, b"over").unwrap(), "one appeared");
+}
+
+#[test]
+fn remove_if_unchanged_removes_only_what_was_read() {
+    let dir = TempDir::new();
+    let path = dir.file("atelier.ts", "ours");
+    fs::write(&path, "theirs").unwrap();
+    assert!(!remove_if_unchanged(&path, "ours").unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs", "kept");
+    assert!(remove_if_unchanged(&path, "theirs").unwrap());
+    assert!(!path.exists());
+    assert!(remove_if_unchanged(&path, "gone").unwrap(), "already gone is gone");
 }
 
 #[test]
