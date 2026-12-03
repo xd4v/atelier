@@ -11,6 +11,11 @@ pub const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `git -C <dir> <args>`: its output, trimmed, or what it said went wrong.
 pub fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
+    run_waiting(dir, args, TIMEOUT)
+}
+
+/// `run`, stopped after `timeout` instead: for what takes long by nature, a clone.
+pub fn run_waiting(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
     let child = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -26,13 +31,13 @@ pub fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
     std::thread::spawn(move || {
         let _ = send.send(child.wait_with_output());
     });
-    match receive.recv_timeout(TIMEOUT) {
+    match receive.recv_timeout(timeout) {
         Ok(Ok(out)) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
         Ok(Ok(out)) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
         Ok(Err(e)) => Err(format!("git: {e}")),
         Err(_) => {
             let _ = Command::new("kill").arg(id.to_string()).status();
-            Err(format!("git {} took longer than {} s and was stopped", args.join(" "), TIMEOUT.as_secs()))
+            Err(format!("git {} took longer than {} s and was stopped", args.join(" "), timeout.as_secs()))
         }
     }
 }

@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use atelier_core::task::TaskId;
-use atelier_core::task_folder::{self, Clones, check_work_root, load_clones, plan, prepare, save_clones, work_root};
+use atelier_core::task_folder::{
+    self, Clones, check_work_root, clone_into, clone_url, link, load_clones, plan, prepare, save_clones, work_root,
+};
 use common::TempDir;
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -176,4 +178,36 @@ fn the_clones_this_machine_knows_are_kept() {
     let clones = Clones::from([("github.com/org/api".to_string(), PathBuf::from("/src/api"))]);
     save_clones(&path, &clones).unwrap();
     assert_eq!(load_clones(&path).unwrap(), clones);
+}
+
+#[test]
+fn a_folder_is_linked_only_if_it_is_that_repo() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    let path = dir.0.join("repos.json");
+    let error = link(&path, "github.com/org/web", &api).unwrap_err();
+    assert!(error.contains("github.com/org/api"), "says what it is instead: {error}");
+    assert_eq!(load_clones(&path).unwrap(), Clones::new(), "nothing remembered");
+    link(&path, "github.com/org/api", &api).unwrap();
+    assert_eq!(load_clones(&path).unwrap()["github.com/org/api"], api);
+    assert!(link(&path, "github.com/org/api", &dir.0.join("nowhere")).is_err(), "not a clone at all");
+}
+
+#[test]
+fn a_repo_is_cloned_into_the_folder_chosen() {
+    let dir = TempDir::new();
+    let origin = clone(&dir.0, "origin-api", "github.com/org/api");
+    let parent = dir.0.join("code");
+    std::fs::create_dir_all(&parent).unwrap();
+    let cloned = clone_into(&origin.to_string_lossy(), &parent).unwrap();
+    assert_eq!(cloned, parent.join("origin-api"));
+    assert_eq!(std::fs::read_to_string(cloned.join("README")).unwrap(), "origin-api\n");
+    assert!(clone_into(&origin.to_string_lossy(), &parent).is_err(), "never over a folder already there");
+}
+
+#[test]
+fn a_repo_is_cloned_from_its_url_as_written_or_over_https() {
+    assert_eq!(clone_url("github.com/org/api"), "https://github.com/org/api.git");
+    assert_eq!(clone_url("git@github.com:org/api.git"), "git@github.com:org/api.git");
+    assert_eq!(clone_url("https://github.com/org/api"), "https://github.com/org/api");
 }

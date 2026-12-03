@@ -13,6 +13,9 @@ use crate::task::TaskId;
 /// The version of the clones file this Atelier writes, and the newest it reads.
 pub const SCHEMA: i64 = 1;
 
+/// The longest a clone may take: big repos are slow, but nothing waits forever.
+pub const CLONE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
 /// A repo's name everywhere: `host/owner/repo`, as `github.com/org/api`, whatever form its remote
 /// URL takes (`git@github.com:org/api.git`, `https://github.com/org/api`, `ssh://...`).
 pub fn normalize(url: &str) -> Option<String> {
@@ -181,6 +184,48 @@ fn default_base(clone: &Path) -> String {
     match git::run(clone, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{local}")]) {
         Ok(_) => local,
         Err(_) => remote,
+    }
+}
+
+/// Remembers `folder` as this machine's clone of `repo`, once its `origin` says it is that repo.
+pub fn link(clones_path: &Path, repo: &str, folder: &Path) -> Result<(), String> {
+    let origin = git::run(folder, &["remote", "get-url", "origin"])
+        .map_err(|e| format!("{} is not a clone with an origin: {e}", folder.display()))?;
+    let is = normalize(&origin).unwrap_or(origin);
+    if is != repo {
+        return Err(format!("{} is {is}, not {repo}", folder.display()));
+    }
+    let mut clones = load_clones(clones_path).map_err(|e| e.to_string())?;
+    clones.insert(repo.to_string(), folder.to_path_buf());
+    save_clones(clones_path, &clones).map_err(|e| e.to_string())
+}
+
+/// Clones `repo` (as written in `repos:`, or its normalized name) into `parent`, named after it,
+/// and returns where. A clone takes as long as it takes, up to `CLONE_TIMEOUT`.
+pub fn clone_into(repo: &str, parent: &Path) -> Result<PathBuf, String> {
+    let name = match normalize(repo) {
+        Some(normalized) => normalized.rsplit('/').next().unwrap_or_default().to_string(),
+        None => Path::new(repo).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
+    };
+    let name = name.strip_suffix(".git").unwrap_or(&name).to_string();
+    if name.is_empty() {
+        return Err(format!("`{repo}` names no repo to clone"));
+    }
+    let dest = parent.join(&name);
+    if dest.exists() {
+        return Err(format!("{} is already there: link it instead", dest.display()));
+    }
+    let target = dest.to_string_lossy().into_owned();
+    git::run_waiting(parent, &["clone", "--quiet", &clone_url(repo), &target], CLONE_TIMEOUT)?;
+    Ok(dest)
+}
+
+/// The URL to clone a repo from: as written when it is a URL, else HTTPS.
+pub fn clone_url(repo: &str) -> String {
+    let written_as_url = repo.contains("://") || repo.starts_with('/') || repo.starts_with('.') || repo.contains('@');
+    match normalize(repo) {
+        Some(normalized) if !written_as_url => format!("https://{normalized}.git"),
+        _ => repo.to_string(),
     }
 }
 
