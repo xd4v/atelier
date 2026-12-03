@@ -74,7 +74,8 @@ pub struct TerminalView {
     row_height: f32,
     /// Grid sizes reach the program once settled; a timer looks again when one is due.
     settle: Settle,
-    settle_timer: Option<Task<()>>,
+    /// The timer for the pending size, and the instant it fires: armed again only if that moves.
+    settle_timer: Option<(Instant, Task<()>)>,
     /// How many sizes reached the program: for tests, and the frame log.
     resizes: usize,
     log_frames: bool,
@@ -300,11 +301,14 @@ impl TerminalView {
         let settled = match self.settle.propose(grid, now) {
             Proposal::Apply(size) => Some(size),
             Proposal::Wait(at) => {
-                let delay = at.saturating_duration_since(now);
-                self.settle_timer = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(delay).await;
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                }));
+                if self.settle_timer.as_ref().is_none_or(|(armed, _)| *armed != at) {
+                    let delay = at.saturating_duration_since(now);
+                    let timer = cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(delay).await;
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    });
+                    self.settle_timer = Some((at, timer));
+                }
                 self.settle.due(now)
             }
             Proposal::Nothing => None,

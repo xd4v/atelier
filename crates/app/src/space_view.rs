@@ -136,7 +136,6 @@ impl SpaceView {
         }
         self.panes.remove(&pane);
         self._subscriptions.remove(&pane);
-        self.measured.borrow_mut().panes.remove(&pane);
         self.focus_terminal(window, cx);
         cx.notify();
     }
@@ -294,6 +293,8 @@ impl Focusable for SpaceView {
 
 impl Render for SpaceView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Painting records the bounds of what is on screen now; nothing of closed panes stays.
+        *self.measured.borrow_mut() = Measured::default();
         let dragging = self.dragging.map(|(_, axis)| axis);
         div()
             .size_full()
@@ -525,6 +526,21 @@ mod tests {
             space.read_with(cx, |space, _| space.layout.name(pane).map(String::from)).as_deref(),
             Some("server")
         );
+    }
+
+    #[gpui::test]
+    fn measured_bounds_only_hold_what_is_on_screen(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        for _ in 0..20 {
+            cx.dispatch_action(SplitRight);
+            cx.dispatch_action(ClosePane);
+        }
+        settle(cx);
+        let (splits, panes) = space.read_with(cx, |space, _| {
+            let measured = space.measured.borrow();
+            (measured.splits.len(), measured.panes.len())
+        });
+        assert_eq!((splits, panes), (0, 1), "nothing kept for panes and splits that are gone");
     }
 
     #[gpui::test]
