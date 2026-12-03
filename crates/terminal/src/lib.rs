@@ -3,6 +3,7 @@
 //! draws what this crate hands it; nothing here knows about GPUI.
 
 pub mod keys;
+pub mod marks;
 pub mod screen;
 pub mod session;
 pub mod size;
