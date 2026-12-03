@@ -1,5 +1,5 @@
 //! What every pane shares (decisions.md §6 Space): its header, one line of meta text over a
-//! hairline, a terminal's or the task file's.
+//! hairline, a terminal's or a file's; and how a file pane's editor draws.
 
 use gpui::{Div, Styled, div, px, relative};
 
@@ -19,4 +19,18 @@ pub fn header() -> Div {
         .text_size(px(text::META))
         .line_height(relative(text::LINE_HEIGHT))
         .text_color(colour::TEXT_SECONDARY)
+}
+
+/// How a pane's text editor draws (the task file, the file reader): the theme's text and ground,
+/// the terminal's selection, the blue caret.
+pub fn editor_style() -> gpui_base::input::InputEditorStyle {
+    gpui_base::input::InputEditorStyle {
+        foreground: colour::TEXT.into(),
+        muted_foreground: colour::TEXT_SECONDARY.into(),
+        background: colour::GROUND.into(),
+        border: colour::HAIRLINE.into(),
+        selection: crate::theme::terminal::SELECTION.into(),
+        caret: colour::YOU.into(),
+        ..Default::default()
+    }
 }

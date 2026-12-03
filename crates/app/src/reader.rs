@@ -11,7 +11,7 @@ use gpui::{
     Pixels, Render, ShapedLine, SharedString, StatefulInteractiveElement, Styled, Task, TextRun, TextStyle, Window,
     div, px,
 };
-use gpui_base::input::{Editor, EditorLineNumberRenderer, EditorState, InputEditorStyle, Position};
+use gpui_base::input::{Editor, EditorLineNumberRenderer, EditorState, InputEditorStyle};
 
 use crate::pane;
 use crate::theme::{colour, layout, space, terminal, text};
@@ -60,6 +60,53 @@ pub fn place(line: Option<u32>, column: Option<u32>) -> (u32, u32) {
     (zero_based(line), zero_based(column))
 }
 
+/// Reads of a file that changes often (an agent writing a log): one in flight at a time, and at
+/// most one more after it, however many changes came meanwhile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reads {
+    in_flight: bool,
+    again: bool,
+}
+
+impl Reads {
+    /// A read is wanted: whether to start one now.
+    pub fn ask(&mut self) -> bool {
+        if self.in_flight {
+            self.again = true;
+            return false;
+        }
+        self.in_flight = true;
+        true
+    }
+
+    /// The read in flight is done: whether to start another now.
+    pub fn done(&mut self) -> bool {
+        self.in_flight = std::mem::take(&mut self.again);
+        self.in_flight
+    }
+}
+
+/// The byte offset of a 0-based `line:column` (a column counts characters) in `text`, clamped
+/// to the line's end and the text's end.
+pub fn offset_of(text: &str, line: u32, column: u32) -> usize {
+    let mut start = 0;
+    for (index, row) in text.split_inclusive('\n').enumerate() {
+        if index == line as usize {
+            let row = row.strip_suffix('\n').unwrap_or(row);
+            let within = row.char_indices().nth(column as usize).map_or(row.len(), |(at, _)| at);
+            return start + within;
+        }
+        start += row.len();
+    }
+    text.len()
+}
+
+/// How far down the reader scrolls to show `line` (0-based), with `context` lines above it: the
+/// lines do not wrap, so a line is a row.
+pub fn scroll_for(line: u32, context: u32, row_height: f32) -> f32 {
+    line.saturating_sub(context) as f32 * row_height
+}
+
 /// How the header names a file: relative to the folder it was opened from when under it, else
 /// with `~` for the home folder.
 pub fn title(path: &Path, folder: Option<&Path>, home: Option<&Path>) -> String {
@@ -78,9 +125,9 @@ pub struct ReaderView {
     content: Option<Content>,
     /// Where to put the cursor once the text is in: the place asked for.
     place: Option<(u32, u32)>,
-    /// Reads asked for, and the number of the last applied: an older one is dropped.
-    reads: u64,
-    applied: u64,
+    reads: Reads,
+    /// Why the file is not followed live, if it is not: said in the header.
+    not_following: Option<String>,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -98,16 +145,9 @@ impl ReaderView {
         let editor = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx).line_number(true).soft_wrap(false);
             editor.set_readonly(true, cx);
-            editor.set_editor_style(InputEditorStyle {
-                foreground: colour::TEXT.into(),
-                muted_foreground: colour::TEXT_SECONDARY.into(),
-                background: colour::GROUND.into(),
-                border: colour::HAIRLINE.into(),
-                selection: terminal::SELECTION.into(),
-                caret: colour::YOU.into(),
-                editor_active_line: Some(colour::SELECTED.into()),
-                ..InputEditorStyle::default()
-            });
+            // The line you are on, on the selected grey: the one you were sent to, at first.
+            let style = InputEditorStyle { editor_active_line: Some(colour::SELECTED.into()), ..pane::editor_style() };
+            editor.set_editor_style(style);
             let (y, x) = layout::READER_PAD;
             editor.set_editor_paddings(Edges { top: px(y), bottom: px(y), left: px(x), right: px(x) });
             editor
@@ -118,8 +158,8 @@ impl ReaderView {
             editor,
             content: None,
             place: None,
-            reads: 0,
-            applied: 0,
+            reads: Reads::default(),
+            not_following: None,
             _watcher: None,
             _follow: None,
         };
@@ -170,15 +210,23 @@ impl ReaderView {
         let folder = self.path.parent().map(Path::to_path_buf);
         // Events name real paths: compared against the file's real one.
         let real = folder.as_deref().and_then(|folder| Some(folder.canonicalize().ok()?.join(self.path.file_name()?)));
-        let watcher = folder.zip(real).and_then(|(folder, real)| {
-            let wakeup = wakeup.clone();
-            Watcher::new(&folder, move |events| {
-                if events.iter().any(|event| event.rescan || event.path == real) {
-                    wakeup.signal();
-                }
-            })
-            .ok()
-        });
+        let watching = match folder.zip(real) {
+            Some((folder, real)) => {
+                let wakeup = wakeup.clone();
+                Watcher::new(&folder, move |events| {
+                    if events.iter().any(|event| event.rescan || event.path == real) {
+                        wakeup.signal();
+                    }
+                })
+                .map_err(|e| e.to_string())
+            }
+            None => Err("its folder is not there".into()),
+        };
+        let (watcher, not_following) = match watching {
+            Ok(watcher) => (Some(watcher), None),
+            Err(why) => (None, Some(why)),
+        };
+        self.not_following = not_following;
         self._follow = watcher.is_some().then(|| {
             cx.spawn_in(window, async move |this, cx| {
                 while wakeup.wait().await {
@@ -195,21 +243,35 @@ impl ReaderView {
     /// Reads the file off the UI thread; the answer is shown, at its place if one is waiting, else
     /// where you were in it.
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reads += 1;
-        let (number, path) = (self.reads, self.path.clone());
-        let read = cx.background_executor().spawn(async move { read(&path) });
+        if self.reads.ask() {
+            self.start_read(window, cx);
+        }
+    }
+
+    fn start_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let read = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { read(&path) }
+        });
         cx.spawn_in(window, async move |this, cx| {
             let content = read.await;
-            let _ = this.update_in(cx, |reader, window, cx| reader.apply(number, content, window, cx));
+            let _ = this.update_in(cx, |reader, window, cx| {
+                reader.apply(&path, content, window, cx);
+                // Changes came while it read: once more, for all of them.
+                if reader.reads.done() {
+                    reader.start_read(window, cx);
+                }
+            });
         })
         .detach();
     }
 
-    fn apply(&mut self, number: u64, content: Content, window: &mut Window, cx: &mut Context<Self>) {
-        if number < self.applied {
+    /// Shows what a read of `path` found, unless the reader moved on to another file meanwhile.
+    fn apply(&mut self, path: &Path, content: Content, window: &mut Window, cx: &mut Context<Self>) {
+        if path != self.path {
             return;
         }
-        self.applied = number;
         if let Content::Text(text) = &content
             && self.content.as_ref() != Some(&content)
         {
@@ -224,8 +286,15 @@ impl ReaderView {
             });
         }
         self.content = Some(content);
-        if let (Some((line, column)), Some(Content::Text(_))) = (self.place.take(), &self.content) {
-            self.editor.update(cx, |editor, cx| editor.set_cursor_position(Position::new(line, column), window, cx));
+        // The place asked for, scrolled to with a few lines above it, before the first frame:
+        // the editor's own scrolling needs a layout of the new text, a frame late.
+        if let (Some((line, column)), Some(Content::Text(text))) = (self.place.take(), &self.content) {
+            let at = offset_of(text, line, column);
+            let top = scroll_for(line, layout::READER_CONTEXT_LINES, terminal::ROW_HEIGHT);
+            self.editor.update(cx, |editor, cx| {
+                editor.set_selected_range(at..at, cx);
+                editor.set_scroll_offset(gpui::point(px(0.), px(-top)), cx);
+            });
         }
         cx.notify();
     }
@@ -272,7 +341,16 @@ impl Focusable for ReaderView {
 
 impl Render for ReaderView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = pane::header().child(self.title.clone()).child(div().ml_auto().child("read-only"));
+        // Read-only, or, when its changes cannot be followed, why: an edit would go unseen.
+        let state = match &self.not_following {
+            None => div().ml_auto().child("read-only"),
+            Some(why) => div()
+                .debug_selector(|| "not-following".into())
+                .ml_auto()
+                .text_color(colour::FAILED)
+                .child(format!("not following changes: {why}")),
+        };
+        let header = pane::header().child(self.title.clone()).child(state);
         let name = self.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         // What cannot be shown is said, with Finder to take it from there.
         let said = match &self.content {
@@ -357,10 +435,9 @@ mod tests {
         let content = read(&path);
         let start = Instant::now();
         reader.update_in(cx, |reader, window, cx| {
-            reader.reads += 1;
-            let number = reader.reads;
             reader.place = Some(place(Some(lines as u32 / 2), None));
-            reader.apply(number, content, window, cx)
+            let path = reader.path.clone();
+            reader.apply(&path, content, window, cx)
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let opened = start.elapsed();
@@ -403,6 +480,33 @@ mod tests {
         assert_eq!(place(Some(42), None), (41, 0));
         assert_eq!(place(None, None), (0, 0));
         assert_eq!(place(Some(0), Some(0)), (0, 0), "a zero is the first");
+    }
+
+    #[test]
+    fn changes_during_a_read_make_one_more_read() {
+        let mut reads = Reads::default();
+        assert!(reads.ask(), "the first starts");
+        assert!(!reads.ask() && !reads.ask() && !reads.ask(), "three changes meanwhile wait");
+        assert!(reads.done(), "then one more read, for all three");
+        assert!(!reads.done(), "and nothing after it");
+        assert!(reads.ask(), "a quiet file reads at once");
+    }
+
+    #[test]
+    fn a_place_is_a_byte_offset_in_the_text() {
+        let text = "ab\ncaf\u{e9} x\nlast";
+        assert_eq!(offset_of(text, 0, 0), 0);
+        assert_eq!(offset_of(text, 1, 0), 3);
+        assert_eq!(offset_of(text, 1, 5), 9, "\u{e9} is two bytes");
+        assert_eq!(offset_of(text, 1, 99), 10, "the line's end");
+        assert_eq!(offset_of(text, 2, 2), 13);
+        assert_eq!(offset_of(text, 9, 0), text.len(), "past the last line: the end");
+    }
+
+    #[test]
+    fn a_line_is_shown_with_some_lines_above_it() {
+        assert_eq!(scroll_for(119, 6, 20.0), 113.0 * 20.0);
+        assert_eq!(scroll_for(3, 6, 20.0), 0.0, "near the top: the top");
     }
 
     #[test]

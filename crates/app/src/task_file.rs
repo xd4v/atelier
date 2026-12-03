@@ -18,7 +18,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use gpui_base::input::{
-    Editor, EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputEditorStyle, InputEvent, InputHighlighter,
+    Editor, EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputEvent, InputHighlighter,
     InputHighlighterFactory, Rope,
 };
 
@@ -176,15 +176,7 @@ impl TaskFileView {
                 (language == "markdown").then(|| Box::new(Tones::default()) as Box<dyn InputHighlighter>)
             });
             editor.set_highlighter_factory(factory, cx);
-            editor.set_editor_style(InputEditorStyle {
-                foreground: colour::TEXT.into(),
-                muted_foreground: colour::TEXT_SECONDARY.into(),
-                background: colour::GROUND.into(),
-                border: colour::HAIRLINE.into(),
-                selection: terminal::SELECTION.into(),
-                caret: colour::YOU.into(),
-                ..InputEditorStyle::default()
-            });
+            editor.set_editor_style(pane::editor_style());
             editor.set_editor_paddings(Edges::all(px(terminal::PADDING)));
             editor
         });

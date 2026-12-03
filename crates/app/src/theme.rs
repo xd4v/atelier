@@ -190,6 +190,8 @@ pub mod layout {
     /// space between a line number and its line.
     pub const READER_PAD: (f32, f32) = (S16, S16);
     pub const READER_GUTTER_GAP: f32 = S16;
+    /// Lines shown above the one the reader opens at, so you see what leads to it. A feel dial.
+    pub const READER_CONTEXT_LINES: u32 = 6;
     /// A menu taller than this scrolls.
     pub const MENU_MAX_HEIGHT: f32 = 280.0;
 

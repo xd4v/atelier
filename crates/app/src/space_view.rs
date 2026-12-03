@@ -1153,6 +1153,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_agent_s_edit_leaves_you_where_you_were(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        vault.write("work/notes.txt", &numbered(300));
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let path = vault.0.join("work/notes.txt");
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path.clone(), Some(120), None, window, cx));
+        assert!(until_read(&space, cx, &numbered(300)));
+        let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
+        let place = |cx: &mut VisualTestContext| {
+            reader.read_with(cx, |reader, cx| {
+                let editor = reader.editor().read(cx);
+                (editor.cursor_position().line, editor.scroll_offset().y)
+            })
+        };
+        let before = place(cx);
+        std::fs::write(&path, numbered(301)).unwrap();
+        assert!(until_read(&space, cx, &numbered(301)));
+        assert_eq!(place(cx), before, "the same line, the same scroll");
+        assert!(before.1 < px(0.), "scrolled to line 120 in the first place");
+    }
+
+    #[gpui::test]
+    fn a_reader_that_cannot_follow_its_file_says_so(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let path = vault.0.join("gone/away.txt");
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path, None, None, window, cx));
+        settle(cx);
+        let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
+        assert_eq!(reader.read_with(cx, |reader, _| reader.content().cloned()), Some(crate::reader::Content::Gone));
+        assert!(cx.debug_bounds("not-following").is_some(), "the header says it does not follow changes");
+    }
+
+    #[gpui::test]
     fn a_second_file_takes_the_reader_and_command_w_closes_it(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         vault.write("work/a.txt", "a\n");
