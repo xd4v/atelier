@@ -2,8 +2,9 @@
 //! its board and the app. A state never moves a card; it only lights dots.
 
 use std::collections::BTreeMap;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
+use crate::date;
 use crate::space::PaneId;
 use crate::task::TaskId;
 
@@ -106,10 +107,70 @@ impl TaskAgents {
     }
 }
 
+/// After this long without output, a running command is said to be quiet (decisions.md §6 Space).
+pub const QUIET_AFTER: Duration = Duration::from_secs(60);
+
+/// The most of a command line a label shows.
+pub const MAX_COMMAND_CHARS: usize = 32;
+
+/// A command running in a pane: its line, when it started, and since when it has been quiet (no
+/// output for `QUIET_AFTER`), while it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub line: Option<String>,
+    pub started: SystemTime,
+    pub quiet_since: Option<SystemTime>,
+}
+
+/// Since when a command is quiet, given its last output: only once `QUIET_AFTER` has passed.
+pub fn quiet_since(last_output: SystemTime, now: SystemTime) -> Option<SystemTime> {
+    (now.duration_since(last_output).unwrap_or_default() >= QUIET_AFTER).then_some(last_output)
+}
+
+/// How long until a running command's label next reads differently: its count ticks, or it goes
+/// quiet. What a pane header waits for to draw again, rather than drawing every frame.
+pub fn until_label_changes(started: SystemTime, last_output: SystemTime, now: SystemTime) -> Duration {
+    let since = |then: SystemTime| now.duration_since(then).unwrap_or_default();
+    // The next tick of a count `date::short` gives: in seconds, minutes, hours, days.
+    let tick = |elapsed: Duration| {
+        let unit = match elapsed.as_secs() {
+            0..60 => 1,
+            60..3600 => 60,
+            3600..86_400 => 3600,
+            _ => 86_400,
+        };
+        Duration::from_secs(unit - elapsed.as_secs() % unit)
+    };
+    let quiet = since(last_output);
+    match quiet >= QUIET_AFTER {
+        true => tick(quiet),
+        false => tick(since(started)).min(QUIET_AFTER - quiet),
+    }
+}
+
+impl Running {
+    /// How a pane header or a task row says it: `cargo test · 4m`, or `cargo test · quiet 1m` once
+    /// nothing has come out for a minute.
+    pub fn label(&self, now: SystemTime) -> String {
+        let line = self.line.as_deref().map(str::trim).filter(|line| !line.is_empty()).unwrap_or("a command");
+        let line = match line.char_indices().nth(MAX_COMMAND_CHARS) {
+            Some((cut, _)) => format!("{} \u{2026}", line[..cut].trim_end()),
+            None => line.to_string(),
+        };
+        let since = |then: SystemTime| now.duration_since(then).unwrap_or_default();
+        match self.quiet_since {
+            Some(quiet) => format!("{line} \u{b7} quiet {}", date::short(since(quiet))),
+            None => format!("{line} \u{b7} {}", date::short(since(self.started))),
+        }
+    }
+}
+
 /// Every agent the app has heard from, by the pane it runs in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Agents {
     panes: BTreeMap<(TaskId, PaneId), Agent>,
+    /// What runs in each pane now, agent or not.
+    running: BTreeMap<(TaskId, PaneId), Running>,
 }
 
 impl Agents {
@@ -130,7 +191,27 @@ impl Agents {
 
     /// A pane closed, or its program ended: its agent goes. Whether there was one.
     pub fn forget(&mut self, task: &TaskId, pane: PaneId) -> bool {
-        self.panes.remove(&(task.clone(), pane)).is_some()
+        let ran = self.running.remove(&(task.clone(), pane)).is_some();
+        self.panes.remove(&(task.clone(), pane)).is_some() || ran
+    }
+
+    /// What runs in a pane now (`None`: nothing). Whether that changed.
+    pub fn set_running(&mut self, task: &TaskId, pane: PaneId, running: Option<Running>) -> bool {
+        let key = (task.clone(), pane);
+        match running {
+            Some(running) if self.running.get(&key) == Some(&running) => false,
+            Some(running) => {
+                self.running.insert(key, running);
+                true
+            }
+            None => self.running.remove(&key).is_some(),
+        }
+    }
+
+    /// The task's command running now: of its panes', the one started last.
+    pub fn running(&self, task: &TaskId) -> Option<&Running> {
+        let range = (task.clone(), PaneId(0))..=(task.clone(), PaneId(u64::MAX));
+        self.running.range(range).map(|(_, running)| running).max_by_key(|running| running.started)
     }
 
     pub fn of_pane(&self, task: &TaskId, pane: PaneId) -> Option<Agent> {
@@ -269,6 +350,50 @@ mod tests {
         let on_board = |id: &TaskId| id.as_str() != "c";
         assert_eq!(agents.dots(on_board), [Lit::Working, Lit::Waiting, Lit::Waiting], "working first");
         assert_eq!(agents.counts(), (2, 2), "2 working, 2 waiting on you");
+    }
+
+    #[test]
+    fn a_running_command_says_how_long_it_runs_or_how_long_it_has_been_quiet() {
+        let running = |line: Option<&str>, started: u64, quiet: Option<u64>| Running {
+            line: line.map(String::from),
+            started: at(started),
+            quiet_since: quiet.map(at),
+        };
+        assert_eq!(running(Some("cargo test"), 0, None).label(at(240)), "cargo test \u{b7} 4m");
+        assert_eq!(running(Some("cargo test"), 0, None).label(at(12)), "cargo test \u{b7} 12s");
+        assert_eq!(running(Some("cargo test"), 0, Some(100)).label(at(170)), "cargo test \u{b7} quiet 1m");
+        assert_eq!(running(None, 0, None).label(at(3)), "a command \u{b7} 3s", "its line unsaid");
+        let long = "cargo test --workspace --locked --all-targets --release";
+        assert_eq!(running(Some(long), 0, None).label(at(1)), "cargo test --workspace --locked \u{2026} \u{b7} 1s");
+    }
+
+    #[test]
+    fn a_command_is_quiet_after_a_minute_without_output() {
+        assert_eq!(quiet_since(at(100), at(159)), None);
+        assert_eq!(quiet_since(at(100), at(160)), Some(at(100)), "since its last output");
+    }
+
+    #[test]
+    fn a_label_is_drawn_again_when_it_would_read_differently() {
+        let wait = |started, last_output, now| until_label_changes(at(started), at(last_output), at(now)).as_secs();
+        assert_eq!(wait(0, 0, 5), 1, "seconds tick each second");
+        assert_eq!(wait(0, 200, 230), 10, "minutes each minute: 4m at 240");
+        assert_eq!(wait(0, 175, 200), 35, "unless it goes quiet first, at 235");
+        assert_eq!(wait(0, 100, 170), 50, "quiet: its own count ticks, 2m at 220");
+    }
+
+    #[test]
+    fn a_task_s_running_command_is_its_panes_latest() {
+        let mut agents = Agents::default();
+        let run = |started| Running { line: Some(format!("run {started}")), started: at(started), quiet_since: None };
+        assert!(agents.set_running(&task("a"), PaneId(0), Some(run(10))));
+        assert!(!agents.set_running(&task("a"), PaneId(0), Some(run(10))), "nothing changed");
+        agents.set_running(&task("a"), PaneId(1), Some(run(20)));
+        assert_eq!(agents.running(&task("a")), Some(&run(20)));
+        agents.set_running(&task("a"), PaneId(1), None);
+        assert_eq!(agents.running(&task("a")), Some(&run(10)));
+        agents.forget(&task("a"), PaneId(0));
+        assert_eq!(agents.running(&task("a")), None, "a pane that goes takes its command");
     }
 
     #[test]

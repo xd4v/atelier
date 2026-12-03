@@ -412,6 +412,56 @@ mod tests {
         assert!(wait_for(cx, "task-file"), "it opens the task waiting on you, the only one");
     }
 
+    /// The milestone's own test: an agent reports as `atl status` does, over the real socket, and
+    /// one frame later every surface says so.
+    #[gpui::test]
+    fn a_fake_agent_s_report_flips_every_surface_within_one_frame(cx: &mut TestAppContext) {
+        use atelier_core::agents::Report;
+        use atelier_core::protocol::{Reply, Request};
+        let vault = TempDir::vault(FILES);
+        windows::save(&vault.0, &[Location::Board("beta".into())]).unwrap();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let agents = with_agents(cx);
+        let dir = crate::test_support::SocketDir::new();
+        let socket = crate::socket_server::AppSocket::start(&dir.socket()).unwrap();
+        cx.update(|cx| crate::agents_model::serve(&socket, agents.clone(), cx));
+        let cx = open(cx, &vault);
+        let row = bounds(cx, "row-two").expect("a task");
+        cx.simulate_click(row.center(), Modifiers::default());
+        assert!(wait_for(cx, "task-file"), "its space");
+        assert!(bounds(cx, "pane-agent").is_none() && bounds(cx, "agents-working").is_none());
+
+        // The agent's hook, in pane 0 of `two`.
+        let path = dir.socket();
+        let hook = std::thread::spawn(move || {
+            let request = Request::Status {
+                task: TaskId::parse("two").unwrap(),
+                pane: atelier_core::space::PaneId(0),
+                report: Report::Working,
+            };
+            atelier_core::socket::call(&path, &request, std::time::Duration::from_secs(2))
+        });
+        while !hook.is_finished() {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(hook.join().unwrap().unwrap(), Ok(Reply::Noted));
+        // One frame.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(bounds(cx, "pane-agent").is_some(), "the pane's header");
+        assert!(bounds(cx, "sidebar-dot-beta-0").is_some(), "the sidebar");
+        assert_eq!(cx.update(|_, cx| agents_said(cx)).0.as_deref(), Some("1 agent working"), "the status bar");
+        assert!(bounds(cx, "agents-working").is_some());
+        // The task's row, back on the board.
+        cx.simulate_keystrokes("cmd-[");
+        redraw(cx);
+        assert!(bounds(cx, "row-dot-two-working").is_some(), "the task's row");
+    }
+
     #[gpui::test]
     fn a_window_opens_on_the_board_it_last_showed(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);

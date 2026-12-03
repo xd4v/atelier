@@ -38,6 +38,18 @@ pub fn ago(elapsed: std::time::Duration) -> String {
     }
 }
 
+/// How long something has run, the way a pane header says it: `12s`, `4m`, `3h`, `2d`. Rounded
+/// down.
+pub fn short(elapsed: std::time::Duration) -> String {
+    let seconds = elapsed.as_secs();
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86_400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86_400),
+    }
+}
+
 /// The calendar date of a day counted from 1970-01-01, as `(year, month, day)` (Howard Hinnant's
 /// `civil_from_days`).
 pub fn civil_from_days(days: i64) -> (i64, u32, u32) {

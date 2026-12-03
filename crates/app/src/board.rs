@@ -437,7 +437,14 @@ fn row_body(row: &RowView, reduce_motion: bool) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .gap(px(layout::ROW_COLUMN_GAP))
-                .child(dot(state, SharedString::from(format!("dot-{id}")), reduce_motion))
+                .child({
+                    let selector = format!("row-dot-{id}-{}", format!("{:?}", row.state).to_lowercase());
+                    div().debug_selector(move || selector).child(dot(
+                        state,
+                        SharedString::from(format!("dot-{id}")),
+                        reduce_motion,
+                    ))
+                })
                 .child(
                     div()
                         .flex_1()

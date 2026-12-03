@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use atelier_terminal::keys::{self, Key, Modes, Mods, MouseAction, MouseButton as TermButton, MouseEvent, MouseMode};
 use atelier_terminal::links::{self, Opens};
@@ -32,13 +32,18 @@ use crate::shell::ShellStart;
 use crate::socket_server::AppSocket;
 use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, terminal, text};
-use atelier_core::agents::Report;
+use atelier_core::agents::{self, Report, Running};
 use atelier_core::socket::SOCKET_ENV;
 
 actions!(terminal, [Copy, Paste, ClearPane, ClearScreen]);
 
 /// The pane's program exited: a space closes the pane unless it is its last.
 pub struct Exited;
+
+/// The command running in the pane changed: started, ended, gone quiet or come back.
+pub struct RunningChanged(pub Option<Running>);
+
+impl EventEmitter<RunningChanged> for TerminalView {}
 
 /// A file was ⌘-clicked: the space opens it in the reader, at its place.
 pub struct OpenFile {
@@ -90,6 +95,11 @@ pub struct TerminalView {
     link: LinkHover,
     /// What the pane's agent last said (decisions.md §7), shown in the header.
     agent: Option<Report>,
+    /// The command running, as shown and told: its start and last output as the session clocks
+    /// them (to tell a change), and as shown.
+    running: Option<(Instant, Instant, Running)>,
+    /// Draws the header again when the running command's label next reads differently.
+    _running_tick: Option<Task<()>>,
     /// What the header says: the program, or your shell, unless the pane was named.
     title: SharedString,
     name: Option<SharedString>,
@@ -239,6 +249,8 @@ impl TerminalView {
             pointer: CellTracker::default(),
             link: LinkHover::default(),
             agent: None,
+            running: None,
+            _running_tick: None,
             title,
             name: None,
             renaming: None,
@@ -416,6 +428,53 @@ impl TerminalView {
     pub fn set_agent(&mut self, agent: Option<Report>, cx: &mut Context<Self>) {
         if agent != self.agent {
             self.agent = agent;
+            cx.notify();
+        }
+    }
+
+    /// What the header says of the command running, if one is.
+    #[cfg(test)]
+    pub fn running_label(&self) -> Option<String> {
+        self.running.as_ref().map(|(_, _, running)| running.label(SystemTime::now()))
+    }
+
+    /// Looks at the command running: tells the space when what it shows changes (a new command,
+    /// one ended, quiet, or back), and arms one timer for when its label next reads differently.
+    fn check_running(&mut self, cx: &mut Context<Self>) {
+        let Ok(session) = &self.session else { return };
+        let (now, clock) = (SystemTime::now(), Instant::now());
+        let wall = |instant: Instant| now - clock.saturating_duration_since(instant);
+        let current = session.running().map(|running| {
+            // Read from the session's clock once per command, so what is shown does not jitter.
+            let started = match &self.running {
+                Some((started, _, shown)) if *started == running.started => shown.started,
+                _ => wall(running.started),
+            };
+            let last_output = wall(running.last_output);
+            let quiet_since = match &self.running {
+                Some((_, output, shown)) if *output == running.last_output && shown.quiet_since.is_some() => {
+                    shown.quiet_since
+                }
+                _ => agents::quiet_since(last_output, now),
+            };
+            let shown = Running { line: running.line, started, quiet_since };
+            (running.started, running.last_output, shown, last_output)
+        });
+        let changed =
+            current.as_ref().map(|(_, _, shown, _)| shown) != self.running.as_ref().map(|(_, _, shown)| shown);
+        self._running_tick = current.as_ref().map(|(_, _, shown, last_output)| {
+            let wait = agents::until_label_changes(shown.started, *last_output, now);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |view, cx| {
+                    view.check_running(cx);
+                    cx.notify();
+                });
+            })
+        });
+        self.running = current.map(|(started, output, shown, _)| (started, output, shown));
+        if changed {
+            cx.emit(RunningChanged(self.running.as_ref().map(|(_, _, shown)| shown.clone())));
             cx.notify();
         }
     }
@@ -680,7 +739,14 @@ impl Render for TerminalView {
             let id = SharedString::from(format!("pane-agent-{}", cx.entity_id()));
             div().debug_selector(|| "pane-agent".into()).child(dot(state, id, cx.reduce_motion()))
         });
-        let agent_words = self.agent.map(|report| div().ml_auto().child(report.words()));
+        // At the right: what its agent said, else the command running (`cargo test · 4m`).
+        let agent_words = match (self.agent, &self.running) {
+            (Some(report), _) => Some(div().ml_auto().child(report.words())),
+            (None, Some((_, _, running))) => {
+                Some(div().debug_selector(|| "pane-running".into()).ml_auto().child(running.label(SystemTime::now())))
+            }
+            (None, None) => None,
+        };
         let header = crate::pane::header()
             .on_mouse_down(MouseButton::Left, cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)))
             .children(agent_dot);
@@ -802,9 +868,13 @@ impl Element for Grid {
             view.fit(grid, cx);
             let Ok(session) = &mut view.session else { return };
             let frame = session.frame();
-            // What is on screen moved under a link being shown: it is looked for again.
-            if view.apply(frame) && view.link.command {
-                view.look_for_link(true, cx);
+            if view.apply(frame) {
+                // What is on screen moved under a link being shown: it is looked for again.
+                if view.link.command {
+                    view.look_for_link(true, cx);
+                }
+                // Output, or a command's start or end: what runs may have changed.
+                view.check_running(cx);
             }
             for row in &mut view.rows {
                 if row.shaped.is_none() {
@@ -1332,6 +1402,29 @@ mod tests {
         let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(program, None, HashMap::new(), window, cx));
         let expected = format!("at={}", dir.socket().display());
         assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains(&expected)), "{}", screen(&view, cx));
+    }
+
+    #[gpui::test]
+    fn a_running_command_is_in_the_header_and_told_to_the_space(cx: &mut TestAppContext) {
+        // Output keeps coming after it starts: frames, each one a look at what runs.
+        let script = "printf ready; sleep 0.3; printf '\\033]133;C;cmdline_url=cargo%%20test\\007'; \
+                      for i in 1 2 3 4 5; do printf .; sleep 0.05; done; sleep 5";
+        let (view, cx) = pane(script, "ready", cx);
+        let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = told.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, changed: &RunningChanged, _| heard.borrow_mut().push(changed.0.clone()))
+                .detach()
+        });
+        let shown = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.running_label())
+        };
+        assert!(wait_for(&view, cx, |view, cx| shown(view, cx).is_some_and(|label| label.starts_with("cargo test"))));
+        assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains(".....")));
+        assert!(cx.debug_bounds("pane-running").is_some());
+        let told = told.borrow();
+        assert_eq!(told.len(), 1, "told once, not every frame: {told:?}");
+        assert_eq!(told[0].as_ref().and_then(|running| running.line.as_deref()), Some("cargo test"));
     }
 
     #[gpui::test]

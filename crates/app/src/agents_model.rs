@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-use atelier_core::agents::{Agents, Report};
+use atelier_core::agents::{Agents, Report, Running};
 use atelier_core::protocol::{Code, Refusal, Reply, Request, Response};
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
@@ -38,6 +38,13 @@ impl AgentsModel {
     pub fn closed(&mut self, task: &TaskId, pane: PaneId, cx: &mut Context<Self>) {
         self.live.remove(&(task.clone(), pane));
         if self.agents.forget(task, pane) {
+            cx.notify();
+        }
+    }
+
+    /// What runs in a pane now, from its terminal: for its task's row.
+    pub fn set_running(&mut self, task: &TaskId, pane: PaneId, running: Option<Running>, cx: &mut Context<Self>) {
+        if self.live.contains(&(task.clone(), pane)) && self.agents.set_running(task, pane, running) {
             cx.notify();
         }
     }

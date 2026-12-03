@@ -62,10 +62,15 @@ pub fn columns(board: &Board, now: SystemTime, rang: &BTreeSet<TaskId>, agents: 
             None if column == "review" => RowState::Waiting,
             None => RowState::Idle,
         };
-        // When what the row says last changed: its agents' state, else its file.
+        // What it is doing, most yours first: an agent waiting on you, else a command running
+        // (`cargo test · 4m`), else its agents; then when that last changed, else its file.
         let since = working.since.or(task.modified);
         let age = since.map(|since| date::ago(now.duration_since(since).unwrap_or_default()));
-        let words = working.words();
+        let waits = working.needs_you + working.done > 0;
+        let (words, age) = match agents.running(&task.id).filter(|_| !waits) {
+            Some(running) => (Some(running.label(now)), None),
+            None => (working.words(), age),
+        };
         columns[index].rows.push(RowView {
             id: task.id.clone(),
             title: task.title.clone().unwrap_or_else(|| task.id.to_string()),
@@ -189,6 +194,16 @@ mod tests {
         );
         let quiet = row("quiet");
         assert_eq!((quiet.state, quiet.meta.as_str()), (RowState::Idle, "quiet \u{b7} 30m ago"), "no agent: as before");
+
+        // A command running says itself, unless an agent waits on you.
+        let running =
+            crate::agents::Running { line: Some("cargo test".into()), started: minutes_ago(4), quiet_since: None };
+        agents.set_running(&id("quiet"), PaneId(0), Some(running.clone()));
+        agents.set_running(&id("drag-cards"), PaneId(0), Some(running));
+        let again = super::columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents);
+        let row = |id: &str| again.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == id).unwrap().clone();
+        assert_eq!(row("quiet").meta, "quiet \u{b7} cargo test \u{b7} 4m");
+        assert_eq!(row("drag-cards").meta, "drag-cards \u{b7} 2 agents, 1 needs you \u{b7} 12m ago", "you first");
     }
 
     #[test]

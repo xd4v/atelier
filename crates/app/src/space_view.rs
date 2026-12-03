@@ -22,7 +22,7 @@ use gpui::{
 use crate::agents_model::AgentsHandle;
 use crate::reader::ReaderView;
 use crate::task_file::TaskFileView;
-use crate::terminal_view::{Bell, Exited, OpenFile, Renamed, TerminalView};
+use crate::terminal_view::{Bell, Exited, OpenFile, Renamed, RunningChanged, TerminalView};
 use crate::theme::{colour, layout, motion};
 use crate::vault_model::VaultModel;
 
@@ -481,6 +481,12 @@ impl SpaceView {
                 space.close(pane, window, cx);
             }),
             cx.subscribe(&terminal, |_, _, _: &Bell, cx| cx.emit(Rang)),
+            cx.subscribe(&terminal, move |space, _, changed: &RunningChanged, cx| {
+                if let (Some(task), Some(agents)) = (space.task.clone(), cx.try_global::<AgentsHandle>()) {
+                    let agents = agents.0.clone();
+                    agents.update(cx, |agents, cx| agents.set_running(&task, pane, changed.0.clone(), cx));
+                }
+            }),
             cx.subscribe_in(&terminal, window, move |space, _, open: &OpenFile, window, cx| {
                 space.open_file(pane, open.path.clone(), open.line, open.column, window, cx);
             }),
@@ -1082,6 +1088,32 @@ mod tests {
         settle(cx);
         assert_eq!(agents.read_with(cx, |agents, _| agents.agents().counts()), (0, 0), "gone with its pane");
         assert!(report(cx).is_err());
+    }
+
+    #[gpui::test]
+    fn a_command_running_in_a_pane_reaches_its_task(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        with_keymap(cx);
+        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
+        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
+        let script = "printf '\\033]133;C;cmdline_url=cargo%%20test\\007'; sleep 5";
+        let program = Some(("/bin/sh".to_string(), vec!["-c".into(), script.into()]));
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let model = model(cx, &vault.0);
+        let (_space, cx) = cx.add_window_view(move |window, cx| {
+            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+        });
+        let line = |cx: &mut VisualTestContext| {
+            agents.read_with(cx, |agents, _| agents.agents().running(&task()).and_then(|running| running.line.clone()))
+        };
+        for _ in 0..300 {
+            settle_quick(cx);
+            if line(cx).is_some() {
+                break;
+            }
+        }
+        assert_eq!(line(cx).as_deref(), Some("cargo test"), "its task knows what runs");
     }
 
     #[gpui::test]
