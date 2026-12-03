@@ -106,7 +106,7 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 
 ## 5. Repos and worktrees: Decided
 
-- Every task gets its own **task folder**, per machine, outside the vault: `~/Atelier/work/<board>/<task-id>/`. Created the first time the task opens.
+- Every task gets its own **task folder**, per machine, never versioned: `<work>/<board>/<task-id>/`, where `<work>` is `ATELIER_WORK` or `work/` in the vault (`~/Atelier/work` for the default vault), ignoring itself in git. A work folder inside another git repository is refused: on a case-insensitive disk `~/Atelier` can be a code repo called `~/atelier`. Created the first time the task opens.
 - **One worktree per repo** inside it, all on the same branch name `task/<task-id>`:
 
   ```

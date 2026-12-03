@@ -242,7 +242,8 @@ regression is a number, not a feeling.
   right place; `TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD` in every pane.
 - **Done when:** the no-repo, one-repo and several-repo cases each have an integration test against
   throwaway repos.
-- **Plan first because:** it creates branches and worktrees in the user's real repos.
+- **Plan first because:** it creates branches and worktrees in the user's real repos. Plan:
+  `docs/plans/task-folders.md`.
 
 ### M2.5 New task and first run · GO · `atelier-new-task`, `atelier-first-run`
 - ⌘N sheet (title, column, repo, branch, start an agent, spec), Create and Create and open. A
