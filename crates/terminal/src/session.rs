@@ -79,6 +79,18 @@ struct State {
     at_prompt: bool,
     /// When the clear key was sent (⌘K).
     clear_asked_at: Option<Instant>,
+    /// The command running at the prompt: its line and start.
+    running: Option<(Option<String>, Instant)>,
+    /// When the program last wrote anything.
+    last_output: Instant,
+}
+
+/// A command running now: its line, when it started, and when the pane last had output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub line: Option<String>,
+    pub started: Instant,
+    pub last_output: Instant,
 }
 
 /// Commands kept for a reader that has not come for them.
@@ -109,6 +121,9 @@ impl io::Read for Tapped {
         }
         let Tapped { scanner, tracker, state, .. } = self;
         let now = Instant::now();
+        if read > 0 {
+            lock(state).last_output = now;
+        }
         scanner.scan(&buf[..read], &mut |mark| {
             let cwd = match &mark {
                 Mark::Cwd(path) => Some(path.clone()),
@@ -117,6 +132,7 @@ impl io::Read for Tapped {
             let finished = tracker.mark(mark, now);
             let mut state = lock(state);
             state.at_prompt = tracker.at_our_prompt();
+            state.running = tracker.running().map(|command| (command.line.clone(), command.started));
             if let Some(cwd) = cwd {
                 state.shell_cwd = Some(cwd);
             }
@@ -314,6 +330,8 @@ impl Session {
             shell_cwd: None,
             at_prompt: false,
             clear_asked_at: None,
+            running: None,
+            last_output: Instant::now(),
         }));
         let clearing = Arc::new(Clearing::default());
         let listener = Listener { wakeup: wakeup.clone(), state: state.clone(), clearing: clearing.clone() };
@@ -437,6 +455,13 @@ impl Session {
     /// A screen line as text, with the lines it wraps into: what ⌘-click reads.
     pub fn text_line(&self, line: usize) -> screen::TextLine {
         screen::text_line(&self.term.lock(), line)
+    }
+
+    /// The command running at the prompt, as shell integration says, and when output last came.
+    pub fn running(&self) -> Option<Running> {
+        let state = lock(&self.state);
+        let (line, started) = state.running.clone()?;
+        Some(Running { line, started, last_output: state.last_output })
     }
 
     /// The folder the shell last reported (OSC 7), when it reports one.

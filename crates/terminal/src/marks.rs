@@ -280,6 +280,11 @@ impl Tracker {
         self.prompt == Some(true)
     }
 
+    /// The command running now, if the shell said one started and it has not ended.
+    pub fn running(&self) -> Option<&Command> {
+        self.running.as_ref()
+    }
+
     /// The folder the shell last reported.
     pub fn cwd(&self) -> Option<&std::path::Path> {
         self.cwd.as_deref()
@@ -398,6 +403,20 @@ mod tests {
         assert!(!tracker.at_our_prompt(), "done, the prompt not yet back");
         tracker.mark(Mark::PromptStart { ours: false }, now);
         assert!(!tracker.at_our_prompt(), "a prompt someone else drew, over ssh say");
+    }
+
+    #[test]
+    fn a_command_runs_from_its_start_to_its_end_or_the_next_prompt() {
+        let (mut tracker, now) = (Tracker::default(), Instant::now());
+        assert!(tracker.running().is_none());
+        tracker.mark(Mark::CommandStart { line: Some("cargo test".into()), truncated: false }, now);
+        assert_eq!(tracker.running().and_then(|command| command.line.as_deref()), Some("cargo test"));
+        tracker.mark(Mark::CommandEnd { exit: Some(0) }, now);
+        assert!(tracker.running().is_none());
+        tracker.mark(Mark::CommandStart { line: None, truncated: false }, now);
+        assert!(tracker.running().is_some(), "running, its line unsaid");
+        tracker.mark(Mark::PromptStart { ours: true }, now);
+        assert!(tracker.running().is_none(), "the prompt back: over");
     }
 
     #[test]

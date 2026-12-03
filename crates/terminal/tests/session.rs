@@ -124,6 +124,24 @@ fn shell_integration_marks_become_commands() {
     );
 }
 
+#[test]
+fn a_running_command_and_its_last_output_are_known() {
+    let script = "printf '\\033]133;C;cmdline_url=cargo%%20test\\007first'; sleep 0.3; printf 'second'; sleep 5";
+    let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut running = None;
+    while running.is_none() && Instant::now() < deadline {
+        running = session.running();
+        sleep(Duration::from_millis(10));
+    }
+    let first = running.expect("a command runs");
+    assert_eq!(first.line.as_deref(), Some("cargo test"));
+    sleep(Duration::from_millis(500));
+    let later = session.running().expect("still running");
+    assert_eq!(later.started, first.started, "the same command");
+    assert!(later.last_output >= first.last_output + Duration::from_millis(250), "its second output: {later:?}");
+}
+
 /// Output, then a two-line prompt (marked `ours` or not) that clears the screen and redraws itself
 /// on the clear key, as a line editor with the integration's binding does.
 fn prompt(mark: &str) -> String {
