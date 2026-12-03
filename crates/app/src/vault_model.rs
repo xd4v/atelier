@@ -124,15 +124,15 @@ fn problems_note(problems: &[Problem]) -> Option<String> {
 /// Reads what a batch of watcher events changed: each board file once, or the whole vault when a
 /// board folder moved or the system lost track. Disk work, off the UI thread.
 fn read(root: &Path, events: Vec<Event>) -> Update {
-    let mut files = Vec::new();
+    // A set: a burst (a `git pull` of thousands of files) names each file once, at no
+    // quadratic cost.
+    let mut files = std::collections::BTreeSet::new();
     for event in events {
         match refresh_for(root, &event.path, event.rescan) {
             Refresh::Ignore => {}
             Refresh::Reload => return Update::Reload(Vault::load(root)),
             Refresh::File(path) => {
-                if !files.contains(&path) {
-                    files.push(path);
-                }
+                files.insert(path);
             }
         }
     }
