@@ -10,3 +10,6 @@ publish.workspace = true
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 # A shell's working folder, from the kernel (proc_pidinfo). Already built for alacritty_terminal.
 libc = "0.2"
+# Only to name the poller types in the PTY wrapper alacritty's event loop drives (they are not
+# re-exported). Already built for alacritty_terminal, at the same version.
+polling = "3"

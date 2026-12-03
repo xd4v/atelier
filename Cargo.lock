@@ -415,6 +415,7 @@ version = "0.0.0"
 dependencies = [
  "alacritty_terminal",
  "libc",
+ "polling",
 ]
 
 [[package]]

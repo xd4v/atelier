@@ -3,22 +3,25 @@
 //! takes a `Frame`. Input and resizes go to the thread's queue, so neither ever blocks the UI.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use alacritty_terminal::Term;
-use alacritty_terminal::event::{Event, EventListener, WindowSize};
+use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::test::TermSize;
-use alacritty_terminal::tty::{self, Shell};
+use alacritty_terminal::tty::{self, ChildEvent, EventedPty, EventedReadWrite, Shell};
 use alacritty_terminal::vte::ansi::Rgb;
+use polling::{Event as PollEvent, PollMode, Poller};
 
 use crate::keys;
+use crate::marks::{Command, Mark, Scanner, Tracker};
 use crate::screen::{self, CellPoint, Frame, Palette, SelectionKind};
 use crate::size::GridSize;
 use crate::wakeup::Wakeup;
@@ -64,6 +67,88 @@ struct State {
     sender: Option<EventLoopSender>,
     palette: Palette,
     window: WindowSize,
+    /// Commands run at the prompt, not yet taken; the oldest dropped past `MAX_COMMANDS`.
+    commands: VecDeque<Command>,
+    shell_cwd: Option<PathBuf>,
+}
+
+/// Commands kept for a reader that has not come for them.
+const MAX_COMMANDS: usize = 256;
+
+/// The PTY as alacritty's event loop drives it, every byte read passing the mark scanner on its
+/// way to the emulator, unchanged. Marks are rare: the state is locked only when one arrives.
+struct Tapped {
+    pty: tty::Pty,
+    scanner: Scanner,
+    tracker: Tracker,
+    state: Arc<Mutex<State>>,
+}
+
+impl io::Read for Tapped {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.pty.reader().read(buf)?;
+        let Tapped { scanner, tracker, state, .. } = self;
+        let now = Instant::now();
+        scanner.scan(&buf[..read], &mut |mark| {
+            let cwd = match &mark {
+                Mark::Cwd(path) => Some(path.clone()),
+                _ => None,
+            };
+            let finished = tracker.mark(mark, now);
+            if cwd.is_none() && finished.is_none() {
+                return;
+            }
+            let mut state = lock(state);
+            if let Some(cwd) = cwd {
+                state.shell_cwd = Some(cwd);
+            }
+            if let Some(command) = finished {
+                if state.commands.len() == MAX_COMMANDS {
+                    state.commands.pop_front();
+                }
+                state.commands.push_back(command);
+            }
+        });
+        Ok(read)
+    }
+}
+
+impl EventedReadWrite for Tapped {
+    type Reader = Tapped;
+    type Writer = std::fs::File;
+
+    unsafe fn register(&mut self, poller: &Arc<Poller>, event: PollEvent, mode: PollMode) -> io::Result<()> {
+        // SAFETY: the PTY's sources live in `self`, as long as the event loop that registered them.
+        unsafe { self.pty.register(poller, event, mode) }
+    }
+
+    fn reregister(&mut self, poller: &Arc<Poller>, event: PollEvent, mode: PollMode) -> io::Result<()> {
+        self.pty.reregister(poller, event, mode)
+    }
+
+    fn deregister(&mut self, poller: &Arc<Poller>) -> io::Result<()> {
+        self.pty.deregister(poller)
+    }
+
+    fn reader(&mut self) -> &mut Tapped {
+        self
+    }
+
+    fn writer(&mut self) -> &mut std::fs::File {
+        self.pty.writer()
+    }
+}
+
+impl EventedPty for Tapped {
+    fn next_child_event(&mut self) -> Option<ChildEvent> {
+        self.pty.next_child_event()
+    }
+}
+
+impl OnResize for Tapped {
+    fn on_resize(&mut self, size: WindowSize) {
+        self.pty.on_resize(size);
+    }
 }
 
 /// Hears the emulator on the reader thread. It may be called while the emulator is locked, so it
@@ -187,10 +272,13 @@ impl Session {
             sender: None,
             palette: options.palette,
             window,
+            commands: VecDeque::new(),
+            shell_cwd: None,
         }));
         let listener = Listener { wakeup: wakeup.clone(), state: state.clone() };
         let term = screen::new_term(options.size.columns, options.size.lines, options.scrollback, listener.clone());
         let term = Arc::new(FairMutex::new(term));
+        let pty = Tapped { pty, scanner: Scanner::default(), tracker: Tracker::default(), state: state.clone() };
         let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let sender = event_loop.channel();
         lock(&state).sender = Some(sender.clone());
@@ -267,6 +355,16 @@ impl Session {
     /// The window title the program set, if any.
     pub fn title(&self) -> Option<String> {
         lock(&self.state).title.clone()
+    }
+
+    /// The commands run at the prompt since the last call, oldest first (shell integration).
+    pub fn take_commands(&self) -> Vec<Command> {
+        lock(&self.state).commands.drain(..).collect()
+    }
+
+    /// The folder the shell last reported (OSC 7), when it reports one.
+    pub fn shell_cwd(&self) -> Option<PathBuf> {
+        lock(&self.state).shell_cwd.clone()
     }
 
     /// The program's exit code once it has exited.

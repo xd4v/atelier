@@ -81,6 +81,32 @@ fn a_shell_s_folder_follows_its_cd() {
 }
 
 #[test]
+fn shell_integration_marks_become_commands() {
+    let script = "printf '\\033]7;file://mac/tmp/my%%20dir\\007\\033]133;C;cmdline_url=make%%20it\\007'; \
+                  sleep 0.2; printf 'built\\033]133;D;3\\033\\\\'; sleep 5";
+    let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut commands = Vec::new();
+    while commands.is_empty() && Instant::now() < deadline {
+        commands = session.take_commands();
+        sleep(Duration::from_millis(10));
+    }
+    let [command] = &commands[..] else { panic!("one command: {commands:?}") };
+    assert_eq!(command.line.as_deref(), Some("make it"));
+    assert_eq!(command.cwd, Some(PathBuf::from("/tmp/my dir")));
+    assert_eq!(command.exit, Some(3));
+    assert!(command.duration >= Duration::from_millis(150), "{:?}", command.duration);
+    assert_eq!(session.shell_cwd(), Some(PathBuf::from("/tmp/my dir")));
+    assert!(session.take_commands().is_empty(), "taken once");
+    let mut screen = Screen::default();
+    assert!(
+        wait_for(&session, &mut screen, |s| s.text().trim() == "built"),
+        "marks never reach the screen: {:?}",
+        screen.text()
+    );
+}
+
+#[test]
 fn output_reaches_the_grid_with_its_style() {
     let session = Session::spawn(options("/bin/sh", &["-c", "printf '\\033[1mhi\\033[0m there'; sleep 5"])).unwrap();
     let mut screen = Screen::default();
