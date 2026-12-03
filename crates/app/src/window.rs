@@ -70,6 +70,17 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         let workspace = workspace.clone();
         Box::new(move |_, cx| breadcrumb(&workspace, cx))
     };
+    let actions: Slot = {
+        let workspace = workspace.clone();
+        Box::new(move |_, cx| {
+            let Location::Space(task) = workspace.read(cx).current().clone() else { return div().into_any_element() };
+            let Some(space) = workspace.read(cx).space(&task).cloned() else { return div().into_any_element() };
+            let open = space.read(cx).task_file().is_some();
+            crate::chrome::toggle_button("toggle-task-file", "icons/file.svg", open)
+                .on_click(move |_, window, cx| space.update(cx, |space, cx| space.toggle_task_file(window, cx)))
+                .into_any_element()
+        })
+    };
     let status: Slot = Box::new(move |_, cx| {
         let space = match workspace.read(cx).current() {
             Location::Space(task) => workspace.read(cx).space(task).cloned(),
@@ -78,7 +89,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         let vault = model.read(cx);
         let said = [vault.trouble(), vault.problems(), workspace.read(cx).trouble()]
             .into_iter()
-            .chain([space.and_then(|space| space.read(cx).trouble())])
+            .chain([space.and_then(|space| space.read(cx).trouble(cx))])
             .flatten();
         div()
             .flex()
@@ -93,6 +104,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         main: Some(main),
         sidebar: Some(sidebar),
         breadcrumb: Some(breadcrumb),
+        actions: Some(actions),
         status: Some(status),
         padded: false,
         ..Chrome::default()
@@ -184,6 +196,32 @@ mod tests {
         assert!(bounds(cx, "crumb-beta").is_some(), "the breadcrumb names it");
         assert!(bounds(cx, "crumb-count-2").is_some(), "with its tasks");
         assert!(bounds(cx, "sidebar-alpha").is_some() && bounds(cx, "sidebar-beta").is_some());
+    }
+
+    #[gpui::test]
+    fn in_a_space_the_title_bar_toggles_its_task_file(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let cx = open(cx, &vault);
+        assert!(bounds(cx, "toggle-task-file").is_none(), "on a board: no task file to toggle");
+        let row = bounds(cx, "row-one").expect("a task");
+        cx.simulate_click(row.center(), Modifiers::default());
+        for _ in 0..50 {
+            redraw(cx);
+            if bounds(cx, "task-file").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(bounds(cx, "task-file").is_some(), "the space opens with its task file");
+        let toggle = bounds(cx, "toggle-task-file").expect("the toggle, in a space");
+        let title_bar = bounds(cx, "title-bar").unwrap();
+        assert_eq!(toggle.right(), title_bar.right() - gpui::px(layout::TITLE_BAR_PAD_RIGHT), "at the top right");
+        cx.simulate_click(toggle.center(), Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "task-file").is_none(), "closed");
+        cx.simulate_click(toggle.center(), Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "task-file").is_some(), "back");
     }
 
     #[gpui::test]

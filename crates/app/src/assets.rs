@@ -11,10 +11,11 @@ pub const FONTS: [&[u8]; 2] = [
     include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
 ];
 
-const ICONS: [(&str, &[u8]); 3] = [
+const ICONS: [(&str, &[u8]); 4] = [
     ("icons/sidebar.svg", include_bytes!("../assets/icons/sidebar.svg")),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
     ("icons/settings.svg", include_bytes!("../assets/icons/settings.svg")),
+    ("icons/file.svg", include_bytes!("../assets/icons/file.svg")),
 ];
 
 /// Icons by path, compiled into the binary: nothing to find on disk at run time.

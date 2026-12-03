@@ -18,6 +18,8 @@ pub struct Chrome {
     pub sidebar: Option<Slot>,
     /// The title bar's breadcrumb: where you are.
     pub breadcrumb: Option<Slot>,
+    /// The title bar's right end: what acts on the place shown (the task file's toggle).
+    pub actions: Option<Slot>,
     /// A board's padding around the main area; a space's panes run edge to edge.
     pub padded: bool,
     /// Shown, or hidden with ⌘B.
@@ -29,7 +31,15 @@ actions!(chrome, [ToggleSidebar]);
 impl Default for Chrome {
     /// Empty slots around a padded main area, the sidebar shown.
     fn default() -> Chrome {
-        Chrome { main: None, status: None, sidebar: None, breadcrumb: None, padded: true, sidebar_visible: true }
+        Chrome {
+            main: None,
+            status: None,
+            sidebar: None,
+            breadcrumb: None,
+            actions: None,
+            padded: true,
+            sidebar_visible: true,
+        }
     }
 }
 
@@ -42,6 +52,7 @@ impl Render for Chrome {
         let status = self.status.as_ref().map(|status| status(window, cx));
         let boards = self.sidebar.as_ref().map(|sidebar| sidebar(window, cx));
         let breadcrumb = self.breadcrumb.as_ref().map(|breadcrumb| breadcrumb(window, cx));
+        let actions = self.actions.as_ref().map(|actions| actions(window, cx));
         let visible = self.sidebar_visible;
         div()
             .debug_selector(|| "chrome".into())
@@ -58,7 +69,7 @@ impl Render for Chrome {
             .font_family(text::FAMILY)
             .text_size(px(text::BODY))
             .line_height(relative(text::LINE_HEIGHT))
-            .child(title_bar(breadcrumb))
+            .child(title_bar(breadcrumb, actions))
             .child(
                 div().flex_1().min_h_0().flex().when(visible, |row| row.child(sidebar(boards))).child(
                     div()
@@ -86,7 +97,7 @@ pub fn traffic_light_position() -> (f32, f32) {
 }
 
 /// Drags the window like a native title bar; a double click zooms it, as macOS does.
-fn title_bar(breadcrumb: Option<AnyElement>) -> impl IntoElement {
+fn title_bar(breadcrumb: Option<AnyElement>, actions: Option<AnyElement>) -> impl IntoElement {
     div()
         .id("title-bar")
         .debug_selector(|| "title-bar".into())
@@ -129,6 +140,7 @@ fn title_bar(breadcrumb: Option<AnyElement>) -> impl IntoElement {
                 .gap(px(BREADCRUMB_GAP))
                 .children(breadcrumb),
         )
+        .child(div().ml_auto().flex().gap(px(ICON_GAP)).children(actions))
 }
 
 fn sidebar(boards: Option<AnyElement>) -> impl IntoElement {
@@ -185,6 +197,32 @@ fn status_bar(said: Option<AnyElement>) -> impl IntoElement {
 
 /// A 28 px icon button: secondary until hovered, then primary on a quiet fill. It keeps its click
 /// from reaching the title bar, so pressing it never drags the window.
+/// A 28 px icon button that turns something on and off: its glyph primary while on, secondary when
+/// off, as the mockup's edit and preview buttons.
+pub fn toggle_button(id: &'static str, icon: &'static str, on: bool) -> Stateful<Div> {
+    let group = format!("{id}-group");
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .group(group.clone())
+        .flex_none()
+        .size(px(ICON_BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS))
+        .cursor_pointer()
+        .hover(|style| style.bg(colour::HOVER))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            svg()
+                .path(icon)
+                .size(px(ICON))
+                .text_color(if on { colour::TEXT } else { colour::TEXT_SECONDARY })
+                .group_hover(group, |style| style.text_color(colour::TEXT)),
+        )
+}
+
 fn icon_button(id: &'static str, icon: &'static str) -> Stateful<Div> {
     let group = format!("{id}-group");
     div()
