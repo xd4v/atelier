@@ -170,6 +170,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   2. Agents resume only when their task's space opens, never all at launch. The pane runs the harness's own resume command (`claude --resume <session>`, pi's equivalent) with the session id captured from its hooks; `atl status` forwards it into the space file. Shells reopen in their last folder.
   3. A resumed agent comes back **waiting on you** (blue), not working: its interrupted turn does not continue, so your move is the truth.
 - Every pane gets env vars: `TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`.
+- **⌘-click opens what a pane shows.** Holding ⌘ over a path or a URL in a terminal pane underlines it in blue, but only a path that exists, so `staff` or `Dec` in an `ls -l` listing never light up. Paths can be absolute, `~/`, or bare names (`Cargo.toml`, `crates`) relative to the pane's current folder: shell integration's (§8), else the foreground program's. OSC 8 hyperlinks that programs print count too. ⌘-click opens a folder in Finder, a URL in the default browser, and any other file in Atelier's **file reader**, a pane beside the one clicked; `src/main.rs:42:5` opens at line 42. The existence check runs off the UI thread; the underline appears when it answers.
 - **Out of scope:** embedded browser pane (GPUI can't embed a webview).
 
 ### New task (⌘N)
@@ -528,6 +529,7 @@ Still to draw:
 9. **Light theme.**
 10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 24, in the same four groups.
 11. **Find in a terminal pane** (§6 Open).
+12. **The file reader** (§6 Space, ⌘-click). A brief: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).
 
 ---
 

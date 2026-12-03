@@ -229,6 +229,21 @@ regression is a number, not a feeling.
 - First run: start fresh (choose the vault) or join a team (clone a remote).
 - **Done when:** both match their mockups; Create and open lands in a ready space.
 
+### M2.6 ⌘-click to open · GO, the reader DESIGN FIRST · §6 Space, §18 item 12
+- Pure and tested: the path or URL candidates on a row at a column (spaces, quotes, trailing
+  punctuation, `path:line:col`), resolution against a folder and `~`, OSC 8 hyperlinks from the
+  emulator.
+- The pane's current folder: shell integration's (M1.6), else the PTY's foreground process (its
+  cwd read from macOS, no shell needed). The existence check runs on a background executor; the
+  blue underline shows while ⌘ is held, and only over what exists.
+- ⌘-click: a folder opens in Finder, a URL in the default browser, any other file in the file
+  reader beside the pane, at its line if one was given. A failed open says why in the pane header.
+- The file reader (§18 item 12) is drawn first, then built on M2.3's text view: read-only, line
+  numbers, live on watcher events, only visible lines laid out.
+- **Done when:** ⌘-clicking each name in an `ls -l` listing, a `cargo` error's `file:line:col`, a
+  URL and an OSC 8 link each does the right thing (scripted, against a real shell in a temp
+  folder); hovering never stalls a frame; the reader matches its mockup by screenshot.
+
 ---
 
 ## Phase 3: Agents (the loop comes alive)
