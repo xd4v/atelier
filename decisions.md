@@ -183,6 +183,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 ### New task (⌘N)
 - A sheet over the board, "new task in <board>": **title**, **column**, **repo** (picker), **branch**, **start an agent** (harness · model, e.g. `pi · Claude Opus 5.5`), **spec** (free text).
 - **Create**, or **Create and open** (⌘↵) straight into its space.
+- As built (M2.5): ⌘N, the title bar's `+` and a column's `+` open it (a column's chooses that column; the `···` menu waits for something to put in it). Escape closes it, Tab and ⇧Tab move between fields, ↑ / ↓ change a picker. The **branch** is `task/<id>` (§3): it follows the title until you edit it, and editing it sets the id; emptied, it follows again. The **repo** picker offers the repos the vault's tasks name and the clones this Mac knows, chosen at first as the repo of the board's most recently changed task that names one; "no repo" writes no `repos:`. **Start an agent** comes with agents (M3.3): no control before what it does, so its cell is left empty. The task is checked against the vault in memory, written off the UI thread, and on the board in the same frame; what cannot be made (no title, an id already taken) is said in the sheet's footer, in coral, and nothing is written.
 
 ### Go to (⌘P)
 - One field over everything: **recent** tasks (with board · column), **boards** (with task counts), **views**.
@@ -241,6 +242,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ### First run
 - "Your atelier". **Start fresh:** choose where the vault lives (movable later), Create (⌘↵). **Or join a team:** paste the git remote of an existing vault, Clone.
+- As built (M2.5): shown when there is no vault where Atelier looks: `ATELIER_VAULT`, else the vault this Mac remembers (`settings.json` in Atelier's Application Support folder, written by the first run), else `~/Atelier`; `atl` looks in the same order. **Create** makes `boards/` with one board, `tasks` (default columns), and runs `git init`, only in a missing or empty folder: any other folder is refused, since on a case-insensitive disk `~/Atelier` can be a code repo. **choose…** is the system's save panel (a place and a name). **Clone** puts the team's vault where the vault field says, and refuses what has no `boards/`. ⌘↵ in the remote's field clones rather than creates. Git runs off the UI thread; while it works the button's row says so, and a failure is said there in coral. Then the window becomes the vault's board.
 
 ### Open
 - [ ] Find in a terminal pane (⌘F in a space, cmux's binding; ⌘G / ⌥⌘G for next and previous). Not designed yet (§18 item 11).
