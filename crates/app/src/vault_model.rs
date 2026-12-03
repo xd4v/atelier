@@ -4,7 +4,10 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
+use atelier_core::ops;
+use atelier_core::task::{Task as TaskFile, TaskId};
 use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for};
 use atelier_core::watch::{Event, Watcher};
 use atelier_terminal::wakeup::Wakeup;
@@ -98,6 +101,39 @@ impl VaultModel {
         &self.root
     }
 
+    /// Moves a task to the column `status` (a drag, ⌥← / ⌥→): on screen at once, then its
+    /// `status:` line rewritten off the UI thread. If the write fails, the task goes back to
+    /// what its file says and the status bar says why.
+    pub fn move_task(&mut self, id: &TaskId, status: &str, cx: &mut Context<Self>) {
+        let Ok((board, task)) = self.vault.find(id) else { return };
+        if board.column_of(task) == status || !board.config().columns.iter().any(|column| column == status) {
+            return;
+        }
+        let path = ops::task_path(Path::new(""), board.name(), id);
+        if let Some(board) = self.vault.set_status(id, status, SystemTime::now()) {
+            cx.emit(VaultChanged(Some(board)));
+            cx.notify();
+        }
+        let (root, status) = (self.root.clone(), status.to_string());
+        let write = cx.background_executor().spawn(async move {
+            let written = TaskFile::edit_file(&root.join(&path), |task| task.set_status(&status));
+            // Whatever happened, the file as it now is: the move, or what was there before it.
+            (written.err().map(|e| e.to_string()), read_file(&root, path))
+        });
+        let id = id.clone();
+        cx.spawn(async move |this, cx| {
+            let (failed, (change, unreadable)) = write.await;
+            let _ = this.update(cx, |model, cx| {
+                model.apply(Update::Files { changes: vec![change], unreadable: unreadable.into_iter().collect() }, cx);
+                if let Some(why) = failed {
+                    model.trouble = Some(format!("could not move {id}: {why}").into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// What went wrong following the vault, for the status bar.
     pub fn trouble(&self) -> Option<SharedString> {
         self.trouble.clone()
@@ -157,22 +193,29 @@ fn read(root: &Path, events: Vec<Event>) -> Update {
     let mut changes = Vec::new();
     let mut unreadable = Vec::new();
     for path in files {
-        let read = std::fs::File::open(root.join(&path)).and_then(|mut file| {
-            let mut contents = String::new();
-            std::io::Read::read_to_string(&mut file, &mut contents)?;
-            Ok((contents, file.metadata().and_then(|m| m.modified()).ok()))
-        });
-        changes.push(match read {
-            Ok((contents, modified)) => Change::Written { path, contents, modified },
-            Err(e) => {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    unreadable.push(format!("cannot read {}: {e}", path.display()));
-                }
-                Change::Removed { path }
-            }
-        });
+        let (change, error) = read_file(root, path);
+        changes.push(change);
+        unreadable.extend(error);
     }
     Update::Files { changes, unreadable }
+}
+
+/// One board file as it now is on disk (`path` relative to `root`): its contents and time, or
+/// gone; and why, if it is there but cannot be read.
+fn read_file(root: &Path, path: PathBuf) -> (Change, Option<String>) {
+    let read = std::fs::File::open(root.join(&path)).and_then(|mut file| {
+        let mut contents = String::new();
+        std::io::Read::read_to_string(&mut file, &mut contents)?;
+        Ok((contents, file.metadata().and_then(|m| m.modified()).ok()))
+    });
+    match read {
+        Ok((contents, modified)) => (Change::Written { path, contents, modified }, None),
+        Err(e) => {
+            let why =
+                (e.kind() != std::io::ErrorKind::NotFound).then(|| format!("cannot read {}: {e}", path.display()));
+            (Change::Removed { path }, why)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -237,6 +280,48 @@ pub mod tests {
         );
         let three = [two[0].clone(), two[1].clone(), problem("boards/c/y.md", "z")];
         assert!(problems_note(&three).unwrap().ends_with("2 more files"));
+    }
+
+    fn status(model: &Entity<VaultModel>, cx: &mut TestAppContext, id: &str) -> Option<String> {
+        model.read_with(cx, |model, _| {
+            model.vault().find(&TaskId::parse(id).unwrap()).ok().and_then(|(_, task)| task.status.clone())
+        })
+    }
+
+    const TASK: &str = "---\nstatus: todo # where it is\nassignee: david\ntags: [a, b]\n---\n\n# One\n\nBody.\n";
+
+    #[gpui::test]
+    fn a_move_shows_at_once_and_changes_one_line_on_disk(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
+        let model = model(cx, &vault);
+        let id = TaskId::parse("one").unwrap();
+        model.update(cx, |model, cx| model.move_task(&id, "review", cx));
+        assert_eq!(status(&model, cx, "one").as_deref(), Some("review"), "before anything is written");
+        let file = vault.0.join("boards/b/one.md");
+        let written = || std::fs::read_to_string(&file).unwrap();
+        assert!(settle_until(cx, |_| written() != TASK), "written");
+        let (before, after): (Vec<&str>, String) = (TASK.lines().collect(), written());
+        let changed: Vec<(&str, &str)> = before.iter().copied().zip(after.lines()).filter(|(a, b)| a != b).collect();
+        assert_eq!(changed, [("status: todo # where it is", "status: review # where it is")]);
+        assert_eq!(after.lines().count(), before.len());
+        assert_eq!(model.read_with(cx, |model, _| model.trouble()), None);
+    }
+
+    #[gpui::test]
+    fn a_move_that_cannot_be_written_goes_back_and_says_why(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt;
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
+        let model = model(cx, &vault);
+        let folder = vault.0.join("boards/b");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let id = TaskId::parse("one").unwrap();
+        model.update(cx, |model, cx| model.move_task(&id, "done", cx));
+        let back = settle_until(cx, |cx| status(&model, cx, "one").as_deref() == Some("todo"));
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(back, "the task goes back to what its file says");
+        let trouble = model.read_with(cx, |model, _| model.trouble()).expect("said");
+        assert!(trouble.starts_with("could not move one: "), "{trouble}");
+        assert_eq!(std::fs::read_to_string(vault.0.join("boards/b/one.md")).unwrap(), TASK);
     }
 
     #[gpui::test]

@@ -13,6 +13,8 @@ pub enum Command {
     Quit,
     FullScreen,
     ToggleSidebar,
+    MoveTaskLeft,
+    MoveTaskRight,
     Board1,
     Board2,
     Board3,
@@ -48,6 +50,8 @@ pub enum Command {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     App,
+    /// A board, where a task is moved.
+    Board,
     Space,
     Terminal,
 }
@@ -57,6 +61,7 @@ impl Scope {
     pub fn context(self) -> Option<&'static str> {
         match self {
             Scope::App => None,
+            Scope::Board => Some("Board"),
             Scope::Space => Some("Space"),
             Scope::Terminal => Some("Terminal"),
         }
@@ -81,6 +86,9 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::FullScreen, "ctrl-cmd-f", Scope::App),
     // boards
     bind(Command::ToggleSidebar, "cmd-b", Scope::App),
+    // On a board only: in a terminal ⌥← and ⌥→ move by word.
+    bind(Command::MoveTaskLeft, "alt-left", Scope::Board),
+    bind(Command::MoveTaskRight, "alt-right", Scope::Board),
     bind(Command::Board1, "cmd-1", Scope::App),
     bind(Command::Board2, "cmd-2", Scope::App),
     bind(Command::Board3, "cmd-3", Scope::App),
@@ -184,6 +192,8 @@ mod tests {
         let expected = [
             (Quit, "cmd-q", Scope::App),
             (ToggleSidebar, "cmd-b", Scope::App),
+            (MoveTaskLeft, "alt-left", Scope::Board),
+            (MoveTaskRight, "alt-right", Scope::Board),
             (Board1, "cmd-1", Scope::App),
             (Board2, "cmd-2", Scope::App),
             (Board3, "cmd-3", Scope::App),

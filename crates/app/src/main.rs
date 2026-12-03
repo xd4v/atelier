@@ -36,6 +36,8 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         Quit => Box::new(self::Quit),
         FullScreen => Box::new(self::FullScreen),
         ToggleSidebar => Box::new(chrome::ToggleSidebar),
+        MoveTaskLeft => Box::new(board::MoveTaskLeft),
+        MoveTaskRight => Box::new(board::MoveTaskRight),
         Board1 => Box::new(board::OpenBoard1),
         Board2 => Box::new(board::OpenBoard2),
         Board3 => Box::new(board::OpenBoard3),

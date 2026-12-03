@@ -6,12 +6,13 @@
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use atelier_core::board_view::{self, ColumnView, RowState, RowView};
+use atelier_core::board_view::{self, ColumnView, RowState, RowView, Side};
+use atelier_core::task::TaskId;
 use atelier_core::windows::{self, Location};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ListAlignment,
     ListOffset, ListState, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window, actions, div, list, prelude::FluentBuilder, px, relative,
+    WeakEntity, Window, actions, div, list, prelude::FluentBuilder, px, relative,
 };
 
 use crate::dot::{DotState, dot};
@@ -20,7 +21,19 @@ use crate::vault_model::{VaultChanged, VaultModel};
 
 actions!(
     board,
-    [OpenBoard1, OpenBoard2, OpenBoard3, OpenBoard4, OpenBoard5, OpenBoard6, OpenBoard7, OpenBoard8, OpenBoard9]
+    [
+        OpenBoard1,
+        OpenBoard2,
+        OpenBoard3,
+        OpenBoard4,
+        OpenBoard5,
+        OpenBoard6,
+        OpenBoard7,
+        OpenBoard8,
+        OpenBoard9,
+        MoveTaskLeft,
+        MoveTaskRight
+    ]
 );
 
 pub struct BoardView {
@@ -33,6 +46,13 @@ pub struct BoardView {
     focus: FocusHandle,
     /// What went wrong saving where the window is.
     trouble: Option<SharedString>,
+    /// The row under the pointer: what ⌥← and ⌥→ move.
+    hovered: Option<TaskId>,
+    /// The task a key just moved: the keys keep moving it, wherever its row went, until the
+    /// pointer moves (else a second ⌥→ would move whatever slid under the pointer).
+    held: Option<TaskId>,
+    /// Where the pointer was last seen, to tell a real move from a row moving under it.
+    pointer: Option<gpui::Point<gpui::Pixels>>,
     _changed: Subscription,
     _ages: Task<()>,
 }
@@ -61,6 +81,9 @@ impl BoardView {
             lists: Vec::new(),
             focus: cx.focus_handle(),
             trouble: None,
+            hovered: None,
+            held: None,
+            pointer: None,
             _changed: changed,
             _ages: ages,
         };
@@ -106,6 +129,17 @@ impl BoardView {
             });
         })
         .detach();
+    }
+
+    /// Moves the task under the pointer to the column beside it (⌥← / ⌥→).
+    fn move_hovered(&mut self, side: Side, cx: &mut Context<Self>) {
+        let Some(id) = self.held.clone().or_else(|| self.hovered.clone()) else { return };
+        self.held = Some(id.clone());
+        let vault = self.model.read(cx).vault();
+        let to = vault.find(&id).ok().and_then(|(board, _)| board_view::beside(board, &id, side)).map(String::from);
+        if let Some(to) = to {
+            self.model.update(cx, |model, cx| model.move_task(&id, &to, cx));
+        }
     }
 
     /// Shows the board at `index` in sidebar order (⌘1 to ⌘9), if there is one.
@@ -159,8 +193,9 @@ impl Focusable for BoardView {
 
 impl Render for BoardView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity().downgrade();
         let columns = self.columns.iter().zip(&self.lists).enumerate().map(|(index, (column, state))| {
-            let rows = column.clone();
+            let (rows, this) = (column.clone(), this.clone());
             div()
                 .debug_selector(move || format!("column-{index}"))
                 .flex_basis(px(0.))
@@ -171,11 +206,20 @@ impl Render for BoardView {
                 .flex()
                 .flex_col()
                 .child(header(index, column))
-                .child(list(state.clone(), move |ix, _, _| row(&rows.rows[ix])).flex_1())
+                .child(list(state.clone(), move |ix, _, _| row(&rows.rows[ix], this.clone())).flex_1())
         });
         div()
             .id("board")
+            .key_context("Board")
             .track_focus(&self.focus)
+            .on_mouse_move(cx.listener(|view, event: &gpui::MouseMoveEvent, _, _| {
+                if view.pointer != Some(event.position) {
+                    view.pointer = Some(event.position);
+                    view.held = None;
+                }
+            }))
+            .on_action(cx.listener(|view, _: &MoveTaskLeft, _, cx| view.move_hovered(Side::Left, cx)))
+            .on_action(cx.listener(|view, _: &MoveTaskRight, _, cx| view.move_hovered(Side::Right, cx)))
             .on_action(cx.listener(|view, _: &OpenBoard1, _, cx| view.open_nth(0, cx)))
             .on_action(cx.listener(|view, _: &OpenBoard2, _, cx| view.open_nth(1, cx)))
             .on_action(cx.listener(|view, _: &OpenBoard3, _, cx| view.open_nth(2, cx)))
@@ -214,7 +258,8 @@ fn header(index: usize, column: &ColumnView) -> impl IntoElement {
 }
 
 /// A task row: its dot, title and assignee, then the meta line, over a hairline.
-fn row(row: &RowView) -> AnyElement {
+fn row(row: &RowView, board: WeakEntity<BoardView>) -> AnyElement {
+    let task = row.id.clone();
     let id = row.id.to_string();
     let state = match row.state {
         RowState::Idle => DotState::Idle,
@@ -224,7 +269,17 @@ fn row(row: &RowView) -> AnyElement {
     let title_colour = if row.state == RowState::Signed { colour::TEXT_SECONDARY } else { colour::TEXT };
     let selector = format!("row-{id}");
     div()
+        .id(SharedString::from(format!("row-{id}")))
         .debug_selector(move || selector)
+        .on_hover(move |hovered, _, cx| {
+            let _ = board.update(cx, |board, _| {
+                if *hovered {
+                    board.hovered = Some(task.clone());
+                } else if board.hovered.as_ref() == Some(&task) {
+                    board.hovered = None;
+                }
+            });
+        })
         .py(px(layout::ROW_PAD))
         .border_b(px(layout::HAIRLINE))
         .border_color(colour::HAIRLINE)
@@ -488,6 +543,43 @@ mod tests {
         let factor: f64 = std::env::var("ATELIER_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
         assert!(p99 < Duration::from_millis(8).mul_f64(factor), "a scrolling frame takes {p99:?}");
         assert!(edit < Duration::from_millis(8).mul_f64(factor), "an edit takes {edit:?} to reach the screen");
+    }
+
+    fn status(view: &Entity<BoardView>, cx: &mut VisualTestContext, id: &str) -> Option<String> {
+        view.read_with(cx, |view, cx| {
+            let vault = view.model.read(cx).vault();
+            vault.find(&atelier_core::task::TaskId::parse(id).unwrap()).ok().and_then(|(_, task)| task.status.clone())
+        })
+    }
+
+    #[gpui::test]
+    fn option_arrows_move_the_task_under_the_pointer(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = board(cx, &vault, 1400.);
+        cx.update(|window, cx| {
+            window.focus(&view.focus_handle(cx), cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        cx.simulate_keystrokes("alt-right");
+        assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("in-progress"), "no row under the pointer");
+        let row = bounds(cx, "row-drag-cards");
+        cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+        cx.simulate_keystrokes("alt-right");
+        assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("review"));
+        cx.simulate_keystrokes("alt-left alt-left");
+        assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("todo"), "the row follows the task");
+        cx.simulate_keystrokes("alt-left");
+        assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("todo"), "the first column is the edge");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let other = bounds(cx, "row-pane-layout");
+        cx.simulate_mouse_move(other.center(), None, gpui::Modifiers::default());
+        cx.simulate_keystrokes("alt-right");
+        assert_eq!(status(&view, cx, "pane-layout").as_deref(), Some("done"), "the pointer moved: its row now");
+        assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("todo"));
+        until(cx, |_| {
+            std::fs::read_to_string(vault.0.join("boards/b/drag-cards.md")).unwrap().contains("status: todo")
+        });
     }
 
     #[gpui::test]
