@@ -211,6 +211,11 @@ fn a_team_s_vault_is_cloned_and_must_be_a_vault() {
         .unwrap();
     let why = invalid(ops::clone_vault(&not_a_vault.to_string_lossy(), &dir.0.join("other")));
     assert!(why.contains("not a vault"), "{why}");
+    assert!(!dir.0.join("other").exists(), "what is not a vault is not left behind, so a retry can go there");
+    let empty = dir.0.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    invalid(ops::clone_vault(&not_a_vault.to_string_lossy(), &empty));
+    assert_eq!(fs::read_dir(&empty).unwrap().count(), 0, "an empty folder you chose stays, empty");
 }
 
 #[test]

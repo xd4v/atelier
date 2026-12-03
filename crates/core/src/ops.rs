@@ -131,6 +131,7 @@ fn refuse_unless_empty(root: &Path) -> Result<(), OpError> {
 /// is cloned must be a vault.
 pub fn clone_vault(remote: &str, root: &Path) -> Result<(), OpError> {
     refuse_unless_empty(root)?;
+    let existed = root.exists();
     let parent = root.parent().unwrap_or(Path::new("/"));
     std::fs::create_dir_all(parent).map_err(OpError::Io)?;
     let target = root.to_string_lossy().into_owned();
@@ -138,7 +139,15 @@ pub fn clone_vault(remote: &str, root: &Path) -> Result<(), OpError> {
     crate::git::run_waiting(parent, &["clone", "--quiet", "--", remote, &target], crate::task_folder::CLONE_TIMEOUT)
         .map_err(|why| OpError::Invalid(format!("could not clone {remote}: {why}")))?;
     if !crate::vault::is_vault(root) {
-        return Err(OpError::Invalid(format!("{remote} is not a vault: it has no boards/ folder")));
+        let why = format!("{remote} is not a vault: it has no boards/ folder");
+        // Everything in `root` is the clone (it was missing or empty): take it away, so trying
+        // again can go there; a folder you chose stays, empty.
+        let removed =
+            std::fs::remove_dir_all(root).and_then(|()| if existed { std::fs::create_dir(root) } else { Ok(()) });
+        return Err(OpError::Invalid(match removed {
+            Ok(()) => why,
+            Err(e) => format!("{why}, and its clone at {} could not be removed: {e}", root.display()),
+        }));
     }
     Ok(())
 }
