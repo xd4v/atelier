@@ -47,6 +47,22 @@ exists (so no UI waits on it; a few milliseconds, and the version only for bash)
 - `ATELIER_SHELL_INTEGRATION=0` turns it off until Settings exists. Shells other than zsh and bash
   start as they always did.
 
+## ⌘K: clear the pane, keep the prompt
+
+The marks say a prompt began, not on which row: our tap sees bytes before the emulator parses
+them, and alacritty batches reads, so a row cannot be pinned without hacking the emulator. The
+shell knows its prompt, so it redraws it:
+
+- Our prompt mark carries `atelier` (`133;A;atelier`): this shell has the clear key, `ESC [9999~`
+  (no keyboard sends it), bound to clear-screen in every keymap. Ctrl-L would not do: bash's
+  vi-insert mode leaves it unbound.
+- At one of our prompts Atelier sends the key; the shell clears and redraws its prompt whole.
+  Alacritty pushes the cleared screen into history, so the reader watches for that clear
+  (`ESC [2J`, within a second of the key), alacritty's wakeup (sent once a batch is parsed) makes
+  the history clear due, and the next frame empties it.
+- Elsewhere (a command running, a prompt without our mark, over ssh say) the cursor's line is
+  kept; a full-screen program is left alone.
+
 ## Done when
 
 Integration tests on real zsh, bash 3.2 and bash 5: command text, folder, exit code and duration

@@ -187,9 +187,10 @@ regression is a number, not a feeling.
 - **Done when:** zsh, bash 3.2 and bash 5 each report command text, cwd, exit code and duration in
   an integration test, a failing command and a `cd` included, and the user's own rc file still
   runs.
-- ⌘K clears the pane, screen and scrollback, keeping the prompt being typed on: from its prompt
-  mark, so a two-line prompt survives whole; else the cursor's line. Nothing in a full-screen
-  program. Added to the M1.4 keymap (§16 Terminal).
+- ⌘K clears the pane, screen and scrollback, keeping the prompt being typed on: at one of our
+  prompts the shell redraws it whole on a key only Atelier sends, so a two-line prompt survives;
+  else the cursor's line. Nothing in a full-screen program. Added to the M1.4 keymap (§16
+  Terminal).
 - **Plan first because:** it sits in every user's shell startup; a mistake there breaks their
   terminal.
 

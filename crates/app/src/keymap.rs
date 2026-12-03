@@ -30,6 +30,7 @@ pub enum Command {
     TextReset,
     Copy,
     Paste,
+    ClearPane,
     ClearScreen,
 }
 
@@ -89,6 +90,7 @@ pub const DEFAULTS: &[Binding] = &[
     // terminal
     bind(Command::Copy, "cmd-c", Scope::Terminal),
     bind(Command::Paste, "cmd-v", Scope::Terminal),
+    bind(Command::ClearPane, "cmd-k", Scope::Terminal),
     bind(Command::ClearScreen, "cmd-shift-k", Scope::Terminal),
 ];
 
@@ -179,6 +181,7 @@ mod tests {
             (TextReset, "ctrl-cmd-0", Scope::Space),
             (Copy, "cmd-c", Scope::Terminal),
             (Paste, "cmd-v", Scope::Terminal),
+            (ClearPane, "cmd-k", Scope::Terminal),
             (ClearScreen, "cmd-shift-k", Scope::Terminal),
         ];
         for (command, keys_, scope) in expected {

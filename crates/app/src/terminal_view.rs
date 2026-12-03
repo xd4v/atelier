@@ -28,7 +28,7 @@ use crate::shell::ShellStart;
 use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, space, terminal, text};
 
-actions!(terminal, [Copy, Paste, ClearScreen]);
+actions!(terminal, [Copy, Paste, ClearPane, ClearScreen]);
 
 /// The pane's program exited: a space closes the pane unless it is its last.
 pub struct Exited;
@@ -298,6 +298,14 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// ⌘K: see `Session::clear`.
+    fn clear_pane(&mut self, _: &ClearPane, _: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(session) = &self.session {
+            session.clear();
+        }
+        cx.notify();
+    }
+
     fn clear_screen(&mut self, _: &ClearScreen, _: &mut Window, cx: &mut Context<Self>) {
         if let Ok(session) = &self.session {
             session.clear_keep_scrollback();
@@ -560,6 +568,7 @@ impl Render for TerminalView {
             .on_key_down(cx.listener(Self::key_down))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::clear_pane))
             .on_action(cx.listener(Self::clear_screen))
             .child(header)
             .child(body)

@@ -48,6 +48,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         TextReset => Box::new(space_view::TextReset),
         Copy => Box::new(terminal_view::Copy),
         Paste => Box::new(terminal_view::Paste),
+        ClearPane => Box::new(terminal_view::ClearPane),
         ClearScreen => Box::new(terminal_view::ClearScreen),
     }
 }
