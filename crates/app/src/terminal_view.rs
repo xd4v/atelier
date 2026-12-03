@@ -53,6 +53,8 @@ pub struct TerminalView {
     /// The button held down, and whether the program is being told about it (else it selects).
     pressed: Option<(TermButton, bool)>,
     scroll_lines: ScrollLines,
+    /// The cell the pointer was last over: a move within one cell reports and repaints nothing.
+    pointer: CellTracker,
     log_frames: bool,
     _wakeups: Option<Task<()>>,
     _blink: Task<()>,
@@ -138,6 +140,7 @@ impl TerminalView {
             selection: Vec::new(),
             pressed: None,
             scroll_lines: ScrollLines::default(),
+            pointer: CellTracker::default(),
             log_frames: std::env::var_os("ATELIER_FRAME_LOG").is_some(),
             _wakeups: wakeups,
             _blink: blink,
@@ -201,6 +204,7 @@ impl TerminalView {
         }
         let (Some(at), Some(button)) = (self.cell(event.position), term_button(event.button)) else { return };
         let Ok(session) = &self.session else { return };
+        self.pointer.moved_to(at);
         let mods = mods_of(event.modifiers);
         if reports_mouse(self.modes, event.modifiers.shift) {
             let report = MouseEvent { action: MouseAction::Press(button), line: at.line, column: at.column, mods };
@@ -217,6 +221,9 @@ impl TerminalView {
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (Some(at), Ok(session)) = (self.cell(event.position), &self.session) else { return };
+        if !self.pointer.moved_to(at) {
+            return;
+        }
         let mods = mods_of(event.modifiers);
         let report = |action| keys::mouse(MouseEvent { action, line: at.line, column: at.column, mods }, self.modes);
         match self.pressed {
@@ -326,7 +333,11 @@ impl Render for TerminalView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
+            // A button released outside the pane still ends its press, or the program would keep
+            // seeing it held.
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
             .on_scroll(cx.listener(Self::scroll_wheel));
         match &self.session {
             Err(why) => pane.child(div().text_color(colour::FAILED).text_size(px(text::META)).child(why.clone())),
@@ -570,12 +581,13 @@ fn colour_of(rgb: u32) -> Hsla {
 impl EntityInputHandler for TerminalView {
     fn text_for_range(
         &mut self,
-        _: Range<usize>,
+        range: Range<usize>,
         _: &mut Option<Range<usize>>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        None
+        // The only text a terminal has to give an input method is what it is composing.
+        self.marked.as_deref().and_then(|marked| utf16_slice(marked, range))
     }
 
     fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
@@ -654,6 +666,39 @@ impl ScrollLines {
         self.remainder = total - lines;
         lines as i32
     }
+}
+
+/// Remembers the last cell the pointer was over, so each move off a cell happens once: macOS sends
+/// many moves per cell, and programs expect a report only when the cell changes.
+#[derive(Default)]
+struct CellTracker {
+    last: Option<CellPoint>,
+}
+
+impl CellTracker {
+    /// Whether `at` differs from the last cell (halves included: a selection edge moves with them).
+    fn moved_to(&mut self, at: CellPoint) -> bool {
+        self.last.replace(at) != Some(at)
+    }
+}
+
+/// The part of `text` between two UTF-16 offsets, as macOS's input methods count: `None` when an
+/// offset falls outside the text or inside a character.
+fn utf16_slice(text: &str, range: Range<usize>) -> Option<String> {
+    // Byte offsets of every character boundary, with its UTF-16 offset.
+    let mut boundaries = text.char_indices().scan(0, |units, (byte, c)| {
+        let at = (*units, byte);
+        *units += c.len_utf16();
+        Some(at)
+    });
+    let ends = text.encode_utf16().count();
+    let mut byte_at = |units: usize| match units == ends {
+        true => Some(text.len()),
+        false => boundaries.find(|(at, _)| *at == units).map(|(_, byte)| byte),
+    };
+    let start = byte_at(range.start)?;
+    let end = byte_at(range.end)?;
+    (start <= end).then(|| text[start..end].to_string())
 }
 
 /// What a turn of the wheel does.
@@ -909,6 +954,28 @@ mod tests {
         let reported = Modes { mouse: MouseMode::Click, sgr_mouse: true, alt_screen: true, ..full_screen };
         assert_eq!(wheel(2, at, none, reported), Wheel::Report(b"\x1b[<64;5;3M\x1b[<64;5;3M".to_vec()));
         assert_eq!(wheel(0, at, none, Modes::default()), Wheel::Scroll(0));
+    }
+
+    #[test]
+    fn a_move_counts_only_when_the_cell_changes() {
+        let at = |column, right_half| CellPoint { line: 0, column, right_half };
+        let mut tracker = CellTracker::default();
+        assert!(tracker.moved_to(at(3, false)));
+        assert!(!tracker.moved_to(at(3, false)));
+        assert!(tracker.moved_to(at(3, true)));
+        assert!(tracker.moved_to(at(4, true)));
+        assert!(!tracker.moved_to(at(4, true)));
+    }
+
+    #[test]
+    fn composing_text_is_sliced_as_input_methods_count() {
+        // Two CJK characters are one UTF-16 unit each; the musical symbol is two.
+        let text = "\u{4f60}\u{597d}\u{1D11E}x";
+        assert_eq!(utf16_slice(text, 0..1).as_deref(), Some("\u{4f60}"));
+        assert_eq!(utf16_slice(text, 1..4).as_deref(), Some("\u{597d}\u{1D11E}"));
+        assert_eq!(utf16_slice(text, 4..5).as_deref(), Some("x"));
+        assert_eq!(utf16_slice(text, 3..4), None, "inside a character");
+        assert_eq!(utf16_slice(text, 0..9), None, "past the end");
     }
 
     #[test]
