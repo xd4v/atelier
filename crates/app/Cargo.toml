@@ -10,7 +10,7 @@ name = "atelier"
 path = "src/main.rs"
 
 [dependencies]
-atelier-core.workspace = true
+atelier-core = { workspace = true, features = ["watch"] }
 atelier-terminal.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true

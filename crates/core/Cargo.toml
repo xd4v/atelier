@@ -4,3 +4,12 @@ description = "Boards, tasks, frontmatter, git, logs and the socket protocol. No
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+
+[features]
+# The file watcher links CoreServices and CoreFoundation, 1.7 ms on every program start: only the
+# app, which watches the vault, turns it on; `atl` (run on every agent hook) stays without.
+watch = []
+
+[[test]]
+name = "watch"
+required-features = ["watch"]

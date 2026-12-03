@@ -12,6 +12,8 @@ pub mod space_file;
 pub mod state;
 pub mod task;
 pub mod vault;
+#[cfg(feature = "watch")]
+pub mod watch;
 pub mod windows;
 
 mod text;
