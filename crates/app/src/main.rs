@@ -4,17 +4,19 @@ mod assets;
 mod chrome;
 mod dot;
 mod gallery;
+mod terminal_view;
 mod theme;
 
 use std::borrow::Cow;
 
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, actions, point,
-    px, size,
+    App, AppContext, Bounds, Focusable, IntoElement, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds,
+    WindowOptions, actions, point, px, size,
 };
 
 use assets::{Assets, FONTS};
 use chrome::Chrome;
+use terminal_view::TerminalView;
 
 actions!(atelier, [Quit]);
 
@@ -45,8 +47,15 @@ fn main() {
             window_min_size: Some(size(px(min_width), px(min_height))),
             ..Default::default()
         };
-        cx.open_window(options, |_, cx| cx.new(|_| Chrome { main: show_gallery.then(gallery::slot) }))
-            .expect("open the main window");
+        cx.open_window(options, |window, cx| {
+            if show_gallery {
+                return cx.new(|_| Chrome { main: Some(gallery::slot()), padded: true });
+            }
+            let terminal = cx.new(|cx| TerminalView::new(None, cx));
+            window.focus(&terminal.focus_handle(cx), cx);
+            cx.new(|_| Chrome { main: Some(Box::new(move |_, _| terminal.clone().into_any_element())), padded: false })
+        })
+        .expect("open the main window");
         cx.activate(true);
     });
 }

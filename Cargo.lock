@@ -387,6 +387,7 @@ dependencies = [
 name = "atelier-app"
 version = "0.0.0"
 dependencies = [
+ "atelier-terminal",
  "gpui-base",
  "gpui-pre",
  "gpui-pre-platform",

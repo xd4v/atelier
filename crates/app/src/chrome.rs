@@ -2,8 +2,8 @@
 //! `mockups/atelier-board.html`. Their contents are slots filled by later milestones.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Styled, Window, div, px,
-    relative, svg,
+    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Styled, Window, div,
+    prelude::FluentBuilder, px, relative, svg,
 };
 
 use crate::theme::{colour, layout::*, text};
@@ -12,6 +12,8 @@ use crate::theme::{colour, layout::*, text};
 /// milestones that fill them (breadcrumb, boards, status).
 pub struct Chrome {
     pub main: Option<Slot>,
+    /// A board's padding around the main area; a space's panes run edge to edge.
+    pub padded: bool,
 }
 
 /// Draws a slot's contents each frame.
@@ -43,9 +45,7 @@ impl Render for Chrome {
                                 .debug_selector(|| "main".into())
                                 .flex_1()
                                 .min_h_0()
-                                .pt(px(MAIN_PAD.0))
-                                .px(px(MAIN_PAD.1))
-                                .pb(px(MAIN_PAD.2))
+                                .when(self.padded, |main| main.pt(px(MAIN_PAD.0)).px(px(MAIN_PAD.1)).pb(px(MAIN_PAD.2)))
                                 .children(main),
                         )
                         .child(status_bar()),
@@ -194,7 +194,7 @@ mod tests {
 
     #[gpui::test]
     fn the_chrome_lays_out_at_the_mockup_s_measures(cx: &mut TestAppContext) {
-        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None });
+        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None, padded: true });
         cx.run_until_parked();
         let window = bounds(cx, "chrome");
 
@@ -226,7 +226,7 @@ mod tests {
 
     #[gpui::test]
     fn the_title_bar_leaves_room_for_the_traffic_lights_then_the_icons(cx: &mut TestAppContext) {
-        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None });
+        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None, padded: true });
         cx.run_until_parked();
         // 20 padding, 52 of traffic lights, 16 gap, 4 spacer, 16 gap: the first icon at 108.
         let toggle = bounds(cx, "toggle-sidebar");

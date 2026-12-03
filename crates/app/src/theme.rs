@@ -27,10 +27,14 @@ pub mod colour {
     use super::hex;
     use gpui::Rgba;
 
-    pub const GROUND: Rgba = hex(0x0E0F13);
+    pub const GROUND_HEX: u32 = 0x0E0F13;
+    pub const TEXT_HEX: u32 = 0xE6E6EA;
+    pub const TEXT_SECONDARY_HEX: u32 = 0x8B8D98;
+
+    pub const GROUND: Rgba = hex(GROUND_HEX);
     pub const HAIRLINE: Rgba = hex(0x1D1E24);
-    pub const TEXT: Rgba = hex(0xE6E6EA);
-    pub const TEXT_SECONDARY: Rgba = hex(0x8B8D98);
+    pub const TEXT: Rgba = hex(TEXT_HEX);
+    pub const TEXT_SECONDARY: Rgba = hex(TEXT_SECONDARY_HEX);
     /// Lime: only where an agent is working.
     pub const AGENT: Rgba = hex(0xC9FF3B);
     /// Blue: only where you can act.
@@ -113,6 +117,42 @@ pub mod layout {
     pub const HAIRLINE: f32 = 1.0;
     pub const RADIUS: f32 = S4;
     pub const DOT: f32 = 6.0;
+}
+
+/// The terminal pane (§16 Terminal, `mockups/atelier-space.html`).
+pub mod terminal {
+    use std::time::Duration;
+
+    use atelier_terminal::screen::Palette;
+
+    use super::colour::{GROUND_HEX, TEXT_HEX, TEXT_SECONDARY_HEX};
+
+    pub const TEXT_SIZE: f32 = super::text::META;
+    /// 12 px at the mockup's 1.7 line height, rounded so every row sits on whole pixels.
+    pub const ROW_HEIGHT: f32 = 20.0;
+    pub const PADDING: f32 = super::space::S16;
+    /// The cursor is the mockup's 14 px block, centred in its row; a beam or underline cursor is
+    /// this thick (not in a mockup).
+    pub const CURSOR_HEIGHT: f32 = 14.0;
+    pub const CURSOR_BAR: f32 = 2.0;
+    /// One blink of the cursor: shown for half, hidden for half.
+    pub const BLINK: Duration = Duration::from_millis(1100);
+    /// Lines kept above the screen.
+    pub const SCROLLBACK: usize = 10_000;
+
+    /// Programs' 16 colours: muted for the ground, legible on it, and clear of lime, blue and coral,
+    /// so output never borrows the meaning of an agent working, your move, or a failure.
+    pub const PALETTE: Palette = Palette {
+        ansi: [
+            // black, red, green, yellow, blue, magenta, cyan, white
+            0x2A2B32, 0xC4615B, 0x93B87A, 0xCFAE63, 0x6A82B5, 0xAE88BA, 0x74AEAE, 0xB8BAC2,
+            // and their bright variants
+            0x5C5F6B, 0xCF9A93, 0xACCB95, 0xE0C584, 0x8A9BBA, 0xC4A2CE, 0x93C4C4, 0xE6E6EA,
+        ],
+        foreground: TEXT_HEX,
+        background: GROUND_HEX,
+        dim_foreground: TEXT_SECONDARY_HEX,
+    };
 }
 
 /// Motion. Feel dials: change one per round, by name.
@@ -234,6 +274,57 @@ mod tests {
             (px(12.), px(18.), px(14.), px(14.), px(14.))
         );
         assert_eq!((theme.tokens.radius.sm, theme.tokens.radius.md, theme.tokens.radius.lg), (px(4.), px(4.), px(4.)));
+    }
+
+    #[test]
+    fn the_terminal_matches_the_space_mockup() {
+        use std::time::Duration;
+        assert_eq!((terminal::TEXT_SIZE, terminal::ROW_HEIGHT, terminal::PADDING), (12.0, 20.0, 16.0));
+        assert_eq!((terminal::BLINK, terminal::SCROLLBACK), (Duration::from_millis(1100), 10_000));
+        assert_eq!((terminal::CURSOR_HEIGHT, terminal::CURSOR_BAR), (14.0, 2.0));
+        assert_eq!(
+            terminal::PALETTE.ansi,
+            [
+                0x2A2B32, 0xC4615B, 0x93B87A, 0xCFAE63, 0x6A82B5, 0xAE88BA, 0x74AEAE, 0xB8BAC2, //
+                0x5C5F6B, 0xCF9A93, 0xACCB95, 0xE0C584, 0x8A9BBA, 0xC4A2CE, 0x93C4C4, 0xE6E6EA,
+            ]
+        );
+    }
+
+    /// WCAG relative luminance of `0xRRGGBB`.
+    fn luminance(rgb: u32) -> f64 {
+        let linear = |shift: u32| {
+            let c = f64::from((rgb >> shift) & 0xff) / 255.0;
+            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+    }
+
+    #[test]
+    fn every_terminal_text_colour_is_legible_on_the_ground() {
+        let ground = luminance(colour::GROUND_HEX);
+        for (i, rgb) in terminal::PALETTE.ansi.into_iter().enumerate() {
+            if i == 0 || i == 8 {
+                continue; // black and bright black are meant to be dark
+            }
+            let ratio = (luminance(rgb) + 0.05) / (ground + 0.05);
+            assert!(ratio >= 4.5, "colour {i} #{rgb:06X}: contrast {ratio:.2} under 4.5");
+        }
+    }
+
+    #[test]
+    fn no_terminal_colour_borrows_lime_blue_or_coral() {
+        let distance = |a: u32, b: Rgba| {
+            let b = u32::from_str_radix(&hex_string(b)[1..], 16).unwrap();
+            let channel = |shift: u32| f64::from((a >> shift) & 0xff) - f64::from((b >> shift) & 0xff);
+            (channel(16).powi(2) + channel(8).powi(2) + channel(0).powi(2)).sqrt()
+        };
+        for (i, rgb) in terminal::PALETTE.ansi.into_iter().enumerate() {
+            for semantic in [colour::AGENT, colour::YOU, colour::FAILED] {
+                let d = distance(rgb, semantic);
+                assert!(d >= 65.0, "colour {i} #{rgb:06X} is {d:.0} from {}", hex_string(semantic));
+            }
+        }
     }
 
     #[test]
