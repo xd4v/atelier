@@ -4,6 +4,7 @@ mod assets;
 mod chrome;
 mod dot;
 mod gallery;
+mod keymap;
 mod space_view;
 mod terminal_view;
 mod theme;
@@ -11,15 +12,43 @@ mod theme;
 use std::borrow::Cow;
 
 use gpui::{
-    App, AppContext, Bounds, Focusable, IntoElement, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds,
-    WindowOptions, actions, point, px, size,
+    App, AppContext, Bounds, Focusable, IntoElement, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions,
+    actions, point, px, size,
 };
 
 use assets::{Assets, FONTS};
 use chrome::Chrome;
 use space_view::SpaceView;
 
-actions!(atelier, [Quit]);
+actions!(atelier, [Quit, FullScreen]);
+
+/// The action each command of the keymap dispatches.
+fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
+    use keymap::Command::*;
+    match command {
+        Quit => Box::new(self::Quit),
+        FullScreen => Box::new(self::FullScreen),
+        SplitRight => Box::new(space_view::SplitRight),
+        SplitDown => Box::new(space_view::SplitDown),
+        ClosePane => Box::new(space_view::ClosePane),
+        FocusLeft => Box::new(space_view::FocusLeft),
+        FocusRight => Box::new(space_view::FocusRight),
+        FocusUp => Box::new(space_view::FocusUp),
+        FocusDown => Box::new(space_view::FocusDown),
+        ResizeLeft => Box::new(space_view::ResizeLeft),
+        ResizeDown => Box::new(space_view::ResizeDown),
+        ResizeUp => Box::new(space_view::ResizeUp),
+        ResizeRight => Box::new(space_view::ResizeRight),
+        EvenOut => Box::new(space_view::EvenOut),
+        RenamePane => Box::new(space_view::RenamePane),
+        TextBigger => Box::new(space_view::TextBigger),
+        TextSmaller => Box::new(space_view::TextSmaller),
+        TextReset => Box::new(space_view::TextReset),
+        Copy => Box::new(terminal_view::Copy),
+        Paste => Box::new(terminal_view::Paste),
+        ClearScreen => Box::new(terminal_view::ClearScreen),
+    }
+}
 
 fn main() {
     gpui_platform::application().with_assets(Assets).run(|cx: &mut App| {
@@ -31,14 +60,8 @@ fn main() {
         }
 
         cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.bind_keys([
-            KeyBinding::new("cmd-q", Quit, None),
-            KeyBinding::new("cmd-c", terminal_view::Copy, Some("Terminal")),
-            KeyBinding::new("cmd-v", terminal_view::Paste, Some("Terminal")),
-            KeyBinding::new("cmd-d", space_view::SplitRight, Some("Space")),
-            KeyBinding::new("cmd-shift-d", space_view::SplitDown, Some("Space")),
-            KeyBinding::new("cmd-w", space_view::ClosePane, Some("Space")),
-        ]);
+        let bindings = keymap::key_bindings(command_action, cx);
+        cx.bind_keys(bindings);
         cx.set_menus([Menu::new("atelier").items([MenuItem::action("Quit", Quit)])]);
 
         let show_gallery = std::env::var_os("ATELIER_GALLERY").is_some();

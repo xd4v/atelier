@@ -135,8 +135,22 @@ pub mod terminal {
     use super::colour::{GROUND_HEX, TEXT_HEX, TEXT_SECONDARY_HEX};
 
     pub const TEXT_SIZE: f32 = super::text::META;
+    /// The mockup's terminal line height.
+    pub const LINE_HEIGHT: f32 = 1.7;
     /// 12 px at the mockup's 1.7 line height, rounded so every row sits on whole pixels.
     pub const ROW_HEIGHT: f32 = 20.0;
+    /// How far ⌃⌘= and ⌃⌘- take the text, 1 px a press (not in a mockup).
+    pub const TEXT_SIZE_RANGE: (f32, f32) = (8.0, 32.0);
+
+    /// A row for a text size: the line height, on whole pixels.
+    pub fn row_height(text_size: f32) -> f32 {
+        (text_size * LINE_HEIGHT).round()
+    }
+
+    /// The block cursor for a text size, in the mockup's proportion (14 px for 12 px text).
+    pub fn cursor_height(text_size: f32) -> f32 {
+        (text_size * CURSOR_HEIGHT / TEXT_SIZE).round()
+    }
     pub const PADDING: f32 = super::space::S16;
     /// The cursor is the mockup's 14 px block, centred in its row; a beam or underline cursor is
     /// this thick (not in a mockup).
@@ -293,6 +307,14 @@ mod tests {
         assert_eq!((terminal::TEXT_SIZE, terminal::ROW_HEIGHT, terminal::PADDING), (12.0, 20.0, 16.0));
         assert_eq!((terminal::BLINK, terminal::SCROLLBACK), (Duration::from_millis(1100), 10_000));
         assert_eq!((terminal::CURSOR_HEIGHT, terminal::CURSOR_BAR), (14.0, 2.0));
+    }
+
+    #[test]
+    fn terminal_rows_stay_on_whole_pixels_at_every_size() {
+        assert_eq!(terminal::row_height(terminal::TEXT_SIZE), terminal::ROW_HEIGHT);
+        assert_eq!([11.0, 13.0, 16.0].map(terminal::row_height), [19.0, 22.0, 27.0]);
+        assert_eq!(terminal::cursor_height(terminal::TEXT_SIZE), terminal::CURSOR_HEIGHT);
+        assert_eq!(terminal::cursor_height(18.0), 21.0);
         assert_eq!(
             terminal::PALETTE.ansi,
             [

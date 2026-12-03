@@ -13,7 +13,7 @@ use atelier_terminal::screen::{CellPoint, Cursor, CursorShape, Frame, Run, Selec
 use atelier_terminal::session::{Options, Session};
 use atelier_terminal::size::{self, GridSize};
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, Element, ElementId, ElementInputHandler, Entity,
+    App, AppContext, Bounds, ClipboardItem, ContentMask, Context, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, GlobalElementId, Hsla,
     InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, Keystroke, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, ShapedLine,
@@ -21,13 +21,18 @@ use gpui::{
     UnderlineStyle, Window, actions, div, fill, font, outline, point, px, relative, size as gpui_size,
 };
 
+use gpui_base::input::{Input, InputEvent, InputState};
+
 use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, space, terminal, text};
 
-actions!(terminal, [Copy, Paste]);
+actions!(terminal, [Copy, Paste, ClearScreen]);
 
 /// The pane's program exited: a space closes the pane unless it is its last.
 pub struct Exited;
+
+/// A name typed for the pane (⌘R); empty clears it.
+pub struct Renamed(pub String);
 
 /// A terminal pane: its session (or why it could not start), and what was last drawn.
 pub struct TerminalView {
@@ -59,8 +64,14 @@ pub struct TerminalView {
     scroll_lines: ScrollLines,
     /// The cell the pointer was last over: a move within one cell reports and repaints nothing.
     pointer: CellTracker,
-    /// What the header says: the program, or your shell.
+    /// What the header says: the program, or your shell, unless the pane was named.
     title: SharedString,
+    name: Option<SharedString>,
+    /// The header's field while the pane is being named.
+    renaming: Option<(Entity<InputState>, Vec<Subscription>)>,
+    /// The terminal text size of the window, and the row it makes.
+    text_size: f32,
+    row_height: f32,
     /// Grid sizes reach the program once settled; a timer looks again when one is due.
     settle: Settle,
     settle_timer: Option<Task<()>>,
@@ -155,6 +166,10 @@ impl TerminalView {
             scroll_lines: ScrollLines::default(),
             pointer: CellTracker::default(),
             title,
+            name: None,
+            renaming: None,
+            text_size: terminal::TEXT_SIZE,
+            row_height: terminal::ROW_HEIGHT,
             settle: Settle::default(),
             settle_timer: None,
             resizes: 0,
@@ -206,6 +221,69 @@ impl TerminalView {
         self.scrolled = frame.scrolled;
     }
 
+    /// The window's terminal text size: cells are measured again, rows reshaped, and the program
+    /// told once the new grid settles.
+    pub fn set_text_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        if size == self.text_size {
+            return;
+        }
+        self.text_size = size;
+        self.row_height = terminal::row_height(size);
+        self.cell_width = None;
+        for row in &mut self.rows {
+            row.shaped = None;
+        }
+        cx.notify();
+    }
+
+    /// The pane's name, shown in its header in place of its program.
+    pub fn set_name(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        self.name = name.map(SharedString::from);
+        cx.notify();
+    }
+
+    /// Turns the header into a field for naming the pane: Return or clicking away keeps the name,
+    /// Escape leaves it as it was.
+    pub fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.name.clone().unwrap_or_else(|| self.title.clone());
+        let input = cx.new(|cx| InputState::new(window, cx));
+        input.update(cx, |input, cx| input.set_value(current, window, cx));
+        let subscriptions = vec![cx.subscribe_in(&input, window, |view, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                view.finish_rename(true, window, cx);
+            }
+        })];
+        window.focus(&input.focus_handle(cx), cx);
+        self.renaming = Some((input, subscriptions));
+        cx.notify();
+    }
+
+    fn finish_rename(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((input, _)) = self.renaming.take() else { return };
+        if keep {
+            cx.emit(Renamed(input.read(cx).value().to_string()));
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn clear_screen(&mut self, _: &ClearScreen, _: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(session) = &self.session {
+            session.clear_keep_scrollback();
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn text_size(&self) -> f32 {
+        self.text_size
+    }
+
+    #[cfg(test)]
+    pub fn is_renaming(&self) -> bool {
+        self.renaming.is_some()
+    }
+
     /// How many grid sizes have reached the program.
     pub fn resizes(&self) -> usize {
         self.resizes
@@ -241,7 +319,7 @@ impl TerminalView {
         let local = position - bounds.origin;
         let cell_width = self.cell_width?;
         let (x, y) = (f32::from(local.x), f32::from(local.y));
-        Some(cell_at(x, y, cell_width, terminal::ROW_HEIGHT, self.grid.columns, self.grid.lines))
+        Some(cell_at(x, y, cell_width, self.row_height, self.grid.columns, self.grid.lines))
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -312,9 +390,9 @@ impl TerminalView {
         let (Some(at), Ok(session)) = (self.cell(event.position), &self.session) else { return };
         let pixels = match event.delta {
             ScrollDelta::Pixels(delta) => f32::from(delta.y),
-            ScrollDelta::Lines(delta) => delta.y * terminal::ROW_HEIGHT,
+            ScrollDelta::Lines(delta) => delta.y * self.row_height,
         };
-        let lines = self.scroll_lines.take(pixels, terminal::ROW_HEIGHT);
+        let lines = self.scroll_lines.take(pixels, self.row_height);
         match wheel(lines, at, mods_of(event.modifiers), self.modes) {
             Wheel::Report(bytes) | Wheel::Keys(bytes) => {
                 session.write(bytes);
@@ -344,16 +422,17 @@ impl TerminalView {
     fn cell_width(&mut self, window: &mut Window) -> f32 {
         *self.cell_width.get_or_insert_with(|| {
             let font_id = window.text_system().resolve_font(&font(text::FAMILY));
-            let size = px(terminal::TEXT_SIZE);
+            let size = px(self.text_size);
             window
                 .text_system()
                 .advance(font_id, size, 'm')
-                .map_or(terminal::TEXT_SIZE * 0.6, |advance| f32::from(advance.width))
+                .map_or(self.text_size * 0.6, |advance| f32::from(advance.width))
         })
     }
 }
 
 impl EventEmitter<Exited> for TerminalView {}
+impl EventEmitter<Renamed> for TerminalView {}
 
 /// The header's name for a pane: the program's file name, or your shell's when it runs the login
 /// shell.
@@ -383,8 +462,23 @@ impl Render for TerminalView {
             .text_size(px(text::META))
             .line_height(relative(text::LINE_HEIGHT))
             .text_color(colour::TEXT_SECONDARY)
-            .on_mouse_down(MouseButton::Left, cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)))
-            .child(self.title.clone());
+            .on_mouse_down(MouseButton::Left, cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)));
+        let header = match &self.renaming {
+            Some((input, _)) => header.child(
+                div()
+                    .flex_1()
+                    .text_color(colour::TEXT)
+                    // Escape leaves the name as it was, before the field sees it.
+                    .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape" {
+                            view.finish_rename(false, window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(Input::new(input)),
+            ),
+            None => header.child(self.name.clone().unwrap_or_else(|| self.title.clone())),
+        };
         let body = div()
             .flex_1()
             .min_h_0()
@@ -425,6 +519,7 @@ impl Render for TerminalView {
             .on_key_down(cx.listener(Self::key_down))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::clear_screen))
             .child(header)
             .child(body)
     }
@@ -473,12 +568,8 @@ impl Element for Grid {
         let started = Instant::now();
         self.view.update(cx, |view, cx| {
             let cell_width = view.cell_width(window);
-            let grid = size::fit(
-                f32::from(bounds.size.width),
-                f32::from(bounds.size.height),
-                cell_width,
-                terminal::ROW_HEIGHT,
-            );
+            let grid =
+                size::fit(f32::from(bounds.size.width), f32::from(bounds.size.height), cell_width, view.row_height);
             view.grid_bounds = Some(bounds);
             view.fit(grid, cx);
             let Ok(session) = &mut view.session else { return };
@@ -486,7 +577,8 @@ impl Element for Grid {
             view.apply(frame);
             for row in &mut view.rows {
                 if row.shaped.is_none() {
-                    row.shaped = Some(row.runs.iter().map(|run| shape(run, cell_width, window)).collect());
+                    let text_size = view.text_size;
+                    row.shaped = Some(row.runs.iter().map(|run| shape(run, cell_width, text_size, window)).collect());
                 }
             }
         });
@@ -525,11 +617,12 @@ impl Grid {
         // Painting text needs the app mutably, so the rows leave the view while they are painted,
         // and go back after: no copy.
         let (rows, selection, cursor, cell_width, blink_shown, exit_code, marked) = self.view.update(cx, |view, _| {
-            let cell_width = view.cell_width.unwrap_or(terminal::TEXT_SIZE * 0.6);
+            let cell_width = view.cell_width.unwrap_or(view.text_size * 0.6);
             let (rows, selection) = (std::mem::take(&mut view.rows), std::mem::take(&mut view.selection));
             (rows, selection, view.cursor, cell_width, view.blink_shown, view.exit_code, view.marked.clone())
         });
-        let row_height = px(terminal::ROW_HEIGHT);
+        let (text_size, row_height) = self.view.read_with(cx, |view, _| (view.text_size, px(view.row_height)));
+        let cursor_height = px(terminal::cursor_height(text_size));
         let cell = |line: usize, column: usize, columns: usize| {
             Bounds::new(
                 point(bounds.origin.x + px(cell_width * column as f32), bounds.origin.y + row_height * line as f32),
@@ -564,9 +657,8 @@ impl Grid {
                 row.runs.iter().any(|run| run.wide && (run.column..run.column + run.columns).contains(&cursor.column))
             });
             let cell = cell(cursor.line, cursor.column, if wide { 2 } else { 1 });
-            let block_top = cell.origin.y + (row_height - px(terminal::CURSOR_HEIGHT)) / 2.;
-            let block =
-                Bounds::new(point(cell.origin.x, block_top), gpui_size(cell.size.width, px(terminal::CURSOR_HEIGHT)));
+            let block_top = cell.origin.y + (row_height - cursor_height) / 2.;
+            let block = Bounds::new(point(cell.origin.x, block_top), gpui_size(cell.size.width, cursor_height));
             let cursor_colour = Hsla::from(colour::YOU);
             match (cursor.shape, focused) {
                 (CursorShape::Block, true) => window.paint_quad(fill(block, cursor_colour)),
@@ -601,7 +693,7 @@ impl Grid {
                 wide: false,
             };
             window.paint_quad(fill(cell(cursor.line, run.column, run.columns), colour::GROUND));
-            let (x, shaped) = shape(&run, cell_width, window);
+            let (x, shaped) = shape(&run, cell_width, text_size, window);
             let origin = point(bounds.origin.x + x, bounds.origin.y + row_height * cursor.line as f32);
             let _ = shaped.paint(origin, row_height, TextAlign::Left, None, window, cx);
         }
@@ -620,7 +712,7 @@ impl Grid {
 }
 
 /// One run as shaped text, every glyph pinned to its cells.
-fn shape(run: &Run, cell_width: f32, window: &mut Window) -> (Pixels, ShapedLine) {
+fn shape(run: &Run, cell_width: f32, text_size: f32, window: &mut Window) -> (Pixels, ShapedLine) {
     let foreground = colour_of(run.foreground);
     let line = |thickness: f32| (px(thickness), Some(foreground));
     let text_run = TextRun {
@@ -644,7 +736,7 @@ fn shape(run: &Run, cell_width: f32, window: &mut Window) -> (Pixels, ShapedLine
     let glyph_width = px(cell_width * if run.wide { 2.0 } else { 1.0 });
     let shaped = window.text_system().shape_line(
         SharedString::from(run.text.clone()),
-        px(terminal::TEXT_SIZE),
+        px(text_size),
         &[text_run],
         Some(glyph_width),
     );
@@ -1035,6 +1127,18 @@ mod tests {
         cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "\u{4f60}", window, cx)));
         assert_eq!(view.read_with(cx, |view, _| view.marked.clone()), None);
         assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains('\u{4f60}')), "{}", screen(&view, cx));
+    }
+
+    #[gpui::test]
+    fn clearing_keeps_the_prompt_and_moves_the_rest_into_history(cx: &mut TestAppContext) {
+        let (view, cx) = pane("printf 'one\\ntwo\\nprompt'; exec cat", "prompt", cx);
+        cx.dispatch_action(ClearScreen);
+        assert!(
+            wait_for(&view, cx, |view, cx| screen(view, cx).lines().next() == Some("prompt")),
+            "{}",
+            screen(&view, cx)
+        );
+        assert!(!screen(&view, cx).contains("one"), "{}", screen(&view, cx));
     }
 
     #[gpui::test]

@@ -154,7 +154,8 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ### Space (opening a task)
 - **A terminal pane by default**; panes split right (⌘D) and down (⇧⌘D).
-- Focus moves between panes by direction (⌥⌘ + arrow). ⌃⇧H / J / K / L resize the focused pane, ⌃⇧⌘= evens out the splits, ⌘R renames the pane.
+- Focus moves between panes by direction (⌥⌘ + arrow): the nearest pane on that side, then the one overlapping most. ⌃⇧H / J / K / L move the focused pane's nearest divider that way, 5% of its split a press; ⌃⇧⌘= evens out the splits, nested ones included; ⌘R renames the pane in its header (Return or clicking away keeps the name, Escape leaves it), and the name lives with the pane.
+- Panes meet on a 1 px hairline, grabbed across 7 px; no pane gets smaller than 176 × 120 px (about 20 columns and 2 rows). A pane's new size reaches its program once it has held still for 100 ms, so a drag costs one resize. A pane closes when its program exits, except the last, which shows how it ended.
 - **Pane header:** for an agent, its harness and model plus its state on the right (`● Claude Opus 5.5 high · thinking`, `● Claude Haiku 5.5 · needs permission`); for a shell, `zsh`; for the task file, `drag-cards.md` with edit and preview icons.
 - Several agents can work in one space; each pane carries its own state.
 - **A running command says so.** The pane header shows it with its elapsed time (`cargo test · 2m 14s`), and `quiet 1m` in grey once it has printed nothing for 60 seconds: slow keeps printing, stuck goes quiet. The task row's meta line says the same (`task-store · cargo test · 4m`).
@@ -462,7 +463,7 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `
 - The cursor is a blue block where you type (`#7C9CFF`), blinking every 1.1 s; still when macOS reduces motion.
 - Selecting: drag for characters, double-click for a word, triple-click for a line; Shift takes the mouse back from a program that asked for it. Selected text is washed in `#2A2B32`. ⌘C copies without a final newline, so pasting a copied line into a shell never runs it; ⌘V pastes bracketed when the program asks, with any escape byte removed so a paste cannot break out of its brackets.
 - A program's bell never notifies (only waiting does, §7). Nothing shows while you look at the pane that rang; when its task is out of view, its task row's meta line says `bell`.
-- ⌃⌘= and ⌃⌘- step the terminal text by 1 px in this window, rows keeping their proportion on whole pixels; ⌃⌘0 returns to the Theme setting. ⇧⌘K clears the screen and keeps the scrollback.
+- ⌃⌘= and ⌃⌘- step the terminal text by 1 px in this window, from 8 to 32 px, rows keeping their proportion on whole pixels; ⌃⌘0 returns to the Theme setting. ⇧⌘K clears the screen and keeps the scrollback.
 - The wheel scrolls history (10,000 lines); typing returns to the live screen. In a full-screen program it sends arrow keys, or mouse reports when the program asked for the mouse.
 - Programs' 16 colours are a muted set made for the ground, none of them lime, blue or coral, so program output never borrows the meaning of an agent working, your move, or a failure. The values live in the theme module.
 

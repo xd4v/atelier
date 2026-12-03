@@ -1,0 +1,209 @@
+//! The one keymap (decisions.md §6 Shortcuts): every key Atelier binds, with the scope it works in.
+//! GPUI's bindings are made from this table, and a pure resolver answers what a key does where the
+//! focus is, with GPUI's precedence: the innermost scope wins. Later milestones add their keys
+//! here; Settings › Shortcuts (M5.5) rebinds by editing this table.
+
+use std::rc::Rc;
+
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke};
+
+/// What a key can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Command {
+    Quit,
+    FullScreen,
+    SplitRight,
+    SplitDown,
+    ClosePane,
+    FocusLeft,
+    FocusRight,
+    FocusUp,
+    FocusDown,
+    ResizeLeft,
+    ResizeDown,
+    ResizeUp,
+    ResizeRight,
+    EvenOut,
+    RenamePane,
+    TextBigger,
+    TextSmaller,
+    TextReset,
+    Copy,
+    Paste,
+    ClearScreen,
+}
+
+/// Where a key works, from the outside in: a terminal sits in a space, in the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    App,
+    Space,
+    Terminal,
+}
+
+impl Scope {
+    /// The GPUI key context of a scope; the app scope works everywhere.
+    pub fn context(self) -> Option<&'static str> {
+        match self {
+            Scope::App => None,
+            Scope::Space => Some("Space"),
+            Scope::Terminal => Some("Terminal"),
+        }
+    }
+}
+
+pub struct Binding {
+    pub command: Command,
+    /// In GPUI's notation: `cmd-shift-d`.
+    pub keys: &'static str,
+    pub scope: Scope,
+}
+
+const fn bind(command: Command, keys: &'static str, scope: Scope) -> Binding {
+    Binding { command, keys, scope }
+}
+
+/// The defaults, from §6.
+pub const DEFAULTS: &[Binding] = &[
+    // window
+    bind(Command::Quit, "cmd-q", Scope::App),
+    bind(Command::FullScreen, "ctrl-cmd-f", Scope::App),
+    // panes
+    bind(Command::SplitRight, "cmd-d", Scope::Space),
+    bind(Command::SplitDown, "cmd-shift-d", Scope::Space),
+    bind(Command::ClosePane, "cmd-w", Scope::Space),
+    bind(Command::FocusLeft, "alt-cmd-left", Scope::Space),
+    bind(Command::FocusRight, "alt-cmd-right", Scope::Space),
+    bind(Command::FocusUp, "alt-cmd-up", Scope::Space),
+    bind(Command::FocusDown, "alt-cmd-down", Scope::Space),
+    bind(Command::ResizeLeft, "ctrl-shift-h", Scope::Space),
+    bind(Command::ResizeDown, "ctrl-shift-j", Scope::Space),
+    bind(Command::ResizeUp, "ctrl-shift-k", Scope::Space),
+    bind(Command::ResizeRight, "ctrl-shift-l", Scope::Space),
+    bind(Command::EvenOut, "ctrl-shift-cmd-=", Scope::Space),
+    bind(Command::RenamePane, "cmd-r", Scope::Space),
+    // The terminal text size is the window's: every pane of the space follows it.
+    bind(Command::TextBigger, "ctrl-cmd-=", Scope::Space),
+    bind(Command::TextSmaller, "ctrl-cmd--", Scope::Space),
+    bind(Command::TextReset, "ctrl-cmd-0", Scope::Space),
+    // terminal
+    bind(Command::Copy, "cmd-c", Scope::Terminal),
+    bind(Command::Paste, "cmd-v", Scope::Terminal),
+    bind(Command::ClearScreen, "cmd-shift-k", Scope::Terminal),
+];
+
+/// The command `keystroke` runs, given the scopes around the focus, innermost first.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Settings › Shortcuts (M5.5) asks what a key does; until then, the tests")
+)]
+pub fn resolve(keystroke: &Keystroke, scopes: &[Scope]) -> Option<Command> {
+    resolve_in(DEFAULTS, keystroke, scopes)
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "see `resolve`"))]
+fn resolve_in(bindings: &[Binding], keystroke: &Keystroke, scopes: &[Scope]) -> Option<Command> {
+    // A pressed key also carries the character it types; a binding is its modifiers and key.
+    let matches = |binding: &Binding| {
+        Keystroke::parse(binding.keys)
+            .is_ok_and(|keys| keys.modifiers == keystroke.modifiers && keys.key == keystroke.key)
+    };
+    scopes.iter().find_map(|scope| bindings.iter().find(|b| b.scope == *scope && matches(b)).map(|b| b.command))
+}
+
+/// GPUI's bindings for the table, each command turned into its action.
+pub fn key_bindings(action: impl Fn(Command) -> Box<dyn Action>, cx: &App) -> Vec<KeyBinding> {
+    DEFAULTS
+        .iter()
+        .map(|binding| {
+            let context = binding
+                .scope
+                .context()
+                .map(|context| Rc::new(KeyBindingContextPredicate::parse(context).expect("a scope's context parses")));
+            KeyBinding::load(binding.keys, action(binding.command), context, false, None, cx)
+                .expect("every default parses")
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Command::*;
+
+    fn key(text: &'static str) -> Keystroke {
+        Keystroke::parse(text).unwrap()
+    }
+
+    const IN_TERMINAL: &[Scope] = &[Scope::Terminal, Scope::Space, Scope::App];
+
+    #[test]
+    fn every_default_parses() {
+        assert!(!DEFAULTS.is_empty());
+        for binding in DEFAULTS {
+            assert!(Keystroke::parse(binding.keys).is_ok(), "{}", binding.keys);
+        }
+    }
+
+    #[test]
+    fn no_two_bindings_share_keys_in_a_scope() {
+        for (i, a) in DEFAULTS.iter().enumerate() {
+            for b in &DEFAULTS[i + 1..] {
+                let same_keys = key(a.keys) == key(b.keys);
+                assert!(!(same_keys && a.scope == b.scope), "{} bound twice in {:?}", a.keys, a.scope);
+            }
+        }
+    }
+
+    #[test]
+    fn the_defaults_are_section_six_s() {
+        let keys = |command| DEFAULTS.iter().find(|b| b.command == command).map(|b| (b.keys, b.scope));
+        let expected = [
+            (Quit, "cmd-q", Scope::App),
+            (FullScreen, "ctrl-cmd-f", Scope::App),
+            (SplitRight, "cmd-d", Scope::Space),
+            (SplitDown, "cmd-shift-d", Scope::Space),
+            (ClosePane, "cmd-w", Scope::Space),
+            (FocusLeft, "alt-cmd-left", Scope::Space),
+            (FocusRight, "alt-cmd-right", Scope::Space),
+            (FocusUp, "alt-cmd-up", Scope::Space),
+            (FocusDown, "alt-cmd-down", Scope::Space),
+            (ResizeLeft, "ctrl-shift-h", Scope::Space),
+            (ResizeDown, "ctrl-shift-j", Scope::Space),
+            (ResizeUp, "ctrl-shift-k", Scope::Space),
+            (ResizeRight, "ctrl-shift-l", Scope::Space),
+            (EvenOut, "ctrl-shift-cmd-=", Scope::Space),
+            (RenamePane, "cmd-r", Scope::Space),
+            (TextBigger, "ctrl-cmd-=", Scope::Space),
+            (TextSmaller, "ctrl-cmd--", Scope::Space),
+            (TextReset, "ctrl-cmd-0", Scope::Space),
+            (Copy, "cmd-c", Scope::Terminal),
+            (Paste, "cmd-v", Scope::Terminal),
+            (ClearScreen, "cmd-shift-k", Scope::Terminal),
+        ];
+        for (command, keys_, scope) in expected {
+            assert_eq!(keys(command), Some((keys_, scope)), "{command:?}");
+        }
+        assert_eq!(DEFAULTS.len(), expected.len(), "every binding is in §6");
+    }
+
+    #[test]
+    fn a_key_runs_its_command_where_the_focus_is() {
+        assert_eq!(resolve(&key("cmd-d"), IN_TERMINAL), Some(SplitRight));
+        assert_eq!(resolve(&key("cmd-c"), IN_TERMINAL), Some(Copy));
+        assert_eq!(resolve(&key("cmd-q"), IN_TERMINAL), Some(Quit));
+        assert_eq!(resolve(&key("cmd-shift-d"), IN_TERMINAL), Some(SplitDown));
+        // Resizing takes Control-Shift-H from the terminal: the space is the nearer binding.
+        assert_eq!(resolve(&key("ctrl-shift-h"), IN_TERMINAL), Some(ResizeLeft));
+        assert_eq!(resolve(&key("cmd-c"), &[Scope::Space, Scope::App]), None, "copy is a terminal's");
+        assert_eq!(resolve(&key("cmd-x"), IN_TERMINAL), None);
+    }
+
+    #[test]
+    fn the_innermost_scope_wins() {
+        // Not in the defaults, but the rule every later key relies on.
+        let inner = [bind(Copy, "cmd-k", Scope::Terminal), bind(Quit, "cmd-k", Scope::App)];
+        assert_eq!(resolve_in(&inner, &key("cmd-k"), IN_TERMINAL), Some(Copy));
+        assert_eq!(resolve_in(&inner, &key("cmd-k"), &[Scope::App]), Some(Quit));
+    }
+}

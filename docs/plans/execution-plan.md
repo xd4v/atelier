@@ -163,6 +163,11 @@ regression is a number, not a feeling.
   terminal text size (§16 Terminal). ⌃⌘F toggles full screen.
 - **Done when:** the layout math is fully unit-tested; splitting and resizing resize each PTY once
   per settled size.
+- *Done:* the keymap (`crates/app/src/keymap.rs`) with its resolver; the pane tree in `core::space`
+  (rects, directional focus, nudge, even out, names); a pane's size settles for 100 ms before its
+  program hears of it, tested by counting resizes through splits and a ten-step drag. Choices not
+  in a mockup: panes at least 176 × 120 px, dividers grabbed across 7 px, 5% per resize key, text
+  from 8 to 32 px. A pane closes when its program exits, except the last.
 
 ### M1.5 Layout persistence · GO · §6 Space
 - `.atelier/spaces/<task-id>.json`: tree, ratios, cwd per pane, agent session ids; saved on every

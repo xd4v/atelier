@@ -24,6 +24,7 @@ impl Render for Chrome {
         let main = self.main.as_ref().map(|main| main(window, cx));
         div()
             .debug_selector(|| "chrome".into())
+            .on_action(|_: &crate::FullScreen, window, _| window.toggle_fullscreen())
             .size_full()
             .flex()
             .flex_col()

@@ -5,17 +5,37 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use atelier_core::space::{Axis, Layout, Node, PaneId, SplitId};
+use atelier_core::space::{Axis, Direction, Layout, Node, PaneId, SplitId};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     MouseButton, MouseMoveEvent, ParentElement, Pixels, Render, Styled, Subscription, Window, actions, canvas,
     deferred, div, prelude::FluentBuilder, px,
 };
 
-use crate::terminal_view::{Exited, TerminalView};
+use crate::terminal_view::{Exited, Renamed, TerminalView};
 use crate::theme::{colour, layout};
 
-actions!(space, [SplitRight, SplitDown, ClosePane]);
+actions!(
+    space,
+    [
+        SplitRight,
+        SplitDown,
+        ClosePane,
+        FocusLeft,
+        FocusRight,
+        FocusUp,
+        FocusDown,
+        ResizeLeft,
+        ResizeDown,
+        ResizeUp,
+        ResizeRight,
+        EvenOut,
+        RenamePane,
+        TextBigger,
+        TextSmaller,
+        TextReset
+    ]
+);
 
 /// What each pane runs: your login shell, or a program (tests use `/bin/cat`).
 type Program = Option<(String, Vec<String>)>;
@@ -34,6 +54,8 @@ pub struct SpaceView {
     measured: Rc<RefCell<Measured>>,
     /// The divider being dragged.
     dragging: Option<(SplitId, Axis)>,
+    /// The window's terminal text size (⌃⌘= / ⌃⌘- / ⌃⌘0): every pane follows it.
+    text_size: f32,
     focus: FocusHandle,
     _subscriptions: HashMap<PaneId, Vec<Subscription>>,
 }
@@ -46,6 +68,7 @@ impl SpaceView {
             program,
             measured: Rc::default(),
             dragging: None,
+            text_size: crate::theme::terminal::TEXT_SIZE,
             focus: cx.focus_handle(),
             _subscriptions: HashMap::new(),
         };
@@ -61,7 +84,12 @@ impl SpaceView {
     /// Starts a terminal in a pane of the tree, and follows its focus and its exit.
     fn open(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         let program = self.program.clone();
-        let terminal = cx.new(|cx| TerminalView::new(program, window, cx));
+        let text_size = self.text_size;
+        let terminal = cx.new(|cx| {
+            let mut terminal = TerminalView::new(program, window, cx);
+            terminal.set_text_size(text_size, cx);
+            terminal
+        });
         let subscriptions = vec![
             cx.on_focus(&terminal.focus_handle(cx), window, move |space, _, cx| {
                 space.layout.focus(pane);
@@ -69,6 +97,11 @@ impl SpaceView {
             }),
             cx.subscribe_in(&terminal, window, move |space, _, _: &Exited, window, cx| {
                 space.close(pane, window, cx);
+            }),
+            cx.subscribe_in(&terminal, window, move |space, terminal, renamed: &Renamed, _, cx| {
+                space.layout.rename(pane, &renamed.0);
+                let name = space.layout.name(pane).map(String::from);
+                terminal.update(cx, |terminal, cx| terminal.set_name(name, cx));
             }),
         ];
         self.panes.insert(pane, terminal);
@@ -118,6 +151,40 @@ impl SpaceView {
 
     fn close_pane(&mut self, _: &ClosePane, window: &mut Window, cx: &mut Context<Self>) {
         self.close(self.layout.focused(), window, cx);
+    }
+
+    fn focus_toward(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout.focus_toward(direction) {
+            self.focus_terminal(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn nudge(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        if self.layout.nudge(direction) {
+            cx.notify();
+        }
+    }
+
+    fn even_out(&mut self, _: &EvenOut, _: &mut Window, cx: &mut Context<Self>) {
+        self.layout.even_out();
+        cx.notify();
+    }
+
+    fn rename_pane(&mut self, _: &RenamePane, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(terminal) = self.focused_terminal().cloned() {
+            terminal.update(cx, |terminal, cx| terminal.start_rename(window, cx));
+        }
+    }
+
+    /// Sets the text size of every pane, within `TEXT_SIZE_RANGE`.
+    fn set_text_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        let (min, max) = crate::theme::terminal::TEXT_SIZE_RANGE;
+        self.text_size = size.clamp(min, max);
+        for terminal in self.panes.values() {
+            terminal.update(cx, |terminal, cx| terminal.set_text_size(self.text_size, cx));
+        }
+        cx.notify();
     }
 
     fn drag(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -235,6 +302,23 @@ impl Render for SpaceView {
             .on_action(cx.listener(Self::split_right))
             .on_action(cx.listener(Self::split_down))
             .on_action(cx.listener(Self::close_pane))
+            .on_action(cx.listener(|space, _: &FocusLeft, window, cx| space.focus_toward(Direction::Left, window, cx)))
+            .on_action(
+                cx.listener(|space, _: &FocusRight, window, cx| space.focus_toward(Direction::Right, window, cx)),
+            )
+            .on_action(cx.listener(|space, _: &FocusUp, window, cx| space.focus_toward(Direction::Up, window, cx)))
+            .on_action(cx.listener(|space, _: &FocusDown, window, cx| space.focus_toward(Direction::Down, window, cx)))
+            .on_action(cx.listener(|space, _: &ResizeLeft, _, cx| space.nudge(Direction::Left, cx)))
+            .on_action(cx.listener(|space, _: &ResizeRight, _, cx| space.nudge(Direction::Right, cx)))
+            .on_action(cx.listener(|space, _: &ResizeUp, _, cx| space.nudge(Direction::Up, cx)))
+            .on_action(cx.listener(|space, _: &ResizeDown, _, cx| space.nudge(Direction::Down, cx)))
+            .on_action(cx.listener(Self::even_out))
+            .on_action(cx.listener(Self::rename_pane))
+            .on_action(cx.listener(|space, _: &TextBigger, _, cx| space.set_text_size(space.text_size + 1.0, cx)))
+            .on_action(cx.listener(|space, _: &TextSmaller, _, cx| space.set_text_size(space.text_size - 1.0, cx)))
+            .on_action(
+                cx.listener(|space, _: &TextReset, _, cx| space.set_text_size(crate::theme::terminal::TEXT_SIZE, cx)),
+            )
             .on_mouse_move(cx.listener(Self::drag))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_drag))
@@ -266,9 +350,14 @@ mod tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
     use std::time::Duration;
 
-    /// A space of `/bin/cat` panes, drawn.
+    /// A space of `/bin/cat` panes, drawn, with the app's keymap bound.
     fn space(cx: &mut TestAppContext) -> (Entity<SpaceView>, &mut VisualTestContext) {
         cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
         let program = Some(("/bin/cat".to_string(), Vec::new()));
         let (space, cx) = cx.add_window_view(|window, cx| SpaceView::new(program, window, cx));
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("one pane");
@@ -356,6 +445,86 @@ mod tests {
         assert!((ratio - (0.5 - 150.0 / f32::from(bounds.size.width))).abs() < 0.01, "{ratio}");
         let after: Vec<usize> = before.iter().map(|count| count + 1).collect();
         assert_eq!(resizes(&space, cx), after, "a ten-step drag costs each program one resize");
+    }
+
+    fn focused(space: &Entity<SpaceView>, cx: &mut VisualTestContext) -> u64 {
+        space.read_with(cx, |space, _| space.layout.focused().0)
+    }
+
+    fn root_ratio(space: &Entity<SpaceView>, cx: &mut VisualTestContext) -> f32 {
+        space.read_with(cx, |space, _| match space.layout.root() {
+            Node::Split(split) => split.ratio,
+            Node::Pane(_) => panic!("a split"),
+        })
+    }
+
+    #[gpui::test]
+    fn the_keys_split_focus_resize_and_even_out(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-d");
+        settle(cx);
+        let [left, right] = panes(&space, cx)[..] else { panic!("two panes") };
+        assert_eq!(focused(&space, cx), right);
+        cx.simulate_keystrokes("alt-cmd-left");
+        assert_eq!(focused(&space, cx), left);
+        cx.simulate_keystrokes("alt-cmd-left");
+        assert_eq!(focused(&space, cx), left, "nothing further left");
+        cx.simulate_keystrokes("ctrl-shift-l");
+        assert!((root_ratio(&space, cx) - 0.55).abs() < 1e-4);
+        cx.simulate_keystrokes("ctrl-shift-cmd-=");
+        assert!((root_ratio(&space, cx) - 0.5).abs() < 1e-4);
+        cx.simulate_keystrokes("cmd-shift-d");
+        settle(cx);
+        assert_eq!(panes(&space, cx).len(), 3);
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert_eq!(panes(&space, cx).len(), 2);
+    }
+
+    #[gpui::test]
+    fn the_text_size_follows_the_keys_in_every_pane(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-d");
+        settle(cx);
+        let sizes = |space: &Entity<SpaceView>, cx: &mut VisualTestContext| {
+            let terminals: Vec<_> = space.read_with(cx, |space, _| space.panes.values().cloned().collect());
+            terminals.iter().map(|t| t.read_with(cx, |t, _| t.text_size())).collect::<Vec<_>>()
+        };
+        cx.simulate_keystrokes("ctrl-cmd-= ctrl-cmd-=");
+        assert_eq!(sizes(&space, cx), [14.0, 14.0]);
+        cx.simulate_keystrokes("cmd-d");
+        settle(cx);
+        assert_eq!(sizes(&space, cx), [14.0, 14.0, 14.0], "a new pane takes the window's size");
+        cx.simulate_keystrokes("ctrl-cmd-0");
+        assert_eq!(sizes(&space, cx), [12.0, 12.0, 12.0]);
+    }
+
+    #[gpui::test]
+    fn command_r_names_the_focused_pane(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        let pane = space.read_with(cx, |space, _| space.layout.focused());
+        let terminal = space.read_with(cx, |space, _| space.panes[&pane].clone());
+        cx.simulate_keystrokes("cmd-r");
+        assert!(terminal.read_with(cx, |t, _| t.is_renaming()));
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input("server");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert!(!terminal.read_with(cx, |t, _| t.is_renaming()));
+        assert_eq!(
+            space.read_with(cx, |space, _| space.layout.name(pane).map(String::from)).as_deref(),
+            Some("server")
+        );
+
+        // Escape leaves the name as it was.
+        cx.simulate_keystrokes("cmd-r");
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("escape");
+        assert!(!terminal.read_with(cx, |t, _| t.is_renaming()));
+        assert_eq!(
+            space.read_with(cx, |space, _| space.layout.name(pane).map(String::from)).as_deref(),
+            Some("server")
+        );
     }
 
     #[gpui::test]
