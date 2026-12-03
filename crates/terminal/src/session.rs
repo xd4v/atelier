@@ -67,6 +67,11 @@ struct Listener {
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
+        // The hottest path, once per batch of output during a flood: no state to touch.
+        if matches!(event, Event::Wakeup) {
+            self.wakeup.signal();
+            return;
+        }
         let mut state = lock(&self.state);
         let reply = |state: &State, text: String| {
             if let Some(sender) = &state.sender {
@@ -90,7 +95,7 @@ impl EventListener for Listener {
                 self.wakeup.close();
                 return;
             }
-            Event::Wakeup
+            Event::Wakeup // handled above
             | Event::Bell
             | Event::Exit
             | Event::MouseCursorDirty
