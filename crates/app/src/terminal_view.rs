@@ -16,8 +16,8 @@ use gpui::{
     App, Bounds, Context, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable,
     Font, FontStyle, GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent,
     Keystroke, LayoutId, MouseButton, ParentElement, Pixels, Render, ShapedLine, SharedString, StrikethroughStyle,
-    Style, Styled, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, font, outline, point,
-    px, relative, size as gpui_size,
+    Style, Styled, Subscription, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, font,
+    outline, point, px, relative, size as gpui_size,
 };
 
 use crate::theme::{colour, hex, layout, terminal, text};
@@ -32,7 +32,8 @@ pub struct TerminalView {
     modes: Modes,
     /// A cell's width, measured from the font once a window can measure it.
     cell_width: Option<f32>,
-    /// Whether a blinking cursor is in its shown half.
+    /// Whether the cursor blinks now (see `blinks`), and whether it is in its shown half.
+    blinking: bool,
     blink_shown: bool,
     exit_code: Option<i32>,
     /// Where the cursor was last drawn, for the input method's candidate window.
@@ -40,6 +41,7 @@ pub struct TerminalView {
     log_frames: bool,
     _wakeups: Option<Task<()>>,
     _blink: Task<()>,
+    _subscriptions: Vec<Subscription>,
 }
 
 #[derive(Default)]
@@ -51,7 +53,7 @@ struct Row {
 
 impl TerminalView {
     /// A pane running `program`, or your login shell when `None`.
-    pub fn new(program: Option<(String, Vec<String>)>, cx: &mut Context<Self>) -> TerminalView {
+    pub fn new(program: Option<(String, Vec<String>)>, window: &mut Window, cx: &mut Context<Self>) -> TerminalView {
         let session = Session::spawn(Options {
             program,
             working_directory: None,
@@ -75,6 +77,7 @@ impl TerminalView {
                 // Closed: the program exited.
                 let _ = this.update(cx, |view, cx| {
                     view.exit_code = view.session.as_ref().ok().and_then(Session::exit_code);
+                    view.blinking = false;
                     cx.notify();
                 });
             })
@@ -83,9 +86,9 @@ impl TerminalView {
             loop {
                 cx.background_executor().timer(terminal::BLINK / 2).await;
                 let ticked = this.update(cx, |view, cx| {
-                    view.blink_shown = !view.blink_shown;
-                    // Only a focused pane blinks, and never under reduced motion: no repaint otherwise.
-                    if !cx.reduce_motion() {
+                    // A cursor that does not blink costs no repaint.
+                    if view.blinking {
+                        view.blink_shown = !view.blink_shown;
                         cx.notify();
                     }
                 });
@@ -95,20 +98,38 @@ impl TerminalView {
             }
         });
 
+        let focus = cx.focus_handle();
+        let subscriptions = vec![
+            cx.on_focus(&focus, window, Self::refresh_blink),
+            cx.on_blur(&focus, window, Self::refresh_blink),
+            cx.observe_window_activation(window, Self::refresh_blink),
+        ];
+
         TerminalView {
             session,
-            focus: cx.focus_handle(),
+            focus,
             rows: Vec::new(),
             cursor: None,
             modes: Modes::default(),
             cell_width: None,
+            blinking: false,
             blink_shown: true,
             exit_code: None,
             cursor_bounds: None,
             log_frames: std::env::var_os("ATELIER_FRAME_LOG").is_some(),
             _wakeups: wakeups,
             _blink: blink,
+            _subscriptions: subscriptions,
         }
+    }
+
+    /// Decides again whether the cursor blinks, after focus or the window's activation changed.
+    fn refresh_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let running = self.session.is_ok() && self.exit_code.is_none();
+        self.blinking = blinks(self.focus.is_focused(window), window.is_window_active(), cx.reduce_motion(), running);
+        // At rest, the cursor shows.
+        self.blink_shown |= !self.blinking;
+        cx.notify();
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -291,7 +312,7 @@ impl Element for Grid {
         }
 
         let focused = focus.is_focused(window);
-        let blinking_off = focused && !blink_shown && !cx.reduce_motion();
+        let blinking_off = !blink_shown;
         let mut cursor_bounds = None;
         if let Some(cursor) = cursor.filter(|_| exit_code.is_none() && !blinking_off) {
             let wide = rows.get(cursor.line).is_some_and(|row| {
@@ -427,6 +448,12 @@ impl EntityInputHandler for TerminalView {
     }
 }
 
+/// Whether the cursor blinks: only where you would see it blink. Anything else holds it still, and
+/// costs no repaint.
+fn blinks(focused: bool, window_active: bool, reduce_motion: bool, running: bool) -> bool {
+    focused && window_active && !reduce_motion && running
+}
+
 /// The terminal key a keystroke names, if any. Command combinations are the app's shortcuts.
 fn terminal_key(keystroke: &Keystroke) -> Option<(Key, Mods)> {
     let modifiers = keystroke.modifiers;
@@ -502,7 +529,8 @@ mod tests {
     fn typing_reaches_the_program_and_its_output_reaches_the_screen(cx: &mut TestAppContext) {
         // A real program on a real PTY: its reader thread wakes the view from outside the scheduler.
         cx.executor().allow_parking();
-        let (view, cx) = cx.add_window_view(|_, cx| TerminalView::new(Some(("/bin/cat".into(), Vec::new())), cx));
+        let (view, cx) =
+            cx.add_window_view(|window, cx| TerminalView::new(Some(("/bin/cat".into(), Vec::new())), window, cx));
         cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
         cx.simulate_input("hello");
         cx.simulate_keystrokes("enter");
@@ -524,6 +552,15 @@ mod tests {
     }
 
     const NONE: Mods = Mods { shift: false, alt: false, ctrl: false };
+
+    #[test]
+    fn the_cursor_blinks_only_where_you_would_see_it() {
+        assert!(blinks(true, true, false, true));
+        assert!(!blinks(false, true, false, true), "another pane has focus");
+        assert!(!blinks(true, false, false, true), "Atelier is in the background");
+        assert!(!blinks(true, true, true, true), "motion is reduced");
+        assert!(!blinks(true, true, false, false), "the program exited");
+    }
 
     #[test]
     fn named_keys() {

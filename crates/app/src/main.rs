@@ -51,7 +51,7 @@ fn main() {
             if show_gallery {
                 return cx.new(|_| Chrome { main: Some(gallery::slot()), padded: true });
             }
-            let terminal = cx.new(|cx| TerminalView::new(None, cx));
+            let terminal = cx.new(|cx| TerminalView::new(None, window, cx));
             window.focus(&terminal.focus_handle(cx), cx);
             cx.new(|_| Chrome { main: Some(Box::new(move |_, _| terminal.clone().into_any_element())), padded: false })
         })
