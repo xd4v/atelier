@@ -509,7 +509,8 @@ fn config_path(board: &str) -> PathBuf {
     Path::new("boards").join(board).join("board.yml")
 }
 
-fn task_path(board: &str, id: &TaskId) -> PathBuf {
+/// Where a task's file is, relative to the vault root: `boards/<board>/<id>.md`.
+pub fn task_path(board: &str, id: &TaskId) -> PathBuf {
     Path::new("boards").join(board).join(format!("{id}.md"))
 }
 

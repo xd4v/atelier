@@ -53,7 +53,7 @@ pub enum Edit {
 }
 
 pub fn task_path(root: &Path, board: &str, id: &TaskId) -> PathBuf {
-    root.join("boards").join(board).join(format!("{id}.md"))
+    root.join(crate::vault::task_path(board, id))
 }
 
 /// Creates a board folder with its `board.yml`. Creates the vault folder too if it is not there.

@@ -2,13 +2,13 @@
 //! reports changes (decisions.md §6 Board). Reading files happens on the background executor; the
 //! UI thread only applies what was read.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use atelier_core::ops;
 use atelier_core::task::{Task as TaskFile, TaskId};
-use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for};
+use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for, task_path};
 use atelier_core::watch::{Event, Watcher};
 use atelier_terminal::wakeup::Wakeup;
 use gpui::{Context, EventEmitter, SharedString, Task};
@@ -22,6 +22,10 @@ pub struct VaultModel {
     vault: Vault,
     trouble: Option<SharedString>,
     problems: Option<SharedString>,
+    /// Moves being written, by file: the status each should end at.
+    moves: HashMap<PathBuf, String>,
+    /// Files changed by someone else while a move was being written: read again after it.
+    read_after_move: HashSet<PathBuf>,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -68,12 +72,33 @@ impl VaultModel {
             })
         });
         let problems = problems_note(&vault.problems()).map(SharedString::from);
-        VaultModel { root, vault, trouble, problems, _watcher: watcher, _follow: follow }
+        VaultModel {
+            root,
+            vault,
+            trouble,
+            problems,
+            moves: HashMap::new(),
+            read_after_move: HashSet::new(),
+            _watcher: watcher,
+            _follow: follow,
+        }
     }
 
     pub(crate) fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
             Update::Files { changes, unreadable } => {
+                // A file with a move being written is the move's to report, once written: the
+                // watcher would show the columns it passes through on the way.
+                let mut changes = changes;
+                changes.retain(|change| {
+                    let (Change::Written { path, .. } | Change::Removed { path }) = change;
+                    let ours = self.moves.contains_key(path);
+                    if ours {
+                        // Someone else may have changed it too: read once the move is written.
+                        self.read_after_move.insert(path.clone());
+                    }
+                    !ours
+                });
                 let mut boards: Vec<String> =
                     changes.into_iter().filter_map(|change| self.vault.apply(change)).collect();
                 boards.dedup();
@@ -109,25 +134,62 @@ impl VaultModel {
         if board.column_of(task) == status || !board.config().columns.iter().any(|column| column == status) {
             return;
         }
-        let path = ops::task_path(Path::new(""), board.name(), id);
+        let path = task_path(board.name(), id);
         if let Some(board) = self.vault.set_status(id, status, SystemTime::now()) {
             cx.emit(VaultChanged(Some(board)));
             cx.notify();
         }
-        let (root, status) = (self.root.clone(), status.to_string());
-        let write = cx.background_executor().spawn(async move {
-            let written = TaskFile::edit_file(&root.join(&path), |task| task.set_status(&status));
-            // Whatever happened, the file as it now is: the move, or what was there before it.
-            (written.err().map(|e| e.to_string()), read_file(&root, path))
+        // One write in flight per file; a move asked meanwhile waits as the status wanted, so
+        // quick moves end where the last one said, written in order.
+        let writing = self.moves.contains_key(&path);
+        self.moves.insert(path.clone(), status.to_string());
+        if !writing {
+            self.write_status(id.clone(), path, status.to_string(), cx);
+        }
+    }
+
+    /// Reads one file again off the UI thread and applies it.
+    fn read_again(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let root = self.root.clone();
+        let read = cx.background_executor().spawn(async move { read_file(&root, path) });
+        cx.spawn(async move |this, cx| {
+            let (change, unreadable) = read.await;
+            let unreadable = unreadable.into_iter().collect();
+            let _ = this.update(cx, |model, cx| model.apply(Update::Files { changes: vec![change], unreadable }, cx));
+        })
+        .detach();
+    }
+
+    /// Writes `status` into the task's file off the UI thread, then writes again if a later move
+    /// is waiting; once none is, the file as it now is reaches the screen.
+    fn write_status(&mut self, id: TaskId, path: PathBuf, status: String, cx: &mut Context<Self>) {
+        let root = self.root.clone();
+        let write = cx.background_executor().spawn({
+            let (path, status) = (path.clone(), status.clone());
+            async move {
+                let written = TaskFile::edit_file(&root.join(&path), |task| task.set_status(&status));
+                // Whatever happened, the file as it now is: the move, or what was there before it.
+                (written.err().map(|e| e.to_string()), read_file(&root, path))
+            }
         });
-        let id = id.clone();
         cx.spawn(async move |this, cx| {
             let (failed, (change, unreadable)) = write.await;
             let _ = this.update(cx, |model, cx| {
-                model.apply(Update::Files { changes: vec![change], unreadable: unreadable.into_iter().collect() }, cx);
-                if let Some(why) = failed {
-                    model.trouble = Some(format!("could not move {id}: {why}").into());
-                    cx.notify();
+                let wanted = model.moves.get(&path).cloned();
+                match (failed, wanted) {
+                    (None, Some(wanted)) if wanted != status => model.write_status(id, path, wanted, cx),
+                    (failed, _) => {
+                        model.moves.remove(&path);
+                        let unreadable = unreadable.into_iter().collect();
+                        model.apply(Update::Files { changes: vec![change], unreadable }, cx);
+                        if model.read_after_move.remove(&path) {
+                            model.read_again(path.clone(), cx);
+                        }
+                        if let Some(why) = failed {
+                            model.trouble = Some(format!("could not move {id}: {why}").into());
+                            cx.notify();
+                        }
+                    }
                 }
             });
         })
@@ -305,6 +367,20 @@ pub mod tests {
         assert_eq!(changed, [("status: todo # where it is", "status: review # where it is")]);
         assert_eq!(after.lines().count(), before.len());
         assert_eq!(model.read_with(cx, |model, _| model.trouble()), None);
+    }
+
+    #[gpui::test(iterations = 30)]
+    fn quick_moves_end_where_the_last_one_said(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
+        let model = model(cx, &vault);
+        let id = TaskId::parse("one").unwrap();
+        for status in ["in-progress", "review", "done"] {
+            model.update(cx, |model, cx| model.move_task(&id, status, cx));
+        }
+        cx.run_until_parked();
+        let on_disk = std::fs::read_to_string(vault.0.join("boards/b/one.md")).unwrap();
+        assert!(on_disk.contains("status: done"), "{on_disk}");
+        assert_eq!(status(&model, cx, "one").as_deref(), Some("done"));
     }
 
     #[gpui::test]
