@@ -225,6 +225,13 @@ fn a_tool_that_fails_says_why_to_the_agent() {
     assert!(failed && why.contains("shipped"), "{why}");
     let (failed, why) = call(&mut server, "create_task", r#"{"board":"core"}"#);
     assert!(failed && why.contains("title"), "{why}");
+    // A misspelt or mistyped argument is refused, never dropped: the agent would think it was done.
+    let before = vault.read("boards/core/fix-auth.md");
+    let (failed, why) = call(&mut server, "update_task", r#"{"task":"fix-auth","title":"X","stauts":"review"}"#);
+    assert!(failed && why.contains("stauts") && why.contains("status"), "{why}");
+    let (failed, why) = call(&mut server, "update_task", r#"{"task":"fix-auth","title":"X","status":5}"#);
+    assert!(failed && why.contains("`status`"), "{why}");
+    assert_eq!(vault.read("boards/core/fix-auth.md"), before, "nothing written");
     let unknown =
         ask(&mut server, r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"rm_rf","arguments":{}}}"#);
     assert_eq!(unknown.get("error").and_then(|e| e.get("code")).and_then(Json::as_i64), Some(-32602));

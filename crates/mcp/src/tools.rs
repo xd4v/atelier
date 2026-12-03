@@ -107,12 +107,14 @@ pub(crate) fn list() -> Json {
 /// JSON-RPC error for a tool that does not exist.
 pub(crate) fn call(params: Option<&Json>, root: &Path, today: &str, here: Option<&str>) -> Result<Json, (i64, String)> {
     let name = params.and_then(|params| params.get("name")).and_then(Json::as_str).unwrap_or_default();
-    if !TOOLS.iter().any(|tool| tool.name == name) {
+    let Some(tool) = TOOLS.iter().find(|tool| tool.name == name) else {
         return Err((INVALID_PARAMS, format!("no tool `{name}`")));
-    }
+    };
     let empty = Json::Object(Vec::new());
     let arguments = params.and_then(|params| params.get("arguments")).unwrap_or(&empty);
-    let done = action(name, arguments, here).and_then(|action| actions::perform(root, action, true, today));
+    let done = taken(tool, arguments)
+        .and_then(|()| action(name, arguments, here))
+        .and_then(|action| actions::perform(root, action, true, today));
     Ok(match done {
         Ok(done) => {
             let mut content = vec![text(done.out.trim_end())];
@@ -127,12 +129,33 @@ fn text(text: &str) -> Json {
     Json::object([("type", Json::str("text")), ("text", Json::str(text))])
 }
 
+/// Whether every argument is one `tool` takes: a misspelt one is refused, never dropped, or the
+/// agent would think it was done.
+fn taken(tool: &Tool, arguments: &Json) -> Result<(), String> {
+    let Json::Object(given) = arguments else { return Err("arguments are an object".into()) };
+    let takes: Vec<&str> = tool.takes.iter().map(|taken| taken.0).collect();
+    match given.iter().find(|(key, _)| !takes.contains(&key.as_str())) {
+        Some((key, _)) if takes.is_empty() => Err(format!("`{key}`: {} takes nothing", tool.name)),
+        Some((key, _)) => Err(format!("`{key}` is not something {} takes: {}", tool.name, takes.join(", "))),
+        None => Ok(()),
+    }
+}
+
+/// A text argument: `None` if not given (or null), refused if given as anything but a string.
+fn arg(arguments: &Json, key: &str) -> Result<Option<String>, String> {
+    match arguments.get(key) {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Str(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(format!("`{key}` is a string")),
+    }
+}
+
 /// The action a tool call asks for, or why it cannot be one.
 fn action(name: &str, arguments: &Json, here: Option<&str>) -> Result<Action, String> {
-    let optional = |key: &str| arguments.get(key).and_then(Json::as_str).map(String::from);
-    let required = |key: &str| optional(key).ok_or_else(|| format!("`{key}` is required"));
+    let optional = |key: &str| arg(arguments, key);
+    let required = |key: &str| optional(key)?.ok_or_else(|| format!("`{key}` is required"));
     let task = || {
-        optional("task")
+        optional("task")?
             .or_else(|| here.map(String::from))
             .ok_or_else(|| "name the `task`: outside an Atelier pane there is none of its own".to_string())
     };
@@ -146,14 +169,14 @@ fn action(name: &str, arguments: &Json, here: Option<&str>) -> Result<Action, St
             };
             Ok(Action::BoardNew { name: required("name")?, columns })
         }
-        "list_tasks" => Ok(Action::TaskList { board: optional("board"), status: optional("status") }),
+        "list_tasks" => Ok(Action::TaskList { board: optional("board")?, status: optional("status")? }),
         "get_task" => Ok(Action::TaskShow { task: task()? }),
         "create_task" => Ok(Action::TaskNew {
             board: required("board")?,
             title: required("title")?,
-            status: optional("status"),
-            id: optional("id"),
-            spec: optional("spec"),
+            status: optional("status")?,
+            id: optional("id")?,
+            spec: optional("spec")?,
         }),
         "update_task" => update(arguments, task()?),
         "append_log" => edit(Change::Log(required("text")?)),
@@ -164,9 +187,8 @@ fn action(name: &str, arguments: &Json, here: Option<&str>) -> Result<Action, St
 
 /// `update_task`: its changes in one write, a move to review only with what was done.
 fn update(arguments: &Json, task: String) -> Result<Action, String> {
-    let said = |key: &str| arguments.get(key).and_then(Json::as_str).map(String::from);
     let mut edits = Vec::new();
-    if let Some(title) = said("title") {
+    if let Some(title) = arg(arguments, "title")? {
         edits.push(Change::Title(title));
     }
     if let Some(fields) = arguments.get("fields") {
@@ -179,8 +201,8 @@ fn update(arguments: &Json, task: String) -> Result<Action, String> {
             edits.push(Change::Field(key.clone(), value));
         }
     }
-    let summary = said("summary");
-    if let Some(status) = said("status") {
+    let summary = arg(arguments, "summary")?;
+    if let Some(status) = arg(arguments, "status")? {
         if status == "review" && summary.is_none() {
             return Err("moving to review needs a `summary` of what you did: it goes to the task's work log, \
                         for the person to sign off"
