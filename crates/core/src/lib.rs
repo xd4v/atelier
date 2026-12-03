@@ -12,6 +12,7 @@ pub mod history;
 pub mod json;
 pub mod merge;
 pub mod ops;
+pub mod process;
 pub mod protocol;
 pub mod quote;
 pub mod settings;

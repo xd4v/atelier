@@ -220,6 +220,78 @@ export default function (pi: any) {{
     )
 }
 
+/// The marker around the PATH a login shell prints, so whatever else its startup prints is
+/// ignored.
+pub const PATH_MARK: &str = "__ATELIER_PATH__";
+
+/// The PATH out of a login shell's output, between `PATH_MARK`s.
+pub fn marked_path(output: &str) -> Option<&str> {
+    let start = output.find(PATH_MARK)? + PATH_MARK.len();
+    let length = output[start..].find(PATH_MARK)?;
+    Some(&output[start..start + length])
+}
+
+/// An agent's version, as its `--version` says it (`2.1.335 (Claude Code)`, `codex-cli 0.173.0`).
+pub fn parse_version(output: &str) -> Option<String> {
+    output.split_whitespace().find_map(|word| {
+        let word = word.trim_start_matches('v');
+        let numeric = word.contains('.')
+            && word.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+        numeric.then(|| word.to_string())
+    })
+}
+
+/// The first `name` in a PATH that `is_program` says is one.
+pub fn find_in_path(path: &str, name: &str, is_program: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    path.split(':')
+        .map(Path::new)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(name))
+        .find(|candidate| is_program(candidate))
+}
+
+/// An agent as found on this Mac: where, and its version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub harness: Harness,
+    pub program: Option<PathBuf>,
+    pub version: Option<String>,
+}
+
+/// How long a login shell, or an agent's `--version`, may take before it is given up on.
+pub const FIND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Finds each agent where your terminal would (your login shell's PATH), and asks its version.
+/// Runs your shell and the agents: off the UI thread, a few hundred milliseconds.
+pub fn find_agents(shell: &Path) -> Vec<Found> {
+    let mut login = std::process::Command::new(shell);
+    login.args(["-l", "-i", "-c", &format!("printf '%s%s%s' {PATH_MARK} \"$PATH\" {PATH_MARK}")]);
+    let output = crate::process::output_within(login, FIND_TIMEOUT).ok().flatten();
+    let shell_path = output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    let path = shell_path.as_deref().and_then(marked_path).map(String::from).or_else(|| std::env::var("PATH").ok());
+    let path = path.unwrap_or_default();
+    let is_program = |candidate: &Path| candidate.is_file();
+    // Each asked its version at the same time: a slow one (pi starts Node) does not hold the others.
+    std::thread::scope(|scope| {
+        let asking: Vec<_> = [Harness::Claude, Harness::Pi, Harness::Codex]
+            .into_iter()
+            .map(|harness| {
+                let program = find_in_path(&path, harness.name(), is_program);
+                scope.spawn(move || {
+                    let version = program.as_ref().and_then(|program| {
+                        let mut asked = std::process::Command::new(program);
+                        asked.arg("--version");
+                        let output = crate::process::output_within(asked, FIND_TIMEOUT).ok().flatten()?;
+                        parse_version(&String::from_utf8_lossy(&output.stdout))
+                    });
+                    Found { harness, program, version }
+                })
+            })
+            .collect();
+        asking.into_iter().filter_map(|asked| asked.join().ok()).collect()
+    })
+}
+
 /// A config folder of an agent: `~/.claude`, `~/.claude-personal`, `~/.pi/agent`, `~/.codex`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
@@ -418,6 +490,27 @@ mod tests {
 
     fn json(text: &str) -> Json {
         Json::parse(text).unwrap()
+    }
+
+    #[test]
+    fn an_agent_is_found_in_the_path_your_shell_has() {
+        let output = format!("Welcome back!\n{PATH_MARK}/Users/me/.local/bin:/opt/homebrew/bin:/usr/bin{PATH_MARK}\n");
+        let path = marked_path(&output).unwrap();
+        assert_eq!(path, "/Users/me/.local/bin:/opt/homebrew/bin:/usr/bin");
+        assert_eq!(marked_path("no marks here"), None);
+        let installed = |p: &Path| p == Path::new("/opt/homebrew/bin/codex") || p == Path::new("/usr/bin/codex");
+        assert_eq!(find_in_path(path, "codex", installed), Some(PathBuf::from("/opt/homebrew/bin/codex")), "the first");
+        assert_eq!(find_in_path(path, "pi", installed), None);
+        assert_eq!(find_in_path("relative:/usr/bin", "codex", |p| p.is_relative()), None, "only full paths");
+    }
+
+    #[test]
+    fn an_agent_s_version_is_the_number_it_says() {
+        assert_eq!(parse_version("2.1.335 (Claude Code)\n").as_deref(), Some("2.1.335"));
+        assert_eq!(parse_version("1.7.0").as_deref(), Some("1.7.0"));
+        assert_eq!(parse_version("codex-cli 0.173.0\n").as_deref(), Some("0.173.0"));
+        assert_eq!(parse_version("v2.0").as_deref(), Some("2.0"));
+        assert_eq!(parse_version("command not found"), None);
     }
 
     #[test]
