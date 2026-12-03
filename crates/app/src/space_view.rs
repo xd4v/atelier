@@ -506,7 +506,7 @@ mod tests {
         let terminal = space.read_with(cx, |space, _| space.panes[&pane].clone());
         cx.simulate_keystrokes("cmd-r");
         assert!(terminal.read_with(cx, |t, _| t.is_renaming()));
-        cx.simulate_keystrokes("cmd-a");
+        // The current name is selected: typing replaces it.
         cx.simulate_input("server");
         cx.simulate_keystrokes("enter");
         settle(cx);

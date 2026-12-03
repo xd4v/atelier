@@ -247,7 +247,11 @@ impl TerminalView {
     pub fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.name.clone().unwrap_or_else(|| self.title.clone());
         let input = cx.new(|cx| InputState::new(window, cx));
-        input.update(cx, |input, cx| input.set_value(current, window, cx));
+        // Selected, so typing replaces it.
+        input.update(cx, |input, cx| {
+            input.set_value(current, window, cx);
+            input.select_all(window, cx);
+        });
         let subscriptions = vec![cx.subscribe_in(&input, window, |view, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 view.finish_rename(true, window, cx);
