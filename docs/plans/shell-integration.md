@@ -1,6 +1,6 @@
 # Shell integration (M1.6): plan
 
-- **Status:** agreed with David; building.
+- **Status:** built (M1.6). Fish deferred (§8).
 - **Spec:** decisions.md §8 (capture sources), execution plan M1.6.
 
 ## What it gives
@@ -35,7 +35,8 @@ pointing `ZDOTDIR` at a missing folder would silently skip the user's whole zsh 
 | bash 4+ | login shell with `--posix` and `ENV` = our script, which leaves POSIX mode and reads `/etc/profile` then the first of `~/.bash_profile`, `~/.bash_login`, `~/.profile`, as a login bash would; it stays a login shell | `PROMPT_COMMAND` (kept, ours added) and a `DEBUG` trap for the start (an existing one chained) |
 | bash 3.2 | ignores `ENV` as a login shell (tested), so: non-login with `--rcfile` = our script, which reads the same login files itself | same; `logout` refuses and `~/.bash_logout` does not run, the only differences |
 
-The bash version is asked once per binary per launch, off the UI thread.
+The scripts are installed and the bash version asked once at launch, before the first window
+exists (so no UI waits on it; a few milliseconds, and the version only for bash).
 
 ## Safety
 

@@ -1,0 +1,78 @@
+//! Your shell in a pane, with Atelier's shell integration (decisions.md §8,
+//! `docs/plans/shell-integration.md`): the scripts installed at launch, and how each pane starts
+//! the shell.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::Path;
+
+use atelier_terminal::integration::{self, FILES};
+use gpui::Global;
+
+/// How a pane starts your shell: the program and what it adds to the environment.
+pub struct ShellStart {
+    pub program: (String, Vec<String>),
+    pub env: HashMap<String, String>,
+}
+
+impl Global for ShellStart {}
+
+/// Writes the scripts into `folder`, each only if it differs, so a shell starting meanwhile never
+/// reads half of one.
+pub fn install(folder: &Path) -> io::Result<()> {
+    for (path, text) in FILES {
+        let path = folder.join(path);
+        if std::fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes()) {
+            continue;
+        }
+        std::fs::create_dir_all(path.parent().expect("a script is in a folder"))?;
+        atelier_core::fs::write_atomic(&path, text.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// At launch, before the first pane: the scripts installed, and how panes start your shell.
+/// `None` leaves it to the terminal's own login shell; the text says why the integration is off,
+/// for the status bar. Runs before any window exists, so there is no UI to block; asking a bash
+/// its version is a few milliseconds, and only for bash.
+pub fn prepare() -> (Option<ShellStart>, Option<String>) {
+    let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let (Some(user), Some(home), Some(shell)) = (var("USER"), var("HOME"), var("SHELL")) else {
+        return (None, Some("shell integration off: USER, HOME or SHELL is not set".into()));
+    };
+    let home = Path::new(&home);
+    let folder = home.join("Library/Application Support/Atelier/shell");
+    let (folder, note) = match install(&folder) {
+        Ok(()) => (Some(folder), None),
+        Err(e) => (None, Some(format!("shell integration off: its scripts could not be written ({e})"))),
+    };
+    let bash_major = shell.ends_with("/bash").then(|| integration::bash_major(&shell)).flatten();
+    let launch = integration::plan(&shell, bash_major, folder.as_deref(), var);
+    let program = integration::login_command(&launch, &user, home.join(".hushlogin").exists());
+    (Some(ShellStart { program, env: launch.env }), note)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn the_scripts_are_written_once_and_kept_up_to_date() {
+        let folder = std::env::temp_dir().join(format!("atelier-shell-install-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        install(&folder).unwrap();
+        for (path, text) in FILES {
+            assert_eq!(fs::read_to_string(folder.join(path)).unwrap(), text, "{path}");
+        }
+        let inode = |path: &str| fs::metadata(folder.join(path)).unwrap().ino();
+        let (kept, stale) = (FILES[0].0, FILES[1].0);
+        let before = inode(kept);
+        fs::write(folder.join(stale), "old").unwrap();
+        install(&folder).unwrap();
+        assert_eq!(inode(kept), before, "the same script is not written again");
+        assert_eq!(fs::read_to_string(folder.join(stale)).unwrap(), FILES[1].1, "a changed one is");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+}

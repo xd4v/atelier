@@ -24,6 +24,7 @@ use gpui::{
 
 use gpui_base::input::{Input, InputEvent, InputState};
 
+use crate::shell::ShellStart;
 use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, space, terminal, text};
 
@@ -101,10 +102,15 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) -> TerminalView {
         let title = header_title(program.as_ref().map(|(name, _)| name.as_str()));
+        // Your shell starts with the integration when the app prepared it (`shell::prepare`).
+        let (program, env) = match (program, cx.try_global::<ShellStart>()) {
+            (None, Some(start)) => (Some(start.program.clone()), start.env.clone()),
+            (program, _) => (program, Default::default()),
+        };
         let session = Session::spawn(Options {
             program,
             working_directory: cwd,
-            env: Default::default(),
+            env,
             size: GridSize { columns: 80, lines: 24 },
             cell_width: 7,
             cell_height: terminal::ROW_HEIGHT as u16,

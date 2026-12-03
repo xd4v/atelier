@@ -5,6 +5,7 @@ mod chrome;
 mod dot;
 mod gallery;
 mod keymap;
+mod shell;
 mod space_view;
 mod terminal_view;
 mod theme;
@@ -65,6 +66,13 @@ fn main() {
         cx.bind_keys(bindings);
         cx.set_menus([Menu::new("atelier").items([MenuItem::action("Quit", Quit)])]);
 
+        // Before the first pane starts a shell.
+        let (shell_start, shell_note) = shell::prepare();
+        if let Some(start) = shell_start {
+            cx.set_global(start);
+        }
+        let shell_note = shell_note.map(SharedString::from);
+
         let show_gallery = std::env::var_os("ATELIER_GALLERY").is_some();
         let (width, height) = theme::layout::WINDOW_SIZE;
         let (min_width, min_height) = theme::layout::WINDOW_MIN_SIZE;
@@ -107,7 +115,14 @@ fn main() {
             let main = space.clone();
             let status: chrome::Slot = Box::new(move |_, cx| {
                 let trouble = space.read(cx).trouble().or_else(|| unsaved.clone());
-                div().text_color(theme::colour::FAILED).children(trouble).into_any_element()
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(theme::layout::STATUS_BAR_GAP))
+                    .text_color(theme::colour::FAILED)
+                    .children(trouble)
+                    .children(shell_note.clone())
+                    .into_any_element()
             });
             cx.new(|_| Chrome {
                 main: Some(Box::new(move |_, _| main.clone().into_any_element())),
