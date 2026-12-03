@@ -2,18 +2,24 @@
 //! `atelier_core::space`; this draws it, with hairline dividers you can drag.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use atelier_core::space::{Axis, Direction, Layout, Node, PaneId, SplitId};
+use atelier_core::space_file::{self, AgentSession, SavedPane, SavedSpace};
+use atelier_core::task::TaskId;
+use atelier_terminal::session::working_directory;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement,
-    IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Render, Styled, Subscription, Window, actions,
-    canvas, deferred, div, prelude::FluentBuilder, px,
+    IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Render, SharedString, Styled, Subscription,
+    Window, actions, canvas, deferred, div, prelude::FluentBuilder, px,
 };
 
 use crate::terminal_view::{Exited, Renamed, TerminalView};
-use crate::theme::{colour, layout};
+use crate::theme::{colour, layout, motion};
 
 actions!(
     space,
@@ -57,12 +63,102 @@ pub struct SpaceView {
     /// The window's terminal text size (⌃⌘= / ⌃⌘- / ⌃⌘0): every pane follows it.
     text_size: f32,
     focus: FocusHandle,
+    /// Each pane's folder when it opened, for when its program has exited.
+    opened_in: HashMap<PaneId, PathBuf>,
+    /// Agent sessions carried from the saved space until agents run in panes (M3.3).
+    agents: BTreeMap<PaneId, AgentSession>,
+    /// Where the space is saved, when it is.
+    saving: Option<Saving>,
+    /// What went wrong saving or restoring, for the status bar.
+    trouble: Option<SharedString>,
     _subscriptions: HashMap<PaneId, Vec<Subscription>>,
+    _on_quit: Option<Subscription>,
+}
+
+struct Saving {
+    store: Store,
+    /// The layout last saved, or about to be.
+    written: Layout,
+    /// When the layout last changed, and whether a timer is armed to save it once it holds still.
+    changed_at: Instant,
+    armed: bool,
+    /// Save jobs made, and the number of the last one written: an older job does nothing.
+    jobs: u64,
+    last_write: Arc<Mutex<u64>>,
+}
+
+/// Where a space is saved: a vault, and the space's task (`None` until tasks open, M2.3).
+#[derive(Clone, Debug)]
+pub struct Store {
+    pub vault: PathBuf,
+    pub task: Option<TaskId>,
 }
 
 impl SpaceView {
+    /// The space saved in `store` as it was, or a fresh one; every change is saved from then on.
+    /// A pane whose folder is gone reopens in `fallback`.
+    pub fn open_saved(
+        program: Program,
+        store: Store,
+        fallback: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> SpaceView {
+        let mut space = SpaceView::empty(program, cx);
+        match space_file::load(&store.vault, store.task.as_ref()) {
+            Ok(saved) => {
+                let mut folders = HashMap::new();
+                if let Some(saved) = saved {
+                    space.layout = saved.layout;
+                    for (pane, saved) in saved.panes {
+                        folders.insert(pane, saved.cwd);
+                        if let Some(agent) = saved.agent {
+                            space.agents.insert(pane, agent);
+                        }
+                    }
+                }
+                for pane in space.layout.panes() {
+                    let folder = folders.remove(&pane).flatten();
+                    let cwd = space_file::reopen_in(folder.as_deref(), Path::is_dir, &fallback);
+                    space.open(pane, Some(cwd), window, cx);
+                }
+                space.saving = Some(Saving {
+                    store,
+                    written: space.layout.clone(),
+                    changed_at: cx.background_executor().now(),
+                    armed: false,
+                    jobs: 0,
+                    last_write: Arc::default(),
+                });
+                // Quitting saves where each shell is now, `cd`s since the last change included.
+                space._on_quit = Some(cx.on_app_quit(|space, cx| {
+                    space.save_now(cx);
+                    async {}
+                }));
+            }
+            Err(e) => {
+                // Left as it is, to be repaired or kept: this space is not saved over it.
+                space.trouble = Some(format!("layout not restored: {e}").into());
+                space.open(space.layout.focused(), None, window, cx);
+            }
+        }
+        space
+    }
+
+    /// What went wrong saving or restoring the space, for the status bar.
+    pub fn trouble(&self) -> Option<SharedString> {
+        self.trouble.clone()
+    }
+
+    /// A fresh space of one pane, not saved.
     pub fn new(program: Program, window: &mut Window, cx: &mut Context<Self>) -> SpaceView {
-        let mut space = SpaceView {
+        let mut space = SpaceView::empty(program, cx);
+        space.open(space.layout.focused(), None, window, cx);
+        space
+    }
+
+    fn empty(program: Program, cx: &mut Context<Self>) -> SpaceView {
+        SpaceView {
             layout: Layout::default(),
             panes: HashMap::new(),
             program,
@@ -70,10 +166,101 @@ impl SpaceView {
             dragging: None,
             text_size: crate::theme::terminal::TEXT_SIZE,
             focus: cx.focus_handle(),
+            opened_in: HashMap::new(),
+            agents: BTreeMap::new(),
+            saving: None,
+            trouble: None,
             _subscriptions: HashMap::new(),
-        };
-        space.open(space.layout.focused(), window, cx);
-        space
+            _on_quit: None,
+        }
+    }
+
+    /// Notes a layout that differs from the one last saved, and arms one timer to save it once it
+    /// holds still for `SAVE_SETTLE`.
+    fn note_changes(&mut self, cx: &mut Context<Self>) {
+        let Some(saving) = &mut self.saving else { return };
+        if saving.written == self.layout {
+            return;
+        }
+        saving.written = self.layout.clone();
+        saving.changed_at = cx.background_executor().now();
+        if !saving.armed {
+            saving.armed = true;
+            self.save_when_settled(motion::SAVE_SETTLE, cx);
+        }
+    }
+
+    fn save_when_settled(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |space, cx| {
+                let Some(saving) = &mut space.saving else { return };
+                let still = cx.background_executor().now().saturating_duration_since(saving.changed_at);
+                if still < motion::SAVE_SETTLE {
+                    space.save_when_settled(motion::SAVE_SETTLE - still, cx);
+                    return;
+                }
+                saving.armed = false;
+                let Some(job) = space.save_job(cx) else { return };
+                cx.spawn(async move |this, cx| {
+                    let result = cx.background_executor().spawn(async move { job() }).await;
+                    let _ = this.update(cx, |space, cx| {
+                        space.saved(result);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            });
+        })
+        .detach();
+    }
+
+    /// The space as it is now, to be written off the UI thread: asking each shell for its folder
+    /// and writing the file happen in the job. Jobs run in any order; a job older than the last
+    /// one written does nothing.
+    fn save_job(&mut self, cx: &App) -> Option<impl FnOnce() -> Result<(), String> + Send + 'static> {
+        let saving = self.saving.as_mut()?;
+        saving.jobs += 1;
+        let (number, store, last_write) = (saving.jobs, saving.store.clone(), saving.last_write.clone());
+        let layout = self.layout.clone();
+        let panes: Vec<(PaneId, Option<u32>, Option<PathBuf>)> = layout
+            .panes()
+            .into_iter()
+            .map(|pane| {
+                let pid = self.panes.get(&pane).and_then(|terminal| terminal.read(cx).pid());
+                (pane, pid, self.opened_in.get(&pane).cloned())
+            })
+            .collect();
+        let agents = self.agents.clone();
+        Some(move || {
+            let mut written = last_write.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if *written > number {
+                return Ok(());
+            }
+            let panes = panes
+                .into_iter()
+                .map(|(pane, pid, opened_in)| {
+                    let cwd = pid.and_then(working_directory).or(opened_in);
+                    (pane, SavedPane { cwd, agent: agents.get(&pane).cloned() })
+                })
+                .collect();
+            let saved = SavedSpace { layout, panes };
+            space_file::save(&store.vault, store.task.as_ref(), &saved).map_err(|e| e.to_string())?;
+            *written = number;
+            Ok(())
+        })
+    }
+
+    /// Saves the space now, on this thread: for quitting, when there is no later.
+    fn save_now(&mut self, cx: &App) {
+        if let Some(job) = self.save_job(cx) {
+            let result = job();
+            self.saved(result);
+        }
+    }
+
+    fn saved(&mut self, result: Result<(), String>) {
+        self.trouble = result.err().map(|e| format!("layout not saved: {e}").into());
     }
 
     /// The focused pane's terminal, which takes the keyboard.
@@ -81,13 +268,19 @@ impl SpaceView {
         self.panes.get(&self.layout.focused())
     }
 
-    /// Starts a terminal in a pane of the tree, and follows its focus and its exit.
-    fn open(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Starts a terminal in a pane of the tree, in `cwd` or where the app runs, and follows its
+    /// focus and its exit.
+    fn open(&mut self, pane: PaneId, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let program = self.program.clone();
         let text_size = self.text_size;
+        let name = self.layout.name(pane).map(String::from);
+        if let Some(cwd) = &cwd {
+            self.opened_in.insert(pane, cwd.clone());
+        }
         let terminal = cx.new(|cx| {
-            let mut terminal = TerminalView::new(program, window, cx);
+            let mut terminal = TerminalView::new(program, cwd, window, cx);
             terminal.set_text_size(text_size, cx);
+            terminal.set_name(name, cx);
             terminal
         });
         let subscriptions = vec![
@@ -120,7 +313,7 @@ impl SpaceView {
             return;
         }
         let pane = self.layout.split(axis);
-        self.open(pane, window, cx);
+        self.open(pane, None, window, cx);
         self.focus_terminal(window, cx);
         cx.notify();
     }
@@ -131,6 +324,8 @@ impl SpaceView {
             return;
         }
         self.panes.remove(&pane);
+        self.opened_in.remove(&pane);
+        self.agents.remove(&pane);
         self._subscriptions.remove(&pane);
         self.focus_terminal(window, cx);
         cx.notify();
@@ -303,6 +498,7 @@ impl Render for SpaceView {
             let pane = *pane;
             self.layout.focus(pane);
         }
+        self.note_changes(cx);
         // Painting records the bounds of what is on screen now; nothing of closed panes stays.
         *self.measured.borrow_mut() = Measured::default();
         let dragging = self.dragging.map(|(_, axis)| axis);
@@ -365,17 +561,21 @@ fn can_split(extent: f32, divider: f32, min: f32) -> bool {
 mod tests {
     use super::*;
     use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
-    use std::time::Duration;
 
-    /// A space of `/bin/cat` panes, drawn, with the app's keymap bound.
-    fn space(cx: &mut TestAppContext) -> (Entity<SpaceView>, &mut VisualTestContext) {
+    /// Binds the app's keymap, lets real PTY threads run, and gives the program panes run.
+    fn with_keymap(cx: &mut TestAppContext) -> Program {
         cx.executor().allow_parking();
         cx.update(|cx| {
             gpui_base::init(cx);
             let bindings = crate::keymap::key_bindings(crate::command_action, cx);
             cx.bind_keys(bindings);
         });
-        let program = Some(("/bin/cat".to_string(), Vec::new()));
+        Some(("/bin/cat".to_string(), Vec::new()))
+    }
+
+    /// A space of `/bin/cat` panes, drawn, with the app's keymap bound.
+    fn space(cx: &mut TestAppContext) -> (Entity<SpaceView>, &mut VisualTestContext) {
+        let program = with_keymap(cx);
         let (space, cx) = cx.add_window_view(|window, cx| SpaceView::new(program, window, cx));
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("one pane");
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
@@ -545,6 +745,141 @@ mod tests {
     }
 
     /// The text on a pane's screen.
+    /// A fresh folder under the system temp dir, its real path (`/private/var/...`), removed when
+    /// dropped.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> TempDir {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let name = format!("atelier-app-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+            let dir = std::env::temp_dir().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir.canonicalize().unwrap())
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A space of `/bin/cat` panes saved in `vault`, drawn, with the app's keymap bound.
+    fn saved_space<'a>(
+        cx: &'a mut TestAppContext,
+        vault: &Path,
+        fallback: &Path,
+    ) -> (Entity<SpaceView>, &'a mut VisualTestContext) {
+        let program = with_keymap(cx);
+        let store = Store { vault: vault.to_path_buf(), task: None };
+        let fallback = fallback.to_path_buf();
+        let (space, cx) =
+            cx.add_window_view(move |window, cx| SpaceView::open_saved(program, store, fallback, window, cx));
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("a pane");
+        cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
+        settle(cx);
+        (space, cx)
+    }
+
+    /// Moves the clock on by `ms`, runs what fell due and draws.
+    fn after(ms: u64, cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_saved_space_reopens_as_it_was(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let api = vault.0.join("api");
+        std::fs::create_dir(&api).unwrap();
+        let mut layout = Layout::default();
+        let right = layout.split(Axis::Row);
+        let Node::Split(root) = layout.root() else { unreachable!() };
+        let root = root.id;
+        layout.set_ratio(root, 0.3);
+        layout.rename(right, "server");
+        layout.focus(PaneId(0));
+        let mut panes = BTreeMap::new();
+        panes.insert(PaneId(0), SavedPane { cwd: Some("/gone/away".into()), agent: None });
+        panes.insert(right, SavedPane { cwd: Some(api.clone()), agent: None });
+        let saved = SavedSpace { layout: layout.clone(), panes };
+        space_file::save(&vault.0, None, &saved).unwrap();
+
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        assert!(space.read_with(cx, |space, _| space.layout == layout), "tree, ratio, name and focus");
+        let terminal = |pane| space.read_with(cx, |space, _| space.panes[&pane].clone());
+        let (left_view, right_view) = (terminal(PaneId(0)), terminal(right));
+        let folder = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.pid()).and_then(working_directory)
+        };
+        assert_eq!(folder(&right_view, cx), Some(api));
+        assert_eq!(folder(&left_view, cx), Some(vault.0.clone()), "a folder that is gone falls back");
+        assert_eq!(right_view.read_with(cx, |view, _| view.name().map(String::from)), Some("server".into()));
+        assert_eq!(space.read_with(cx, |space, _| space.trouble()), None);
+    }
+
+    #[gpui::test]
+    fn changes_are_saved_once_they_settle(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let file = space_file::path(&vault.0, None);
+        after(2_000, cx);
+        assert!(!file.exists(), "nothing changed, nothing written");
+        cx.dispatch_action(SplitRight);
+        after(300, cx);
+        cx.dispatch_action(EvenOut);
+        cx.dispatch_action(ResizeLeft);
+        after(300, cx);
+        assert!(!file.exists(), "still changing 300 ms ago");
+        after(250, cx);
+        let saved = space_file::load(&vault.0, None).unwrap().expect("saved");
+        assert!(space.read_with(cx, |space, _| space.layout == saved.layout));
+        let focused = space.read_with(cx, |space, _| space.layout.focused());
+        assert_eq!(saved.panes[&focused].cwd, std::env::current_dir().ok(), "where the pane's program works");
+    }
+
+    #[gpui::test]
+    fn quitting_saves_at_once(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        cx.dispatch_action(SplitRight);
+        after(0, cx);
+        space.update(cx, |space, cx| space.save_now(cx));
+        let saved = space_file::load(&vault.0, None).unwrap().expect("saved on quit, not 500 ms later");
+        assert_eq!(saved.layout.panes().len(), 2);
+    }
+
+    #[gpui::test]
+    fn a_file_it_cannot_read_is_left_alone_and_said(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let file = space_file::path(&vault.0, None);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{\"schema\":1,").unwrap();
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        assert_eq!(panes(&space, cx).len(), 1, "a fresh space");
+        let trouble = space.read_with(cx, |space, _| space.trouble()).expect("said");
+        assert!(trouble.starts_with("layout not restored: "), "{trouble}");
+        cx.dispatch_action(SplitRight);
+        after(2_000, cx);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\"schema\":1,", "never written over");
+    }
+
+    #[gpui::test]
+    fn a_failed_save_is_said(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        let vault = dir.0.join("not-a-folder");
+        std::fs::write(&vault, "").unwrap();
+        let (space, cx) = saved_space(cx, &vault, &dir.0);
+        cx.dispatch_action(SplitRight);
+        after(2_000, cx);
+        let trouble = space.read_with(cx, |space, _| space.trouble()).expect("said");
+        assert!(trouble.starts_with("layout not saved: "), "{trouble}");
+    }
+
     fn screen_of(terminal: &Entity<TerminalView>, cx: &mut VisualTestContext) -> String {
         terminal.read_with(cx, |terminal, _| terminal.screen_text())
     }

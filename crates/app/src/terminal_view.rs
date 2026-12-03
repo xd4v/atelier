@@ -6,6 +6,7 @@
 //! and keeps the rest from before.
 
 use std::ops::Range;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use atelier_terminal::keys::{self, Key, Modes, Mods, MouseAction, MouseButton as TermButton, MouseEvent, MouseMode};
@@ -93,11 +94,16 @@ struct Row {
 
 impl TerminalView {
     /// A pane running `program`, or your login shell when `None`.
-    pub fn new(program: Option<(String, Vec<String>)>, window: &mut Window, cx: &mut Context<Self>) -> TerminalView {
+    pub fn new(
+        program: Option<(String, Vec<String>)>,
+        cwd: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> TerminalView {
         let title = header_title(program.as_ref().map(|(name, _)| name.as_str()));
         let session = Session::spawn(Options {
             program,
-            working_directory: None,
+            working_directory: cwd,
             env: Default::default(),
             size: GridSize { columns: 80, lines: 24 },
             cell_width: 7,
@@ -242,6 +248,16 @@ impl TerminalView {
     }
 
     /// The pane's name, shown in its header in place of its program.
+    /// The program's process while it runs, to ask for its folder.
+    pub fn pid(&self) -> Option<u32> {
+        self.session.as_ref().ok().and_then(Session::pid)
+    }
+
+    #[cfg(test)]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
     pub fn set_name(&mut self, name: Option<String>, cx: &mut Context<Self>) {
         self.name = name.map(SharedString::from);
         cx.notify();
@@ -1078,7 +1094,7 @@ mod tests {
     ) -> (Entity<TerminalView>, &'a mut VisualTestContext) {
         cx.executor().allow_parking();
         let program = Some(("/bin/sh".to_string(), vec!["-c".to_string(), script.to_string()]));
-        let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(program, window, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(program, None, window, cx));
         cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
         assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains(ready)), "{}", screen(&view, cx));
         (view, cx)
@@ -1165,7 +1181,7 @@ mod tests {
         // A real program on a real PTY: its reader thread wakes the view from outside the scheduler.
         cx.executor().allow_parking();
         let (view, cx) =
-            cx.add_window_view(|window, cx| TerminalView::new(Some(("/bin/cat".into(), Vec::new())), window, cx));
+            cx.add_window_view(|window, cx| TerminalView::new(Some(("/bin/cat".into(), Vec::new())), None, window, cx));
         cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
         cx.simulate_input("hello");
         cx.simulate_keystrokes("enter");

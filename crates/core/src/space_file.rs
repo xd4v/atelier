@@ -169,7 +169,8 @@ pub fn path(vault: &Path, task: Option<&TaskId>) -> PathBuf {
 pub fn load(vault: &Path, task: Option<&TaskId>) -> Result<Option<SavedSpace>, SpaceFileError> {
     let text = match fs::read_to_string(path(vault, task)) {
         Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        // Nothing there, or a file where the state folder would be: no saved space.
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
         Err(e) => return Err(SpaceFileError::Io(e)),
     };
     let json = Json::parse(&text).map_err(SpaceFileError::Json)?;

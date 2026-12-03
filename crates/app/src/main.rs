@@ -12,13 +12,14 @@ mod theme;
 use std::borrow::Cow;
 
 use gpui::{
-    App, AppContext, Bounds, Focusable, IntoElement, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions,
-    actions, point, px, size,
+    App, AppContext, Bounds, Focusable, IntoElement, Menu, MenuItem, ParentElement, SharedString, Styled,
+    TitlebarOptions, WindowBounds, WindowOptions, actions, div, point, px, size,
 };
 
 use assets::{Assets, FONTS};
+use atelier_core::vault;
 use chrome::Chrome;
-use space_view::SpaceView;
+use space_view::{SpaceView, Store};
 
 actions!(atelier, [Quit, FullScreen]);
 
@@ -80,13 +81,36 @@ fn main() {
         };
         cx.open_window(options, |window, cx| {
             if show_gallery {
-                return cx.new(|_| Chrome { main: Some(gallery::slot()), padded: true });
+                return cx.new(|_| Chrome { main: Some(gallery::slot()), status: None, padded: true });
             }
-            let space = cx.new(|cx| SpaceView::new(None, window, cx));
+            // The space is saved in the vault; with none yet, it is not, and the status bar says so
+            // rather than Atelier making a vault behind your back (first run makes one).
+            let home = std::env::home_dir();
+            let vault = vault::default_root(std::env::var("ATELIER_VAULT").ok().as_deref(), home.as_deref());
+            let fallback = std::env::current_dir().ok().or(home).unwrap_or_else(|| "/".into());
+            let (space, unsaved) = match vault.filter(|vault| vault.is_dir()) {
+                Some(vault) => {
+                    let store = Store { vault, task: None };
+                    (cx.new(|cx| SpaceView::open_saved(None, store, fallback, window, cx)), None)
+                }
+                None => {
+                    let why = "layout not saved: no vault (set ATELIER_VAULT, or make ~/Atelier)";
+                    (cx.new(|cx| SpaceView::new(None, window, cx)), Some(SharedString::from(why)))
+                }
+            };
             if let Some(terminal) = space.read(cx).focused_terminal() {
                 window.focus(&terminal.focus_handle(cx), cx);
             }
-            cx.new(|_| Chrome { main: Some(Box::new(move |_, _| space.clone().into_any_element())), padded: false })
+            let main = space.clone();
+            let status: chrome::Slot = Box::new(move |_, cx| {
+                let trouble = space.read(cx).trouble().or_else(|| unsaved.clone());
+                div().text_color(theme::colour::FAILED).children(trouble).into_any_element()
+            });
+            cx.new(|_| Chrome {
+                main: Some(Box::new(move |_, _| main.clone().into_any_element())),
+                status: Some(status),
+                padded: false,
+            })
         })
         .expect("open the main window");
         cx.activate(true);

@@ -197,6 +197,9 @@ pub mod motion {
     pub const BREATH_FPS: f32 = 30.0;
     /// How long a pane's new size must hold before its program is told: a drag sends one resize.
     pub const RESIZE_SETTLE: Duration = Duration::from_millis(100);
+    /// How long a space's layout holds still before it is saved: a drag or a run of key presses
+    /// costs one write.
+    pub const SAVE_SETTLE: Duration = Duration::from_millis(500);
 }
 
 /// gpui-base's theme, filled from these tokens so its components (input, scrollbars, popovers) draw

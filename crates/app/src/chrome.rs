@@ -12,6 +12,8 @@ use crate::theme::{colour, layout::*, text};
 /// milestones that fill them (breadcrumb, boards, status).
 pub struct Chrome {
     pub main: Option<Slot>,
+    /// What the status bar says.
+    pub status: Option<Slot>,
     /// A board's padding around the main area; a space's panes run edge to edge.
     pub padded: bool,
 }
@@ -22,6 +24,7 @@ pub type Slot = Box<dyn Fn(&mut Window, &mut Context<Chrome>) -> AnyElement>;
 impl Render for Chrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let main = self.main.as_ref().map(|main| main(window, cx));
+        let status = self.status.as_ref().map(|status| status(window, cx));
         div()
             .debug_selector(|| "chrome".into())
             .on_action(|_: &crate::FullScreen, window, _| window.toggle_fullscreen())
@@ -49,7 +52,7 @@ impl Render for Chrome {
                                 .when(self.padded, |main| main.pt(px(MAIN_PAD.0)).px(px(MAIN_PAD.1)).pb(px(MAIN_PAD.2)))
                                 .children(main),
                         )
-                        .child(status_bar()),
+                        .child(status_bar(status)),
                 ),
             )
     }
@@ -136,7 +139,7 @@ fn sidebar() -> impl IntoElement {
 }
 
 /// One line of meta text tall even when it has nothing to say, so it meets the sidebar's bottom row.
-fn status_bar() -> impl IntoElement {
+fn status_bar(said: Option<AnyElement>) -> impl IntoElement {
     div()
         .debug_selector(|| "status-bar".into())
         .flex_none()
@@ -150,6 +153,7 @@ fn status_bar() -> impl IntoElement {
         .border_t(px(HAIRLINE))
         .border_color(colour::HAIRLINE)
         .text_size(px(text::META))
+        .children(said)
 }
 
 /// A 28 px icon button: secondary until hovered, then primary on a quiet fill. It keeps its click
@@ -195,7 +199,7 @@ mod tests {
 
     #[gpui::test]
     fn the_chrome_lays_out_at_the_mockup_s_measures(cx: &mut TestAppContext) {
-        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None, padded: true });
+        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None, status: None, padded: true });
         cx.run_until_parked();
         let window = bounds(cx, "chrome");
 
@@ -226,8 +230,17 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_status_slot_is_drawn_in_the_status_bar(cx: &mut TestAppContext) {
+        let status: Slot = Box::new(|_, _| div().debug_selector(|| "said".into()).child("said").into_any_element());
+        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None, status: Some(status), padded: true });
+        cx.run_until_parked();
+        let (bar, said) = (bounds(cx, "status-bar"), bounds(cx, "said"));
+        assert!(bar.contains(&said.origin) && said.size.width > px(0.), "{said:?} in {bar:?}");
+    }
+
+    #[gpui::test]
     fn the_title_bar_leaves_room_for_the_traffic_lights_then_the_icons(cx: &mut TestAppContext) {
-        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None, padded: true });
+        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None, status: None, padded: true });
         cx.run_until_parked();
         // 20 padding, 52 of traffic lights, 16 gap, 4 spacer, 16 gap: the first icon at 108.
         let toggle = bounds(cx, "toggle-sidebar");
