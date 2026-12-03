@@ -29,9 +29,6 @@ pub struct Watcher {
     callback: *mut Callback,
 }
 
-// The stream and queue are only touched through the system's thread-safe calls.
-unsafe impl Send for Watcher {}
-
 impl Watcher {
     /// Calls `on_events` on a background queue with each batch of changes under `root`, a few
     /// milliseconds after they happen (a burst, like a `git checkout`, comes as one batch).

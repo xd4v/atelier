@@ -113,7 +113,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault_model::tests::TempVault;
+    use crate::test_support::TempDir;
     use atelier_core::windows::{self, Location};
     use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 
@@ -123,7 +123,7 @@ mod tests {
         ("boards/beta/three.md", "---\nstatus: done\n---\n# Three\n"),
     ];
 
-    fn open<'a>(cx: &'a mut TestAppContext, vault: &TempVault) -> &'a mut VisualTestContext {
+    fn open<'a>(cx: &'a mut TestAppContext, vault: &TempDir) -> &'a mut VisualTestContext {
         cx.executor().allow_parking();
         let root = vault.0.clone();
         let (_, cx) = cx.add_window_view(move |window, cx| board_window(&root, None, window, cx));
@@ -142,7 +142,7 @@ mod tests {
 
     #[gpui::test]
     fn a_window_opens_on_the_board_it_last_showed(cx: &mut TestAppContext) {
-        let vault = TempVault::new(FILES);
+        let vault = TempDir::vault(FILES);
         windows::save(&vault.0, &[Location::Board("beta".into())]).unwrap();
         let cx = open(cx, &vault);
         assert!(bounds(cx, "crumb-beta").is_some(), "the breadcrumb names it");
@@ -152,7 +152,7 @@ mod tests {
 
     #[gpui::test]
     fn a_board_in_the_sidebar_opens_on_a_click(cx: &mut TestAppContext) {
-        let vault = TempVault::new(FILES);
+        let vault = TempDir::vault(FILES);
         let cx = open(cx, &vault);
         assert!(bounds(cx, "crumb-alpha").is_some(), "nothing saved: the first board");
         let beta = bounds(cx, "sidebar-beta").expect("beta in the sidebar");

@@ -9,6 +9,8 @@ mod keymap;
 mod shell;
 mod space_view;
 mod terminal_view;
+#[cfg(test)]
+mod test_support;
 mod theme;
 mod vault_model;
 mod window;

@@ -41,9 +41,9 @@ impl VaultModel {
         let pending = Arc::new(Mutex::new(Vec::new()));
         let wakeup = Wakeup::new();
         let watcher = Watcher::new(&root, {
-            let (pending, wakeup) = (pending.clone(), wakeup.clone());
+            let (pending, wakeup, root) = (pending.clone(), wakeup.clone(), root.clone());
             move |events| {
-                pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).extend(events);
+                gather(&mut pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), events, &root);
                 wakeup.signal();
             }
         });
@@ -109,6 +109,24 @@ impl VaultModel {
     }
 }
 
+/// Events kept for the UI before a burst is read as "read the vault again" instead: replaying
+/// this many one by one would cost more than a reload, and the buffer stays bounded.
+const MAX_PENDING: usize = 10_000;
+
+/// Adds `events` to those waiting for the UI; past `MAX_PENDING`, one rescan of `root` stands for
+/// them all.
+fn gather(pending: &mut Vec<Event>, events: Vec<Event>, root: &Path) {
+    let reload = Event { path: root.to_path_buf(), rescan: true };
+    if pending.first() == Some(&reload) {
+        return;
+    }
+    if pending.len() + events.len() > MAX_PENDING {
+        *pending = vec![reload];
+    } else {
+        pending.extend(events);
+    }
+}
+
 /// The status bar's word on files Atelier cannot read (decisions.md §4: reported on the file, never
 /// stopping its board): the first one, and how many there are.
 fn problems_note(problems: &[Problem]) -> Option<String> {
@@ -160,37 +178,9 @@ fn read(root: &Path, events: Vec<Event>) -> Update {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::test_support::TempDir;
     use gpui::{AppContext, Entity, TestAppContext};
     use std::time::Duration;
-
-    pub struct TempVault(pub PathBuf);
-
-    impl TempVault {
-        pub fn new(files: &[(&str, &str)]) -> TempVault {
-            use std::sync::atomic::{AtomicUsize, Ordering};
-            static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let name = format!("atelier-vault-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-            let root = std::env::temp_dir().join(name);
-            std::fs::create_dir_all(root.join("boards")).unwrap();
-            let vault = TempVault(root.canonicalize().unwrap());
-            for (path, text) in files {
-                vault.write(path, text);
-            }
-            vault
-        }
-
-        pub fn write(&self, path: &str, text: &str) {
-            let path = self.0.join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        }
-    }
-
-    impl Drop for TempVault {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     /// Lets the watcher and the background executor run until `done` holds, for up to five
     /// seconds.
@@ -205,7 +195,7 @@ pub mod tests {
         false
     }
 
-    fn model(cx: &mut TestAppContext, vault: &TempVault) -> Entity<VaultModel> {
+    fn model(cx: &mut TestAppContext, vault: &TempDir) -> Entity<VaultModel> {
         cx.executor().allow_parking();
         let loaded = Vault::load(&vault.0).unwrap();
         let root = vault.0.clone();
@@ -216,6 +206,20 @@ pub mod tests {
         model.read_with(cx, |model, _| {
             model.vault().board("b").map_or(Vec::new(), |board| board.tasks().filter_map(|t| t.title.clone()).collect())
         })
+    }
+
+    #[test]
+    fn a_burst_too_big_to_replay_becomes_one_reload() {
+        let root = Path::new("/v");
+        let event = |i: usize| Event { path: root.join(format!("boards/b/{i}.md")), rescan: false };
+        let mut pending = Vec::new();
+        gather(&mut pending, (0..10).map(event).collect(), root);
+        assert_eq!(pending.len(), 10);
+        gather(&mut pending, (0..MAX_PENDING).map(event).collect(), root);
+        assert_eq!(pending, [Event { path: root.to_path_buf(), rescan: true }]);
+        gather(&mut pending, vec![event(1)], root);
+        assert_eq!(pending.len(), 1, "once a reload is due, nothing more is kept");
+        assert!(matches!(read(root, pending), Update::Reload(_)));
     }
 
     #[test]
@@ -237,7 +241,7 @@ pub mod tests {
 
     #[gpui::test]
     fn a_file_changed_elsewhere_reaches_the_board(cx: &mut TestAppContext) {
-        let vault = TempVault::new(&[("boards/b/one.md", "---\nstatus: todo\n---\n# One\n")]);
+        let vault = TempDir::vault(&[("boards/b/one.md", "---\nstatus: todo\n---\n# One\n")]);
         let model = model(cx, &vault);
         // Making the vault a moment ago may still be reported; listen from a quiet start.
         std::thread::sleep(Duration::from_millis(200));

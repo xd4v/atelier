@@ -147,6 +147,8 @@ pub mod layout {
     pub const ROW_GAP: f32 = S4;
     pub const ROW_COLUMN_GAP: f32 = 10.0;
     pub const AVATAR: f32 = 18.0;
+    /// Rows a list lays out beyond the visible ones, so a fast scroll never shows a gap.
+    pub const LIST_OVERDRAW: f32 = 400.0;
 }
 
 /// The terminal pane (§16 Terminal, `mockups/atelier-space.html`).
@@ -216,6 +218,8 @@ pub mod motion {
     /// How long a space's layout holds still before it is saved: a drag or a run of key presses
     /// costs one write.
     pub const SAVE_SETTLE: Duration = Duration::from_millis(500);
+    /// How often a board says its rows' ages again (`2m ago`).
+    pub const AGES: Duration = Duration::from_secs(60);
 }
 
 /// gpui-base's theme, filled from these tokens so its components (input, scrollbars, popovers) draw

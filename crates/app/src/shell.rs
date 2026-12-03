@@ -74,8 +74,8 @@ mod tests {
 
     #[test]
     fn the_scripts_are_written_once_and_kept_up_to_date() {
-        let folder = std::env::temp_dir().join(format!("atelier-shell-install-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
+        let dir = crate::test_support::TempDir::new();
+        let folder = dir.0.join("shell");
         install(&folder).unwrap();
         for (path, text) in FILES {
             assert_eq!(fs::read_to_string(folder.join(path)).unwrap(), text, "{path}");
@@ -87,6 +87,5 @@ mod tests {
         install(&folder).unwrap();
         assert_eq!(inode(kept), before, "the same script is not written again");
         assert_eq!(fs::read_to_string(folder.join(stale)).unwrap(), FILES[1].1, "a changed one is");
-        fs::remove_dir_all(&folder).unwrap();
     }
 }

@@ -555,6 +555,7 @@ fn can_split(extent: f32, divider: f32, min: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
     use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
     use std::path::Path;
 
@@ -740,28 +741,6 @@ mod tests {
         );
     }
 
-    /// The text on a pane's screen.
-    /// A fresh folder under the system temp dir, its real path (`/private/var/...`), removed when
-    /// dropped.
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> TempDir {
-            use std::sync::atomic::{AtomicUsize, Ordering};
-            static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let name = format!("atelier-app-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-            let dir = std::env::temp_dir().join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            TempDir(dir.canonicalize().unwrap())
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     /// A space of `/bin/cat` panes saved in `vault`, drawn, with the app's keymap bound.
     fn saved_space<'a>(
         cx: &'a mut TestAppContext,
@@ -875,6 +854,7 @@ mod tests {
         assert!(trouble.starts_with("layout not saved: "), "{trouble}");
     }
 
+    /// The text on a pane's screen.
     fn screen_of(terminal: &Entity<TerminalView>, cx: &mut VisualTestContext) -> String {
         terminal.read_with(cx, |terminal, _| terminal.screen_text())
     }

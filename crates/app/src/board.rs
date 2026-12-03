@@ -4,7 +4,7 @@
 //! ages; nothing is read from disk here.
 
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use atelier_core::board_view::{self, ColumnView, RowState, RowView};
 use atelier_core::windows::{self, Location};
@@ -15,19 +15,13 @@ use gpui::{
 };
 
 use crate::dot::{DotState, dot};
-use crate::theme::{colour, layout, text};
+use crate::theme::{colour, layout, motion, text};
 use crate::vault_model::{VaultChanged, VaultModel};
 
 actions!(
     board,
     [OpenBoard1, OpenBoard2, OpenBoard3, OpenBoard4, OpenBoard5, OpenBoard6, OpenBoard7, OpenBoard8, OpenBoard9]
 );
-
-/// Rows laid out beyond the visible ones, so scrolling never shows a gap.
-const OVERDRAW: f32 = 400.0;
-
-/// How often the rows' ages are said again.
-const AGES: Duration = Duration::from_secs(60);
 
 pub struct BoardView {
     model: Entity<VaultModel>,
@@ -54,7 +48,7 @@ impl BoardView {
         });
         let ages = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(AGES).await;
+                cx.background_executor().timer(motion::AGES).await;
                 if this.update(cx, |view, cx| view.refresh(cx)).is_err() {
                     return;
                 }
@@ -134,8 +128,10 @@ impl BoardView {
             self.lists.clear();
         }
         if self.lists.len() != columns.len() {
-            self.lists =
-                columns.iter().map(|c| ListState::new(c.rows.len(), ListAlignment::Top, px(OVERDRAW))).collect();
+            self.lists = columns
+                .iter()
+                .map(|c| ListState::new(c.rows.len(), ListAlignment::Top, px(layout::LIST_OVERDRAW)))
+                .collect();
         } else {
             if self.columns.iter().map(|c| c.as_ref()).eq(columns.iter()) {
                 return;
@@ -280,7 +276,7 @@ fn avatar(id: &str, name: &str) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault_model::tests::TempVault;
+    use crate::test_support::TempDir;
     use atelier_core::vault::Vault;
     use gpui::{AppContext, Bounds, Pixels, TestAppContext, VisualTestContext, size};
 
@@ -296,7 +292,7 @@ mod tests {
 
     fn board<'a>(
         cx: &'a mut TestAppContext,
-        vault: &TempVault,
+        vault: &TempDir,
         width: f32,
     ) -> (Entity<BoardView>, &'a mut VisualTestContext) {
         cx.executor().allow_parking();
@@ -316,7 +312,7 @@ mod tests {
 
     #[gpui::test]
     fn the_board_shows_its_columns_and_rows(cx: &mut TestAppContext) {
-        let vault = TempVault::new(FILES);
+        let vault = TempDir::vault(FILES);
         let (view, cx) = board(cx, &vault, 1000.);
         let columns = view.read_with(cx, |view, _| {
             view.columns
@@ -333,7 +329,7 @@ mod tests {
 
     #[gpui::test]
     fn the_board_lays_out_at_the_mockup_s_measures(cx: &mut TestAppContext) {
-        let vault = TempVault::new(FILES);
+        let vault = TempDir::vault(FILES);
         // The mockup's 1440 px window, less the sidebar and the main area's padding.
         let (_, cx) = board(cx, &vault, 1440. - layout::SIDEBAR_WIDTH - 2. * layout::MAIN_PAD.1);
         let (todo, progress) = (bounds(cx, "column-0"), bounds(cx, "column-1"));
@@ -368,7 +364,7 @@ mod tests {
 
     #[gpui::test]
     fn the_board_follows_its_files(cx: &mut TestAppContext) {
-        let vault = TempVault::new(FILES);
+        let vault = TempDir::vault(FILES);
         let (view, cx) = board(cx, &vault, 1000.);
         std::thread::sleep(std::time::Duration::from_millis(200));
         vault.write("boards/b/fresh.md", "---\nstatus: todo\n---\n# Fresh\n");
@@ -385,7 +381,7 @@ mod tests {
 
     #[gpui::test]
     fn command_and_a_number_opens_that_board_in_sidebar_order(cx: &mut TestAppContext) {
-        let vault = TempVault::new(FILES);
+        let vault = TempDir::vault(FILES);
         let (view, cx) = board(cx, &vault, 1000.);
         cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
         cx.dispatch_action(OpenBoard2);
@@ -401,7 +397,7 @@ mod tests {
 
     #[gpui::test]
     fn the_board_shown_is_saved_for_the_next_launch(cx: &mut TestAppContext) {
-        let vault = TempVault::new(FILES);
+        let vault = TempDir::vault(FILES);
         let (view, cx) = board(cx, &vault, 1000.);
         assert_eq!(windows::load(&vault.0).unwrap(), [], "showing the board it was given saves nothing");
         view.update(cx, |view, cx| view.open("other", cx));
@@ -432,7 +428,7 @@ mod tests {
             }
         }
         let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-        let vault = TempVault::new(&files);
+        let vault = TempDir::vault(&files);
 
         let text_system = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
         let mut cx = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text_system);
@@ -496,7 +492,7 @@ mod tests {
 
     #[gpui::test]
     fn narrow_columns_keep_their_width_and_the_board_scrolls_sideways(cx: &mut TestAppContext) {
-        let vault = TempVault::new(FILES);
+        let vault = TempDir::vault(FILES);
         let (_, cx) = board(cx, &vault, 600.);
         assert_eq!(bounds(cx, "column-0").size.width, px(layout::COLUMN_MIN_WIDTH));
         assert!(bounds(cx, "column-3").right() > px(600.));
