@@ -318,7 +318,9 @@ regression is a number, not a feeling.
 - **Plan first because:** it writes the user's real config.
 
 ### M3.4 MCP server, file tools · GO · §10
-- `rmcp`, served by `atl mcp` (the `mcp` crate is a library); `list_boards`, `create_board`,
+- MCP spoken by our own code over core's JSON (David, M3.4: not `rmcp`, which would bring an async
+  runtime and two serialization crates for newline-delimited JSON-RPC and a handful of methods),
+  served by `atl mcp` (the `mcp` crate is a library); `list_boards`, `create_board`,
   `list_tasks`, `get_task`, `create_task`, `update_task`, `append_log`, `add_decision`, all over
   `core`, working with the app closed. `update_task` to `review` carries the agent's summary (§9).
 - **Done when:** each tool has a test; a Claude Code session can create and move a task.

@@ -335,7 +335,7 @@ Minimum tool surface:
 Rules:
 - File-only operations (tasks, boards) work **without the app running**; they act on files directly.
 - Live operations (panes, run, read) need the app; they go over a **local socket** to the running app: `~/Library/Application Support/Atelier/atelier.sock`, one request per connection, a line of versioned JSON each way (`docs/plans/socket-and-protocol.md`). Every pane gets `ATELIER_SOCKET`, the socket of the app that owns it; a second app open at once listens beside the first rather than taking its place.
-- The server is served by **`atl mcp`** (the `mcp` crate is a library), so there is one binary to install and one line in an agent's MCP config.
+- The server is served by **`atl mcp`** (the `mcp` crate is a library), so there is one binary to install and one line in an agent's MCP config. It speaks MCP's stdio transport (newline-delimited JSON-RPC) with our own code over core's JSON, not `rmcp` (David, M3.4): no async runtime or serialization crates for a handful of methods, and it is checked against the real Claude Code and Codex.
 - MCP server and CLI share the same core crate and the same socket protocol.
 - **No tool call waits longer than 60 seconds.** `run` returns at once; `wait_for_exit` waits at most 60 seconds, then returns `still running · 2m 14s` with the last output line, so the agent gets its turn back and can answer you. A run you stopped returns `stopped by the user after 2m 14s`, so the agent knows it was your call, not a failure.
 - The server's instructions tell agents to use `run` for anything that may take more than a few seconds, so long work lands in a pane you can see (§6 Space).
@@ -516,7 +516,7 @@ Refined into one-conversation TDD milestones in `docs/plans/execution-plan.md`, 
 - [ ] Local socket server in the app (background thread → channel to UI)
 - [ ] `atl` CLI over core + socket, incl. `atl status working | waiting | done` for agent hooks
 - [ ] Settings → Agents: connect Claude Code (writes its hooks to `~/.claude/settings.json`), pi, Codex
-- [ ] MCP server (rmcp) exposing §10
+- [ ] MCP server exposing §10 (our own JSON-RPC over stdio, not `rmcp`: David, M3.4)
 - [ ] Local command log + agent hooks; summary and Commands list at sign-off
 
 **Phase 4: Git and hooks**
