@@ -226,6 +226,9 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
     let claude = [env[0], env[1], env[2], ("CLAUDE_CONFIG_DIR", "/Users/me/.claude-personal")];
     let payload = r#"{"session_id":"5f1c","message":"Claude needs your permission to use Bash"}"#;
     assert_eq!(status_with_input(&claude, &["waiting", "--harness", "claude"], Some(payload)).0, 0);
+    // Claude's reminder a minute after a turn already done: nothing new waits, nothing is said.
+    let idle = r#"{"session_id":"5f1c","hook_event_name":"Notification","notification_type":"idle_prompt"}"#;
+    assert_eq!(status_with_input(&claude, &["waiting", "--harness", "claude"], Some(idle)).0, 0);
     let tool = r#"{"session_id":"5f1c","tool_name":"Bash","tool_input":{"command":"cargo test"}}"#;
     assert_eq!(status_with_input(&env, &["running", "--harness", "claude"], Some(tool)).0, 0);
     // pi's extension says it with flags.

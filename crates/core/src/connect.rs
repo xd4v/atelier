@@ -13,7 +13,8 @@ use crate::quote::{first_word, shell_word};
 pub enum Hooked {
     No,
     Yes,
-    /// Ours, but for an `atl` somewhere else (the app moved): to connect again.
+    /// Ours, but for an `atl` somewhere else (the app moved), or not all of them (an older
+    /// Atelier wrote fewer): to connect again.
     Stale,
 }
 
@@ -24,9 +25,12 @@ fn hooks(harness: Harness) -> &'static [(&'static str, Option<&'static str>, &'s
         Harness::Claude => &[
             ("UserPromptSubmit", None, "working"),
             ("Notification", None, "waiting"),
+            // The prompt itself: Notification's `permission_prompt` comes 6 s after it shows.
+            ("PermissionRequest", None, "waiting"),
             ("Stop", None, "done"),
             ("PreToolUse", Some("Bash"), "running"),
-            ("PostToolUse", Some("Bash"), "working"),
+            // After any tool, not only the shell: an approved edit is working again.
+            ("PostToolUse", None, "working"),
         ],
         // Codex's shell tool is not matched by name: `atl` reads a command from any tool's payload,
         // and a tool without one is only working.
@@ -689,6 +693,9 @@ mod tests {
         let claude = described(Harness::Claude);
         assert_eq!(claude[0], ("UserPromptSubmit".to_string(), "working"));
         assert!(claude.contains(&("PreToolUse \u{b7} Bash".to_string(), "running")));
+        // A prompt is a wait the moment it shows; after any tool (an approved edit), it works again.
+        assert!(claude.contains(&("PermissionRequest".to_string(), "waiting")));
+        assert!(claude.contains(&("PostToolUse".to_string(), "working")));
         assert_eq!(described(Harness::Pi)[1], ("agent_settled".to_string(), "done"));
         let profile = |harness, folder: &str| Profile { harness, folder: PathBuf::from(folder) };
         assert_eq!(profile(Harness::Claude, "/Users/me/.claude").label(), None);
@@ -758,6 +765,29 @@ mod tests {
         let empties = r#"{"hooks": {"Stop": [], "PreToolUse": [{"matcher": "Edit", "hooks": []}]}}"#;
         let round = remove_hooks(&add_hooks(Some(empties), atl(), Harness::Claude).unwrap()).unwrap();
         assert_eq!(json(&round), json(r#"{"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": []}]}}"#));
+    }
+
+    #[test]
+    fn hooks_connected_by_an_older_atelier_are_seen_and_reconnecting_brings_them_up_to_date() {
+        // As M3.3 first wrote them: no PermissionRequest, PostToolUse for the shell only.
+        let hook = |word: &str| format!(r#"{{"type": "command", "command": "{ATL} status {word} --harness claude"}}"#);
+        let older = format!(
+            r#"{{"model": "opus", "hooks": {{
+                "UserPromptSubmit": [{{"hooks": [{}]}}],
+                "Notification": [{{"hooks": [{}]}}],
+                "Stop": [{{"hooks": [{}]}}],
+                "PreToolUse": [{{"matcher": "Bash", "hooks": [{}]}}],
+                "PostToolUse": [{{"matcher": "Bash", "hooks": [{}]}}]}}}}"#,
+            hook("working"),
+            hook("waiting"),
+            hook("done"),
+            hook("running"),
+            hook("working")
+        );
+        assert_eq!(hooked(Some(&older), atl(), Harness::Claude), Hooked::Stale, "offered again, not connected");
+        let now = add_hooks(Some(&older), atl(), Harness::Claude).unwrap();
+        assert_eq!(hooked(Some(&now), atl(), Harness::Claude), Hooked::Yes);
+        assert_eq!(json(&now), json(&add_hooks(Some(r#"{"model": "opus"}"#), atl(), Harness::Claude).unwrap()));
     }
 
     #[test]

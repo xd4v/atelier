@@ -147,7 +147,29 @@ pub fn from_payload(payload: &Json) -> Detail {
         }
         _ => None,
     });
-    Detail { harness: None, session: said("session_id"), profile: None, message: said("message"), command }
+    // A permission prompt says so even when its agent's payload has no words (Codex).
+    let asked = said("hook_event_name").as_deref() == Some("PermissionRequest");
+    let message = said("message").or_else(|| asked.then(|| "needs your permission".into()));
+    Detail { harness: None, session: said("session_id"), profile: None, message, command }
+}
+
+/// The notifications that wait on you (Claude Code's `notification_type`): a permission, a
+/// question. Its others are not a wait: `idle_prompt` reminds you of a turn already done,
+/// `elicitation_complete` is an answer given, `auth_success` a login.
+const WAITS: [&str; 5] = [
+    "permission_prompt",
+    "worker_permission_prompt",
+    "elicitation_dialog",
+    "elicitation_url_dialog",
+    "agent_needs_input",
+];
+
+/// Whether what a hook sent waits on you: anything but a notification of a kind that does not.
+pub fn waits_on_you(payload: &Json) -> bool {
+    match payload.get("notification_type").and_then(Json::as_str) {
+        Some(kind) => WAITS.contains(&kind),
+        None => true,
+    }
 }
 
 /// A lit dot: an agent working (lime), or one waiting on you (blue).
@@ -459,6 +481,39 @@ mod tests {
 
     fn at(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn only_a_notification_that_waits_on_you_is_a_wait() {
+        // Payloads as Claude Code 2.1.336 and Codex 0.173 sent them (docs/plans/connecting-agents.md).
+        let waits = |text: &str| waits_on_you(&Json::parse(text).unwrap());
+        assert!(waits(r#"{"hook_event_name":"Notification","notification_type":"permission_prompt"}"#));
+        assert!(waits(r#"{"hook_event_name":"Notification","notification_type":"elicitation_dialog"}"#));
+        assert!(waits(r#"{"hook_event_name":"PermissionRequest","tool_name":"Bash"}"#), "a prompt itself");
+        assert!(waits(r#"{"hook_event_name":"Notification","message":"older, untyped"}"#));
+        // A reminder 60 s after a turn already done, an answer given, a login: nothing new is yours.
+        assert!(!waits(r#"{"hook_event_name":"Notification","notification_type":"idle_prompt"}"#));
+        assert!(!waits(r#"{"hook_event_name":"Notification","notification_type":"elicitation_complete"}"#));
+        assert!(!waits(r#"{"hook_event_name":"Notification","notification_type":"auth_success"}"#));
+    }
+
+    #[test]
+    fn a_permission_prompt_says_it_needs_permission_in_any_agent() {
+        // Codex's PermissionRequest has no message of its own.
+        let asked = from_payload(
+            &Json::parse(r#"{"session_id":"019a","hook_event_name":"PermissionRequest","tool_name":"exec_command"}"#)
+                .unwrap(),
+        );
+        let agent = Agent {
+            report: Report::NeedsYou,
+            since: at(0),
+            harness: None,
+            session: None,
+            profile: None,
+            message: asked.message,
+            command: None,
+        };
+        assert_eq!(agent.words(), "needs permission");
     }
 
     #[test]

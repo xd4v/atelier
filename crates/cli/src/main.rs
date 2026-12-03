@@ -117,7 +117,12 @@ fn status(args: &[String]) {
         socket::default_path(&support, &std::env::temp_dir())
     });
     // What the hook sent on stdin (Claude Code and Codex send JSON); what was said with flags wins.
-    let payload = hook_payload().map(|payload| agents::from_payload(&payload)).unwrap_or_default();
+    let payload = hook_payload();
+    // A notification that does not wait on you (Claude's idle reminder) changes nothing.
+    if report == Report::NeedsYou && payload.as_ref().is_some_and(|payload| !agents::waits_on_you(payload)) {
+        return;
+    }
+    let payload = payload.map(|payload| agents::from_payload(&payload)).unwrap_or_default();
     let harness = said.harness.or(payload.harness);
     let profile = harness.as_deref().and_then(agents::Harness::parse).map(agents::Harness::profile_var).and_then(var);
     // A command is the one starting (`running`); after a tool runs, its payload still names it.

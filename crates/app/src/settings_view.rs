@@ -188,7 +188,7 @@ impl SettingsView {
             (_, true) => ("\u{2026}", colour::TEXT_SECONDARY),
             (Ok(Hooked::Yes), _) => ("connected", colour::TEXT),
             (Ok(Hooked::No), _) => ("not connected", colour::TEXT_SECONDARY),
-            (Ok(Hooked::Stale), _) => ("moved", colour::TEXT_SECONDARY),
+            (Ok(Hooked::Stale), _) => ("out of date", colour::TEXT_SECONDARY),
             (Err(_), _) => ("not connected", colour::FAILED),
         };
         let (action, action_colour, connect) = match &row.state {
