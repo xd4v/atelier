@@ -1,0 +1,252 @@
+//! The MCP server over a real vault on disk: what an agent sends, what it gets back.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use atelier_core::json::Json;
+use atelier_mcp::Server;
+
+/// A vault with a board `core` (todo, doing, review, done) and one task, removed when dropped.
+struct Vault(PathBuf);
+
+impl Vault {
+    fn new() -> Vault {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "atelier-mcp-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("boards/core")).unwrap();
+        fs::write(dir.join("boards/core/board.yml"), "columns: [todo, doing, review, done]\n").unwrap();
+        fs::write(dir.join("boards/core/fix-auth.md"), "---\nstatus: doing\n---\n\n# Fix auth\n\n## Spec\nRefresh.\n")
+            .unwrap();
+        Vault(dir)
+    }
+
+    fn server(&self, here: Option<&str>) -> Server {
+        Server::new(self.0.clone(), || "2026-12-03".to_string(), here.map(String::from))
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.0.join(path)).unwrap()
+    }
+}
+
+impl Drop for Vault {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Sends `message` and reads the answer.
+fn ask(server: &mut Server, message: &str) -> Json {
+    let answer = server.answer(message).unwrap_or_else(|| panic!("no answer to {message}"));
+    assert!(!answer.contains('\n'), "one line: {answer}");
+    Json::parse(&answer).unwrap()
+}
+
+#[test]
+fn it_introduces_itself_in_the_version_the_agent_speaks() {
+    let vault = Vault::new();
+    let mut server = vault.server(None);
+    let hello = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.336"}}}"#;
+    let answer = ask(&mut server, hello);
+    assert_eq!(answer.get("jsonrpc").and_then(Json::as_str), Some("2.0"));
+    assert_eq!(answer.get("id"), Some(&Json::Int(1)));
+    let result = answer.get("result").expect("a result");
+    assert_eq!(result.get("protocolVersion").and_then(Json::as_str), Some("2025-06-18"));
+    assert!(result.get("capabilities").and_then(|c| c.get("tools")).is_some(), "it has tools");
+    assert_eq!(result.get("serverInfo").and_then(|i| i.get("name")).and_then(Json::as_str), Some("atelier"));
+    assert!(result.get("instructions").and_then(Json::as_str).is_some_and(|i| i.contains("update_task")));
+    // A version it does not know: it answers with its own latest, the agent decides.
+    let unknown = hello.replace("2025-06-18", "1999-01-01");
+    let answer = ask(&mut server, &unknown);
+    let version = answer.get("result").and_then(|r| r.get("protocolVersion")).and_then(Json::as_str).unwrap();
+    assert_ne!(version, "1999-01-01");
+}
+
+#[test]
+fn a_notification_gets_no_answer_and_ping_gets_an_empty_one() {
+    let vault = Vault::new();
+    let mut server = vault.server(None);
+    assert_eq!(server.answer(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), None);
+    assert_eq!(server.answer(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}"#), None);
+    let pong = ask(&mut server, r#"{"jsonrpc":"2.0","id":"p","method":"ping"}"#);
+    assert_eq!(pong.get("id").and_then(Json::as_str), Some("p"), "its id, a string too");
+    assert_eq!(pong.get("result"), Some(&Json::Object(Vec::new())));
+}
+
+#[test]
+fn what_it_cannot_read_or_does_not_know_is_a_json_rpc_error() {
+    let vault = Vault::new();
+    let mut server = vault.server(None);
+    let code = |answer: &Json| answer.get("error").and_then(|e| e.get("code")).and_then(Json::as_i64);
+    let garbled = ask(&mut server, "{not json");
+    assert_eq!((code(&garbled), garbled.get("id")), (Some(-32700), Some(&Json::Null)));
+    assert_eq!(code(&ask(&mut server, r#"{"jsonrpc":"2.0","id":2}"#)), Some(-32600), "no method");
+    assert_eq!(code(&ask(&mut server, r#"[1,2]"#)), Some(-32600), "no batches");
+    assert_eq!(code(&ask(&mut server, r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#)), Some(-32601));
+    // A response the agent sends (to a request we never make) is not answered.
+    assert_eq!(server.answer(r#"{"jsonrpc":"2.0","id":9,"result":{}}"#), None);
+}
+
+/// Calls `tool` with `arguments` (a JSON object): whether it failed, and what it said.
+fn call(server: &mut Server, tool: &str, arguments: &str) -> (bool, String) {
+    let message = format!(
+        r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments}}}}}"#
+    );
+    let answer = ask(server, &message);
+    let result = answer.get("result").unwrap_or_else(|| panic!("a result: {}", answer));
+    let failed = result.get("isError") == Some(&Json::Bool(true));
+    let text = result.get("content").and_then(Json::as_array).and_then(|content| content.first());
+    assert_eq!(text.and_then(|t| t.get("type")).and_then(Json::as_str), Some("text"));
+    (failed, text.and_then(|t| t.get("text")).and_then(Json::as_str).unwrap_or_default().to_string())
+}
+
+#[test]
+fn it_lists_the_file_tools_each_with_what_it_takes() {
+    let vault = Vault::new();
+    let mut server = vault.server(None);
+    let answer = ask(&mut server, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    let tools = answer.get("result").and_then(|r| r.get("tools")).and_then(Json::as_array).unwrap().to_vec();
+    let names: Vec<&str> = tools.iter().filter_map(|t| t.get("name").and_then(Json::as_str)).collect();
+    assert_eq!(
+        names,
+        [
+            "list_boards",
+            "create_board",
+            "list_tasks",
+            "get_task",
+            "create_task",
+            "update_task",
+            "append_log",
+            "add_decision"
+        ]
+    );
+    for tool in &tools {
+        assert!(tool.get("description").and_then(Json::as_str).is_some_and(|d| !d.is_empty()));
+        let schema = tool.get("inputSchema").unwrap();
+        assert_eq!(schema.get("type").and_then(Json::as_str), Some("object"), "{tool}");
+        assert!(matches!(schema.get("properties"), Some(Json::Object(_))), "{tool}");
+    }
+}
+
+#[test]
+fn it_reads_the_boards_and_their_tasks() {
+    let vault = Vault::new();
+    let mut server = vault.server(None);
+    let (failed, boards) = call(&mut server, "list_boards", "{}");
+    assert!(!failed);
+    assert_eq!(Json::parse(&boards).unwrap().as_array().unwrap()[0].get("name").and_then(Json::as_str), Some("core"));
+    let (_, tasks) = call(&mut server, "list_tasks", r#"{"board":"core","status":"doing"}"#);
+    assert!(tasks.contains("fix-auth"), "{tasks}");
+    let (_, task) = call(&mut server, "get_task", r#"{"task":"fix-auth"}"#);
+    let task = Json::parse(&task).unwrap();
+    assert_eq!(task.get("spec").and_then(Json::as_str).map(str::trim), Some("Refresh."));
+    // In a task's pane, `task` is that one.
+    let mut here = vault.server(Some("fix-auth"));
+    let (_, task) = call(&mut here, "get_task", "{}");
+    assert!(task.contains("\"title\":\"Fix auth\""), "{task}");
+}
+
+#[test]
+fn it_creates_boards_and_tasks() {
+    let vault = Vault::new();
+    let mut server = vault.server(None);
+    let (failed, board) = call(&mut server, "create_board", r#"{"name":"web","columns":["todo","done"]}"#);
+    assert!(!failed, "{board}");
+    assert_eq!(vault.read("boards/web/board.yml").trim(), "columns: [todo, done]");
+    let (failed, created) =
+        call(&mut server, "create_task", r#"{"board":"core","title":"Undo moves","spec":"One step back."}"#);
+    assert!(!failed, "{created}");
+    assert_eq!(Json::parse(&created).unwrap().get("id").and_then(Json::as_str), Some("undo-moves"));
+    let file = vault.read("boards/core/undo-moves.md");
+    assert!(
+        file.contains("# Undo moves") && file.contains("One step back.") && file.contains("created: 2026-12-03"),
+        "{file}"
+    );
+}
+
+#[test]
+fn it_updates_a_task_and_a_finished_one_says_what_was_done() {
+    let vault = Vault::new();
+    let mut server = vault.server(Some("fix-auth"));
+    let (failed, _) = call(
+        &mut server,
+        "update_task",
+        r#"{"title":"Fix the refresh race","fields":{"tags":["auth","race"],"assignee":"claude"}}"#,
+    );
+    assert!(!failed);
+    let file = vault.read("boards/core/fix-auth.md");
+    assert!(
+        file.contains("# Fix the refresh race")
+            && file.contains("tags: [auth, race]")
+            && file.contains("assignee: claude"),
+        "{file}"
+    );
+    // To review, only with what it did: that is what you sign off on.
+    let before = vault.read("boards/core/fix-auth.md");
+    let (failed, why) = call(&mut server, "update_task", r#"{"status":"review"}"#);
+    assert!(failed && why.contains("summary"), "{why}");
+    assert_eq!(vault.read("boards/core/fix-auth.md"), before, "nothing written");
+    let (failed, _) =
+        call(&mut server, "update_task", r#"{"status":"review","summary":"Refresh holds the lock; a test races it."}"#);
+    assert!(!failed);
+    let file = vault.read("boards/core/fix-auth.md");
+    assert!(
+        file.contains("status: review") && file.contains("- 2026-12-03: Refresh holds the lock; a test races it."),
+        "{file}"
+    );
+}
+
+#[test]
+fn it_logs_work_and_decisions() {
+    let vault = Vault::new();
+    let mut server = vault.server(None);
+    assert!(!call(&mut server, "append_log", r#"{"task":"fix-auth","text":"Found the race."}"#).0);
+    assert!(!call(&mut server, "add_decision", r#"{"task":"fix-auth","text":"A lock, not a queue."}"#).0);
+    let file = vault.read("boards/core/fix-auth.md");
+    assert!(file.contains("## Work log\n- 2026-12-03: Found the race."), "{file}");
+    assert!(file.contains("## Decisions\n- 2026-12-03: A lock, not a queue."), "{file}");
+}
+
+#[test]
+fn a_tool_that_fails_says_why_to_the_agent() {
+    let vault = Vault::new();
+    let mut server = vault.server(None);
+    let (failed, why) = call(&mut server, "get_task", r#"{"task":"nope"}"#);
+    assert!(failed && why.contains("nope"), "{why}");
+    let (failed, why) = call(&mut server, "get_task", "{}");
+    assert!(failed && why.contains("task"), "outside a task's pane, it must be named: {why}");
+    let (failed, why) = call(&mut server, "update_task", r#"{"task":"fix-auth","status":"shipped"}"#);
+    assert!(failed && why.contains("shipped"), "{why}");
+    let (failed, why) = call(&mut server, "create_task", r#"{"board":"core"}"#);
+    assert!(failed && why.contains("title"), "{why}");
+    let unknown =
+        ask(&mut server, r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"rm_rf","arguments":{}}}"#);
+    assert_eq!(unknown.get("error").and_then(|e| e.get("code")).and_then(Json::as_i64), Some(-32602));
+}
+
+#[test]
+fn it_serves_a_line_each_way_and_a_line_too_long_does_not_stop_it() {
+    let vault = Vault::new();
+    let mut server = vault.server(None);
+    let too_long = format!("{{\"pad\":\"{}\"}}", "x".repeat(atelier_mcp::MAX_LINE));
+    let input = format!(
+        "{}\n{}\n\n{}\n{}\n",
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        too_long,
+        r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#
+    );
+    let mut output = Vec::new();
+    atelier_mcp::serve(std::io::Cursor::new(input), &mut output, &mut server).unwrap();
+    let lines: Vec<Json> = String::from_utf8(output).unwrap().lines().map(|line| Json::parse(line).unwrap()).collect();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines[0].get("id"), Some(&Json::Int(1)));
+    assert_eq!(lines[1].get("error").and_then(|e| e.get("code")).and_then(Json::as_i64), Some(-32600), "too long");
+    assert_eq!(lines[2].get("id"), Some(&Json::Int(2)), "and on with the next");
+}

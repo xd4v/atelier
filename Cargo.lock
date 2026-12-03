@@ -400,6 +400,7 @@ name = "atelier-cli"
 version = "0.0.0"
 dependencies = [
  "atelier-core",
+ "atelier-mcp",
 ]
 
 [[package]]
@@ -409,6 +410,9 @@ version = "0.0.0"
 [[package]]
 name = "atelier-mcp"
 version = "0.0.0"
+dependencies = [
+ "atelier-core",
+]
 
 [[package]]
 name = "atelier-terminal"

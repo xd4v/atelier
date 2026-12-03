@@ -27,6 +27,8 @@ pub enum Change {
     Title(String),
     /// `key=value`; the value is read by `Value::parse_inline`.
     Set(String, String),
+    /// A field and its value, already read (an agent's JSON).
+    Field(String, Value),
     Decision(String),
     Log(String),
 }
@@ -99,6 +101,7 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                     Change::Set(key, value) => Value::parse_inline(&value)
                         .map(|value| Edit::Field(key.clone(), value))
                         .map_err(|e| format!("--set {key}: {}", e.message)),
+                    Change::Field(key, value) => Ok(Edit::Field(key, value)),
                     Change::Decision(text) => Ok(Edit::Decision { date: today.to_string(), text }),
                     Change::Log(text) => Ok(Edit::Log { date: today.to_string(), text }),
                 })

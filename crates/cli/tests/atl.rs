@@ -36,6 +36,41 @@ impl Drop for Vault {
 }
 
 #[test]
+fn an_agent_in_a_task_s_pane_moves_its_task_to_review_over_mcp() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let vault = Vault::new();
+    vault.ok(&["board", "new", "core", "--columns", "todo,doing,review,done"]);
+    vault.ok(&["task", "new", "Fix auth", "--board", "core", "--status", "doing"]);
+    let mut server = Command::new(env!("CARGO_BIN_EXE_atl"))
+        .args(["mcp", "--vault"])
+        .arg(&vault.0)
+        .env("TASK_ID", "fix-auth")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let messages = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"update_task","arguments":{"status":"review","summary":"Fixed it."}}}"#,
+    ];
+    let mut stdin = server.stdin.take().unwrap();
+    for message in messages {
+        writeln!(stdin, "{message}").unwrap();
+    }
+    drop(stdin);
+    let out = server.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let lines: Vec<&str> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("\"serverInfo\""), "{}", lines[0]);
+    assert!(lines[1].contains("\"isError\":false"), "{}", lines[1]);
+    let task = fs::read_to_string(vault.0.join("boards/core/fix-auth.md")).unwrap();
+    assert!(task.contains("status: review") && task.contains(": Fixed it."), "{task}");
+}
+
+#[test]
 fn a_board_and_a_task_from_start_to_finish() {
     let vault = Vault::new();
     assert_eq!(

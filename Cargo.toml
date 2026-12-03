@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 atelier-core = { path = "crates/core" }
+atelier-mcp = { path = "crates/mcp" }
 atelier-terminal = { path = "crates/terminal" }
 
 # The GPUI pin (decisions.md §13). gpui-pre is a weekly crates.io snapshot of Zed; this one is

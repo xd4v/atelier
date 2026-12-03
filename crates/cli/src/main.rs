@@ -37,6 +37,9 @@ fn main() -> ExitCode {
         print!("{}", args::HELP);
         return ExitCode::SUCCESS;
     }
+    if cli.command == Command::Mcp {
+        return mcp(cli.vault.as_deref());
+    }
     match vault_root(cli.vault.as_deref()).and_then(|root| run(&root, cli)) {
         Ok(out) => {
             print!("{out}");
@@ -44,6 +47,27 @@ fn main() -> ExitCode {
         }
         Err(message) => {
             eprintln!("atl: {message}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// `atl mcp`: answers an agent's MCP messages on stdin and stdout until it hangs up. In a task's
+/// pane, that task is the one its tools act on when they name none.
+fn mcp(vault: Option<&str>) -> ExitCode {
+    let root = match vault_root(vault) {
+        Ok(root) => root,
+        Err(message) => {
+            eprintln!("atl mcp: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    let here = std::env::var("TASK_ID").ok().filter(|task| !task.is_empty());
+    let mut server = atelier_mcp::Server::new(root, today, here);
+    match atelier_mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &mut server) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("atl mcp: {e}");
             ExitCode::from(1)
         }
     }

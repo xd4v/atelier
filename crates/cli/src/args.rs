@@ -17,6 +17,7 @@ usage: atl [--vault <path>] [--json] <command>
   task move <task> <status>
   task edit <task> [--title <t>] [--set key=value]... [--decision <text>]... [--log <text>]...
   status working|waiting|done         an agent's state, from its hooks, in a task's pane
+  mcp                                 the MCP server, for an agent (its MCP config runs it)
 
   --vault <path>  the vault (default: $ATELIER_VAULT, then ~/Atelier)
   --json          machine-readable output, for scripts and agents
@@ -33,6 +34,8 @@ pub struct Cli {
 pub enum Command {
     Help,
     Act(Action),
+    /// Serves MCP on stdin and stdout, for an agent.
+    Mcp,
 }
 
 /// A command line `atl` cannot run, and why.
@@ -80,6 +83,10 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
     let usage = |message: &str| Err(Usage(message.to_string()));
     Ok(match words {
         [] | ["help"] => Command::Help,
+        ["mcp"] => {
+            options(&flags, "mcp", &[])?;
+            Command::Mcp
+        }
         ["board"] => return usage("`board` needs a subcommand: board list, board new <name>"),
         ["board", "list"] => {
             options(&flags, "board list", &[])?;
@@ -191,6 +198,13 @@ mod tests {
         assert_eq!(command("help"), Command::Help);
         assert_eq!(command("--help"), Command::Help);
         assert_eq!(command("task -h"), Command::Help);
+    }
+
+    #[test]
+    fn mcp_serves_agents() {
+        assert_eq!(command("mcp"), Command::Mcp);
+        assert_eq!(cli("mcp --vault /v").unwrap().vault.as_deref(), Some("/v"));
+        assert!(cli("mcp now").is_err());
     }
 
     #[test]
