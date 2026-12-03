@@ -1,0 +1,322 @@
+//! A task's folder and its worktrees (decisions.md §5, `docs/plans/task-folders.md`): one folder
+//! per task, per machine, never versioned; in it one worktree per repo the task names, all on
+//! `task/<task-id>`. What to make is planned here, purely; `prepare` makes it.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crate::git;
+use crate::json::Json;
+use crate::state::StateFileError;
+use crate::task::TaskId;
+
+/// The version of the clones file this Atelier writes, and the newest it reads.
+pub const SCHEMA: i64 = 1;
+
+/// A repo's name everywhere: `host/owner/repo`, as `github.com/org/api`, whatever form its remote
+/// URL takes (`git@github.com:org/api.git`, `https://github.com/org/api`, `ssh://...`).
+pub fn normalize(url: &str) -> Option<String> {
+    let url = url.trim();
+    let (host, path) = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            if !matches!(scheme.to_ascii_lowercase().as_str(), "https" | "http" | "ssh" | "git") {
+                return None;
+            }
+            let (authority, path) = rest.split_once('/')?;
+            // Credentials and a port are not the repo's name.
+            let host = authority.rsplit('@').next()?.split(':').next()?;
+            (host, path)
+        }
+        None => match url.split_once(':') {
+            // scp-like: `git@github.com:org/api.git`.
+            Some((user_host, path)) if !user_host.contains('/') => (user_host.rsplit('@').next()?, path),
+            _ => url.split_once('/')?,
+        },
+    };
+    let host = host.to_ascii_lowercase();
+    if !host.contains('.') || host.starts_with('.') {
+        return None;
+    }
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let segments: Vec<&str> = path.split('/').filter(|segment| !segment.is_empty()).collect();
+    if segments.len() < 2 || segments.iter().any(|segment| *segment == "." || *segment == "..") {
+        return None;
+    }
+    Some(format!("{host}/{}", segments.join("/")))
+}
+
+/// Where each repo's clone is on this machine, by normalized URL.
+pub type Clones = BTreeMap<String, PathBuf>;
+
+/// One worktree to have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Planned {
+    pub repo: String,
+    pub clone: PathBuf,
+    pub path: PathBuf,
+}
+
+/// What a task's folder should hold, and where its panes open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub dir: PathBuf,
+    pub branch: String,
+    pub worktrees: Vec<Planned>,
+    /// Repos with no clone on this machine yet.
+    pub missing: Vec<String>,
+    /// Entries of `repos:` that name no repo.
+    pub invalid: Vec<String>,
+    pub open_in: PathBuf,
+}
+
+/// Plans a task's folder: `<work>/<board>/<task>/`, a worktree per repo named after it (its owner
+/// too, when two share a name), panes in the worktree when there is exactly one.
+pub fn plan(work: &Path, board: &str, task: &TaskId, repos: &[&str], clones: &Clones) -> Plan {
+    let dir = work.join(board).join(task.as_str());
+    let (mut valid, mut invalid) = (Vec::new(), Vec::new());
+    for repo in repos {
+        match normalize(repo) {
+            Some(repo) if !valid.contains(&repo) => valid.push(repo),
+            Some(_) => {}
+            None => invalid.push(repo.to_string()),
+        }
+    }
+    let segments = |repo: &str| repo.rsplit('/').take(2).map(String::from).collect::<Vec<_>>();
+    let name = |repo: &str| {
+        let parts = segments(repo);
+        let shared = valid.iter().filter(|other| segments(other)[0] == parts[0]).count() > 1;
+        if shared { format!("{}-{}", parts[1], parts[0]) } else { parts[0].clone() }
+    };
+    let (mut worktrees, mut missing) = (Vec::new(), Vec::new());
+    for repo in &valid {
+        match clones.get(repo) {
+            Some(clone) => {
+                worktrees.push(Planned { repo: repo.clone(), clone: clone.clone(), path: dir.join(name(repo)) })
+            }
+            None => missing.push(repo.clone()),
+        }
+    }
+    let open_in = match (&worktrees[..], valid.len()) {
+        ([only], 1) => only.path.clone(),
+        _ => dir.clone(),
+    };
+    Plan { dir, branch: format!("task/{task}"), worktrees, missing, invalid, open_in }
+}
+
+/// What making a task's folder did: the worktrees added, and what went wrong (each said).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Prepared {
+    pub added: Vec<PathBuf>,
+    pub errors: Vec<String>,
+}
+
+/// Makes a task's folder and its worktrees as `plan` says, only adding: a worktree already there
+/// on the task's branch is kept, anything else in its place is said and left alone. Git runs here:
+/// off the UI thread.
+pub fn prepare(work: &Path, plan: &Plan) -> Prepared {
+    let mut prepared = Prepared::default();
+    let made = std::fs::create_dir_all(&plan.dir).and_then(|()| {
+        // The work folder ignores itself, whatever git it sits in (the vault's).
+        match crate::fs::write_new(&work.join(".gitignore"), b"*\n") {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
+            _ => Ok(()),
+        }
+    });
+    if let Err(e) = made {
+        prepared.errors.push(format!("cannot make the task folder {}: {e}", plan.dir.display()));
+        return prepared;
+    }
+    for worktree in &plan.worktrees {
+        match ensure_worktree(worktree, &plan.branch) {
+            Ok(true) => prepared.added.push(worktree.path.clone()),
+            Ok(false) => {}
+            Err(why) => prepared.errors.push(format!("{}: {why}", worktree.repo)),
+        }
+    }
+    prepared
+}
+
+/// The worktree of `worktree.clone` at `worktree.path` on `branch`: added (`true`), or already
+/// there (`false`). Only adds: the clone's own checkout is never touched.
+fn ensure_worktree(worktree: &Planned, branch: &str) -> Result<bool, String> {
+    let (clone, path) = (&worktree.clone, &worktree.path);
+    let common = |dir: &Path| {
+        git::run(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .map(|common| std::fs::canonicalize(common).unwrap_or_default())
+    };
+    let clone_common = common(clone).map_err(|e| format!("{} is not a git clone: {e}", clone.display()))?;
+    if path.exists() {
+        let ours = common(path).ok() == Some(clone_common)
+            && git::run(path, &["rev-parse", "--show-toplevel"])
+                .ok()
+                .map(PathBuf::from)
+                .and_then(|top| top.canonicalize().ok())
+                == path.canonicalize().ok()
+            && git::run(path, &["rev-parse", "--abbrev-ref", "HEAD"]).ok().as_deref() == Some(branch);
+        return if ours {
+            Ok(false)
+        } else {
+            Err(format!("{} is there but is not this repo on {branch}: left as it is", path.display()))
+        };
+    }
+    let target = path.to_string_lossy().into_owned();
+    let branch_exists = git::run(clone, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
+    if branch_exists {
+        git::run(clone, &["worktree", "add", "--quiet", &target, branch])?;
+    } else {
+        let base = default_base(clone);
+        git::run(clone, &["worktree", "add", "--quiet", "-b", branch, &target, &base])?;
+    }
+    Ok(true)
+}
+
+/// Where a new task branch starts: the clone's default branch as it is locally (its local branch
+/// if there is one, else the remote's), or its current commit when it has no default.
+fn default_base(clone: &Path) -> String {
+    let Ok(remote) = git::run(clone, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]) else {
+        return "HEAD".to_string();
+    };
+    let local = remote.strip_prefix("origin/").unwrap_or(&remote).to_string();
+    match git::run(clone, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{local}")]) {
+        Ok(_) => local,
+        Err(_) => remote,
+    }
+}
+
+/// Where task folders live: `ATELIER_WORK` if set (a leading `~/` is the home folder), else `work/`
+/// in the vault.
+pub fn work_root(vault: &Path, override_root: Option<&str>, home: Option<&Path>) -> PathBuf {
+    match override_root.filter(|root| !root.is_empty()) {
+        Some(root) => match (root.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => PathBuf::from(root),
+        },
+        None => vault.join("work"),
+    }
+}
+
+/// Refuses a work folder inside a git repository other than the vault's: worktrees must never land
+/// inside a code repo (on a case-insensitive disk `~/Atelier` is also `~/atelier`).
+pub fn check_work_root(work: &Path, vault: &Path) -> Result<(), String> {
+    let Some(existing) = work.ancestors().find(|ancestor| ancestor.is_dir()) else { return Ok(()) };
+    let Ok(top) = git::run(existing, &["rev-parse", "--show-toplevel"]) else { return Ok(()) };
+    let top = PathBuf::from(top).canonicalize().unwrap_or_default();
+    if vault.canonicalize().ok().as_ref() == Some(&top) {
+        return Ok(());
+    }
+    Err(format!(
+        "task folders would land inside the git repository {}: set ATELIER_WORK to somewhere else",
+        top.display()
+    ))
+}
+
+/// The clones this machine knows, from `path`; none when there is no file yet.
+pub fn load_clones(path: &Path) -> Result<Clones, StateFileError> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Clones::new()),
+        Err(e) => return Err(StateFileError::Io(e)),
+    };
+    let json = Json::parse(&text).map_err(StateFileError::Json)?;
+    let schema =
+        json.get("schema").and_then(Json::as_i64).ok_or_else(|| StateFileError::Invalid("no schema version".into()))?;
+    if schema > SCHEMA {
+        return Err(StateFileError::Newer(schema));
+    }
+    let Some(Json::Object(repos)) = json.get("repos") else { return Ok(Clones::new()) };
+    Ok(repos.iter().filter_map(|(repo, clone)| Some((normalize(repo)?, PathBuf::from(clone.as_str()?)))).collect())
+}
+
+/// Saves the clones this machine knows, atomically.
+pub fn save_clones(path: &Path, clones: &Clones) -> Result<(), StateFileError> {
+    let repos = clones.iter().map(|(repo, clone)| (repo.clone(), Json::str(clone.to_string_lossy())));
+    let json = Json::object([("schema", Json::Int(SCHEMA)), ("repos", Json::Object(repos.collect()))]);
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(StateFileError::Io)?;
+    }
+    crate::fs::write_atomic(path, format!("{json}\n").as_bytes()).map_err(StateFileError::Io)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_form_of_a_remote_url_names_one_repo() {
+        for url in [
+            "github.com/org/api",
+            "https://github.com/org/api",
+            "https://github.com/org/api.git",
+            "https://github.com/org/api/",
+            "http://GitHub.com/org/api",
+            "git@github.com:org/api.git",
+            "ssh://git@github.com/org/api.git",
+            "ssh://git@github.com:22/org/api",
+            "https://user:token@github.com/org/api.git",
+        ] {
+            assert_eq!(normalize(url).as_deref(), Some("github.com/org/api"), "{url}");
+        }
+        assert_eq!(normalize("gitlab.com/group/sub/repo.git").as_deref(), Some("gitlab.com/group/sub/repo"));
+        for bad in ["", "api", "github.com", "https://github.com/", "file:///tmp/x", "../x"] {
+            assert_eq!(normalize(bad), None, "{bad:?}");
+        }
+    }
+
+    fn clones(repos: &[&str]) -> Clones {
+        repos
+            .iter()
+            .map(|r| (r.to_string(), PathBuf::from(format!("/src/{}", r.rsplit('/').next().unwrap()))))
+            .collect()
+    }
+
+    fn task() -> TaskId {
+        TaskId::parse("fix-auth").unwrap()
+    }
+
+    #[test]
+    fn no_repo_is_a_folder_to_work_in() {
+        let plan = plan(Path::new("/w"), "core", &task(), &[], &Clones::new());
+        assert_eq!(plan.dir, PathBuf::from("/w/core/fix-auth"));
+        assert_eq!(plan.branch, "task/fix-auth");
+        assert!(plan.worktrees.is_empty());
+        assert_eq!(plan.open_in, plan.dir);
+    }
+
+    #[test]
+    fn one_repo_opens_in_its_worktree() {
+        let plan =
+            plan(Path::new("/w"), "core", &task(), &["git@github.com:org/api.git"], &clones(&["github.com/org/api"]));
+        let api = Planned {
+            repo: "github.com/org/api".into(),
+            clone: "/src/api".into(),
+            path: "/w/core/fix-auth/api".into(),
+        };
+        assert_eq!(plan.worktrees, std::slice::from_ref(&api));
+        assert_eq!(plan.open_in, api.path);
+    }
+
+    #[test]
+    fn several_repos_open_in_the_task_folder_named_apart() {
+        let repos = ["github.com/org/api", "github.com/org/web", "github.com/other/api"];
+        let plan = plan(Path::new("/w"), "core", &task(), &repos, &clones(&repos));
+        let paths: Vec<_> = plan.worktrees.iter().map(|w| w.path.clone()).collect();
+        assert_eq!(
+            paths,
+            [
+                PathBuf::from("/w/core/fix-auth/org-api"),
+                "/w/core/fix-auth/web".into(),
+                "/w/core/fix-auth/other-api".into()
+            ]
+        );
+        assert_eq!(plan.open_in, plan.dir);
+    }
+
+    #[test]
+    fn a_repo_not_on_this_machine_or_not_a_repo_is_said() {
+        let plan = plan(Path::new("/w"), "core", &task(), &["github.com/org/api", "nonsense"], &Clones::new());
+        assert_eq!(plan.missing, ["github.com/org/api"]);
+        assert_eq!(plan.invalid, ["nonsense"]);
+        assert_eq!(plan.open_in, plan.dir, "its worktree is not there yet");
+    }
+}

@@ -1,0 +1,179 @@
+//! Task folders and worktrees against throwaway repos: Atelier only ever adds to a clone.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use atelier_core::task::TaskId;
+use atelier_core::task_folder::{self, Clones, check_work_root, load_clones, plan, prepare, save_clones, work_root};
+use common::TempDir;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// A clone of `url` with one commit on `main` and a file in its working tree.
+fn clone(root: &Path, name: &str, url: &str) -> PathBuf {
+    let dir = root.join("src").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q"]);
+    std::fs::write(dir.join("README"), format!("{name}\n")).unwrap();
+    git(&dir, &["add", "README"]);
+    git(&dir, &["commit", "-q", "-m", "first"]);
+    git(&dir, &["remote", "add", "origin", url]);
+    dir
+}
+
+/// What must never change in a clone: its branch, its commit, its working tree.
+fn state(clone: &Path) -> (String, String, String, String) {
+    (
+        git(clone, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        git(clone, &["rev-parse", "HEAD"]),
+        git(clone, &["status", "--porcelain"]),
+        std::fs::read_to_string(clone.join("README")).unwrap(),
+    )
+}
+
+fn task() -> TaskId {
+    TaskId::parse("fix-auth").unwrap()
+}
+
+#[test]
+fn no_repo_is_a_folder_that_ignores_itself() {
+    let dir = TempDir::new();
+    let work = dir.0.join("work");
+    let plan = plan(&work, "core", &task(), &[], &Clones::new());
+    assert_eq!(prepare(&work, &plan), task_folder::Prepared::default());
+    assert!(plan.dir.is_dir());
+    assert_eq!(std::fs::read_to_string(work.join(".gitignore")).unwrap(), "*\n");
+}
+
+#[test]
+fn one_repo_gets_a_worktree_on_the_task_branch_and_the_clone_is_untouched() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    let before = state(&api);
+    let work = dir.0.join("work");
+    let clones = Clones::from([("github.com/org/api".to_string(), api.clone())]);
+    let plan = plan(&work, "core", &task(), &["github.com/org/api"], &clones);
+    let prepared = prepare(&work, &plan);
+    assert_eq!(prepared.errors, Vec::<String>::new());
+    let worktree = plan.dir.join("api");
+    assert_eq!(prepared.added, std::slice::from_ref(&worktree));
+    assert_eq!(plan.open_in, worktree);
+    assert_eq!(git(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"]), "task/fix-auth");
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), before.1, "starts where the clone's main is");
+    assert_eq!(state(&api), before, "the clone's branch, commit and files are as they were");
+
+    let again = prepare(&work, &plan);
+    assert_eq!(again, task_folder::Prepared::default(), "opening again changes nothing");
+    assert_eq!(state(&api), before);
+}
+
+#[test]
+fn several_repos_get_one_worktree_each() {
+    let dir = TempDir::new();
+    let (api, web) =
+        (clone(&dir.0, "api", "https://github.com/org/api"), clone(&dir.0, "web", "https://github.com/org/web.git"));
+    let (api_before, web_before) = (state(&api), state(&web));
+    let work = dir.0.join("work");
+    let clones = Clones::from([
+        ("github.com/org/api".to_string(), api.clone()),
+        ("github.com/org/web".to_string(), web.clone()),
+    ]);
+    let plan = plan(&work, "core", &task(), &["github.com/org/api", "github.com/org/web"], &clones);
+    let prepared = prepare(&work, &plan);
+    assert_eq!(prepared.errors, Vec::<String>::new());
+    assert_eq!(prepared.added.len(), 2);
+    assert_eq!(plan.open_in, plan.dir, "several repos: the task folder");
+    for name in ["api", "web"] {
+        assert_eq!(git(&plan.dir.join(name), &["rev-parse", "--abbrev-ref", "HEAD"]), "task/fix-auth");
+    }
+    assert_eq!((state(&api), state(&web)), (api_before, web_before));
+}
+
+#[test]
+fn a_branch_already_there_is_checked_out_as_it_is() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "github.com/org/api");
+    git(&api, &["branch", "task/fix-auth"]);
+    git(&api, &["checkout", "-q", "task/fix-auth"]);
+    std::fs::write(api.join("NOTES"), "mine\n").unwrap();
+    git(&api, &["add", "NOTES"]);
+    git(&api, &["commit", "-q", "-m", "work in progress"]);
+    let tip = git(&api, &["rev-parse", "HEAD"]);
+    git(&api, &["checkout", "-q", "main"]);
+    let before = state(&api);
+    let work = dir.0.join("work");
+    let plan = plan(
+        &work,
+        "core",
+        &task(),
+        &["github.com/org/api"],
+        &Clones::from([("github.com/org/api".to_string(), api.clone())]),
+    );
+    assert_eq!(prepare(&work, &plan).errors, Vec::<String>::new());
+    assert_eq!(git(&plan.dir.join("api"), &["rev-parse", "HEAD"]), tip, "its own commits, not main's");
+    assert_eq!(state(&api), before);
+}
+
+#[test]
+fn something_else_in_a_worktree_s_place_is_said_and_left_alone() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "github.com/org/api");
+    let work = dir.0.join("work");
+    let plan = plan(
+        &work,
+        "core",
+        &task(),
+        &["github.com/org/api"],
+        &Clones::from([("github.com/org/api".to_string(), api.clone())]),
+    );
+    std::fs::create_dir_all(plan.dir.join("api")).unwrap();
+    std::fs::write(plan.dir.join("api/mine.txt"), "not a worktree\n").unwrap();
+    let prepared = prepare(&work, &plan);
+    assert!(prepared.added.is_empty());
+    assert_eq!(prepared.errors.len(), 1, "{:?}", prepared.errors);
+    assert_eq!(std::fs::read_to_string(plan.dir.join("api/mine.txt")).unwrap(), "not a worktree\n");
+}
+
+#[test]
+fn a_work_folder_inside_another_repository_is_refused() {
+    let dir = TempDir::new();
+    let code = clone(&dir.0, "atelier", "github.com/me/atelier");
+    let error = check_work_root(&code.join("work"), &dir.0.join("vault")).unwrap_err();
+    assert!(error.contains(&code.canonicalize().unwrap().display().to_string()), "{error}");
+    let vault = dir.0.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    git(&vault, &["init", "-q"]);
+    assert_eq!(check_work_root(&vault.join("work"), &vault), Ok(()), "inside the vault: it ignores itself");
+    assert_eq!(check_work_root(&dir.0.join("elsewhere/work"), &vault), Ok(()));
+}
+
+#[test]
+fn the_work_folder_is_the_vault_s_unless_set() {
+    let (vault, home) = (Path::new("/v"), Some(Path::new("/Users/me")));
+    assert_eq!(work_root(vault, None, home), PathBuf::from("/v/work"));
+    assert_eq!(work_root(vault, Some(""), home), PathBuf::from("/v/work"));
+    assert_eq!(work_root(vault, Some("~/atelier-work"), home), PathBuf::from("/Users/me/atelier-work"));
+    assert_eq!(work_root(vault, Some("/w"), home), PathBuf::from("/w"));
+}
+
+#[test]
+fn the_clones_this_machine_knows_are_kept() {
+    let dir = TempDir::new();
+    let path = dir.0.join("repos.json");
+    assert_eq!(load_clones(&path).unwrap(), Clones::new());
+    let clones = Clones::from([("github.com/org/api".to_string(), PathBuf::from("/src/api"))]);
+    save_clones(&path, &clones).unwrap();
+    assert_eq!(load_clones(&path).unwrap(), clones);
+}

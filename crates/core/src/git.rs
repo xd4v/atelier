@@ -1,0 +1,38 @@
+//! Running git: never on the UI thread, never prompting (no terminal, no password asked), never
+//! hanging (a timeout, after which it is stopped), its own words as the error.
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+/// The longest a git call may take before it is stopped and said to have failed.
+pub const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// `git -C <dir> <args>`: its output, trimmed, or what it said went wrong.
+pub fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let child = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    let id = child.id();
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(child.wait_with_output());
+    });
+    match receive.recv_timeout(TIMEOUT) {
+        Ok(Ok(out)) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
+        Ok(Ok(out)) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        Ok(Err(e)) => Err(format!("git: {e}")),
+        Err(_) => {
+            let _ = Command::new("kill").arg(id.to_string()).status();
+            Err(format!("git {} took longer than {} s and was stopped", args.join(" "), TIMEOUT.as_secs()))
+        }
+    }
+}

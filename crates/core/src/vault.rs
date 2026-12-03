@@ -21,6 +21,8 @@ pub struct TaskSummary {
     pub status: Option<String>,
     pub assignee: Option<String>,
     pub tags: Vec<String>,
+    /// The repos it works in (`repos:`), as written.
+    pub repos: Vec<String>,
     /// When its file last changed, as the disk says; `None` for a vault built from text.
     pub modified: Option<SystemTime>,
 }
@@ -232,6 +234,7 @@ impl TaskSummary {
             status: task.status().map(str::to_string),
             assignee: task.assignee().map(str::to_string),
             tags: task.tags().into_iter().map(str::to_string).collect(),
+            repos: task.repos().into_iter().map(str::to_string).collect(),
             modified: None,
         }
     }
@@ -549,6 +552,14 @@ mod tests {
             ("boards/monom-core/drag-cards.md", drag.as_str()),
             ("boards/website/landing-page.md", landing.as_str()),
         ])
+    }
+
+    #[test]
+    fn a_task_knows_its_repos() {
+        let vault =
+            Vault::from_raw([("boards/b/x.md", "---\nrepos:\n  - github.com/org/api\n  - github.com/org/web\n---\n")]);
+        let (_, task) = vault.find(&id("x")).unwrap();
+        assert_eq!(task.repos, ["github.com/org/api", "github.com/org/web"]);
     }
 
     #[test]

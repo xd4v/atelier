@@ -5,6 +5,7 @@ pub mod board;
 pub mod board_view;
 pub mod date;
 pub mod fs;
+pub mod git;
 pub mod history;
 pub mod json;
 pub mod merge;
@@ -13,6 +14,7 @@ pub mod space;
 pub mod space_file;
 pub mod state;
 pub mod task;
+pub mod task_folder;
 pub mod vault;
 #[cfg(feature = "watch")]
 pub mod watch;
