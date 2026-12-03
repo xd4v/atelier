@@ -219,7 +219,8 @@ regression is a number, not a feeling.
 - A task whose pane rang the bell while out of view says `bell` in its meta line (§16 Terminal;
   moved from M2.1). The untitled space and `ATELIER_SPACE=1` retire (`docs/plans/last-location.md`).
 - The markdown pane: plain-text editing with highlighting, rendered preview on ⇧⌘V (our own
-  renderer over `pulldown-cmark`; Zed's is GPL).
+  renderer over `pulldown-cmark`; Zed's is GPL). Closable like any pane; a title bar toggle brings
+  it back. Plan: `docs/plans/opening-a-task.md`.
 - **Done when:** matches `atelier-space` by screenshot (preview is DESIGN FIRST, §18 item 3, and
   ships behind it); edits save atomically and are not clobbered by an agent editing the same file
   (external change while dirty is surfaced, never lost).
@@ -361,7 +362,8 @@ regression is a number, not a feeling.
 
 Each matches its mockup by screenshot.
 
-- [ ] **M5.1 Go to (⌘P) and commands (⇧⌘P)** · GO · `atelier-go-to`, `atelier-commands`
+- [ ] **M5.1 Go to (⌘P) and commands (⇧⌘P)** · GO · `atelier-go-to`, `atelier-commands`; among
+  the first commands, Show task file (the space's task markdown pane, M2.3)
 - [ ] **M5.2 Views and the filter query**, New view on ⌘F from a board · PLAN FIRST (the query grammar) · `atelier-board-views-menu`, `atelier-new-view`
 - [ ] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu`
