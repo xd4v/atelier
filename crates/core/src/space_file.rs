@@ -27,6 +27,8 @@ pub struct AgentSession {
 pub struct SavedPane {
     pub cwd: Option<PathBuf>,
     pub agent: Option<AgentSession>,
+    /// The task's markdown, not a terminal.
+    pub task_file: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +53,9 @@ impl SavedSpace {
                 let agent =
                     Json::object([("harness", Json::str(&agent.harness)), ("session", Json::str(&agent.session))]);
                 fields.push(("agent".into(), agent));
+            }
+            if saved.task_file {
+                fields.push(("task_file".into(), Json::Bool(true)));
             }
             Json::Object(fields)
         });
@@ -85,8 +90,9 @@ impl SavedSpace {
                 })
             });
             let cwd = entry.get("cwd").and_then(Json::as_str).map(PathBuf::from);
-            if cwd.is_some() || agent.is_some() {
-                panes.insert(id, SavedPane { cwd, agent });
+            let task_file = entry.get("task_file") == Some(&Json::Bool(true));
+            if cwd.is_some() || agent.is_some() || task_file {
+                panes.insert(id, SavedPane { cwd, agent, task_file });
             }
         }
         let layout = Layout::restore(root, focused, names).map_err(|why| invalid(&why))?;
@@ -162,13 +168,23 @@ pub fn save(vault: &Path, task: &TaskId, space: &SavedSpace) -> Result<(), State
 /// `fallback`; with nothing saved, one pane in `fallback`. Disk work (the file, a look at each
 /// folder), so off the UI thread.
 pub fn load_to_reopen(vault: &Path, task: &TaskId, fallback: &Path) -> Result<SavedSpace, StateFileError> {
-    let mut space =
-        load(vault, task)?.unwrap_or_else(|| SavedSpace { layout: Layout::default(), panes: BTreeMap::new() });
+    let mut space = load(vault, task)?.unwrap_or_else(fresh);
     for pane in space.layout.panes() {
         let saved = space.panes.entry(pane).or_default();
-        saved.cwd = Some(reopen_in(saved.cwd.as_deref(), Path::is_dir, fallback));
+        if !saved.task_file {
+            saved.cwd = Some(reopen_in(saved.cwd.as_deref(), Path::is_dir, fallback));
+        }
     }
     Ok(space)
+}
+
+/// A task's space the first time it opens: a shell, and the task file beside it.
+pub fn fresh() -> SavedSpace {
+    let mut layout = Layout::default();
+    let task_file = layout.split(Axis::Row);
+    layout.focus(PaneId(0));
+    let pane = SavedPane { task_file: true, ..SavedPane::default() };
+    SavedSpace { layout, panes: BTreeMap::from([(task_file, pane)]) }
 }
 
 /// Where a pane reopens: its saved folder if it is still there, else `fallback`.
@@ -192,12 +208,13 @@ mod tests {
         layout.rename(right, "server");
         layout.focus(right);
         let mut panes = BTreeMap::new();
-        panes.insert(PaneId(0), SavedPane { cwd: Some("/work/api".into()), agent: None });
+        panes.insert(PaneId(0), SavedPane { cwd: Some("/work/api".into()), agent: None, task_file: false });
         panes.insert(
             below,
             SavedPane {
                 cwd: Some("/work/web".into()),
                 agent: Some(AgentSession { harness: "claude".into(), session: "abc123".into() }),
+                task_file: false,
             },
         );
         SavedSpace { layout, panes }
@@ -244,6 +261,28 @@ mod tests {
         assert!(matches!(read(twice), Err(StateFileError::Invalid(_))));
         assert!(matches!(read(r#"{"schema":1}"#), Err(StateFileError::Invalid(_))));
         assert!(matches!(read(r#"{"focused":0}"#), Err(StateFileError::Invalid(_))));
+    }
+
+    #[test]
+    fn a_fresh_space_is_a_shell_and_the_task_file() {
+        let space = fresh();
+        let panes = space.layout.panes();
+        assert_eq!(panes.len(), 2);
+        assert!(!space.panes.get(&panes[0]).is_some_and(|p| p.task_file), "a shell on the left");
+        assert!(space.panes[&panes[1]].task_file, "the task file on the right");
+        match space.layout.root() {
+            Node::Split(split) => assert_eq!((split.axis, split.ratio), (Axis::Row, 0.5)),
+            Node::Pane(_) => panic!("side by side"),
+        }
+    }
+
+    #[test]
+    fn the_task_file_pane_is_remembered() {
+        let mut space = sample();
+        let pane = space.layout.panes()[0];
+        space.panes.entry(pane).or_default().task_file = true;
+        let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
+        assert!(back.panes[&pane].task_file);
     }
 
     #[test]

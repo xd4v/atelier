@@ -21,7 +21,7 @@ fn sample() -> SavedSpace {
     let right = layout.split(Axis::Row);
     layout.rename(right, "server");
     let mut panes = BTreeMap::new();
-    panes.insert(right, SavedPane { cwd: Some("/work/api".into()), agent: None });
+    panes.insert(right, SavedPane { cwd: Some("/work/api".into()), agent: None, task_file: false });
     SavedSpace { layout, panes }
 }
 
@@ -55,14 +55,16 @@ fn every_pane_reopens_in_a_folder_that_is_there() {
     fs::create_dir(&api).unwrap();
     let fallback = Path::new("/");
     let fresh = space_file::load_to_reopen(&vault.0, &task(), fallback).unwrap();
-    assert_eq!(fresh.layout, Layout::default());
-    assert_eq!(fresh.panes[&PaneId(0)].cwd.as_deref(), Some(fallback), "nothing saved: one pane");
+    assert_eq!(fresh.layout.panes().len(), 2, "nothing saved: a shell and the task file");
+    assert_eq!(fresh.panes[&PaneId(0)].cwd.as_deref(), Some(fallback), "the shell");
+    let task_file = fresh.layout.panes()[1];
+    assert!(fresh.panes[&task_file].task_file && fresh.panes[&task_file].cwd.is_none(), "the file has no folder");
 
     let mut layout = Layout::default();
     let (second, third) = (layout.split(Axis::Row), layout.split(Axis::Column));
     let mut panes = BTreeMap::new();
-    panes.insert(PaneId(0), SavedPane { cwd: Some(api.clone()), agent: None });
-    panes.insert(second, SavedPane { cwd: Some(gone), agent: None });
+    panes.insert(PaneId(0), SavedPane { cwd: Some(api.clone()), agent: None, task_file: false });
+    panes.insert(second, SavedPane { cwd: Some(gone), agent: None, task_file: false });
     space_file::save(&vault.0, &task(), &SavedSpace { layout: layout.clone(), panes }).unwrap();
     let reopened = space_file::load_to_reopen(&vault.0, &task(), fallback).unwrap();
     assert_eq!(reopened.layout, layout);
