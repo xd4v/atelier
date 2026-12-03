@@ -66,6 +66,25 @@ pub fn columns(board: &Board, now: SystemTime) -> Vec<ColumnView> {
     columns
 }
 
+/// Which way a task moves across columns (⌥← / ⌥→).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// The column beside a task's, on `side`; `None` at the board's edge or for no such task.
+pub fn beside<'a>(board: &'a Board, id: &TaskId, side: Side) -> Option<&'a str> {
+    let columns = &board.config().columns;
+    let current = board.column_of(board.task(id)?);
+    let index = columns.iter().position(|column| column == current)?;
+    let next = match side {
+        Side::Left => index.checked_sub(1)?,
+        Side::Right => index + 1,
+    };
+    columns.get(next).map(String::as_str)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +141,23 @@ mod tests {
         assert_eq!((untitled.title.as_str(), untitled.state), ("untitled", RowState::Waiting), "no heading: the id");
         assert_eq!(untitled.meta, "untitled \u{b7} 2d ago");
         assert_eq!(row(3).state, RowState::Signed, "the last column");
+    }
+
+    #[test]
+    fn the_column_beside_a_task_stops_at_the_board_s_edges() {
+        let (vault, _) = board(&[
+            ("boards/b/first.md", "---\nstatus: todo\n---\n", 0),
+            ("boards/b/middle.md", "---\nstatus: review\n---\n", 0),
+            ("boards/b/lost.md", "---\nstatus: nowhere\n---\n", 0),
+        ]);
+        let board = vault.board("b").unwrap();
+        let id = |s: &str| TaskId::parse(s).unwrap();
+        assert_eq!(beside(board, &id("first"), Side::Right), Some("in-progress"));
+        assert_eq!(beside(board, &id("first"), Side::Left), None, "the first column");
+        assert_eq!(beside(board, &id("middle"), Side::Left), Some("in-progress"));
+        assert_eq!(beside(board, &id("middle"), Side::Right), Some("done"));
+        assert_eq!(beside(board, &id("lost"), Side::Right), Some("in-progress"), "shown in the first column");
+        assert_eq!(beside(board, &id("missing"), Side::Right), None);
     }
 
     #[test]

@@ -298,6 +298,16 @@ impl Vault {
         Ok(vault)
     }
 
+    /// Moves a task to `status` in memory, as of `modified`: what the screen shows the moment a
+    /// move is asked, before its file is written. Returns its board.
+    pub fn set_status(&mut self, id: &TaskId, status: &str, modified: SystemTime) -> Option<String> {
+        let board = self.find(id).ok()?.0.name().to_string();
+        let task = self.boards.get_mut(&board)?.tasks.get_mut(id)?;
+        task.status = Some(status.to_string());
+        task.modified = Some(modified);
+        Some(board)
+    }
+
     /// Updates the vault for one changed file or folder, without a rescan. Returns the board that
     /// changed, if any.
     pub fn apply(&mut self, change: Change) -> Option<String> {
@@ -533,6 +543,16 @@ mod tests {
             ("boards/monom-core/drag-cards.md", drag.as_str()),
             ("boards/website/landing-page.md", landing.as_str()),
         ])
+    }
+
+    #[test]
+    fn a_task_moves_in_memory_before_its_file_is_written() {
+        let mut vault = sample();
+        let now = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(9);
+        assert_eq!(vault.set_status(&id("undo-task-moves"), "done", now), Some("monom-core".to_string()));
+        let (_, task) = vault.find(&id("undo-task-moves")).unwrap();
+        assert_eq!((task.status.as_deref(), task.modified), (Some("done"), Some(now)));
+        assert_eq!(vault.set_status(&id("nowhere"), "done", now), None, "no such task");
     }
 
     #[test]
