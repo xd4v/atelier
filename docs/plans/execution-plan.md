@@ -181,10 +181,12 @@ regression is a number, not a feeling.
 ### M1.6 OSC 133 and shell integration · PLAN FIRST · §8
 - Pure OSC 133 parser over byte slices: prompt start, command start, command end with exit code;
   timing and pane id attached.
-- Shell integration injected without editing the user's rc files (the zsh `ZDOTDIR` shim, bash
-  `--rcfile`, fish `XDG_DATA_DIRS`), still sourcing their own config.
-- **Done when:** bash, zsh and fish each report command text, cwd, exit code and duration in an
-  integration test.
+- Shell integration injected without editing the user's rc files (the zsh `ZDOTDIR` shim; bash 4+
+  in POSIX mode with `ENV`, staying a login shell; bash 3.2 with `--rcfile`), still sourcing their
+  own config. Fish deferred (§8). Plan: `docs/plans/shell-integration.md`.
+- **Done when:** zsh, bash 3.2 and bash 5 each report command text, cwd, exit code and duration in
+  an integration test, a failing command and a `cd` included, and the user's own rc file still
+  runs.
 - **Plan first because:** it sits in every user's shell startup; a mistake there breaks their
   terminal.
 

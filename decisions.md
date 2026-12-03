@@ -269,7 +269,7 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 ## 8. Work log and commands: Decided
 
 - **Capture sources:**
-  1. Terminal-level shell integration via **OSC 133** semantic prompt marks → command text, cwd, exit code, timing, pane id. (Do not rely on zsh `preexec`; must work for bash, zsh, fish.)
+  1. Terminal-level shell integration via **OSC 133** semantic prompt marks → command text, cwd, exit code, timing, pane id. Atelier reads the marks from the terminal stream, the same way for every shell; each shell's hooks only print them. Bash and zsh first; fish later (a fish user gets a working shell without command tracking until then). Injected without editing the user's rc files: `docs/plans/shell-integration.md`.
   2. **Agent hooks** (e.g. Claude Code `PostToolUse` for Bash calls) → structured agent commands.
 - **While working:** every command goes to an append-only **JSONL log on the local machine, gitignored, never synced.**
   Fields: `ts, pane, source (shell|agent), cmd, cwd, exit, duration_ms, git_sha_before, git_sha_after`.
