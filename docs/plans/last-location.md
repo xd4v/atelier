@@ -1,9 +1,8 @@
 # Reopening the last location, and ⇧⌘N: plan
 
-- **Status:** blocked. Needs boards and task spaces in the app: a window has no board to reopen
-  until M2.1, and no task's space until M2.3. The rest of M1.5 is built: spaces save and restore
-  (`core::space_file`, `SpaceView::reopen`), and window locations round-trip
-  (`core::windows`).
+- **Status:** half built. M2.1 saves the board a window shows and reopens it
+  (`core::windows::{load, save}`, `BoardView::open`). Blocked on task spaces for the rest (M2.3),
+  and on more than one window for ⇧⌘N.
 - **Spec:** decisions.md §6 Space, restore on relaunch; execution plan M1.5.
 
 ## What is left

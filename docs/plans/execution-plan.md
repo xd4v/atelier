@@ -202,7 +202,8 @@ regression is a number, not a feeling.
 - Read-only board from the vault: columns, counts, task rows (dot, title, avatar, meta line), signed
   tasks grey; sidebar of boards.
 - File watcher feeding `Vault::apply`; our own writes don't bounce.
-- A task whose pane rang the bell while out of view says `bell` in its meta line (§16 Terminal).
+- ~~A task whose pane rang the bell while out of view says `bell` in its meta line~~: moved to
+  M2.3, where tasks first have panes.
 - ⌘B shows and hides the sidebar; ⌘1 to ⌘9 open the boards in sidebar order.
 - **Done when:** matches `atelier-board` by screenshot; editing a task file in another editor
   updates its row within a frame of the watcher event; the 1,000-task board scrolls within budget.
@@ -214,6 +215,8 @@ regression is a number, not a feeling.
 ### M2.3 Opening a task · PLAN FIRST · §6 Space, `atelier-space`
 - Task → space, breadcrumb. ⌘[ and ⌘] go back and forward through where you have been, a pure
   history (boards and spaces) with tests; from a space just opened, back is its board.
+- A task whose pane rang the bell while out of view says `bell` in its meta line (§16 Terminal;
+  moved from M2.1). The untitled space and `ATELIER_SPACE=1` retire (`docs/plans/last-location.md`).
 - The markdown pane: plain-text editing with highlighting, rendered preview on ⇧⌘V (our own
   renderer over `pulldown-cmark`; Zed's is GPL).
 - **Done when:** matches `atelier-space` by screenshot (preview is DESIGN FIRST, §18 item 3, and

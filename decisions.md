@@ -147,6 +147,10 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - A task in review shows a blue **"review and sign off ↵"** link.
 - Signed tasks go quiet: grey title.
 - Drag and drop between columns.
+- Until the features behind them exist, the board draws no control that does nothing: the column `···` and `+`, the breadcrumb's `all ▾` and "review and sign off ↵" come with the column menu, new task (M2.5), views and sign-off (M3.8). Before agents report (M3.2), a task's dot says what its column says: idle, blue in `review`, quiet in the last column; its meta line is `<id> · <age>`, the age from when its file last changed.
+- The assignee's avatar is their initial in the 18 px circle until there is a picture of anyone.
+- Each column scrolls on its own and lays out only the rows in view, so a 1,000-task board scrolls at about 1 ms a frame; when the columns do not fit at 220 px each, the board scrolls sideways rather than wrapping them.
+- A window reopens on the board it last showed (`.atelier/windows.json`).
 
 ### Views (the `▾` in the breadcrumb)
 - Saved filters over the board: **all**, **needs me** (`state:waiting`), **mine** (`assignee:me`), and **New view** (⌘F on a board): type a filter query, see "4 of 9 tasks", **Save view**.
