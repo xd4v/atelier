@@ -147,6 +147,8 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - A task in review shows a blue **"review and sign off ↵"** link.
 - Signed tasks go quiet: grey title.
 - Drag and drop between columns.
+- **Right-click a task row** for its menu, drawn like the column menu: **Open**, **Move to ▸** (the board's columns, its own marked), a hairline, **Delete task**. Moving writes the `status:` line, as a drag does.
+- **Deleting a task** moves its file to the macOS Trash (Finder's Put Back restores it) and drops its space state from `.atelier/`. With live agents in it, a confirmation names them first, since deleting ends them. Its task folder, worktrees and branches stay where they are, as they may hold work; the status bar says so and where. Nothing about a delete is silent.
 - Until the features behind them exist, the board draws no control that does nothing: the column `···` and `+`, the breadcrumb's `all ▾` and "review and sign off ↵" come with the column menu, new task (M2.5), views and sign-off (M3.8). Before agents report (M3.2), a task's dot says what its column says: idle, blue in `review`, quiet in the last column; its meta line is `<id> · <age>`, the age from when its file last changed.
 - The assignee's avatar is their initial in the 18 px circle until there is a picture of anyone.
 - Each column scrolls on its own and lays out only the rows in view, so a 1,000-task board scrolls at about 1 ms a frame; when the columns do not fit at 220 px each, the board scrolls sideways rather than wrapping them.
@@ -541,6 +543,7 @@ Still to draw:
 10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 26, in the same four groups.
 11. **Find in a terminal pane** (§6 Open).
 12. **The file reader** (§6 Space, ⌘-click). A brief: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).
+13. **The task menu** (§6 Board, right-click), and the confirmation when deleting a task with live agents. The column menu is the pattern.
 
 ---
 

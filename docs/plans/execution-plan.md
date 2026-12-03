@@ -266,6 +266,17 @@ regression is a number, not a feeling.
   URL and an OSC 8 link each does the right thing (scripted, against a real shell in a temp
   folder); hovering never stalls a frame; the reader matches its mockup by screenshot.
 
+### M2.7 The task menu · DESIGN FIRST · §6 Board, §18 item 13
+- Right-click a task row: Open, Move to ▸ (writes the `status:` line through M2.2's path), Delete
+  task. Drawn first, after the column menu.
+- Delete in `core`, pure where it can be: which files go (the task file to the Trash, its
+  `.atelier/spaces/` state), which stay (task folder, worktrees, branches), whether to confirm
+  (live agents). The Trash call and the file removal run off the UI thread; a failure shows in
+  the status bar and the row stays.
+- **Done when:** the menu matches its mockup by screenshot; moving is one line in one file;
+  a deleted task is in the Trash, its row gone within a frame of the watcher event, its worktrees
+  untouched (integration test against a throwaway vault and repo).
+
 ---
 
 ## Phase 3: Agents (the loop comes alive)
