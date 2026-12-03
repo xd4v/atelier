@@ -148,10 +148,7 @@ impl Scanner {
 /// One whole OSC payload of ours; `cut` if it was longer than `MAX_MARK`.
 fn parse(payload: &[u8], cut: bool) -> Option<Mark> {
     if let Some(url) = payload.strip_prefix(b"7;") {
-        // `file://host/path`: the host is this Mac's, and the path is what counts.
-        let rest = url.strip_prefix(b"file://").filter(|_| !cut)?;
-        let path = &rest[rest.iter().position(|b| *b == b'/')?..];
-        return Some(Mark::Cwd(PathBuf::from(std::ffi::OsString::from_vec(percent_decode(path)))));
+        return file_url_path(url).filter(|_| !cut).map(Mark::Cwd);
     }
     let mut fields = payload.strip_prefix(b"133;")?.split(|b| *b == b';');
     let kind = fields.next()?;
@@ -170,6 +167,13 @@ fn parse(payload: &[u8], cut: bool) -> Option<Mark> {
         }
         _ => None,
     }
+}
+
+/// The path of a `file://host/path` URL: the host is this Mac's, and the path is what counts.
+pub(crate) fn file_url_path(url: &[u8]) -> Option<PathBuf> {
+    let rest = url.strip_prefix(b"file://")?;
+    let path = &rest[rest.iter().position(|b| *b == b'/')?..];
+    Some(PathBuf::from(std::ffi::OsString::from_vec(percent_decode(path))))
 }
 
 /// `%XX` escapes decoded; one that is cut or not hex stays as written.

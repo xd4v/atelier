@@ -73,6 +73,11 @@ pub fn candidates(row: &str, column: usize) -> Vec<Candidate> {
     found
 }
 
+/// The file a `file://` URL names (an OSC 8 link's, often): this Mac's, whatever host it says.
+pub fn file_url(url: &str) -> Option<PathBuf> {
+    crate::marks::file_url_path(url.as_bytes())
+}
+
 /// The file a path names: `~` is `home`, a relative path is under `folder`.
 pub fn resolve(path: &str, folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
     match path.strip_prefix('~') {
@@ -274,6 +279,14 @@ mod tests {
     fn a_long_row_offers_a_bounded_number_of_candidates() {
         let row = "a ".repeat(10_000);
         assert!(candidates(&row, 10_000).len() <= MAX_WORDS * MAX_WORDS);
+    }
+
+    #[test]
+    fn a_file_url_names_a_file_on_this_mac() {
+        assert_eq!(file_url("file:///Users/me/my%20notes.md"), Some("/Users/me/my notes.md".into()));
+        assert_eq!(file_url("file://mac.local/tmp/a"), Some("/tmp/a".into()), "the host is this Mac");
+        assert_eq!(file_url("https://e.com/a"), None);
+        assert_eq!(file_url("file://"), None);
     }
 
     #[test]

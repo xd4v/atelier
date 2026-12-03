@@ -434,6 +434,11 @@ impl Session {
         u32::try_from(group).ok().filter(|group| *group > 0)
     }
 
+    /// A screen line as text, with the lines it wraps into: what ⌘-click reads.
+    pub fn text_line(&self, line: usize) -> screen::TextLine {
+        screen::text_line(&self.term.lock(), line)
+    }
+
     /// The folder the shell last reported (OSC 7), when it reports one.
     pub fn shell_cwd(&self) -> Option<PathBuf> {
         lock(&self.state).shell_cwd.clone()

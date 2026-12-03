@@ -360,6 +360,111 @@ pub fn row<L: EventListener>(term: &Term<L>, line: usize, palette: &Palette) -> 
     runs
 }
 
+/// Lines a wrapped line joins at most, so a runaway line costs a bounded read.
+pub const MAX_WRAPPED_LINES: usize = 32;
+
+/// A line as text, the lines it wraps into joined: what ⌘-click reads (`links::candidates`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextLine {
+    pub text: String,
+    /// Where each character of `text` is drawn, in order.
+    pub cells: Vec<TextCell>,
+    /// The OSC 8 links its cells carry, as `TextCell::link` counts them.
+    pub links: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextCell {
+    /// The screen line: negative above the view, past its bottom below it.
+    pub line: i32,
+    pub column: usize,
+    /// Columns it covers: 2 for a wide character, 0 for one that combines with the one before.
+    pub width: usize,
+    pub link: Option<usize>,
+}
+
+impl TextLine {
+    /// The character drawn at a cell (either half of a wide one), by its index in `text`.
+    pub fn index_at(&self, line: i32, column: usize) -> Option<usize> {
+        self.cells
+            .iter()
+            .position(|cell| cell.line == line && (cell.column..cell.column + cell.width).contains(&column))
+    }
+
+    /// The stretches of screen a run of characters covers, one per line: what to underline.
+    pub fn spans(&self, chars: Range<usize>) -> Vec<(i32, Range<usize>)> {
+        let mut spans: Vec<(i32, Range<usize>)> = Vec::new();
+        for cell in self.cells.get(chars).unwrap_or_default() {
+            let end = cell.column + cell.width;
+            match spans.last_mut() {
+                Some((line, range)) if *line == cell.line => range.end = range.end.max(end),
+                _ => spans.push((cell.line, cell.column..end)),
+            }
+        }
+        spans
+    }
+
+    /// The OSC 8 link at a character, and the characters it covers around it.
+    pub fn link_at(&self, index: usize) -> Option<(&str, Range<usize>)> {
+        let link = self.cells.get(index)?.link?;
+        let same = |i: &usize| self.cells[*i].link == Some(link);
+        let start = (0..index).rev().take_while(same).last().unwrap_or(index);
+        let end = (index..self.cells.len()).take_while(same).last().map_or(index, |i| i + 1);
+        Some((self.links[link].as_str(), start..end))
+    }
+}
+
+/// The screen line `line` as text, with the lines it wraps from and into (bounded).
+pub fn text_line<L: EventListener>(term: &Term<L>, line: usize) -> TextLine {
+    let grid = term.grid();
+    let offset = grid.display_offset() as i32;
+    let (top, bottom, last) = (grid.topmost_line(), grid.bottommost_line(), Column(grid.columns() - 1));
+    let wraps = |line: Line| grid[line][last].flags.contains(Flags::WRAPLINE);
+    let here = Line(line as i32 - offset);
+    if here < top || here > bottom {
+        return TextLine::default();
+    }
+    let (mut first, mut end) = (here, here);
+    while (end.0 - first.0) as usize + 1 < MAX_WRAPPED_LINES && first > top && wraps(Line(first.0 - 1)) {
+        first = Line(first.0 - 1);
+    }
+    while (end.0 - first.0) as usize + 1 < MAX_WRAPPED_LINES && end < bottom && wraps(end) {
+        end = Line(end.0 + 1);
+    }
+    let mut text = TextLine::default();
+    let mut links: Vec<alacritty_terminal::term::cell::Hyperlink> = Vec::new();
+    for grid_line in first.0..=end.0 {
+        let cells = &grid[Line(grid_line)];
+        for column in 0..grid.columns() {
+            let cell = &cells[Column(column)];
+            if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let link = cell.hyperlink().map(|link| match links.iter().position(|known| *known == link) {
+                Some(index) => index,
+                None => {
+                    links.push(link);
+                    links.len() - 1
+                }
+            });
+            let at = |width| TextCell { line: grid_line + offset, column, width, link };
+            text.text.push(cell.c);
+            text.cells.push(at(if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 }));
+            for c in cell.zerowidth().into_iter().flatten() {
+                text.text.push(*c);
+                text.cells.push(at(0));
+            }
+        }
+    }
+    // The blank end of the last line is not text.
+    while text.text.ends_with(' ') && text.cells.last().is_some_and(|cell| cell.link.is_none()) {
+        text.text.pop();
+        text.cells.pop();
+    }
+    text.links = links.iter().map(|link| link.uri().to_string()).collect();
+    text
+}
+
 /// Drops the blank end of a row: spaces on the default background, with no line through them.
 fn trim_trailing_blanks(runs: &mut Vec<Run>) {
     while let Some(last) = runs.last_mut() {
@@ -500,6 +605,44 @@ pub(crate) mod tests {
     fn a_program_can_change_the_palette() {
         let term = term("\x1b]4;1;rgb:12/34/56\x07");
         assert_eq!(resolve(Color::Named(NamedColor::Red), term.colors(), &PALETTE), 0x123456);
+    }
+
+    #[test]
+    fn a_line_reads_as_text_with_its_cells() {
+        let line = text_line(&term("see src/main.rs"), 0);
+        assert_eq!(line.text, "see src/main.rs");
+        assert_eq!(line.index_at(0, 4), Some(4));
+        assert_eq!(line.index_at(0, 19), None, "past the text");
+        assert_eq!(line.index_at(1, 0), None, "another line");
+        assert_eq!(line.spans(4..15), [(0, 4..15)]);
+    }
+
+    #[test]
+    fn a_wrapped_line_reads_whole_from_either_of_its_lines() {
+        // 20 columns: the path wraps after `dddd/`.
+        let bytes = "aaaa/bbbb/cccc/dddd/eeee.rs\r\nnext";
+        let (top, bottom) = (text_line(&term(bytes), 0), text_line(&term(bytes), 1));
+        assert_eq!(top.text, "aaaa/bbbb/cccc/dddd/eeee.rs");
+        assert_eq!(bottom, top);
+        assert_eq!(top.index_at(1, 2), Some(22));
+        assert_eq!(top.spans(15..27), [(0, 15..20), (1, 0..7)], "underlined on both lines");
+        assert_eq!(text_line(&term(bytes), 2).text, "next");
+    }
+
+    #[test]
+    fn wide_characters_are_one_character_over_two_cells() {
+        let line = text_line(&term("\u{8cc7}\u{6599}.txt"), 0);
+        assert_eq!(line.text, "\u{8cc7}\u{6599}.txt");
+        assert_eq!((line.index_at(0, 1), line.index_at(0, 2), line.index_at(0, 4)), (Some(0), Some(1), Some(2)));
+        assert_eq!(line.spans(0..6), [(0, 0..8)]);
+    }
+
+    #[test]
+    fn an_osc_8_link_is_read_with_the_text_it_covers() {
+        let line = text_line(&term("\x1b]8;;https://e.com/a\x07link\x1b]8;;\x07 rest"), 0);
+        assert_eq!(line.text, "link rest");
+        assert_eq!(line.link_at(2), Some(("https://e.com/a", 0..4)));
+        assert_eq!(line.link_at(6), None);
     }
 
     #[test]
