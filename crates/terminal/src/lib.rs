@@ -4,6 +4,7 @@
 
 pub mod integration;
 pub mod keys;
+pub mod links;
 pub mod marks;
 pub mod screen;
 pub mod session;
