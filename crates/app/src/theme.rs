@@ -131,6 +131,14 @@ pub mod layout {
     /// Padding of the status bar: vertical, horizontal.
     pub const STATUS_BAR_PAD: (f32, f32) = (S8, S48);
     pub const STATUS_BAR_GAP: f32 = S16;
+    /// Between a dot and its words in the status bar (`gap: 8px`).
+    pub const STATUS_DOT_GAP: f32 = S8;
+    /// Between dots side by side (a board's agents in the sidebar, `gap: 4px`).
+    pub const DOT_GAP: f32 = S4;
+    /// Between a sidebar entry's name and its dots.
+    pub const SIDEBAR_ITEM_GAP: f32 = S8;
+    /// Dots a sidebar entry shows at most: a board with more agents is no less lit.
+    pub const SIDEBAR_MAX_DOTS: usize = 8;
     pub const HAIRLINE: f32 = 1.0;
     /// A pane header: one line of meta text with its padding (vertical, horizontal), over a hairline.
     pub const PANE_HEADER_PAD: (f32, f32) = (S8, S16);

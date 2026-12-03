@@ -120,3 +120,92 @@ fn help_needs_no_vault() {
     assert_eq!(code, 0);
     assert!(out.starts_with("atl: boards and tasks"));
 }
+
+/// Runs `atl status <args>` as an agent's hook would, with only `env` of Atelier's variables set:
+/// (exit code, stdout, stderr, how long it took).
+fn status(env: &[(&str, &str)], args: &[&str]) -> (i32, String, String, std::time::Duration) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_atl"));
+    command.arg("status").args(args);
+    for name in ["TASK_ID", "ATELIER_PANE", "ATELIER_SOCKET"] {
+        command.env_remove(name);
+    }
+    command.envs(env.iter().copied());
+    let start = std::time::Instant::now();
+    let out = command.output().unwrap();
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    (out.status.code().unwrap(), text(out.stdout), text(out.stderr), start.elapsed())
+}
+
+/// A short folder for a socket (its path must fit in 104 bytes).
+fn socket_dir(name: &str) -> PathBuf {
+    let dir = PathBuf::from(format!("/tmp/atl-cli-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn status_is_silent_and_succeeds_without_a_task_or_an_app() {
+    // Outside Atelier: the hooks are global, so this runs in every agent session on the Mac.
+    // The first process a test starts pays a one-off cost of its own (about 200 ms here), not
+    // atl's: measured from the second, which is what every hook after the first sees.
+    status(&[], &["working"]);
+    let (code, out, err, took) = status(&[], &["working"]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""));
+    assert!(took < std::time::Duration::from_millis(200), "{took:?}");
+    let dir = socket_dir("none");
+    let socket = dir.join("atelier.sock");
+    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2"), ("ATELIER_SOCKET", socket.to_str().unwrap())];
+    let (code, out, err, took) = status(&env, &["done"]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""), "no app");
+    assert!(took < std::time::Duration::from_millis(200), "{took:?}");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn status_never_fails_a_hook_but_says_what_is_wrong() {
+    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2")];
+    let (code, _, err, _) = status(&env, &["napping"]);
+    assert_eq!(code, 0, "a hook that fails can block an agent");
+    assert!(err.contains("working, waiting or done"), "{err}");
+    let (code, _, err, _) = status(&env, &[]);
+    assert_eq!(code, 0);
+    assert!(err.contains("working, waiting or done"), "{err}");
+}
+
+#[test]
+fn status_reaches_the_app_that_owns_the_pane() {
+    use atelier_core::agents::Report;
+    use atelier_core::protocol::{Code, Refusal, Reply, Request};
+    use atelier_core::socket;
+    use atelier_core::space::PaneId;
+    use atelier_core::task::TaskId;
+
+    let dir = socket_dir("app");
+    let path = dir.join("atelier.sock");
+    let listener = socket::listen(&path).unwrap();
+    let app = std::thread::spawn(move || {
+        let mut heard = Vec::new();
+        for answer in [Ok(Reply::Noted), Err(Refusal::new(Code::Failed, "no pane 2 in fix-auth"))] {
+            let mut stream = listener.accept().unwrap();
+            heard.push(socket::read_request(&mut stream).unwrap());
+            socket::answer(&mut stream, &answer).unwrap();
+        }
+        heard
+    });
+    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2"), ("ATELIER_SOCKET", path.to_str().unwrap())];
+    let (code, out, err, _) = status(&env, &["waiting"]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""));
+    let (code, _, err, _) = status(&env, &["done"]);
+    assert_eq!(code, 0);
+    assert!(err.contains("no pane 2 in fix-auth"), "a refusal is said: {err}");
+    let task = TaskId::parse("fix-auth").unwrap();
+    assert_eq!(
+        app.join().unwrap(),
+        [
+            Request::Status { task: task.clone(), pane: PaneId(2), report: Report::NeedsYou },
+            Request::Status { task, pane: PaneId(2), report: Report::Done },
+        ]
+    );
+    let _ = fs::remove_dir_all(dir);
+}

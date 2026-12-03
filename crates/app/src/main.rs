@@ -1,5 +1,6 @@
 //! The Atelier desktop app. Thin GPUI wiring: all logic lives in `atelier-core`.
 
+mod agents_model;
 mod assets;
 mod board;
 mod chrome;
@@ -77,6 +78,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         ClearPane => Box::new(terminal_view::ClearPane),
         ClearScreen => Box::new(terminal_view::ClearScreen),
         NewTask => Box::new(workspace::NewTask),
+        NextWaiting => Box::new(workspace::NextWaiting),
         Confirm => Box::new(form::Confirm),
         Cancel => Box::new(form::Cancel),
         NextField => Box::new(form::NextField),
@@ -107,9 +109,13 @@ fn main() {
         // under a millisecond; only another app at the same path that does not answer makes it
         // wait, half a second at most.
         let support = std::env::home_dir().map_or_else(std::env::temp_dir, |home| settings::support_dir(&home));
+        // The agents the app hears of, app-wide, before any space opens a pane for one.
+        let agents = cx.new(|_| agents_model::AgentsModel::default());
+        cx.set_global(agents_model::AgentsHandle(agents.clone()));
         let socket_note = match socket_server::AppSocket::start(&socket::default_path(&support, &std::env::temp_dir()))
         {
             Ok(socket) => {
+                agents_model::serve(&socket, agents, cx);
                 cx.set_global(socket);
                 // Its file goes with the app, so the next launch finds no stale one to clear.
                 cx.on_app_quit(|cx| {

@@ -19,6 +19,7 @@ use gpui::{
     Window, actions, canvas, deferred, div, prelude::FluentBuilder, px,
 };
 
+use crate::agents_model::AgentsHandle;
 use crate::reader::ReaderView;
 use crate::task_file::TaskFileView;
 use crate::terminal_view::{Bell, Exited, OpenFile, Renamed, TerminalView};
@@ -86,6 +87,8 @@ pub struct SpaceView {
     files: BTreeMap<PaneId, FilePane>,
     _subscriptions: HashMap<PaneId, Vec<Subscription>>,
     _on_quit: Option<Subscription>,
+    /// The agents' states, shown in the panes' headers.
+    _agents: Option<Subscription>,
 }
 
 /// A pane showing a file.
@@ -115,6 +118,9 @@ struct Saving {
     last_write: Arc<Mutex<u64>>,
 }
 
+/// The variable that tells a program which pane it runs in (`atl status`).
+pub const PANE_ENV: &str = "ATELIER_PANE";
+
 /// A program in one of the space's panes rang the bell.
 pub struct Rang;
 
@@ -141,6 +147,9 @@ impl SpaceView {
     ) -> SpaceView {
         let task = store.task.clone();
         let mut space = SpaceView::empty(program, cx);
+        if let Some(agents) = cx.try_global::<AgentsHandle>().map(|handle| handle.0.clone()) {
+            space._agents = Some(cx.observe(&agents, |space, _, cx| space.show_agents(cx)));
+        }
         space.model = Some(model);
         space.env = env;
         space.task = Some(task);
@@ -337,6 +346,7 @@ impl SpaceView {
             files: BTreeMap::new(),
             _subscriptions: HashMap::new(),
             _on_quit: None,
+            _agents: None,
         }
     }
 
@@ -448,7 +458,13 @@ impl SpaceView {
     /// focus and its exit.
     fn open(&mut self, pane: PaneId, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let program = self.program.clone();
-        let env = self.env.clone();
+        let mut env = self.env.clone();
+        // Which pane it is: `atl status` from its agent's hooks names it.
+        env.insert(PANE_ENV.to_string(), pane.0.to_string());
+        if let (Some(task), Some(agents)) = (&self.task, cx.try_global::<AgentsHandle>()) {
+            let agents = agents.0.clone();
+            agents.update(cx, |agents, _| agents.opened(task, pane));
+        }
         let text_size = self.text_size;
         let name = self.layout.name(pane).map(String::from);
         if let Some(cwd) = &cwd {
@@ -476,6 +492,29 @@ impl SpaceView {
         ];
         self.panes.insert(pane, terminal);
         self._subscriptions.insert(pane, subscriptions);
+    }
+
+    /// Tells each terminal what its pane's agent last said, for its header.
+    fn show_agents(&mut self, cx: &mut Context<Self>) {
+        let (Some(task), Some(agents)) = (&self.task, cx.try_global::<AgentsHandle>()) else { return };
+        let agents = agents.0.read(cx).agents();
+        let shown: Vec<_> = self
+            .panes
+            .iter()
+            .map(|(pane, terminal)| (terminal.clone(), agents.of_pane(task, *pane).map(|agent| agent.report)))
+            .collect();
+        for (terminal, report) in shown {
+            terminal.update(cx, |terminal, cx| terminal.set_agent(report, cx));
+        }
+    }
+
+    /// Focuses a pane, if it is still there (⇧⌘U to the pane that waits).
+    pub fn focus_pane_at(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout.panes().contains(&pane) {
+            self.layout.focus(pane);
+            self.focus_pane(window, cx);
+            cx.notify();
+        }
     }
 
     /// Gives the keyboard to the focused pane.
@@ -509,7 +548,12 @@ impl SpaceView {
             // Saved before it goes, unsaved edits included.
             view.update(cx, |view, cx| view.save_in_background(cx)).detach();
         }
-        self.panes.remove(&pane);
+        if self.panes.remove(&pane).is_some()
+            && let (Some(task), Some(agents)) = (&self.task, cx.try_global::<AgentsHandle>())
+        {
+            let agents = agents.0.clone();
+            agents.update(cx, |agents, cx| agents.closed(task, pane, cx));
+        }
         self.opened_in.remove(&pane);
         self.agents.remove(&pane);
         self._subscriptions.remove(&pane);
@@ -768,6 +812,7 @@ mod tests {
     use crate::test_support::TempDir;
     use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
     use std::path::Path;
+    use std::time::SystemTime;
 
     fn task() -> TaskId {
         TaskId::parse("fix-auth").unwrap()
@@ -999,6 +1044,44 @@ mod tests {
             }
         }
         assert!(rang.get());
+    }
+
+    #[gpui::test]
+    fn a_pane_s_agent_knows_its_pane_and_goes_when_the_pane_closes(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        with_keymap(cx);
+        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
+        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
+        let program = Some(("/bin/sh".to_string(), vec!["-c".into(), "echo \"pane=$ATELIER_PANE\"; exec cat".into()]));
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let model = model(cx, &vault.0);
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+        });
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
+        for _ in 0..300 {
+            settle_quick(cx);
+            if terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("pane=0")) {
+                break;
+            }
+        }
+        assert!(terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("pane=0")), "its pane's id");
+        let report = |cx: &mut VisualTestContext| {
+            agents.update(cx, |agents, cx| {
+                agents.report(&task(), PaneId(0), atelier_core::agents::Report::Working, SystemTime::now(), cx)
+            })
+        };
+        assert!(report(cx).is_ok(), "an open pane of the task: noted");
+        settle_quick(cx);
+        let shown = terminal.read_with(cx, |terminal, _| terminal.agent());
+        assert_eq!(shown, Some(atelier_core::agents::Report::Working), "its header shows it");
+        assert!(cx.debug_bounds("pane-agent").is_some(), "a dot in the pane's header");
+        cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
+        cx.dispatch_action(ClosePane);
+        settle(cx);
+        assert_eq!(agents.read_with(cx, |agents, _| agents.agents().counts()), (0, 0), "gone with its pane");
+        assert!(report(cx).is_err());
     }
 
     #[gpui::test]

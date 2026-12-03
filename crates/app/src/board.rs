@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::SystemTime;
 
+use atelier_core::agents::Agents;
 use atelier_core::board_view::{self, ColumnView, RowState, RowView, Side};
 use atelier_core::task::TaskId;
 use gpui::{
@@ -17,6 +18,7 @@ use gpui::{
     prelude::FluentBuilder, px, relative,
 };
 
+use crate::agents_model::AgentsHandle;
 use crate::dot::{DotState, dot};
 use crate::theme::{colour, layout, motion, text};
 use crate::vault_model::{VaultChanged, VaultModel};
@@ -45,6 +47,8 @@ pub struct BoardView {
     /// Where the pointer was last seen, to tell a real move from a row moving under it.
     pointer: Option<gpui::Point<gpui::Pixels>>,
     _changed: Subscription,
+    /// The agents' states, which light the rows' dots.
+    _agents: Option<Subscription>,
     _ages: Task<()>,
 }
 
@@ -57,6 +61,8 @@ impl BoardView {
                 view.refresh(cx);
             }
         });
+        let agents = cx.try_global::<AgentsHandle>().map(|handle| handle.0.clone());
+        let agents = agents.map(|agents| cx.observe(&agents, |view, _, cx| view.refresh(cx)));
         let ages = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(motion::AGES).await;
@@ -78,6 +84,7 @@ impl BoardView {
             widths: Rc::default(),
             pointer: None,
             _changed: changed,
+            _agents: agents,
             _ages: ages,
         };
         view.refresh(cx);
@@ -141,8 +148,10 @@ impl BoardView {
         let vault = self.model.read(cx).vault();
         let shown = self.board.as_deref().and_then(|name| vault.board(name)).or_else(|| vault.boards().next());
         let name = shown.map(|board| board.name().to_string());
+        let none = Agents::default();
+        let agents = cx.try_global::<AgentsHandle>().map_or(&none, |handle| handle.0.read(cx).agents());
         let columns: Vec<ColumnView> =
-            shown.map_or(Vec::new(), |board| board_view::columns(board, SystemTime::now(), &self.rang));
+            shown.map_or(Vec::new(), |board| board_view::columns(board, SystemTime::now(), &self.rang, agents));
         if name != self.board {
             self.board = name;
             self.lists.clear();
@@ -203,11 +212,11 @@ impl Render for BoardView {
                 .flex_col()
                 .child(header(index, column, (from.is_some() && from != Some(index)).then_some(group), this.clone()))
                 .child(
-                    list(state.clone(), move |ix, _, _| {
+                    list(state.clone(), move |ix, _, cx| {
                         let row_view = &rows.rows[ix];
                         let veiled = dragged.as_ref() == Some(&row_view.id);
                         let width = widths.borrow().get(index).copied().unwrap_or(px(layout::COLUMN_MIN_WIDTH));
-                        row(row_view, index, veiled, width, this.clone())
+                        row(row_view, index, veiled, width, this.clone(), cx.reduce_motion())
                     })
                     .flex_1(),
                 )
@@ -279,7 +288,7 @@ struct DragPreview {
 }
 
 impl Render for DragPreview {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .w(self.width)
             .bg(colour::GROUND)
@@ -287,7 +296,7 @@ impl Render for DragPreview {
             .font_family(text::FAMILY)
             .text_size(px(text::META))
             .line_height(relative(text::LINE_HEIGHT))
-            .child(row_body(&self.row))
+            .child(row_body(&self.row, cx.reduce_motion()))
     }
 }
 
@@ -338,7 +347,14 @@ fn header(
 
 /// A task row in column `column`: it can be hovered (for ⌥← / ⌥→) and dragged; `veiled` while
 /// it is the one being dragged.
-fn row(row: &RowView, column: usize, veiled: bool, width: Pixels, board: WeakEntity<BoardView>) -> AnyElement {
+fn row(
+    row: &RowView,
+    column: usize,
+    veiled: bool,
+    width: Pixels,
+    board: WeakEntity<BoardView>,
+    reduce_motion: bool,
+) -> AnyElement {
     let task = row.id.clone();
     let id = row.id.to_string();
     let (selector, veil) = (format!("row-{id}"), format!("veil-{id}"));
@@ -381,7 +397,7 @@ fn row(row: &RowView, column: usize, veiled: bool, width: Pixels, board: WeakEnt
             .detach();
             copy
         })
-        .child(row_body(row))
+        .child(row_body(row, reduce_motion))
         .when(veiled, |row| {
             // A veil of the ground over the whole row, not opacity on each part of it.
             let strength = colour::DRAGGED_ROW_STRENGTH;
@@ -399,10 +415,12 @@ fn row(row: &RowView, column: usize, veiled: bool, width: Pixels, board: WeakEnt
 }
 
 /// What a row shows: its dot, title and assignee, then the meta line, over a hairline.
-fn row_body(row: &RowView) -> impl IntoElement {
+/// With `reduce_motion` (macOS's setting), a working task's dot holds still.
+fn row_body(row: &RowView, reduce_motion: bool) -> impl IntoElement {
     let id = row.id.to_string();
     let state = match row.state {
         RowState::Idle => DotState::Idle,
+        RowState::Working => DotState::Thinking,
         RowState::Waiting => DotState::Waiting,
         RowState::Signed => DotState::Signed,
     };
@@ -419,7 +437,7 @@ fn row_body(row: &RowView) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .gap(px(layout::ROW_COLUMN_GAP))
-                .child(dot(state, SharedString::from(format!("dot-{id}")), false))
+                .child(dot(state, SharedString::from(format!("dot-{id}")), reduce_motion))
                 .child(
                     div()
                         .flex_1()

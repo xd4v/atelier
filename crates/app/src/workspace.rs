@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use atelier_core::history::History;
+use atelier_core::space::PaneId;
 use atelier_core::space_file::{self, SavedSpace};
 use atelier_core::state::StateFileError;
 use atelier_core::task::TaskId;
@@ -18,6 +19,7 @@ use gpui::{
     px,
 };
 
+use crate::agents_model::AgentsHandle;
 use crate::board::{BoardView, NewTaskIn, OpenTask};
 use crate::new_task::{NewTaskSheet, SheetEvent};
 use crate::space_view::{Rang, SpaceView, Store};
@@ -27,8 +29,19 @@ use crate::vault_model::{VaultChanged, VaultModel};
 actions!(
     workspace,
     [
-        GoBack, GoForward, NewTask, OpenBoard1, OpenBoard2, OpenBoard3, OpenBoard4, OpenBoard5, OpenBoard6, OpenBoard7,
-        OpenBoard8, OpenBoard9
+        GoBack,
+        GoForward,
+        NewTask,
+        NextWaiting,
+        OpenBoard1,
+        OpenBoard2,
+        OpenBoard3,
+        OpenBoard4,
+        OpenBoard5,
+        OpenBoard6,
+        OpenBoard7,
+        OpenBoard8,
+        OpenBoard9
     ]
 );
 
@@ -79,6 +92,8 @@ pub struct Workspace {
     history: History,
     /// The new task sheet, while it is open.
     sheet: Option<(Entity<NewTaskSheet>, Subscription)>,
+    /// A pane to give the keyboard to once its space has started (⇧⌘U to a space not yet open).
+    focus_on_start: Option<(TaskId, PaneId)>,
     trouble: Option<SharedString>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -130,6 +145,7 @@ impl Workspace {
             folders: HashMap::new(),
             history: History::new(place, behind),
             sheet: None,
+            focus_on_start: None,
             trouble: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -317,6 +333,25 @@ impl Workspace {
         self.trouble.clone()
     }
 
+    /// ⇧⌘U, or the status bar's blue half: the next task waiting on you, longest waiting first, its
+    /// space opened with the pane that waits focused.
+    pub fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(agents) = cx.try_global::<AgentsHandle>() else { return };
+        let current = match self.current() {
+            Location::Space(task) => Some(task.clone()),
+            Location::Board(_) => None,
+        };
+        let Some((task, pane)) = agents.0.read(cx).agents().next_waiting(current.as_ref()) else { return };
+        if self.sheet.is_some() {
+            return;
+        }
+        self.open_task(&task, window, cx);
+        match self.spaces.get(&task).cloned() {
+            Some(space) => space.update(cx, |space, cx| space.focus_pane_at(pane, window, cx)),
+            None => self.focus_on_start = Some((task, pane)),
+        }
+    }
+
     /// Opens a task's space.
     pub fn open_task(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
         self.go(Location::Space(task.clone()), window, cx);
@@ -436,7 +471,10 @@ impl Workspace {
                     }
                 }));
                 if workspace.current() == &Location::Space(task.clone()) {
-                    focus_space(&space, window, cx);
+                    match workspace.focus_on_start.take_if(|(waiting, _)| *waiting == task) {
+                        Some((_, pane)) => space.update(cx, |space, cx| space.focus_pane_at(pane, window, cx)),
+                        None => focus_space(&space, window, cx),
+                    }
                 }
                 workspace.spaces.insert(task, space);
                 cx.notify();
@@ -549,6 +587,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &GoBack, window, cx| w.step(false, window, cx)))
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
             .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
+            .on_action(cx.listener(|w, _: &NextWaiting, window, cx| w.next_waiting(window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard1, window, cx| w.open_nth(0, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard2, window, cx| w.open_nth(1, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard3, window, cx| w.open_nth(2, window, cx)))

@@ -7,15 +7,18 @@ use atelier_core::task::TaskId;
 use atelier_core::vault::Vault;
 use atelier_core::windows::{self, Location};
 use gpui::{
-    AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString,
+    App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
+use crate::agents_model::AgentsHandle;
 use crate::chrome::{Chrome, Slot};
+use crate::dot::{DotState, dot};
 use crate::first_run::{FirstRun, VaultReady};
 use crate::theme::{colour, layout, text};
 use crate::vault_model::VaultModel;
 use crate::workspace::{Folder, Workspace};
+use atelier_core::agents::Lit;
 
 /// A window on the vault at `root`, where it last was (a board or a space) or on the first board;
 /// `note` (why something is off at launch, like the shell integration) joins the status bar. The
@@ -41,6 +44,9 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
     cx.observe(&board, |_, _, cx| cx.notify()).detach();
     cx.observe(&model, |_, _, cx| cx.notify()).detach();
+    if let Some(agents) = cx.try_global::<AgentsHandle>().map(|handle| handle.0.clone()) {
+        cx.observe(&agents, |_, _, cx| cx.notify()).detach();
+    }
 
     let main: Slot = {
         let workspace = workspace.clone();
@@ -64,7 +70,11 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .text_color(if selected { colour::TEXT } else { colour::TEXT_SECONDARY })
                     .when(selected, |entry| entry.bg(colour::SELECTED))
                     .on_click(move |_, window, cx| workspace.update(cx, |w, cx| w.open_board(&open, window, cx)))
-                    .child(SharedString::from(name))
+                    .flex()
+                    .items_center()
+                    .gap(px(layout::SIDEBAR_ITEM_GAP))
+                    .child(SharedString::from(name.clone()))
+                    .child(board_dots(&name, &model, cx))
             });
             div().flex().flex_col().text_size(px(text::BODY)).children(entries).into_any_element()
         })
@@ -106,6 +116,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             .flex()
             .flex_wrap()
             .gap(px(layout::STATUS_BAR_GAP))
+            .children(agents_line(cx))
             .children(repos)
             .child(
                 div()
@@ -154,6 +165,79 @@ pub fn first_run_window(
     .detach();
     let main: Slot = Box::new(move |_, _| first_run.clone().into_any_element());
     Chrome { main: Some(main), padded: false, bare: true, ..Chrome::default() }
+}
+
+/// A board's agents in the sidebar: a dot each, working ones first (decisions.md §7).
+fn board_dots(board: &str, model: &Entity<VaultModel>, cx: &App) -> gpui::AnyElement {
+    let Some(agents) = cx.try_global::<AgentsHandle>() else { return div().into_any_element() };
+    let vault = model.read(cx).vault();
+    let lit = agents.0.read(cx).agents().dots(|task| vault.board_of(task) == Some(board));
+    let dots = lit.into_iter().take(layout::SIDEBAR_MAX_DOTS).enumerate().map(|(index, lit)| {
+        let selector = format!("sidebar-dot-{board}-{index}");
+        div().debug_selector(move || selector).child(dot(
+            lit_state(lit),
+            SharedString::from(format!("sidebar-{board}-{index}")),
+            cx.reduce_motion(),
+        ))
+    });
+    div().ml_auto().flex().gap(px(layout::DOT_GAP)).children(dots).into_any_element()
+}
+
+/// How a lit dot draws.
+pub fn lit_state(lit: Lit) -> DotState {
+    match lit {
+        Lit::Working => DotState::Thinking,
+        Lit::Waiting => DotState::Waiting,
+    }
+}
+
+/// What the status bar says of agents, app-wide: how many work, how many wait on you; nothing of
+/// what is none.
+pub fn agents_said(cx: &App) -> (Option<String>, Option<String>) {
+    let Some(agents) = cx.try_global::<AgentsHandle>() else { return (None, None) };
+    let (working, waiting) = agents.0.read(cx).agents().counts();
+    let working = match working {
+        0 => None,
+        1 => Some("1 agent working".to_string()),
+        n => Some(format!("{n} agents working")),
+    };
+    (working, (waiting > 0).then(|| format!("{waiting} waiting on you")))
+}
+
+/// The status bar's line: "● 3 agents working · ● 4 waiting on you", the blue half a way to what
+/// waits (as ⇧⌘U).
+fn agents_line(cx: &App) -> Option<gpui::AnyElement> {
+    let (working, waiting) = agents_said(cx);
+    if working.is_none() && waiting.is_none() {
+        return None;
+    }
+    let reduce_motion = cx.reduce_motion();
+    let part = |text: String, state: DotState| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(layout::STATUS_DOT_GAP))
+            .child(dot(state, "status-dot", reduce_motion))
+            .child(text)
+    };
+    let both = working.is_some() && waiting.is_some();
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(layout::STATUS_BAR_GAP))
+            .children(working.map(|text| part(text, DotState::Thinking).debug_selector(|| "agents-working".into())))
+            .children(both.then(|| div().text_color(colour::QUIET).child("\u{b7}")))
+            .children(waiting.map(|text| {
+                part(text, DotState::Waiting)
+                    .id("agents-waiting")
+                    .debug_selector(|| "agents-waiting".into())
+                    .text_color(colour::YOU)
+                    .cursor_pointer()
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NextWaiting), cx))
+            }))
+            .into_any_element(),
+    )
 }
 
 /// A task's repos not on this Mac, each with what to do (link a folder, clone), and those being
@@ -277,6 +361,55 @@ mod tests {
 
     fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Option<Bounds<Pixels>> {
         cx.debug_bounds(selector)
+    }
+
+    /// The app's agents, as main makes them, for a window to show.
+    fn with_agents(cx: &mut TestAppContext) -> Entity<crate::agents_model::AgentsModel> {
+        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
+        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
+        agents
+    }
+
+    fn report(
+        agents: &Entity<crate::agents_model::AgentsModel>,
+        cx: &mut VisualTestContext,
+        task: &str,
+        pane: u64,
+        report: atelier_core::agents::Report,
+    ) {
+        let task = TaskId::parse(task).unwrap();
+        let pane = atelier_core::space::PaneId(pane);
+        agents.update(cx, |agents, cx| {
+            agents.opened(&task, pane);
+            agents.report(&task, pane, report, std::time::SystemTime::now(), cx).unwrap();
+        });
+        redraw(cx);
+    }
+
+    #[gpui::test]
+    fn agents_light_the_sidebar_and_the_status_bar_says_them(cx: &mut TestAppContext) {
+        use atelier_core::agents::Report;
+        let vault = TempDir::vault(FILES);
+        let agents = with_agents(cx);
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let cx = open(cx, &vault);
+        assert!(
+            bounds(cx, "agents-working").is_none() && bounds(cx, "agents-waiting").is_none(),
+            "none yet: nothing said"
+        );
+        report(&agents, cx, "two", 0, Report::Working);
+        report(&agents, cx, "three", 0, Report::Done);
+        assert!(bounds(cx, "sidebar-dot-beta-0").is_some() && bounds(cx, "sidebar-dot-beta-1").is_some());
+        assert!(bounds(cx, "sidebar-dot-alpha-0").is_none(), "alpha has no agent");
+        let said = cx.update(|_, cx| crate::window::agents_said(cx));
+        assert_eq!(said, (Some("1 agent working".into()), Some("1 waiting on you".into())));
+        let waiting = bounds(cx, "agents-waiting").expect("the blue half");
+        cx.simulate_click(waiting.center(), Modifiers::default());
+        assert!(wait_for(cx, "task-file"), "it opens the task waiting on you, the only one");
     }
 
     #[gpui::test]

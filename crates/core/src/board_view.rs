@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
+use crate::agents::{Agents, Lit};
 use crate::date;
 use crate::task::TaskId;
 use crate::vault::Board;
@@ -15,10 +16,13 @@ pub struct ColumnView {
     pub rows: Vec<RowView>,
 }
 
-/// How a task's dot reads before agents report (M3.2): queued, your move, or signed.
+/// How a task's dot reads: its agents' state while it has any (working, waiting on you), else its
+/// column's (queued, your move in review, signed in the last).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowState {
     Idle,
+    /// An agent works on it.
+    Working,
     /// In `review`: yours to sign off.
     Waiting,
     /// In the last column: it goes quiet.
@@ -38,7 +42,7 @@ pub struct RowView {
 
 /// `rang`: tasks whose pane rang the bell while their space was out of view: their meta line says
 /// `bell` (decisions.md §16 Terminal).
-pub fn columns(board: &Board, now: SystemTime, rang: &BTreeSet<TaskId>) -> Vec<ColumnView> {
+pub fn columns(board: &Board, now: SystemTime, rang: &BTreeSet<TaskId>, agents: &Agents) -> Vec<ColumnView> {
     let names = &board.config().columns;
     let mut tasks: Vec<_> = board.tasks().collect();
     // Newest change first; a tie, or no time at all, by id.
@@ -49,12 +53,19 @@ pub fn columns(board: &Board, now: SystemTime, rang: &BTreeSet<TaskId>) -> Vec<C
     for task in tasks {
         let column = board.column_of(task);
         let index = names.iter().position(|name| name == column).unwrap_or(0);
-        let state = match () {
-            _ if index == last => RowState::Signed,
-            _ if column == "review" => RowState::Waiting,
-            _ => RowState::Idle,
+        // Its agents first: they are live. Without, the column says.
+        let working = agents.of_task(&task.id);
+        let state = match working.lit() {
+            Some(Lit::Working) => RowState::Working,
+            Some(Lit::Waiting) => RowState::Waiting,
+            None if index == last => RowState::Signed,
+            None if column == "review" => RowState::Waiting,
+            None => RowState::Idle,
         };
-        let age = task.modified.map(|modified| date::ago(now.duration_since(modified).unwrap_or_default()));
+        // When what the row says last changed: its agents' state, else its file.
+        let since = working.since.or(task.modified);
+        let age = since.map(|since| date::ago(now.duration_since(since).unwrap_or_default()));
+        let words = working.words();
         columns[index].rows.push(RowView {
             id: task.id.clone(),
             title: task.title.clone().unwrap_or_else(|| task.id.to_string()),
@@ -62,7 +73,8 @@ pub fn columns(board: &Board, now: SystemTime, rang: &BTreeSet<TaskId>) -> Vec<C
             assignee: task.assignee.clone(),
             meta: {
                 let bell = rang.contains(&task.id).then_some("bell");
-                let parts: Vec<&str> = [Some(task.id.as_str()), bell, age.as_deref()].into_iter().flatten().collect();
+                let parts: Vec<&str> =
+                    [Some(task.id.as_str()), bell, words.as_deref(), age.as_deref()].into_iter().flatten().collect();
                 parts.join(" \u{b7} ")
             },
         });
@@ -119,7 +131,7 @@ mod tests {
             ("boards/b/same-b.md", "---\nstatus: doing\n---\n", 5),
             ("boards/b/lost.md", "---\nstatus: nowhere\n---\n# Lost\n", 1),
         ]);
-        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new());
+        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default());
         assert_eq!(columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["todo", "doing", "done"]);
         assert_eq!(names(&columns[0]), ["lost", "new", "old"], "a status that is no column: the first one");
         assert_eq!(names(&columns[1]), ["same-a", "same-b"], "a tie goes by id");
@@ -133,7 +145,7 @@ mod tests {
             ("boards/b/untitled.md", "---\nstatus: review\n---\n", 60 * 50),
             ("boards/b/shipped.md", "---\nstatus: done\n---\n# Shipped\n", 3 * 24 * 60),
         ]);
-        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new());
+        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default());
         let row = |column: usize| columns[column].rows[0].clone();
         let fix = row(0);
         assert_eq!(
@@ -145,6 +157,38 @@ mod tests {
         assert_eq!((untitled.title.as_str(), untitled.state), ("untitled", RowState::Waiting), "no heading: the id");
         assert_eq!(untitled.meta, "untitled \u{b7} 2d ago");
         assert_eq!(row(3).state, RowState::Signed, "the last column");
+    }
+
+    #[test]
+    fn a_task_s_agents_light_its_dot_and_say_themselves_in_its_meta_line() {
+        use crate::agents::Report;
+        use crate::space::PaneId;
+        let (vault, now) = board(&[
+            ("boards/b/drag-cards.md", "---\nstatus: todo\n---\n# Drag\n", 30),
+            ("boards/b/pane-layout.md", "---\nstatus: done\n---\n# Layout\n", 30),
+            ("boards/b/quiet.md", "---\nstatus: todo\n---\n# Quiet\n", 30),
+        ]);
+        let mut agents = Agents::default();
+        let id = |id: &str| TaskId::parse(id).unwrap();
+        let minutes_ago = |minutes: u64| now - std::time::Duration::from_secs(minutes * 60);
+        agents.report(&id("drag-cards"), PaneId(0), Report::Working, minutes_ago(20));
+        agents.report(&id("drag-cards"), PaneId(1), Report::NeedsYou, minutes_ago(12));
+        agents.report(&id("pane-layout"), PaneId(0), Report::Done, minutes_ago(6));
+        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents);
+        let row = |id: &str| columns.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == id).unwrap().clone();
+        let drag = row("drag-cards");
+        assert_eq!(
+            (drag.state, drag.meta.as_str()),
+            (RowState::Working, "drag-cards \u{b7} 2 agents, 1 needs you \u{b7} 12m ago")
+        );
+        let layout = row("pane-layout");
+        assert_eq!(
+            (layout.state, layout.meta.as_str()),
+            (RowState::Waiting, "pane-layout \u{b7} done \u{b7} 6m ago"),
+            "even signed: an agent waits"
+        );
+        let quiet = row("quiet");
+        assert_eq!((quiet.state, quiet.meta.as_str()), (RowState::Idle, "quiet \u{b7} 30m ago"), "no agent: as before");
     }
 
     #[test]
@@ -168,17 +212,20 @@ mod tests {
     fn a_task_whose_pane_rang_says_bell() {
         let (vault, now) = board(&[("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n", 2)]);
         let rang = BTreeSet::from([TaskId::parse("fix-auth").unwrap()]);
-        let shown = columns(vault.board("b").unwrap(), now, &rang);
+        let shown = columns(vault.board("b").unwrap(), now, &rang, &Agents::default());
         assert_eq!(shown[0].rows[0].meta, "fix-auth \u{b7} bell \u{b7} 2m ago");
         let plain = Vault::from_raw([("boards/b/plain.md", "---\nstatus: todo\n---\n")]);
         let rang = BTreeSet::from([TaskId::parse("plain").unwrap()]);
-        assert_eq!(columns(plain.board("b").unwrap(), now, &rang)[0].rows[0].meta, "plain \u{b7} bell");
+        assert_eq!(
+            columns(plain.board("b").unwrap(), now, &rang, &Agents::default())[0].rows[0].meta,
+            "plain \u{b7} bell"
+        );
     }
 
     #[test]
     fn a_task_with_no_time_says_only_its_id() {
         let vault = Vault::from_raw([("boards/b/plain.md", "---\nstatus: todo\n---\n# Plain\n")]);
-        let columns = columns(vault.board("b").unwrap(), SystemTime::now(), &BTreeSet::new());
+        let columns = columns(vault.board("b").unwrap(), SystemTime::now(), &BTreeSet::new(), &Agents::default());
         assert_eq!(columns[0].rows[0].meta, "plain");
     }
 }

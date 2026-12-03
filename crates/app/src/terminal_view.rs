@@ -27,10 +27,12 @@ use gpui::{
 
 use gpui_base::input::{Input, InputEvent, InputState};
 
+use crate::dot::{DotState, dot};
 use crate::shell::ShellStart;
 use crate::socket_server::AppSocket;
 use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, terminal, text};
+use atelier_core::agents::Report;
 use atelier_core::socket::SOCKET_ENV;
 
 actions!(terminal, [Copy, Paste, ClearPane, ClearScreen]);
@@ -86,6 +88,8 @@ pub struct TerminalView {
     pointer: CellTracker,
     /// ⌘-click: the link under the pointer while ⌘ is held.
     link: LinkHover,
+    /// What the pane's agent last said (decisions.md §7), shown in the header.
+    agent: Option<Report>,
     /// What the header says: the program, or your shell, unless the pane was named.
     title: SharedString,
     name: Option<SharedString>,
@@ -234,6 +238,7 @@ impl TerminalView {
             scroll_lines: ScrollLines::default(),
             pointer: CellTracker::default(),
             link: LinkHover::default(),
+            agent: None,
             title,
             name: None,
             renaming: None,
@@ -399,6 +404,20 @@ impl TerminalView {
             bounds.origin.x + px(cell_width * column as f32 + 1.0),
             bounds.origin.y + px(self.row_height * (line as f32 + 0.5)),
         )
+    }
+
+    /// What the pane's agent last said, shown in its header.
+    #[cfg(test)]
+    pub fn agent(&self) -> Option<Report> {
+        self.agent
+    }
+
+    /// Shows what the pane's agent said (`None`: no agent), in the header.
+    pub fn set_agent(&mut self, agent: Option<Report>, cx: &mut Context<Self>) {
+        if agent != self.agent {
+            self.agent = agent;
+            cx.notify();
+        }
     }
 
     /// The folder what the pane shows is relative to (see `Session::folder`).
@@ -655,8 +674,16 @@ impl Focusable for TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The pane's agent: its dot before the name, what it said at the right (`thinking`).
+        let agent_dot = self.agent.map(|report| {
+            let state = if report.waits() { DotState::Waiting } else { DotState::Thinking };
+            let id = SharedString::from(format!("pane-agent-{}", cx.entity_id()));
+            div().debug_selector(|| "pane-agent".into()).child(dot(state, id, cx.reduce_motion()))
+        });
+        let agent_words = self.agent.map(|report| div().ml_auto().child(report.words()));
         let header = crate::pane::header()
-            .on_mouse_down(MouseButton::Left, cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)));
+            .on_mouse_down(MouseButton::Left, cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)))
+            .children(agent_dot);
         let header = match &self.renaming {
             Some((input, _)) => header.child(
                 div()
@@ -671,7 +698,7 @@ impl Render for TerminalView {
                     }))
                     .child(Input::new(input)),
             ),
-            None => header.child(self.name.clone().unwrap_or_else(|| self.title.clone())),
+            None => header.child(self.name.clone().unwrap_or_else(|| self.title.clone())).children(agent_words),
         };
         let body = div()
             .flex_1()

@@ -1,0 +1,118 @@
+//! The agents the app has heard from (decisions.md §7), app-wide: what `atl status` reports over
+//! the socket, kept per live pane, for every surface that shows a dot.
+
+use std::collections::BTreeSet;
+use std::time::SystemTime;
+
+use atelier_core::agents::{Agents, Report};
+use atelier_core::protocol::{Code, Refusal, Reply, Request, Response};
+use atelier_core::space::PaneId;
+use atelier_core::task::TaskId;
+use gpui::{App, Context, Entity, Global};
+
+use crate::socket_server::AppSocket;
+
+#[derive(Default)]
+pub struct AgentsModel {
+    agents: Agents,
+    /// The panes open now: only they can have an agent.
+    live: BTreeSet<(TaskId, PaneId)>,
+}
+
+/// The app's one model of agents.
+pub struct AgentsHandle(pub Entity<AgentsModel>);
+
+impl Global for AgentsHandle {}
+
+impl AgentsModel {
+    pub fn agents(&self) -> &Agents {
+        &self.agents
+    }
+
+    /// A task's pane opened: its agent may report.
+    pub fn opened(&mut self, task: &TaskId, pane: PaneId) {
+        self.live.insert((task.clone(), pane));
+    }
+
+    /// A pane closed or its program ended: its agent goes with it.
+    pub fn closed(&mut self, task: &TaskId, pane: PaneId, cx: &mut Context<Self>) {
+        self.live.remove(&(task.clone(), pane));
+        if self.agents.forget(task, pane) {
+            cx.notify();
+        }
+    }
+
+    /// An agent's report, from `atl status` in its pane: noted, or refused for a pane not open.
+    pub fn report(
+        &mut self,
+        task: &TaskId,
+        pane: PaneId,
+        report: Report,
+        at: SystemTime,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        if !self.live.contains(&(task.clone(), pane)) {
+            return Err(Refusal::new(Code::Failed, format!("no pane {} of {task} is open in this Atelier", pane.0)));
+        }
+        if self.agents.report(task, pane, report, at) {
+            cx.notify();
+        }
+        Ok(Reply::Noted)
+    }
+
+    /// Answers what the socket asked of the app's state.
+    fn answer(&mut self, request: &Request, cx: &mut Context<Self>) -> Response {
+        match request {
+            Request::Status { task, pane, report } => self.report(task, *pane, *report, SystemTime::now(), cx),
+            Request::Ping => Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }),
+        }
+    }
+}
+
+/// Answers, on the UI thread, what the socket asks of the app's state: woken when something
+/// waits, never polling; a batch in one go.
+pub fn serve(socket: &AppSocket, agents: Entity<AgentsModel>, cx: &mut App) {
+    let wakeup = socket.wakeup();
+    let inbox = socket.inbox();
+    cx.spawn(async move |cx| {
+        while wakeup.wait().await {
+            let asked = inbox.take();
+            agents.update(cx, |agents, cx| {
+                for asked in asked {
+                    let response = agents.answer(asked.request(), cx);
+                    asked.answer(response);
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext, TestAppContext};
+
+    fn task() -> TaskId {
+        TaskId::parse("fix-auth").unwrap()
+    }
+
+    #[gpui::test]
+    fn an_open_pane_s_agent_is_noted_and_goes_with_its_pane(cx: &mut TestAppContext) {
+        let model = cx.new(|_| AgentsModel::default());
+        let now = SystemTime::now();
+        model.update(cx, |model, cx| {
+            let refused = model.report(&task(), PaneId(1), Report::Working, now, cx).unwrap_err();
+            assert!(refused.message.contains("no pane 1"), "{}", refused.message);
+            assert_eq!(model.agents().counts(), (0, 0), "nothing lit for a pane not open");
+
+            model.opened(&task(), PaneId(1));
+            assert_eq!(model.report(&task(), PaneId(1), Report::Working, now, cx), Ok(Reply::Noted));
+            assert_eq!(model.agents().counts(), (1, 0));
+
+            model.closed(&task(), PaneId(1), cx);
+            assert_eq!(model.agents().counts(), (0, 0));
+            assert!(model.report(&task(), PaneId(1), Report::Done, now, cx).is_err(), "closed: no longer");
+        });
+    }
+}

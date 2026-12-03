@@ -5,21 +5,42 @@
 use std::path::{Path, PathBuf};
 
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use atelier_core::protocol::{Code, Refusal, Reply, Request, Response};
 use atelier_core::socket::{self, Acceptor, Listener};
+use atelier_terminal::wakeup::Wakeup;
 
 /// Connections answered at once: `wait_for_exit` holds one for up to a minute (M3.5). Past this,
 /// a connection is answered `busy`.
 pub const MAX_CONNECTIONS: usize = 32;
 
+/// How long a connection waits for the UI to answer what only it can: past this, the UI is
+/// stuck, and the client hears so rather than wait on.
+const UI_WAIT: Duration = Duration::from_secs(5);
+
 /// The socket this app listens on, while it does.
 pub struct AppSocket {
     path: PathBuf,
     listener: Option<Listener>,
+    inbox: Arc<Inbox>,
+}
+
+/// What waits for the UI: bounded by `MAX_CONNECTIONS`, each held by its connection's thread.
+#[derive(Default)]
+pub struct Inbox {
+    asked: Mutex<Vec<Asked>>,
+    wakeup: Wakeup,
+}
+
+impl Inbox {
+    /// What waits, oldest first.
+    pub fn take(&self) -> Vec<Asked> {
+        std::mem::take(&mut *self.asked.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    }
 }
 
 impl gpui::Global for AppSocket {}
@@ -30,13 +51,34 @@ impl AppSocket {
         let cannot = |e: std::io::Error| format!("agents cannot report to Atelier: {e}");
         let listener = socket::listen(preferred).map_err(cannot)?;
         let acceptor = listener.acceptor().map_err(cannot)?;
-        std::thread::Builder::new().name("atelier-socket".into()).spawn(move || serve(acceptor)).map_err(cannot)?;
-        Ok(AppSocket { path: listener.path().to_path_buf(), listener: Some(listener) })
+        let inbox = Arc::new(Inbox::default());
+        let serving = inbox.clone();
+        std::thread::Builder::new()
+            .name("atelier-socket".into())
+            .spawn(move || serve(acceptor, serving))
+            .map_err(cannot)?;
+        Ok(AppSocket { path: listener.path().to_path_buf(), listener: Some(listener), inbox })
     }
 
     /// Where programs in this app's panes reach it (`ATELIER_SOCKET`).
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// What was asked that needs the app's state, oldest first, for the UI to answer.
+    #[cfg(test)]
+    pub fn take_asked(&self) -> Vec<Asked> {
+        self.inbox.take()
+    }
+
+    /// What the UI takes requests from, on its own side of the socket.
+    pub fn inbox(&self) -> Arc<Inbox> {
+        self.inbox.clone()
+    }
+
+    /// Signals when something waits in `take_asked`: the UI waits on it, never polls.
+    pub fn wakeup(&self) -> Wakeup {
+        self.inbox.wakeup.clone()
     }
 
     /// Stops listening: the socket file goes (quitting).
@@ -45,8 +87,26 @@ impl AppSocket {
     }
 }
 
+/// A request for the UI to answer, and the connection waiting for it.
+pub struct Asked {
+    request: Request,
+    reply: mpsc::SyncSender<Response>,
+}
+
+impl Asked {
+    pub fn request(&self) -> &Request {
+        &self.request
+    }
+
+    /// Sends the answer to the waiting connection.
+    pub fn answer(self, response: Response) {
+        // The connection may have given up waiting; nobody left to tell.
+        let _ = self.reply.send(response);
+    }
+}
+
 /// Accepts connections for as long as the app runs, each answered on a thread of its own.
-fn serve(acceptor: Acceptor) {
+fn serve(acceptor: Acceptor, inbox: Arc<Inbox>) {
     let open = Arc::new(AtomicUsize::new(0));
     loop {
         let mut stream = match acceptor.accept() {
@@ -67,9 +127,10 @@ fn serve(acceptor: Acceptor) {
         };
         // If the thread cannot start, the closure is dropped with its `Counted`: the count stays
         // right, and the client sees the connection close.
+        let inbox = inbox.clone();
         let _ = std::thread::Builder::new().name("atelier-request".into()).spawn(move || {
             let _counted = counted;
-            let response = socket::read_request(&mut stream).and_then(handle);
+            let response = socket::read_request(&mut stream).and_then(|request| answer(request, &inbox));
             // The client may have gone; nothing to tell anyone.
             let _ = socket::answer(&mut stream, &response);
         });
@@ -94,10 +155,19 @@ impl Drop for Counted {
     }
 }
 
-/// The answer to a request this app can give without its UI.
-fn handle(request: Request) -> Response {
+/// The answer to a request: here if it needs nothing of the app, else from the UI, waited for on
+/// this connection's thread.
+fn answer(request: Request, inbox: &Inbox) -> Response {
     match request {
         Request::Ping => Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }),
+        request => {
+            let (reply, answered) = mpsc::sync_channel(1);
+            inbox.asked.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(Asked { request, reply });
+            inbox.wakeup.signal();
+            answered.recv_timeout(UI_WAIT).unwrap_or_else(|_| {
+                Err(Refusal::new(Code::Failed, "Atelier did not get to it: its window is busy or stuck"))
+            })
+        }
     }
 }
 
@@ -121,6 +191,46 @@ mod tests {
             socket::call(&path, &Request::Ping, Duration::from_secs(2)),
             Err(socket::ClientError::NotRunning)
         ));
+    }
+
+    fn status() -> Request {
+        Request::Status {
+            task: atelier_core::task::TaskId::parse("fix-auth").unwrap(),
+            pane: atelier_core::space::PaneId(1),
+            report: atelier_core::agents::Report::Working,
+        }
+    }
+
+    #[test]
+    fn a_request_for_the_app_s_state_waits_for_the_ui_to_answer_it() {
+        let dir = SocketDir::new();
+        let app = AppSocket::start(&dir.socket()).unwrap();
+        let path = dir.socket();
+        let client = std::thread::spawn(move || socket::call(&path, &status(), Duration::from_secs(2)));
+        // The UI's side: woken, it takes what was asked and answers it.
+        let asked = loop {
+            let asked = app.take_asked();
+            if !asked.is_empty() {
+                break asked;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].request(), &status());
+        for asked in asked {
+            asked.answer(Ok(Reply::Noted));
+        }
+        assert_eq!(client.join().unwrap().unwrap(), Ok(Reply::Noted));
+    }
+
+    #[test]
+    fn a_ui_that_does_not_answer_is_given_up_on_by_the_client() {
+        let dir = SocketDir::new();
+        let _app = AppSocket::start(&dir.socket()).unwrap();
+        let start = Instant::now();
+        let failed = socket::call(&dir.socket(), &status(), Duration::from_millis(100));
+        assert!(matches!(failed, Err(socket::ClientError::NoAnswer)), "{failed:?}");
+        assert!(start.elapsed() < Duration::from_millis(300));
     }
 
     #[test]

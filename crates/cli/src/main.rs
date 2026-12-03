@@ -7,16 +7,27 @@ mod output;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use args::{Cli, Command, EditArg};
+use atelier_core::agents::Report;
 use atelier_core::date::today;
 use atelier_core::ops::{self, Edit, NewTask};
+use atelier_core::protocol::Request;
 use atelier_core::settings;
-use atelier_core::task::{Task, Value};
+use atelier_core::socket::{self, ClientError};
+use atelier_core::space::PaneId;
+use atelier_core::task::{Task, TaskId, Value};
 use atelier_core::vault::Vault;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Run by agents' hooks, on every turn: it never fails one (a hook's failure can block an
+    // agent), so it is read apart from every other command.
+    if args.first().map(String::as_str) == Some("status") {
+        status(&args[1..]);
+        return ExitCode::SUCCESS;
+    }
     let cli = match args::parse(&args) {
         Ok(cli) => cli,
         Err(usage) => {
@@ -37,6 +48,40 @@ fn main() -> ExitCode {
             eprintln!("atl: {message}");
             ExitCode::from(1)
         }
+    }
+}
+
+/// How long `atl status` waits for the app: a stuck app never stalls an agent's hook.
+const STATUS_TIMEOUT: Duration = Duration::from_millis(200);
+
+/// `atl status working | waiting | done` (decisions.md §7): tells the app that owns this pane
+/// what its agent is doing. Outside a task's pane, or with no app running, it does nothing, at
+/// once, silently: the hooks are global. What is wrong is said on stderr, never as a failure.
+fn status(args: &[String]) {
+    let report = match args {
+        [word] => Report::parse(word),
+        _ => None,
+    };
+    let Some(report) = report else {
+        eprintln!("atl status: say working, waiting or done");
+        return;
+    };
+    let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let (Some(task), Some(pane)) = (var("TASK_ID"), var("ATELIER_PANE")) else { return };
+    let (Ok(task), Ok(pane)) = (TaskId::parse(&task), pane.parse::<u64>()) else {
+        eprintln!("atl status: TASK_ID `{task}` and ATELIER_PANE `{pane}` do not name a pane");
+        return;
+    };
+    let path = var(socket::SOCKET_ENV).map(PathBuf::from).unwrap_or_else(|| {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let support = home.map_or_else(std::env::temp_dir, |home| settings::support_dir(&home));
+        socket::default_path(&support, &std::env::temp_dir())
+    });
+    let request = Request::Status { task, pane: PaneId(pane), report };
+    match socket::call(&path, &request, STATUS_TIMEOUT) {
+        Ok(Ok(_)) | Err(ClientError::NotRunning) => {}
+        Ok(Err(refused)) => eprintln!("atl status: {refused}"),
+        Err(failed) => eprintln!("atl status: {failed}"),
     }
 }
 

@@ -14,6 +14,7 @@ usage: atl [--vault <path>] [--json] <command>
   task show <task>                    the task file; <task> is an id, or board/id
   task move <task> <status>
   task edit <task> [--title <t>] [--set key=value]... [--decision <text>]...
+  status working|waiting|done         an agent's state, from its hooks, in a task's pane
 
   --vault <path>  the vault (default: $ATELIER_VAULT, then ~/Atelier)
   --json          machine-readable output, for scripts and agents

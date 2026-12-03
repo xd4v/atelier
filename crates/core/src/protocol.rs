@@ -7,7 +7,10 @@
 
 use std::fmt;
 
+use crate::agents::Report;
 use crate::json::Json;
+use crate::space::PaneId;
+use crate::task::TaskId;
 
 /// The version this Atelier speaks.
 pub const VERSION: i64 = 1;
@@ -21,12 +24,15 @@ pub const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub enum Request {
     /// Is the app there? Answered `Pong`.
     Ping,
+    /// An agent's state (`atl status`), from the pane it runs in. Answered `Noted`.
+    Status { task: TaskId, pane: PaneId, report: Report },
 }
 
 /// What the app answers when it can.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
     Pong { version: String, pid: u32 },
+    Noted,
 }
 
 /// Why a request was not done, for a person to read (`atl` and the MCP server pass it on).
@@ -58,10 +64,17 @@ pub type Response = Result<Reply, Refusal>;
 impl Request {
     /// The request as a line to send, its newline included.
     pub fn to_line(&self) -> String {
-        let kind = match self {
-            Request::Ping => "ping",
-        };
-        format!("{}\n", Json::object([("v", Json::Int(VERSION)), ("kind", Json::str(kind))]))
+        let mut fields = vec![("v", Json::Int(VERSION))];
+        match self {
+            Request::Ping => fields.push(("kind", Json::str("ping"))),
+            Request::Status { task, pane, report } => fields.extend([
+                ("kind", Json::str("status")),
+                ("task", Json::str(task.as_str())),
+                ("pane", Json::Int(pane.0 as i64)),
+                ("report", Json::str(report.as_str())),
+            ]),
+        }
+        format!("{}\n", Json::object(fields))
     }
 
     /// A request as read from a line; a refusal to send back if it is not one this app takes.
@@ -75,8 +88,18 @@ impl Request {
                 format!("this Atelier speaks version {VERSION} of its protocol, not {version}: update Atelier"),
             ));
         }
+        let text = |key: &str| json.get(key).and_then(Json::as_str).ok_or_else(|| malformed(&format!("no {key}")));
         match json.get("kind").and_then(Json::as_str).ok_or_else(|| malformed("no kind"))? {
             "ping" => Ok(Request::Ping),
+            "status" => {
+                let task = TaskId::parse(text("task")?).map_err(|e| malformed(&e.to_string()))?;
+                let pane = json.get("pane").and_then(Json::as_i64).and_then(|pane| u64::try_from(pane).ok());
+                let pane = PaneId(pane.ok_or_else(|| malformed("no pane"))?);
+                let word = text("report")?;
+                let report = Report::parse(word)
+                    .ok_or_else(|| malformed(&format!("`{word}` is not a state: working, waiting or done")))?;
+                Ok(Request::Status { task, pane, report })
+            }
             kind => Err(Refusal::new(Code::Unknown, format!("this Atelier does not know `{kind}`: update Atelier"))),
         }
     }
@@ -85,6 +108,7 @@ impl Request {
 /// An answer as a line to send, its newline included.
 pub fn response_line(response: &Response) -> String {
     let body = match response {
+        Ok(Reply::Noted) => ("ok", Json::object([("kind", Json::str("noted"))])),
         Ok(Reply::Pong { version, pid }) => (
             "ok",
             Json::object([
@@ -117,6 +141,7 @@ pub fn response_from_line(line: &str) -> Result<Response, String> {
             let pid = ok.get("pid").and_then(Json::as_i64).and_then(|pid| u32::try_from(pid).ok());
             Ok(Ok(Reply::Pong { version: version.to_string(), pid: pid.ok_or_else(|| garbled("no pid"))? }))
         }
+        Some("noted") => Ok(Ok(Reply::Noted)),
         _ => Err(garbled("an answer of a kind it does not know")),
     }
 }
@@ -174,6 +199,30 @@ mod tests {
         let line = response_line(&refused);
         assert_eq!(line.matches('\n').count(), 1, "a message's newline is escaped: {line:?}");
         assert_eq!(response_from_line(&line), Ok(refused));
+    }
+
+    #[test]
+    fn an_agent_s_status_is_a_request_and_noted_its_answer() {
+        let status =
+            Request::Status { task: TaskId::parse("fix-auth").unwrap(), pane: PaneId(3), report: Report::NeedsYou };
+        let line = status.to_line();
+        assert_eq!(line, "{\"v\":1,\"kind\":\"status\",\"task\":\"fix-auth\",\"pane\":3,\"report\":\"waiting\"}\n");
+        assert_eq!(Request::from_line(&line), Ok(status));
+        assert_eq!(response_from_line(&response_line(&Ok(Reply::Noted))), Ok(Ok(Reply::Noted)));
+        let code = |line: &str| Request::from_line(line).unwrap_err().code;
+        assert_eq!(
+            code("{\"v\":1,\"kind\":\"status\",\"task\":\"Bad Id\",\"pane\":3,\"report\":\"done\"}"),
+            Code::Malformed
+        );
+        assert_eq!(
+            code("{\"v\":1,\"kind\":\"status\",\"task\":\"a\",\"pane\":3,\"report\":\"napping\"}"),
+            Code::Malformed
+        );
+        assert_eq!(
+            code("{\"v\":1,\"kind\":\"status\",\"task\":\"a\",\"report\":\"done\"}"),
+            Code::Malformed,
+            "no pane"
+        );
     }
 
     #[test]
