@@ -426,6 +426,11 @@ impl Vault {
         Ok((board, task))
     }
 
+    /// The board a task is on.
+    pub fn board_of(&self, id: &TaskId) -> Option<&str> {
+        self.find(id).ok().map(|(board, _)| board.name())
+    }
+
     /// The task a reference names: `id`, or `board/id` when an id is in several boards.
     pub fn resolve(&self, reference: &str) -> Result<(&Board, &TaskSummary), FindError> {
         let Some((board, id)) = reference.split_once('/') else {
@@ -544,6 +549,13 @@ mod tests {
             ("boards/monom-core/drag-cards.md", drag.as_str()),
             ("boards/website/landing-page.md", landing.as_str()),
         ])
+    }
+
+    #[test]
+    fn a_task_is_on_one_board() {
+        let vault = sample();
+        assert_eq!(vault.board_of(&id("landing-page")), Some("website"));
+        assert_eq!(vault.board_of(&id("nowhere")), None);
     }
 
     #[test]

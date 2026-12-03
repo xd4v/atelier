@@ -49,7 +49,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Workspace {
         let vault = model.read(cx).vault();
-        let board_of = |task: &TaskId| vault.find(task).ok().map(|(board, _)| board.name().to_string());
+        let board_of = |task: &TaskId| vault.board_of(task).map(String::from);
         let first = || Location::Board(vault.boards().next().map(|board| board.name().to_string()).unwrap_or_default());
         let (place, behind) = match start {
             Some(Location::Space(task)) => match board_of(&task) {
@@ -178,7 +178,7 @@ impl Workspace {
                     self.board.update(cx, |board, cx| board.set_rang(self.rang.clone(), cx));
                 }
                 // The board behind a space is its board, for the sidebar and for back.
-                let board = self.model.read(cx).vault().find(&task).ok().map(|(board, _)| board.name().to_string());
+                let board = self.model.read(cx).vault().board_of(&task).map(String::from);
                 if let Some(board) = board {
                     self.board.update(cx, |view, cx| view.open(&board, cx));
                 }

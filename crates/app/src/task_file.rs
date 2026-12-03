@@ -14,7 +14,7 @@ use atelier_core::task::TaskId;
 use atelier_core::vault::task_path;
 use gpui::{
     App, AppContext, Context, Edges, Entity, FocusHandle, Focusable, HighlightStyle, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div,
     prelude::FluentBuilder, px,
 };
 use gpui_base::input::{
@@ -139,6 +139,13 @@ fn save_file(path: &Path, base: &str, text: &str) -> std::io::Result<Saved> {
     Ok(Saved::Written)
 }
 
+/// Saves `text` under `.atelier/drafts/<task>-<seconds>.md`. Disk work, off the UI thread.
+fn write_draft(root: &Path, task: &TaskId, text: &str) -> std::io::Result<()> {
+    let seconds = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let draft = PathBuf::from("drafts").join(format!("{task}-{seconds}.md"));
+    atelier_core::fs::write_atomic(&state::prepare(root, &draft)?, text.as_bytes())
+}
+
 /// The task file in a pane.
 pub struct TaskFileView {
     root: PathBuf,
@@ -161,7 +168,7 @@ pub struct TaskFileView {
 impl TaskFileView {
     pub fn new(model: Entity<VaultModel>, task: TaskId, window: &mut Window, cx: &mut Context<Self>) -> TaskFileView {
         let root = model.read(cx).root().to_path_buf();
-        let board = model.read(cx).vault().find(&task).ok().map(|(board, _)| board.name().to_string());
+        let board = model.read(cx).vault().board_of(&task).map(String::from);
         let path = root.join(task_path(board.as_deref().unwrap_or_default(), &task));
         let editor = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx).line_number(false).soft_wrap(true).language("markdown");
@@ -194,10 +201,7 @@ impl TaskFileView {
                     view.read_disk(window, cx);
                 }
             }),
-            cx.on_app_quit(|view, cx| {
-                view.save_now(cx);
-                async {}
-            }),
+            cx.on_app_quit(|view, cx| view.save_in_background(cx)),
         ];
         let mut view = TaskFileView {
             root,
@@ -339,17 +343,20 @@ impl TaskFileView {
     }
 
     /// Saves now, on this thread: on quitting and closing, when there is no later.
-    pub fn save_now(&mut self, cx: &mut App) {
+    /// Saves what is unsaved off the UI thread (the file's lock may be held by an agent), for
+    /// closing and quitting: the job owns what it needs, so it finishes after the pane is gone,
+    /// and quitting waits for it. Text that cannot go over the file is kept as a draft.
+    pub fn save_in_background(&mut self, cx: &mut App) -> Task<()> {
         let ours = self.editor.read(cx).value().to_string();
-        let Some(sync) = &mut self.sync else { return };
-        let Some(text) = sync.to_save(&ours) else { return };
-        match save_file(&self.path, &sync.base, &text) {
-            Ok(Saved::Written) => sync.saved(text),
-            Ok(Saved::Changed) | Err(_) => {
-                // Not written over theirs and not lost: kept as a draft.
-                self.keep_draft(text, cx);
+        let Some(text) = self.sync.as_ref().and_then(|sync| sync.to_save(&ours)) else { return Task::ready(()) };
+        let base = self.sync.as_ref().map(|sync| sync.base.clone()).unwrap_or_default();
+        let (path, root, task) = (self.path.clone(), self.root.clone(), self.task.clone());
+        cx.background_executor().spawn(async move {
+            if !matches!(save_file(&path, &base, &text), Ok(Saved::Written)) {
+                // Not written over theirs, and not lost. Nowhere is left to say a failure now.
+                let _ = write_draft(&root, &task, &text);
             }
-        }
+        })
     }
 
     /// Keeps your text and writes it over theirs; theirs is kept as a draft.
@@ -375,15 +382,18 @@ impl TaskFileView {
     }
 
     /// Saves `text` under `.atelier/drafts/`, so the side not kept is never lost.
-    fn keep_draft(&mut self, text: String, cx: &mut App) {
-        let seconds = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let draft = PathBuf::from("drafts").join(format!("{}-{seconds}.md", self.task));
-        let written =
-            state::prepare(&self.root, &draft).and_then(|path| atelier_core::fs::write_atomic(&path, text.as_bytes()));
-        if let Err(e) = written {
-            self.trouble = Some(format!("could not keep a draft of {}: {e}", self.title()).into());
-        }
-        let _ = cx;
+    fn keep_draft(&mut self, text: String, cx: &mut Context<Self>) {
+        let (root, task) = (self.root.clone(), self.task.clone());
+        let written = cx.background_executor().spawn(async move { write_draft(&root, &task, &text) });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = written.await {
+                let _ = this.update(cx, |view, cx| {
+                    view.trouble = Some(format!("could not keep a draft of {}: {e}", view.title()).into());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 }
 

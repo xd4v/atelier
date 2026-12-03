@@ -146,9 +146,14 @@ impl SpaceView {
                     last_write: Arc::default(),
                 });
                 // Quitting saves where each shell is now, `cd`s since the last change included.
+                // Quitting waits for it, off the UI thread.
                 space._on_quit = Some(cx.on_app_quit(|space, cx| {
-                    space.save_now(cx);
-                    async {}
+                    let job = space.save_job(cx);
+                    cx.background_executor().spawn(async move {
+                        if let Some(job) = job {
+                            let _ = job();
+                        }
+                    })
                 }));
             }
             Err(e) => {
@@ -310,7 +315,8 @@ impl SpaceView {
         })
     }
 
-    /// Saves the space now, on this thread: for quitting, when there is no later.
+    /// Saves the space now, on this thread: what quitting does, in tests.
+    #[cfg(test)]
     fn save_now(&mut self, cx: &App) {
         if let Some(job) = self.save_job(cx) {
             let result = job();
@@ -386,7 +392,7 @@ impl SpaceView {
         }
         if let Some((_, view)) = self.task_file.take_if(|(file, _)| *file == pane) {
             // Saved before it goes, unsaved edits included.
-            view.update(cx, |view, cx| view.save_now(cx));
+            view.update(cx, |view, cx| view.save_in_background(cx)).detach();
         }
         self.panes.remove(&pane);
         self.opened_in.remove(&pane);
@@ -906,9 +912,26 @@ mod tests {
             editor.set_selected_range(end..end, cx);
             editor.insert("Typed, then closed.\n", window, cx);
         });
+        // An agent holds the file's lock for a moment: closing must not wait for it.
+        let path = vault.0.join("boards/b/fix-auth.md");
+        let lock = atelier_core::fs::lock(&path).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(lock);
+        });
+        let start = std::time::Instant::now();
         space.update_in(cx, |space, window, cx| space.toggle_task_file(window, cx));
-        let on_disk = std::fs::read_to_string(vault.0.join("boards/b/fix-auth.md")).unwrap();
-        assert!(on_disk.ends_with("Typed, then closed.\n"), "saved before the pane went: {on_disk}");
+        assert!(start.elapsed() < Duration::from_millis(100), "closed at once: {:?}", start.elapsed());
+        release.join().unwrap();
+        let saved = || std::fs::read_to_string(&path).unwrap().ends_with("Typed, then closed.\n");
+        for _ in 0..200 {
+            if saved() {
+                break;
+            }
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saved(), "saved once the lock was free");
     }
 
     /// Waits for the task file pane to show `expected`.
