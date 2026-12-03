@@ -2,6 +2,7 @@
 //! in `board.yml`'s order, each with its task rows, newest change first. Pure: built from a board
 //! and the time now, so the app only draws it.
 
+use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use crate::date;
@@ -35,7 +36,9 @@ pub struct RowView {
     pub meta: String,
 }
 
-pub fn columns(board: &Board, now: SystemTime) -> Vec<ColumnView> {
+/// `rang`: tasks whose pane rang the bell while their space was out of view: their meta line says
+/// `bell` (decisions.md §16 Terminal).
+pub fn columns(board: &Board, now: SystemTime, rang: &BTreeSet<TaskId>) -> Vec<ColumnView> {
     let names = &board.config().columns;
     let mut tasks: Vec<_> = board.tasks().collect();
     // Newest change first; a tie, or no time at all, by id.
@@ -57,9 +60,10 @@ pub fn columns(board: &Board, now: SystemTime) -> Vec<ColumnView> {
             title: task.title.clone().unwrap_or_else(|| task.id.to_string()),
             state,
             assignee: task.assignee.clone(),
-            meta: match age {
-                Some(age) => format!("{} \u{b7} {age}", task.id),
-                None => task.id.to_string(),
+            meta: {
+                let bell = rang.contains(&task.id).then_some("bell");
+                let parts: Vec<&str> = [Some(task.id.as_str()), bell, age.as_deref()].into_iter().flatten().collect();
+                parts.join(" \u{b7} ")
             },
         });
     }
@@ -115,7 +119,7 @@ mod tests {
             ("boards/b/same-b.md", "---\nstatus: doing\n---\n", 5),
             ("boards/b/lost.md", "---\nstatus: nowhere\n---\n# Lost\n", 1),
         ]);
-        let columns = columns(vault.board("b").unwrap(), now);
+        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new());
         assert_eq!(columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["todo", "doing", "done"]);
         assert_eq!(names(&columns[0]), ["lost", "new", "old"], "a status that is no column: the first one");
         assert_eq!(names(&columns[1]), ["same-a", "same-b"], "a tie goes by id");
@@ -129,7 +133,7 @@ mod tests {
             ("boards/b/untitled.md", "---\nstatus: review\n---\n", 60 * 50),
             ("boards/b/shipped.md", "---\nstatus: done\n---\n# Shipped\n", 3 * 24 * 60),
         ]);
-        let columns = columns(vault.board("b").unwrap(), now);
+        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new());
         let row = |column: usize| columns[column].rows[0].clone();
         let fix = row(0);
         assert_eq!(
@@ -161,9 +165,20 @@ mod tests {
     }
 
     #[test]
+    fn a_task_whose_pane_rang_says_bell() {
+        let (vault, now) = board(&[("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n", 2)]);
+        let rang = BTreeSet::from([TaskId::parse("fix-auth").unwrap()]);
+        let shown = columns(vault.board("b").unwrap(), now, &rang);
+        assert_eq!(shown[0].rows[0].meta, "fix-auth \u{b7} bell \u{b7} 2m ago");
+        let plain = Vault::from_raw([("boards/b/plain.md", "---\nstatus: todo\n---\n")]);
+        let rang = BTreeSet::from([TaskId::parse("plain").unwrap()]);
+        assert_eq!(columns(plain.board("b").unwrap(), now, &rang)[0].rows[0].meta, "plain \u{b7} bell");
+    }
+
+    #[test]
     fn a_task_with_no_time_says_only_its_id() {
         let vault = Vault::from_raw([("boards/b/plain.md", "---\nstatus: todo\n---\n# Plain\n")]);
-        let columns = columns(vault.board("b").unwrap(), SystemTime::now());
+        let columns = columns(vault.board("b").unwrap(), SystemTime::now(), &BTreeSet::new());
         assert_eq!(columns[0].rows[0].meta, "plain");
     }
 }

@@ -2,7 +2,7 @@
 //! Spaces stay alive while the window shows something else, so their agents keep running; a
 //! space starts the first time its task opens, its saved layout read off the UI thread.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use atelier_core::history::History;
 use atelier_core::space_file;
@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use crate::board::{BoardView, OpenTask};
-use crate::space_view::{SpaceView, Store};
+use crate::space_view::{Rang, SpaceView, Store};
 use crate::theme::layout;
 use crate::vault_model::{VaultChanged, VaultModel};
 
@@ -32,6 +32,8 @@ pub struct Workspace {
     spaces: HashMap<TaskId, Entity<SpaceView>>,
     /// Spaces being read from disk, not yet started.
     starting: HashSet<TaskId>,
+    /// Tasks whose pane rang the bell while their space was out of view.
+    rang: BTreeSet<TaskId>,
     history: History,
     trouble: Option<SharedString>,
     focus: FocusHandle,
@@ -75,6 +77,7 @@ impl Workspace {
             board,
             spaces: HashMap::new(),
             starting: HashSet::new(),
+            rang: BTreeSet::new(),
             history: History::new(place, behind),
             trouble: None,
             focus: cx.focus_handle(),
@@ -170,6 +173,10 @@ impl Workspace {
                 window.focus(&self.board.focus_handle(cx), cx);
             }
             Location::Space(task) => {
+                // Seen: its bell is said no more.
+                if self.rang.remove(&task) {
+                    self.board.update(cx, |board, cx| board.set_rang(self.rang.clone(), cx));
+                }
                 // The board behind a space is its board, for the sidebar and for back.
                 let board = self.model.read(cx).vault().find(&task).ok().map(|(board, _)| board.name().to_string());
                 if let Some(board) = board {
@@ -205,6 +212,13 @@ impl Workspace {
                 let space = cx.new(|cx| SpaceView::reopen(None, store, model, loaded, window, cx));
                 // The status bar reads the space: it draws again when the space changes.
                 workspace._subscriptions.push(cx.observe(&space, |_, _, cx| cx.notify()));
+                let rung = task.clone();
+                workspace._subscriptions.push(cx.subscribe(&space, move |workspace, _, _: &Rang, cx| {
+                    // Heard while you look at the space: nothing to say.
+                    if workspace.current() != &Location::Space(rung.clone()) && workspace.rang.insert(rung.clone()) {
+                        workspace.board.update(cx, |board, cx| board.set_rang(workspace.rang.clone(), cx));
+                    }
+                }));
                 if workspace.current() == &Location::Space(task.clone()) {
                     focus_space(&space, window, cx);
                 }
@@ -379,6 +393,33 @@ mod tests {
         settle(cx);
         assert_eq!(here(&workspace, cx), Location::Board("other".into()), "no ninth board");
         assert_eq!(windows::load(&vault.0).unwrap(), [Location::Board("other".into())]);
+    }
+
+    fn meta(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str) -> String {
+        workspace.read_with(cx, |w, cx| {
+            let board = w.board().read(cx);
+            board.columns().iter().flat_map(|c| c.rows.iter()).find(|r| r.id.as_str() == id).unwrap().meta.clone()
+        })
+    }
+
+    #[gpui::test]
+    fn a_bell_out_of_view_marks_its_task_until_its_space_opens(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let space = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned()).expect("started");
+        space.update(cx, |_, cx| cx.emit(crate::space_view::Rang));
+        settle(cx);
+        assert!(!meta(&workspace, cx, "drag-cards").contains("bell"), "rung in view: nothing to say");
+        cx.simulate_keystrokes("cmd-[");
+        settle(cx);
+        space.update(cx, |_, cx| cx.emit(crate::space_view::Rang));
+        settle(cx);
+        assert!(meta(&workspace, cx, "drag-cards").contains("bell"), "{}", meta(&workspace, cx, "drag-cards"));
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("drag-cards"), window, cx));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-[");
+        settle(cx);
+        assert!(!meta(&workspace, cx, "drag-cards").contains("bell"), "seen: the mark is gone");
     }
 
     #[gpui::test]

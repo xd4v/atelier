@@ -36,6 +36,10 @@ pub struct Exited;
 /// A name typed for the pane (⌘R); empty clears it.
 pub struct Renamed(pub String);
 
+/// The program rang the bell (BEL). It never notifies (decisions.md §16 Terminal): its task's row
+/// says `bell` while the space is out of view.
+pub struct Bell;
+
 /// A terminal pane: its session (or why it could not start), and what was last drawn.
 pub struct TerminalView {
     session: Result<Session, String>,
@@ -123,7 +127,13 @@ impl TerminalView {
             let wakeup = session.wakeup();
             cx.spawn(async move |this, cx| {
                 while wakeup.wait().await {
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    let woken = this.update(cx, |view, cx| {
+                        if view.session.as_ref().is_ok_and(Session::take_bell) {
+                            cx.emit(Bell);
+                        }
+                        cx.notify();
+                    });
+                    if woken.is_err() {
                         return;
                     }
                 }
@@ -482,6 +492,7 @@ impl TerminalView {
 
 impl EventEmitter<Exited> for TerminalView {}
 impl EventEmitter<Renamed> for TerminalView {}
+impl EventEmitter<Bell> for TerminalView {}
 
 /// The header's name for a pane: the program's file name, or your shell's when it runs the login
 /// shell.
@@ -1102,6 +1113,16 @@ mod tests {
         };
         assert!(wait_for(&view, cx, started), "{}", view.read_with(cx, |view, _| view.screen_text()));
         assert_eq!(view.read_with(cx, |view, _| view.title.clone()), header_title(None), "the header names your shell");
+    }
+
+    #[gpui::test]
+    fn a_bell_is_heard(cx: &mut TestAppContext) {
+        let (view, cx) = pane("printf ready; sleep 0.2; printf '\\a'; sleep 5", "ready", cx);
+        let rang = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = rang.clone();
+        cx.update(|_, cx| cx.subscribe(&view, move |_, _: &Bell, _| count.set(count.get() + 1)).detach());
+        assert!(wait_for(&view, cx, |_, _| rang.get() > 0), "rang");
+        assert_eq!(rang.get(), 1, "once");
     }
 
     /// A pane running `sh -c script`, focused, drawn once the screen shows `ready`.

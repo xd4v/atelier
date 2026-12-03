@@ -20,7 +20,7 @@ use gpui::{
 };
 
 use crate::task_file::TaskFileView;
-use crate::terminal_view::{Exited, Renamed, TerminalView};
+use crate::terminal_view::{Bell, Exited, Renamed, TerminalView};
 use crate::theme::{colour, layout, motion};
 use crate::vault_model::VaultModel;
 
@@ -94,6 +94,11 @@ struct Saving {
     jobs: u64,
     last_write: Arc<Mutex<u64>>,
 }
+
+/// A program in one of the space's panes rang the bell.
+pub struct Rang;
+
+impl gpui::EventEmitter<Rang> for SpaceView {}
 
 /// Where a space is saved: a vault, and the space's task (`None` until tasks open, M2.3).
 #[derive(Clone, Debug)]
@@ -341,6 +346,7 @@ impl SpaceView {
             cx.subscribe_in(&terminal, window, move |space, _, _: &Exited, window, cx| {
                 space.close(pane, window, cx);
             }),
+            cx.subscribe(&terminal, |_, _, _: &Bell, cx| cx.emit(Rang)),
             cx.subscribe_in(&terminal, window, move |space, terminal, renamed: &Renamed, _, cx| {
                 space.layout.rename(pane, &renamed.0);
                 let name = space.layout.name(pane).map(String::from);
@@ -843,6 +849,24 @@ mod tests {
     }
 
     const TASK: &str = "---\nstatus: todo\n---\n\n# Fix auth\n";
+
+    #[gpui::test]
+    fn a_pane_s_bell_is_the_space_s(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let program =
+            Some(("/bin/sh".to_string(), vec!["-c".to_string(), "sleep 0.2; printf '\\a'; sleep 5".to_string()]));
+        let (space, cx) = cx.add_window_view(|window, cx| SpaceView::new(program, window, cx));
+        let rang = std::rc::Rc::new(std::cell::Cell::new(false));
+        let heard = rang.clone();
+        cx.update(|_, cx| cx.subscribe(&space, move |_, _: &Rang, _| heard.set(true)).detach());
+        for _ in 0..200 {
+            settle(cx);
+            if rang.get() {
+                break;
+            }
+        }
+        assert!(rang.get());
+    }
 
     #[gpui::test]
     fn a_task_s_first_space_is_a_shell_and_its_file(cx: &mut TestAppContext) {

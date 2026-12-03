@@ -4,6 +4,7 @@
 //! ages; nothing is read from disk here.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -35,6 +36,8 @@ pub struct BoardView {
     /// The task a key just moved: the keys keep moving it, wherever its row went, until the
     /// pointer moves (else a second ⌥→ would move whatever slid under the pointer).
     held: Option<TaskId>,
+    /// Tasks whose pane rang while their space was out of view.
+    rang: BTreeSet<TaskId>,
     /// The task being dragged, while it is.
     dragging: Option<DraggedTask>,
     /// Each column's width as last painted.
@@ -71,6 +74,7 @@ impl BoardView {
             hovered: None,
             held: None,
             dragging: None,
+            rang: BTreeSet::new(),
             widths: Rc::default(),
             pointer: None,
             _changed: changed,
@@ -83,6 +87,20 @@ impl BoardView {
     /// The board shown.
     pub fn board(&self) -> Option<&str> {
         self.board.as_deref()
+    }
+
+    /// Marks the tasks whose pane rang while their space was out of view (`bell` on their row).
+    pub fn set_rang(&mut self, rang: BTreeSet<TaskId>, cx: &mut Context<Self>) {
+        if rang != self.rang {
+            self.rang = rang;
+            self.refresh(cx);
+        }
+    }
+
+    /// The columns shown, for tests.
+    #[cfg(test)]
+    pub fn columns(&self) -> &[Rc<ColumnView>] {
+        &self.columns
     }
 
     /// How many tasks the board shown has.
@@ -123,7 +141,8 @@ impl BoardView {
         let vault = self.model.read(cx).vault();
         let shown = self.board.as_deref().and_then(|name| vault.board(name)).or_else(|| vault.boards().next());
         let name = shown.map(|board| board.name().to_string());
-        let columns: Vec<ColumnView> = shown.map_or(Vec::new(), |board| board_view::columns(board, SystemTime::now()));
+        let columns: Vec<ColumnView> =
+            shown.map_or(Vec::new(), |board| board_view::columns(board, SystemTime::now(), &self.rang));
         if name != self.board {
             self.board = name;
             self.lists.clear();
