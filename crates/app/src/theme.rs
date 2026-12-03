@@ -57,6 +57,9 @@ pub mod colour {
     /// (per-element opacity let glyphs show through their backgrounds). A feel dial (not in a
     /// mockup).
     pub const UNFOCUSED_PANE_STRENGTH: f32 = 0.65;
+    /// How strongly a row is drawn while it is being dragged, its copy under the pointer. A feel
+    /// dial (not in a mockup).
+    pub const DRAGGED_ROW_STRENGTH: f32 = 0.65;
     // Dimmed, still readable: a tweak outside this does not build.
     const _: () = assert!(UNFOCUSED_PANE_STRENGTH > 0.3 && UNFOCUSED_PANE_STRENGTH < 1.0);
 }

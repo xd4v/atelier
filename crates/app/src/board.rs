@@ -3,6 +3,7 @@
 //! `atelier_core::board_view`, rebuilt when the board's files change and once a minute for the
 //! ages; nothing is read from disk here.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -10,9 +11,9 @@ use atelier_core::board_view::{self, ColumnView, RowState, RowView, Side};
 use atelier_core::task::TaskId;
 use atelier_core::windows::{self, Location};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ListAlignment,
-    ListOffset, ListState, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    WeakEntity, Window, actions, div, list, prelude::FluentBuilder, px, relative,
+    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement,
+    ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
+    Styled, Subscription, Task, WeakEntity, Window, actions, canvas, div, list, prelude::FluentBuilder, px, relative,
 };
 
 use crate::dot::{DotState, dot};
@@ -51,6 +52,10 @@ pub struct BoardView {
     /// The task a key just moved: the keys keep moving it, wherever its row went, until the
     /// pointer moves (else a second ⌥→ would move whatever slid under the pointer).
     held: Option<TaskId>,
+    /// The task being dragged, while it is.
+    dragging: Option<DraggedTask>,
+    /// Each column's width as last painted.
+    widths: Rc<RefCell<Vec<Pixels>>>,
     /// Where the pointer was last seen, to tell a real move from a row moving under it.
     pointer: Option<gpui::Point<gpui::Pixels>>,
     _changed: Subscription,
@@ -83,6 +88,8 @@ impl BoardView {
             trouble: None,
             hovered: None,
             held: None,
+            dragging: None,
+            widths: Rc::default(),
             pointer: None,
             _changed: changed,
             _ages: ages,
@@ -142,6 +149,13 @@ impl BoardView {
         }
     }
 
+    /// A task dropped on column `index`: moved there, unless it came from it.
+    fn drop_into(&mut self, index: usize, dragged: &DraggedTask, cx: &mut Context<Self>) {
+        let Some(to) = self.columns.get(index).map(|column| column.name.clone()) else { return };
+        self.held = None;
+        self.model.update(cx, |model, cx| model.move_task(&dragged.id, &to, cx));
+    }
+
     /// Shows the board at `index` in sidebar order (⌘1 to ⌘9), if there is one.
     fn open_nth(&mut self, index: usize, cx: &mut Context<Self>) {
         let name = self.model.read(cx).vault().boards().nth(index).map(|board| board.name().to_string());
@@ -194,10 +208,20 @@ impl Focusable for BoardView {
 impl Render for BoardView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
+        let from = self.dragging.as_ref().map(|dragged| dragged.from);
+        let dragged = self.dragging.as_ref().map(|dragged| dragged.id.clone());
+        // Each column's width, recorded as it is painted: a dragged row's copy keeps it.
+        self.widths.borrow_mut().resize(self.columns.len(), px(layout::COLUMN_MIN_WIDTH));
         let columns = self.columns.iter().zip(&self.lists).enumerate().map(|(index, (column, state))| {
-            let (rows, this) = (column.clone(), this.clone());
+            let (rows, this, dragged, widths) = (column.clone(), this.clone(), dragged.clone(), self.widths.clone());
+            let group = SharedString::from(format!("column-group-{index}"));
+            let record = self.widths.clone();
             div()
+                .id(("column", index))
                 .debug_selector(move || format!("column-{index}"))
+                .group(group.clone())
+                .relative()
+                .on_drop(cx.listener(move |view, dragged: &DraggedTask, _, cx| view.drop_into(index, dragged, cx)))
                 .flex_basis(px(0.))
                 .flex_grow(1.)
                 .flex_shrink_0()
@@ -205,13 +229,42 @@ impl Render for BoardView {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(header(index, column))
-                .child(list(state.clone(), move |ix, _, _| row(&rows.rows[ix], this.clone())).flex_1())
+                .child(header(index, column, (from.is_some() && from != Some(index)).then_some(group)))
+                .child(
+                    list(state.clone(), move |ix, _, _| {
+                        let row_view = &rows.rows[ix];
+                        let veiled = dragged.as_ref() == Some(&row_view.id);
+                        let width = widths.borrow().get(index).copied().unwrap_or(px(layout::COLUMN_MIN_WIDTH));
+                        row(row_view, index, veiled, width, this.clone())
+                    })
+                    .flex_1(),
+                )
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            if let Some(width) = record.borrow_mut().get_mut(index) {
+                                *width = bounds.size.width;
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
         });
         div()
             .id("board")
             .key_context("Board")
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, window, cx| {
+                // Escape lets go of a drag where it started: nothing moves, nothing is written.
+                if event.keystroke.key == "escape" && cx.has_active_drag() {
+                    cx.stop_active_drag(window);
+                    cx.stop_propagation();
+                }
+            }))
             .on_mouse_move(cx.listener(|view, event: &gpui::MouseMoveEvent, _, _| {
                 if view.pointer != Some(event.position) {
                     view.pointer = Some(event.position);
@@ -237,10 +290,40 @@ impl Render for BoardView {
     }
 }
 
-/// A column's name and count over a hairline.
-fn header(index: usize, column: &ColumnView) -> impl IntoElement {
+/// A task being dragged: which, and from which column.
+#[derive(Clone, Debug)]
+pub struct DraggedTask {
+    pub id: TaskId,
+    pub from: usize,
+}
+
+/// A dragged task's copy, under the pointer.
+struct DragPreview {
+    row: RowView,
+    width: Pixels,
+}
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(self.width)
+            .bg(colour::GROUND)
+            .text_color(colour::TEXT)
+            .font_family(text::FAMILY)
+            .text_size(px(text::META))
+            .line_height(relative(text::LINE_HEIGHT))
+            .child(row_body(&self.row))
+    }
+}
+
+/// A column's name and count over a hairline; the hairline turns blue while a task dragged from
+/// another column is over this one (`drop_group`), where it can land.
+fn header(index: usize, column: &ColumnView, drop_group: Option<SharedString>) -> impl IntoElement {
     div()
         .debug_selector(move || format!("column-header-{index}"))
+        .when_some(drop_group, |header, group| {
+            header.group_drag_over::<DraggedTask>(group, |style| style.border_color(colour::YOU))
+        })
         .flex_none()
         .flex()
         .items_center()
@@ -257,20 +340,19 @@ fn header(index: usize, column: &ColumnView) -> impl IntoElement {
         )
 }
 
-/// A task row: its dot, title and assignee, then the meta line, over a hairline.
-fn row(row: &RowView, board: WeakEntity<BoardView>) -> AnyElement {
+/// A task row in column `column`: it can be hovered (for ⌥← / ⌥→) and dragged; `veiled` while
+/// it is the one being dragged.
+fn row(row: &RowView, column: usize, veiled: bool, width: Pixels, board: WeakEntity<BoardView>) -> AnyElement {
     let task = row.id.clone();
     let id = row.id.to_string();
-    let state = match row.state {
-        RowState::Idle => DotState::Idle,
-        RowState::Waiting => DotState::Waiting,
-        RowState::Signed => DotState::Signed,
-    };
-    let title_colour = if row.state == RowState::Signed { colour::TEXT_SECONDARY } else { colour::TEXT };
-    let selector = format!("row-{id}");
+    let (selector, veil) = (format!("row-{id}"), format!("veil-{id}"));
+    let preview = row.clone();
+    let dragged = DraggedTask { id: task.clone(), from: column };
+    let on_drag_board = board.clone();
     div()
         .id(SharedString::from(format!("row-{id}")))
         .debug_selector(move || selector)
+        .relative()
         .on_hover(move |hovered, _, cx| {
             let _ = board.update(cx, |board, _| {
                 if *hovered {
@@ -280,6 +362,50 @@ fn row(row: &RowView, board: WeakEntity<BoardView>) -> AnyElement {
                 }
             });
         })
+        .on_drag(dragged, move |dragged, _, _, cx| {
+            let copy = cx.new(|_| DragPreview { row: preview.clone(), width });
+            let board = on_drag_board.clone();
+            let _ = board.update(cx, |board, cx| {
+                board.dragging = Some(dragged.clone());
+                cx.notify();
+            });
+            // However the drag ends (a drop, Escape, a release anywhere), its copy goes.
+            cx.observe_release(&copy, move |_, cx| {
+                let _ = board.update(cx, |board, cx| {
+                    board.dragging = None;
+                    cx.notify();
+                });
+            })
+            .detach();
+            copy
+        })
+        .child(row_body(row))
+        .when(veiled, |row| {
+            // A veil of the ground over the whole row, not opacity on each part of it.
+            let strength = colour::DRAGGED_ROW_STRENGTH;
+            row.child(
+                div()
+                    .debug_selector(move || veil)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(Hsla::from(colour::GROUND).opacity(1.0 - strength)),
+            )
+        })
+        .into_any_element()
+}
+
+/// What a row shows: its dot, title and assignee, then the meta line, over a hairline.
+fn row_body(row: &RowView) -> impl IntoElement {
+    let id = row.id.to_string();
+    let state = match row.state {
+        RowState::Idle => DotState::Idle,
+        RowState::Waiting => DotState::Waiting,
+        RowState::Signed => DotState::Signed,
+    };
+    let title_colour = if row.state == RowState::Signed { colour::TEXT_SECONDARY } else { colour::TEXT };
+    div()
         .py(px(layout::ROW_PAD))
         .border_b(px(layout::HAIRLINE))
         .border_color(colour::HAIRLINE)
@@ -308,7 +434,6 @@ fn row(row: &RowView, board: WeakEntity<BoardView>) -> AnyElement {
                 .text_color(colour::TEXT_SECONDARY)
                 .child(SharedString::from(row.meta.clone())),
         )
-        .into_any_element()
 }
 
 /// The assignee as their initial in a circle: there is no picture of anyone yet.
@@ -580,6 +705,93 @@ mod tests {
         until(cx, |_| {
             std::fs::read_to_string(vault.0.join("boards/b/drag-cards.md")).unwrap().contains("status: todo")
         });
+    }
+
+    /// Presses on a row, drags it over a column, and lets go there (or not, if `escape` first).
+    fn drag(cx: &mut VisualTestContext, row: &'static str, to: &'static str, escape: bool) {
+        use gpui::{Modifiers, MouseButton};
+        let (from, to) = (bounds(cx, row).center(), bounds(cx, to).center());
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        for step in 1..=4 {
+            let at = from + (to - from) * (step as f32 / 4.);
+            cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        if escape {
+            cx.simulate_keystrokes("escape");
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui::test]
+    fn a_task_dragged_to_another_column_moves_there(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = board(cx, &vault, 1400.);
+        drag(cx, "row-drag-cards", "column-2", false);
+        assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("review"));
+        assert!(view.read_with(cx, |view, _| view.dragging.is_none()), "the drag is over");
+        let file = vault.0.join("boards/b/drag-cards.md");
+        assert!(until(cx, |_| std::fs::read_to_string(&file).unwrap().contains("status: review")));
+    }
+
+    #[gpui::test]
+    fn escape_cancels_a_drag(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton};
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = board(cx, &vault, 1400.);
+        cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+        let (from, to) = (bounds(cx, "row-drag-cards").center(), bounds(cx, "column-2").center());
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(from + (to - from) * 0.5, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.update(|_, cx| cx.has_active_drag()), "dragging");
+        cx.simulate_keystrokes("escape");
+        assert!(!cx.update(|_, cx| cx.has_active_drag()), "Escape let go of it");
+        assert!(view.read_with(cx, |view, _| view.dragging.is_none()), "and the row is no longer veiled");
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("in-progress"), "nothing moved");
+    }
+
+    #[gpui::test]
+    fn the_dragged_row_is_veiled_while_it_is_dragged(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton};
+        let vault = TempDir::vault(FILES);
+        let (_, cx) = board(cx, &vault, 1400.);
+        let (from, to) = (bounds(cx, "row-drag-cards").center(), bounds(cx, "column-2").center());
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(from + (to - from) * 0.5, MouseButton::Left, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("veil-drag-cards").is_some());
+        assert!(cx.debug_bounds("veil-export-md").is_none(), "only the dragged row");
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("veil-drag-cards").is_none());
+    }
+
+    #[gpui::test]
+    fn our_own_write_coming_back_redraws_nothing(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = board(cx, &vault, 1400.);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        let id = atelier_core::task::TaskId::parse("drag-cards").unwrap();
+        let model = view.read_with(cx, |view, _| view.model.clone());
+        model.update(cx, |model, cx| model.move_task(&id, "review", cx));
+        let file = vault.0.join("boards/b/drag-cards.md");
+        assert!(until(cx, |_| std::fs::read_to_string(&file).unwrap().contains("status: review")));
+        cx.run_until_parked();
+        let redraws = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = redraws.clone();
+        let _watch = cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
+        // The watcher reports the write a few milliseconds later; the board is already as it says.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        assert_eq!(redraws.get(), 0, "the board was already as the file says");
     }
 
     #[gpui::test]
