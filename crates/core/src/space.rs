@@ -1,6 +1,8 @@
 //! A space's panes (decisions.md §6 Space): a tree of splits, each dividing its area between two
 //! children at a ratio. Pure: the app draws it, M1.5 saves it, the MCP server will drive it.
 
+use std::collections::BTreeMap;
+
 /// A pane, unique within its space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PaneId(pub u64);
@@ -37,17 +39,40 @@ pub struct Split {
 /// The smallest share a ratio gives either side, so no pane can vanish into a divider.
 pub const MIN_RATIO: f32 = 0.05;
 
+/// How far one press of a resize key moves a divider, as a share of its split.
+pub const NUDGE: f32 = 0.05;
+
+/// A way to move from the focused pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// A pane's place in its space, as shares of the whole (0 to 1 on each side).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     root: Node,
     focused: PaneId,
     next_id: u64,
+    /// Names given to panes (⌘R); a pane without one shows its program.
+    names: BTreeMap<PaneId, String>,
 }
 
 impl Default for Layout {
     /// One pane.
     fn default() -> Layout {
-        Layout { root: Node::Pane(PaneId(0)), focused: PaneId(0), next_id: 1 }
+        Layout { root: Node::Pane(PaneId(0)), focused: PaneId(0), next_id: 1, names: BTreeMap::new() }
     }
 }
 
@@ -97,10 +122,85 @@ impl Layout {
     /// or when the pane is not in this space.
     pub fn close(&mut self, pane: PaneId) -> bool {
         let Some(heir) = self.root.remove(pane) else { return false };
+        self.names.remove(&pane);
         if self.focused == pane {
             self.focused = heir;
         }
         true
+    }
+
+    /// Each pane's place, as shares of the whole space.
+    pub fn rects(&self) -> Vec<(PaneId, Rect)> {
+        let mut rects = Vec::new();
+        self.root.place(Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 }, &mut rects);
+        rects
+    }
+
+    /// Focuses the nearest pane on one side of the focused one: of those on that side, the closest,
+    /// then the one overlapping it most, then the first in reading order. `false` if none.
+    pub fn focus_toward(&mut self, direction: Direction) -> bool {
+        const EPSILON: f32 = 1e-4;
+        let rects = self.rects();
+        let Some(&(_, from)) = rects.iter().find(|(pane, _)| *pane == self.focused) else { return false };
+        let overlap = |a: f32, a_len: f32, b: f32, b_len: f32| (a + a_len).min(b + b_len) - a.max(b);
+        let best = rects
+            .iter()
+            .enumerate()
+            .filter(|(_, (pane, _))| *pane != self.focused)
+            .filter_map(|(order, (pane, to))| {
+                let (gap, shared) = match direction {
+                    Direction::Left => (from.x - (to.x + to.width), overlap(from.y, from.height, to.y, to.height)),
+                    Direction::Right => (to.x - (from.x + from.width), overlap(from.y, from.height, to.y, to.height)),
+                    Direction::Up => (from.y - (to.y + to.height), overlap(from.x, from.width, to.x, to.width)),
+                    Direction::Down => (to.y - (from.y + from.height), overlap(from.x, from.width, to.x, to.width)),
+                };
+                (gap > -EPSILON && shared > EPSILON).then_some((gap, shared, order, *pane))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
+        match best {
+            Some((_, _, _, pane)) => {
+                self.focused = pane;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Moves the nearest divider of the focused pane that runs across `direction`, one `NUDGE` that
+    /// way. `false` if the pane has no such divider.
+    pub fn nudge(&mut self, direction: Direction) -> bool {
+        let (axis, delta) = match direction {
+            Direction::Left => (Axis::Row, -NUDGE),
+            Direction::Right => (Axis::Row, NUDGE),
+            Direction::Up => (Axis::Column, -NUDGE),
+            Direction::Down => (Axis::Column, NUDGE),
+        };
+        let mut path = Vec::new();
+        self.root.path_to(self.focused, &mut path);
+        let Some((id, ratio)) =
+            path.iter().rev().find(|(_, split_axis, _)| *split_axis == axis).map(|(id, _, r)| (*id, *r))
+        else {
+            return false;
+        };
+        self.set_ratio(id, ratio + delta);
+        true
+    }
+
+    /// Gives every pane along each axis the same share, through nested splits on that axis.
+    pub fn even_out(&mut self) {
+        self.root.even_out();
+    }
+
+    /// Names a pane; an empty name clears it.
+    pub fn rename(&mut self, pane: PaneId, name: &str) {
+        match name.trim() {
+            "" => self.names.remove(&pane),
+            name => self.names.insert(pane, name.to_string()),
+        };
+    }
+
+    pub fn name(&self, pane: PaneId) -> Option<&str> {
+        self.names.get(&pane).map(String::as_str)
     }
 
     /// Sets a split's ratio, kept within `MIN_RATIO` of either end.
@@ -111,7 +211,66 @@ impl Layout {
     }
 }
 
+impl Split {
+    /// The rects of its two children within its own.
+    fn divide(&self, rect: Rect) -> (Rect, Rect) {
+        match self.axis {
+            Axis::Row => {
+                let first = rect.width * self.ratio;
+                (Rect { width: first, ..rect }, Rect { x: rect.x + first, width: rect.width - first, ..rect })
+            }
+            Axis::Column => {
+                let first = rect.height * self.ratio;
+                (Rect { height: first, ..rect }, Rect { y: rect.y + first, height: rect.height - first, ..rect })
+            }
+        }
+    }
+}
+
 impl Node {
+    fn place(&self, rect: Rect, rects: &mut Vec<(PaneId, Rect)>) {
+        match self {
+            Node::Pane(pane) => rects.push((*pane, rect)),
+            Node::Split(split) => {
+                let (first, second) = split.divide(rect);
+                split.first.place(first, rects);
+                split.second.place(second, rects);
+            }
+        }
+    }
+
+    /// The splits from here down to `pane`, outermost first: their id, axis and ratio.
+    fn path_to(&self, pane: PaneId, path: &mut Vec<(SplitId, Axis, f32)>) -> bool {
+        match self {
+            Node::Pane(p) => *p == pane,
+            Node::Split(split) => {
+                path.push((split.id, split.axis, split.ratio));
+                if split.first.path_to(pane, path) || split.second.path_to(pane, path) {
+                    return true;
+                }
+                path.pop();
+                false
+            }
+        }
+    }
+
+    /// How many panes line up along `axis` in this node: its same-axis splits count each side.
+    fn weight(&self, axis: Axis) -> f32 {
+        match self {
+            Node::Split(split) if split.axis == axis => split.first.weight(axis) + split.second.weight(axis),
+            _ => 1.0,
+        }
+    }
+
+    fn even_out(&mut self) {
+        if let Node::Split(split) = self {
+            let (first, second) = (split.first.weight(split.axis), split.second.weight(split.axis));
+            split.ratio = first / (first + second);
+            split.first.even_out();
+            split.second.even_out();
+        }
+    }
+
     fn collect(&self, panes: &mut Vec<PaneId>) {
         match self {
             Node::Pane(pane) => panes.push(*pane),
@@ -268,6 +427,113 @@ mod tests {
         assert_eq!(root_split(&layout).ratio, 1.0 - MIN_RATIO);
         layout.set_ratio(SplitId(77), 0.5);
         assert_eq!(root_split(&layout).ratio, 1.0 - MIN_RATIO);
+    }
+
+    fn close_to(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    /// Left pane `a` (30%), and on the right `b` above `c` (70% / 30%).
+    fn uneven() -> (Layout, PaneId, PaneId, PaneId) {
+        let mut layout = Layout::default();
+        let a = layout.focused();
+        let b = layout.split(Axis::Row);
+        let c = layout.split(Axis::Column);
+        let root = root_split(&layout).id;
+        layout.set_ratio(root, 0.3);
+        let right = match layout.root() {
+            Node::Split(Split { second, .. }) => match second.as_ref() {
+                Node::Split(right) => right.id,
+                Node::Pane(_) => panic!("the right side is split"),
+            },
+            Node::Pane(_) => panic!("the root is split"),
+        };
+        layout.set_ratio(right, 0.7);
+        (layout, a, b, c)
+    }
+
+    #[test]
+    fn rects_share_the_space_by_ratio() {
+        let (layout, a, b, c) = uneven();
+        let rects: std::collections::HashMap<_, _> = layout.rects().into_iter().collect();
+        let r = |p| rects[&p];
+        assert!(close_to(r(a).width, 0.3) && close_to(r(a).height, 1.0) && close_to(r(a).x, 0.0));
+        assert!(close_to(r(b).x, 0.3) && close_to(r(b).width, 0.7) && close_to(r(b).height, 0.7));
+        assert!(close_to(r(c).y, 0.7) && close_to(r(c).height, 0.3));
+    }
+
+    #[test]
+    fn focus_moves_to_the_nearest_pane_on_that_side() {
+        let (mut layout, a, b, c) = uneven();
+        assert_eq!(layout.focused(), c);
+        assert!(layout.focus_toward(Direction::Up));
+        assert_eq!(layout.focused(), b);
+        assert!(layout.focus_toward(Direction::Left));
+        assert_eq!(layout.focused(), a);
+        assert!(!layout.focus_toward(Direction::Left), "nothing further left");
+        assert!(!layout.focus_toward(Direction::Up));
+        // From the full-height left pane, right reaches the pane it overlaps most: `b`, 70% of it.
+        assert!(layout.focus_toward(Direction::Right));
+        assert_eq!(layout.focused(), b);
+        assert!(layout.focus_toward(Direction::Down));
+        assert_eq!(layout.focused(), c);
+        assert!(!layout.focus_toward(Direction::Down));
+    }
+
+    #[test]
+    fn focus_prefers_the_closest_side_over_a_farther_one() {
+        // a | b | c in a row: from c, left is b, not a.
+        let mut layout = Layout::default();
+        layout.split(Axis::Row);
+        let c = layout.split(Axis::Row);
+        assert_eq!(layout.focused(), c);
+        assert!(layout.focus_toward(Direction::Left));
+        assert_eq!(layout.panes()[1], layout.focused());
+    }
+
+    #[test]
+    fn nudging_moves_the_nearest_divider_that_way() {
+        let (mut layout, a, _, c) = uneven();
+        // `c` is below `b`: up moves their divider up, shrinking `b`.
+        assert!(layout.nudge(Direction::Up));
+        let rects: std::collections::HashMap<_, _> = layout.rects().into_iter().collect();
+        // The right column is full height, so its divider moving one NUDGE grows `c` by that much.
+        assert!(close_to(rects[&c].height, 0.3 + NUDGE), "{:?}", rects[&c]);
+        // Left moves the divider between the columns, for `c` too.
+        assert!(layout.nudge(Direction::Left));
+        let rects: std::collections::HashMap<_, _> = layout.rects().into_iter().collect();
+        assert!(close_to(rects[&a].width, 0.3 - NUDGE));
+        layout.focus(a);
+        assert!(!layout.nudge(Direction::Up), "a full-height pane has no divider above or below");
+    }
+
+    #[test]
+    fn evening_out_gives_every_pane_an_equal_share() {
+        // a | b | c, made uneven, then evened: a third each, though the splits are nested.
+        let mut layout = Layout::default();
+        layout.split(Axis::Row);
+        layout.split(Axis::Row);
+        let root = root_split(&layout).id;
+        layout.set_ratio(root, 0.8);
+        layout.even_out();
+        assert_eq!(layout.rects().len(), 3);
+        for (_, rect) in layout.rects() {
+            assert!(close_to(rect.width, 1.0 / 3.0), "{rect:?}");
+        }
+    }
+
+    #[test]
+    fn panes_keep_their_names_until_closed() {
+        let mut layout = Layout::default();
+        let pane = layout.split(Axis::Row);
+        assert_eq!(layout.name(pane), None);
+        layout.rename(pane, "  server  ");
+        assert_eq!(layout.name(pane), Some("server"));
+        layout.rename(pane, " ");
+        assert_eq!(layout.name(pane), None, "an empty name clears it");
+        layout.rename(pane, "logs");
+        assert!(layout.close(pane));
+        assert_eq!(layout.name(pane), None);
     }
 
     #[test]

@@ -156,17 +156,43 @@ pub fn scroll<L: EventListener>(term: &mut Term<L>, lines: i32) {
     term.scroll_display(Scroll::Delta(lines));
 }
 
+/// Clears the screen and keeps the scrollback (⇧⌘K): every line above the cursor's goes into
+/// history, so the line being typed moves to the top with nothing lost. A full-screen program
+/// (`vim`) has no history; its screen is left alone. Returns whether anything moved: the next frame
+/// must then carry every row.
+pub fn clear_keep_scrollback<L: EventListener>(term: &mut Term<L>) -> bool {
+    let above = term.grid().cursor.point.line.0;
+    if term.mode().contains(TermMode::ALT_SCREEN) || above <= 0 {
+        return false;
+    }
+    scroll_to_bottom(term);
+    let lines = term.screen_lines() as i32;
+    let grid = term.grid_mut();
+    grid.scroll_up(&(Line(0)..Line(lines)), above as usize);
+    grid.cursor.point.line = Line(0);
+    true
+}
+
 /// Back to the live screen.
 pub fn scroll_to_bottom<L: EventListener>(term: &mut Term<L>) {
     term.scroll_display(Scroll::Bottom);
 }
 
+/// Every row, whatever changed: after an edit alacritty's damage does not know about.
+pub fn frame_all<L: EventListener>(term: &mut Term<L>, palette: &Palette) -> Frame {
+    take_frame(term, palette, true)
+}
+
 /// The rows that changed since the last call, then marks everything drawn.
 pub fn frame<L: EventListener>(term: &mut Term<L>, palette: &Palette) -> Frame {
+    take_frame(term, palette, false)
+}
+
+fn take_frame<L: EventListener>(term: &mut Term<L>, palette: &Palette, all: bool) -> Frame {
     let (columns, lines) = (term.columns(), term.screen_lines());
     let (full, mut damaged): (bool, Vec<usize>) = match term.damage() {
-        TermDamage::Full => (true, (0..lines).collect()),
-        TermDamage::Partial(damage) => (false, damage.map(|bounds| bounds.line).collect()),
+        TermDamage::Partial(damage) if !all => (false, damage.map(|bounds| bounds.line).collect()),
+        _ => (true, (0..lines).collect()),
     };
     term.reset_damage();
     damaged.sort_unstable();
@@ -607,6 +633,27 @@ pub(crate) mod tests {
             runs.iter().map(|r| (r.column, r.columns, r.wide)).collect::<Vec<_>>(),
             [(0, 1, false), (1, 2, true), (3, 1, false)]
         );
+    }
+
+    #[test]
+    fn clearing_moves_the_screen_into_history_and_keeps_the_prompt() {
+        let mut term = term("one\r\ntwo\r\n$ ls");
+        let _ = frame(&mut term, &PALETTE);
+        assert!(clear_keep_scrollback(&mut term));
+        let f = frame_all(&mut term, &PALETTE);
+        assert_eq!(f.rows[0].1[0].text, "$ ls");
+        assert!(f.rows[1..].iter().all(|(_, runs)| runs.is_empty()));
+        assert_eq!(f.cursor.map(|c| (c.line, c.column)), Some((0, 4)));
+        scroll(&mut term, 2);
+        let f = frame(&mut term, &PALETTE);
+        assert_eq!((f.rows[0].1[0].text.as_str(), f.rows[1].1[0].text.as_str()), ("one", "two"));
+    }
+
+    #[test]
+    fn clearing_leaves_a_full_screen_program_alone() {
+        let mut term = term("\x1b[?1049hvim\r\nhere");
+        assert!(!clear_keep_scrollback(&mut term));
+        assert!(!clear_keep_scrollback(&mut super::tests::term("prompt at the top")), "nothing above the cursor");
     }
 
     #[test]

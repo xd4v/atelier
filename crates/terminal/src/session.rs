@@ -50,6 +50,8 @@ pub struct Session {
     /// Whether history may be scrolled into view: typing then returns to the live screen. Most
     /// keystrokes find it false and leave the emulator unlocked.
     scrolled: AtomicBool,
+    /// The next frame carries every row: set after an edit alacritty's damage does not see.
+    redraw_all: AtomicBool,
 }
 
 /// What the reader thread reports, read by the view between frames.
@@ -172,6 +174,7 @@ impl Session {
             size: options.size,
             palette: options.palette,
             scrolled: AtomicBool::new(false),
+            redraw_all: AtomicBool::new(false),
         })
     }
 
@@ -205,7 +208,20 @@ impl Session {
 
     /// What changed since the last frame.
     pub fn frame(&self) -> Frame {
-        screen::frame(&mut self.term.lock(), &self.palette)
+        let mut term = self.term.lock();
+        match self.redraw_all.swap(false, Ordering::Relaxed) {
+            true => screen::frame_all(&mut term, &self.palette),
+            false => screen::frame(&mut term, &self.palette),
+        }
+    }
+
+    /// Clears the screen and keeps the scrollback (⇧⌘K); see `screen::clear_keep_scrollback`.
+    pub fn clear_keep_scrollback(&self) {
+        if screen::clear_keep_scrollback(&mut self.term.lock()) {
+            self.redraw_all.store(true, Ordering::Relaxed);
+            self.scrolled.store(false, Ordering::Relaxed);
+            self.wakeup.signal();
+        }
     }
 
     /// Signals after each batch of output; closes once the program has exited.
