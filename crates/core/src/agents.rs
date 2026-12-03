@@ -192,6 +192,8 @@ pub struct Agent {
     pub message: Option<String>,
     /// The command it runs in its own shell, and since when, until its next report.
     pub command: Option<(String, SystemTime)>,
+    /// The command it asks permission to run, while it asks.
+    pub asked: Option<String>,
 }
 
 impl Agent {
@@ -351,7 +353,11 @@ impl Agents {
             profile: None,
             message: None,
             command: None,
+            asked: None,
         });
+        // What it ran when it stopped to ask: what an answer lets it run (said again, it is kept).
+        let ran = agent.command.as_ref().map(|(line, _)| line.clone());
+        agent.asked = (report == Report::NeedsYou).then(|| ran.or(agent.asked.take())).flatten();
         if agent.report != report {
             (agent.report, agent.since) = (report, at);
         }
@@ -368,6 +374,18 @@ impl Agents {
         let changed = before != Some(&agent);
         self.panes.insert(key, agent);
         changed
+    }
+
+    /// You answered an agent's permission prompt (Enter in its pane): it works again, running what
+    /// it asked to, from now. No agent says so until its tool ends. Whether that changed anything.
+    pub fn answered(&mut self, task: &TaskId, pane: PaneId, at: SystemTime) -> bool {
+        let Some(agent) = self.panes.get_mut(&(task.clone(), pane)) else { return false };
+        if agent.report != Report::NeedsYou || !agent.asks_permission() {
+            return false;
+        }
+        (agent.report, agent.since, agent.message) = (Report::Working, at, None);
+        agent.command = agent.asked.take().map(|line| (line, at));
+        true
     }
 
     /// A pane closed, or its program ended: its agent goes. Whether there was one.
@@ -512,6 +530,7 @@ mod tests {
             profile: None,
             message: asked.message,
             command: None,
+            asked: None,
         };
         assert_eq!(agent.words(), "needs permission");
     }
@@ -714,6 +733,35 @@ mod tests {
         assert_eq!(agents.running(&task("a")), Some(run(10)));
         agents.forget(&task("a"), PaneId(0));
         assert_eq!(agents.running(&task("a")), None, "a pane that goes takes its command");
+    }
+
+    #[test]
+    fn answering_a_permission_prompt_is_working_again_on_what_it_asked() {
+        let mut agents = Agents::default();
+        let (a, pane) = (task("a"), PaneId(0));
+        let said = |command: Option<&str>, message: Option<&str>| Detail {
+            command: command.map(String::from),
+            message: message.map(String::from),
+            ..Detail::default()
+        };
+        agents.report_with(&a, pane, Report::Working, said(Some("cargo test"), None), at(10));
+        agents.report_with(&a, pane, Report::NeedsYou, said(None, Some("needs your permission")), at(11));
+        assert_eq!(agents.of_pane(&a, pane).unwrap().words(), "needs permission");
+        assert!(agents.answered(&a, pane, at(15)));
+        let agent = agents.of_pane(&a, pane).unwrap();
+        assert_eq!(agent.report, Report::Working);
+        assert_eq!(agent.command, Some(("cargo test".to_string(), at(15))), "running from the answer");
+        assert!(!agents.answered(&a, pane, at(16)), "once");
+        // Enter anywhere else answers nothing: a question, a turn done, an agent working.
+        agents.report_with(&a, pane, Report::NeedsYou, said(None, Some("Claude has a question")), at(20));
+        assert!(!agents.answered(&a, pane, at(21)));
+        agents.report(&a, pane, Report::Done, at(30));
+        assert!(!agents.answered(&a, pane, at(31)));
+        assert!(!agents.answered(&task("none"), pane, at(31)));
+        // Asked for an edit, not a command: working, with nothing running.
+        agents.report_with(&a, pane, Report::NeedsYou, said(None, Some("needs your permission")), at(40));
+        assert!(agents.answered(&a, pane, at(41)));
+        assert_eq!(agents.of_pane(&a, pane).unwrap().command, None);
     }
 
     #[test]

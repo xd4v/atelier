@@ -22,7 +22,7 @@ use gpui::{
 use crate::agents_model::AgentsHandle;
 use crate::reader::ReaderView;
 use crate::task_file::TaskFileView;
-use crate::terminal_view::{Bell, Exited, OpenFile, Renamed, RunningChanged, TerminalView};
+use crate::terminal_view::{Answered, Bell, Exited, OpenFile, Renamed, RunningChanged, TerminalView};
 use crate::theme::{colour, layout, motion};
 use crate::vault_model::VaultModel;
 use atelier_core::agents::{Detail, Report};
@@ -492,6 +492,12 @@ impl SpaceView {
                 if let (Some(task), Some(agents)) = (space.task.clone(), cx.try_global::<AgentsHandle>()) {
                     let agents = agents.0.clone();
                     agents.update(cx, |agents, cx| agents.set_running(&task, pane, changed.0.clone(), cx));
+                }
+            }),
+            cx.subscribe(&terminal, move |space, _, _: &Answered, cx| {
+                if let (Some(task), Some(agents)) = (space.task.clone(), cx.try_global::<AgentsHandle>()) {
+                    let agents = agents.0.clone();
+                    agents.update(cx, |agents, cx| agents.answered(&task, pane, std::time::SystemTime::now(), cx));
                 }
             }),
             cx.subscribe_in(&terminal, window, move |space, _, open: &OpenFile, window, cx| {
@@ -1142,6 +1148,16 @@ mod tests {
         assert!(right.as_deref().is_some_and(|right| right.starts_with("running cargo test \u{b7} ")), "{right:?}");
         let asks = Detail { message: Some("Claude needs your permission to use Bash".into()), ..Detail::default() };
         assert_eq!(said(cx, Report::NeedsYou, asks), ("Claude Code".into(), Some("needs permission".into())));
+        // Typing or choosing answers nothing; Enter answers its prompt, and it runs what it asked to.
+        cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
+        let header = |cx: &mut VisualTestContext| terminal.read_with(cx, |terminal, _| terminal.header_words()).1;
+        cx.simulate_keystrokes("x down");
+        settle_quick(cx);
+        assert_eq!(header(cx).as_deref(), Some("needs permission"));
+        cx.simulate_keystrokes("enter");
+        settle_quick(cx);
+        let right = header(cx);
+        assert!(right.as_deref().is_some_and(|right| right.starts_with("running cargo test")), "{right:?}");
         // Its session, said by a hook, is saved with the space, to resume it after a relaunch.
         said(cx, Report::Done, Detail { session: Some("s9".into()), ..Detail::default() });
         space.update(cx, |space, cx| space.save_now(cx));

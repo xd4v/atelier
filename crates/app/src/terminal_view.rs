@@ -45,6 +45,11 @@ pub struct RunningChanged(pub Option<Running>);
 
 impl EventEmitter<RunningChanged> for TerminalView {}
 
+/// Enter, while the pane's agent asks a permission: you answered it.
+pub struct Answered;
+
+impl EventEmitter<Answered> for TerminalView {}
+
 /// A file was ⌘-clicked: the space opens it in the reader, at its place.
 pub struct OpenFile {
     pub path: PathBuf,
@@ -292,6 +297,16 @@ impl TerminalView {
         let Some(bytes) = keys::encode(key, mods, self.modes) else { return };
         self.send(bytes);
         cx.stop_propagation();
+        // Only Enter answers, as only sending a message starts a turn: typing is not an answer.
+        let enter = event.keystroke.key == "enter" && event.keystroke.modifiers == gpui::Modifiers::default();
+        if enter
+            && self
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.report == agents::Report::NeedsYou && agent.asks_permission())
+        {
+            cx.emit(Answered);
+        }
     }
 
     /// Sends input to the program and shows the cursor, as typing should.

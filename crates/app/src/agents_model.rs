@@ -42,6 +42,13 @@ impl AgentsModel {
         }
     }
 
+    /// You answered the permission prompt in a pane (Enter): its agent works again.
+    pub fn answered(&mut self, task: &TaskId, pane: PaneId, at: SystemTime, cx: &mut Context<Self>) {
+        if self.agents.answered(task, pane, at) {
+            cx.notify();
+        }
+    }
+
     /// What runs in a pane now, from its terminal: for its task's row.
     pub fn set_running(&mut self, task: &TaskId, pane: PaneId, running: Option<Running>, cx: &mut Context<Self>) {
         if self.live.contains(&(task.clone(), pane)) && self.agents.set_running(task, pane, running) {
