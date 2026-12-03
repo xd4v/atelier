@@ -293,9 +293,11 @@ impl Workspace {
         let reading = cx.background_executor().spawn(async move { task_folder::load_clones(&clones) });
         let weak = sheet.downgrade();
         cx.spawn(async move |_, cx| {
-            let Ok(clones) = reading.await else { return };
-            let names: Vec<String> = clones.into_keys().collect();
-            let _ = weak.update(cx, |sheet, cx| sheet.add_clones(&names, cx));
+            let read = reading.await.map(|clones| clones.into_keys().collect::<Vec<_>>());
+            let _ = weak.update(cx, |sheet, cx| match read {
+                Ok(names) => sheet.add_clones(&names, cx),
+                Err(e) => sheet.say(format!("the clones this Mac knows are unreadable, so not offered: {e}"), cx),
+            });
         })
         .detach();
         window.focus(&sheet.focus_handle(cx), cx);
@@ -699,6 +701,9 @@ mod tests {
     fn the_repo_chosen_is_written_in_repos(cx: &mut TestAppContext) {
         let vault =
             TempDir::vault(&[("boards/b/api.md", "---\nstatus: todo\nrepos: [github.com/org/api]\n---\n# Api\n")]);
+        // A clone that sorts first: the repo chosen stays chosen once the clones are read.
+        let clones = task_folder::Clones::from([("github.com/aaa/first".to_string(), vault.0.join("first"))]);
+        task_folder::save_clones(&vault.0.join("clones.json"), &clones).unwrap();
         let (workspace, cx) = workspace(cx, &vault, None);
         cx.simulate_keystrokes("cmd-n");
         cx.simulate_input("More api");
@@ -715,6 +720,17 @@ mod tests {
         }
         let file = std::fs::read_to_string(&path).unwrap();
         assert!(file.contains("repos: [github.com/org/api]"), "{file}");
+    }
+
+    #[gpui::test]
+    fn clones_this_mac_cannot_read_are_said_in_the_sheet(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        vault.write("clones.json", "{ not json");
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        settle(cx);
+        let error = workspace.read_with(cx, |w, cx| w.sheet().unwrap().read(cx).error()).unwrap_or_default();
+        assert!(error.contains("unreadable"), "{error}");
     }
 
     #[gpui::test]

@@ -57,7 +57,7 @@ pub fn field_box(focused: bool) -> Div {
         .px(px(layout::FIELD_PAD_X))
         .flex()
         .items_center()
-        .gap(px(12.0))
+        .gap(px(layout::FIELD_GAP))
         .border(px(layout::HAIRLINE))
         .border_color(if focused { colour::YOU } else { colour::BORDER })
         .rounded(px(layout::RADIUS))
@@ -75,7 +75,7 @@ pub fn textarea_box(focused: bool) -> Div {
 }
 
 /// The screen's main action: solid blue, its shortcut after it.
-pub fn solid_button(id: &'static str, label: &'static str, shortcut: Option<&'static str>) -> Stateful<Div> {
+pub fn solid_button(id: &'static str, label: &'static str, shortcut: Option<String>) -> Stateful<Div> {
     div()
         .id(id)
         .debug_selector(move || id.into())

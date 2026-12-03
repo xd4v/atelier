@@ -3,7 +3,7 @@
 //! it follows the title until you edit it, and editing it sets the id. Create, or Create and open
 //! (⌘↵) into its space. Start an agent comes with agents (M3.3): no control before what it does.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use atelier_core::date;
 use atelier_core::ops::{self, NewTask};
@@ -18,6 +18,7 @@ use gpui::{
 use gpui_base::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 
 use crate::form::{self, Cancel, Confirm, NextField, PreviousField, Select};
+use crate::keymap::{self, Command};
 use crate::theme::{colour, layout, space, text};
 use crate::vault_model::VaultModel;
 
@@ -163,14 +164,16 @@ impl NewTaskSheet {
     pub fn add_clones(&mut self, clones: &[String], cx: &mut Context<Self>) {
         let current = self.chosen_repo(cx).map(String::from);
         let vault = self.model.read(cx).vault();
-        let (repos, first) = repo_choices(vault, &self.board, clones);
-        let chosen = match self.repo.read(cx).selected() {
-            0 if current.is_none() && first.is_none() => 0,
-            0 => 0,
-            _ => current.and_then(|current| repos.iter().position(|r| *r == current)).map_or(0, |i| i + 1),
-        };
+        let (repos, _) = repo_choices(vault, &self.board, clones);
+        let chosen = current.and_then(|current| repos.iter().position(|r| *r == current)).map_or(0, |i| i + 1);
         self.repo.update(cx, |select, cx| select.set_options(repo_options(&repos), chosen, cx));
         self.repos = repos;
+    }
+
+    /// Says something in the sheet's footer, where what went wrong is said.
+    pub fn say(&mut self, what: String, cx: &mut Context<Self>) {
+        self.error = Some(what.into());
+        cx.notify();
     }
 
     /// The repo chosen, if any.
@@ -296,13 +299,13 @@ impl Render for NewTaskSheet {
             .px(px(layout::SHEET_PAD))
             .flex()
             .items_center()
-            .gap(px(12.0))
+            .gap(px(layout::SHEET_HEADER_GAP))
             .border_b(px(layout::HAIRLINE))
             .border_color(colour::HAIRLINE)
             .text_size(px(text::META))
             .text_color(colour::TEXT_SECONDARY)
             .child(format!("new task in {}", self.board))
-            .child(div().ml_auto().child("esc"));
+            .child(div().ml_auto().child(keymap::shown(Command::Cancel)));
         let body = div()
             .p(px(layout::SHEET_PAD))
             .flex()
@@ -360,7 +363,7 @@ impl Render for NewTaskSheet {
                             .on_click(cx.listener(|sheet, _, window, cx| sheet.create(false, window, cx))),
                     )
                     .child(
-                        form::solid_button("create-and-open", "Create and open", Some("\u{2318}\u{21B5}"))
+                        form::solid_button("create-and-open", "Create and open", Some(keymap::shown(Command::Confirm)))
                             .on_click(cx.listener(|sheet, _, window, cx| sheet.create(true, window, cx))),
                     ),
             );
@@ -410,16 +413,22 @@ impl Render for NewTaskSheet {
 /// the clones this machine knows, each once, in order. The one chosen at first is the repo of the
 /// board's most recently changed task that names one: new work tends to follow the last.
 pub fn repo_choices(vault: &Vault, board: &str, clones: &[String]) -> (Vec<String>, Option<usize>) {
-    let named =
-        |summary: &TaskSummary| summary.repos.iter().filter_map(|raw| task_folder::normalize(raw)).collect::<Vec<_>>();
-    let mut choices: BTreeSet<String> = clones.iter().cloned().collect();
-    for board in vault.boards() {
-        choices.extend(board.tasks().flat_map(named));
+    // A vault names a few repos many times over: each spelling is normalized once, so opening the
+    // sheet on ten thousand tasks walks them without allocating per task.
+    let mut names: HashMap<&str, Option<String>> = HashMap::new();
+    for task in vault.boards().flat_map(|board| board.tasks()) {
+        for raw in &task.repos {
+            names.entry(raw.as_str()).or_insert_with(|| task_folder::normalize(raw));
+        }
     }
+    let first_named = |task: &TaskSummary| task.repos.iter().find_map(|raw| names.get(raw.as_str())?.as_deref());
     let last = vault
         .board(board)
-        .and_then(|board| board.tasks().filter(|t| !named(t).is_empty()).max_by_key(|t| t.modified))
-        .and_then(|task| named(task).into_iter().next());
+        .and_then(|board| board.tasks().filter(|task| first_named(task).is_some()).max_by_key(|task| task.modified))
+        .and_then(first_named)
+        .map(String::from);
+    let mut choices: BTreeSet<String> = clones.iter().cloned().collect();
+    choices.extend(names.into_values().flatten());
     let choices: Vec<String> = choices.into_iter().collect();
     let chosen = last.and_then(|last| choices.iter().position(|choice| *choice == last));
     (choices, chosen)

@@ -161,6 +161,37 @@ fn resolve_in(bindings: &[Binding], keystroke: &Keystroke, scopes: &[Scope]) -> 
     scopes.iter().find_map(|scope| bindings.iter().find(|b| b.scope == *scope && matches(b)).map(|b| b.command))
 }
 
+/// The keys of `command`, as a screen writes them (`⌘↵`, `esc`), from the table: a rebound key
+/// relabels every place that says it.
+pub fn shown(command: Command) -> String {
+    let Some(keys) = DEFAULTS.iter().find(|binding| binding.command == command).map(|binding| binding.keys) else {
+        return String::new();
+    };
+    let Ok(keystroke) = Keystroke::parse(keys) else { return keys.to_string() };
+    let modifiers = &keystroke.modifiers;
+    // The system's order: Control, Option, Shift, Command.
+    let mut text: String = [
+        (modifiers.control, '\u{2303}'),
+        (modifiers.alt, '\u{2325}'),
+        (modifiers.shift, '\u{21E7}'),
+        (modifiers.platform, '\u{2318}'),
+    ]
+    .into_iter()
+    .filter_map(|(held, glyph)| held.then_some(glyph))
+    .collect();
+    text.push_str(&match keystroke.key.as_str() {
+        "enter" => "\u{21B5}".to_string(),
+        "escape" => "esc".to_string(),
+        "tab" => "\u{21E5}".to_string(),
+        "left" => "\u{2190}".to_string(),
+        "right" => "\u{2192}".to_string(),
+        "up" => "\u{2191}".to_string(),
+        "down" => "\u{2193}".to_string(),
+        key => key.to_uppercase(),
+    });
+    text
+}
+
 /// GPUI's bindings for the table, each command turned into its action.
 pub fn key_bindings(action: impl Fn(Command) -> Box<dyn Action>, cx: &App) -> Vec<KeyBinding> {
     DEFAULTS
@@ -268,6 +299,17 @@ mod tests {
         assert_eq!(resolve(&key("ctrl-shift-h"), IN_TERMINAL), Some(ResizeLeft));
         assert_eq!(resolve(&key("cmd-c"), &[Scope::Space, Scope::App]), None, "copy is a terminal's");
         assert_eq!(resolve(&key("cmd-x"), IN_TERMINAL), None);
+    }
+
+    #[test]
+    fn keys_are_written_the_way_macos_writes_them() {
+        assert_eq!(shown(Confirm), "\u{2318}\u{21B5}");
+        assert_eq!(shown(Cancel), "esc");
+        assert_eq!(shown(SplitDown), "\u{21E7}\u{2318}D", "modifiers in the system's order");
+        assert_eq!(shown(ResizeLeft), "\u{2303}\u{21E7}H");
+        assert_eq!(shown(MoveTaskLeft), "\u{2325}\u{2190}");
+        assert_eq!(shown(Board1), "\u{2318}1");
+        assert_eq!(shown(EvenOut), "\u{2303}\u{21E7}\u{2318}=");
     }
 
     #[test]

@@ -169,6 +169,8 @@ pub mod layout {
     pub const FIELD_LABEL_GAP: f32 = S8;
     pub const FIELD_HEIGHT: f32 = 36.0;
     pub const FIELD_PAD_X: f32 = 12.0;
+    /// Between what sits in a field's box (its text, a `choose…`, a `▾`).
+    pub const FIELD_GAP: f32 = 12.0;
     /// A multi-line field's padding: vertical, horizontal.
     pub const TEXTAREA_PAD: (f32, f32) = (S8, 12.0);
     /// A multi-line field's line height (`line-height: 1.7`, at the meta size).
@@ -194,6 +196,7 @@ pub mod layout {
     pub const SHEET_MARGIN: f32 = S16;
     pub const SHEET_RADIUS: f32 = S8;
     pub const SHEET_HEADER_HEIGHT: f32 = 40.0;
+    pub const SHEET_HEADER_GAP: f32 = 12.0;
     pub const SHEET_PAD: f32 = S16;
     pub const SHEET_GAP: f32 = S16;
     /// The footer's padding: vertical, horizontal.

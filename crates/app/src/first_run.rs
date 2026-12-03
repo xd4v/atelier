@@ -250,8 +250,12 @@ impl Render for FirstRun {
                     .items_center()
                     .gap(px(layout::FIRST_RUN_BUTTON_GAP))
                     .child(
-                        form::solid_button("create-vault", "Create", Some("\u{2318}\u{21B5}"))
-                            .on_click(cx.listener(|first_run, _, window, cx| first_run.create(window, cx))),
+                        form::solid_button(
+                            "create-vault",
+                            "Create",
+                            Some(crate::keymap::shown(crate::keymap::Command::Confirm)),
+                        )
+                        .on_click(cx.listener(|first_run, _, window, cx| first_run.create(window, cx))),
                     )
                     .children(self.note(false)),
             );
