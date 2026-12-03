@@ -29,16 +29,10 @@ impl AgentSession {
     /// command, its profile in front when not the default. `None` for a harness Atelier does not
     /// know how to resume.
     pub fn resume_command(&self) -> Option<String> {
-        let session = crate::quote::shell_word(&self.session);
-        let resume = match self.harness.as_str() {
-            "claude" => format!("claude --resume {session}"),
-            "pi" => format!("pi --session {session}"),
-            "codex" => format!("codex resume {session}"),
-            _ => return None,
-        };
-        let profile = self.profile.as_deref().zip(crate::agents::profile_var(&self.harness));
-        Some(match profile {
-            Some((profile, var)) => format!("{var}={} {resume}", crate::quote::shell_word(profile)),
+        let harness = crate::agents::Harness::parse(&self.harness)?;
+        let resume = harness.resume(&self.session);
+        Some(match &self.profile {
+            Some(profile) => format!("{}={} {resume}", harness.profile_var(), crate::quote::shell_word(profile)),
             None => resume,
         })
     }

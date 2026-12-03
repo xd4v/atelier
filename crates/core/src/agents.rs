@@ -2,12 +2,77 @@
 //! its board and the app. A state never moves a card; it only lights dots.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::date;
 use crate::json::Json;
 use crate::space::PaneId;
 use crate::task::TaskId;
+
+/// An agent Atelier knows by name: how it is called, where its config lives, how it resumes.
+/// Everything that differs between agents is said here, once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Harness {
+    Claude,
+    Pi,
+    Codex,
+}
+
+impl Harness {
+    pub const ALL: [Harness; 3] = [Harness::Claude, Harness::Pi, Harness::Codex];
+
+    /// Its name in `atl status --harness` and in a space file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Harness::Claude => "claude",
+            Harness::Pi => "pi",
+            Harness::Codex => "codex",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Harness> {
+        Harness::ALL.into_iter().find(|harness| harness.name() == name)
+    }
+
+    /// How it is named on screen: a pane's header, Settings.
+    pub fn title(self) -> &'static str {
+        match self {
+            Harness::Claude => "Claude Code",
+            Harness::Pi => "pi",
+            Harness::Codex => "Codex",
+        }
+    }
+
+    /// The variable that names its profile, its config folder.
+    pub fn profile_var(self) -> &'static str {
+        match self {
+            Harness::Claude => "CLAUDE_CONFIG_DIR",
+            Harness::Pi => "PI_CODING_AGENT_DIR",
+            Harness::Codex => "CODEX_HOME",
+        }
+    }
+
+    /// Its config folder when nothing says otherwise; its other profiles sit beside it, named
+    /// after it (`~/.claude-personal`).
+    pub fn default_folder(self, home: &Path) -> PathBuf {
+        match self {
+            Harness::Claude => home.join(".claude"),
+            Harness::Pi => home.join(".pi/agent"),
+            Harness::Codex => home.join(".codex"),
+        }
+    }
+
+    /// The command that resumes one of its conversations, typed into a shell.
+    pub fn resume(self, session: &str) -> String {
+        let session = crate::quote::shell_word(session);
+        match self {
+            Harness::Claude => format!("claude --resume {session}"),
+            Harness::Pi => format!("pi --session {session}"),
+            Harness::Codex => format!("codex resume {session}"),
+        }
+    }
+}
 
 /// What an agent said last (`atl status working | waiting | done`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,25 +130,6 @@ pub struct Detail {
     pub profile: Option<String>,
     pub message: Option<String>,
     pub command: Option<String>,
-}
-
-/// The variable that names a harness's profile, its config folder: `CLAUDE_CONFIG_DIR`, ...
-pub fn profile_var(harness: &str) -> Option<&'static str> {
-    match harness {
-        "claude" => Some("CLAUDE_CONFIG_DIR"),
-        "pi" => Some("PI_CODING_AGENT_DIR"),
-        "codex" => Some("CODEX_HOME"),
-        _ => None,
-    }
-}
-
-/// How an agent is named in its pane's header.
-pub fn harness_name(harness: &str) -> &str {
-    match harness {
-        "claude" => "Claude Code",
-        "codex" => "Codex",
-        other => other,
-    }
 }
 
 /// What an agent's hook payload (the JSON Claude Code and Codex send on stdin) says: its
@@ -440,11 +486,24 @@ mod tests {
     }
 
     #[test]
-    fn each_harness_names_its_profile_in_its_own_variable() {
-        assert_eq!(profile_var("claude"), Some("CLAUDE_CONFIG_DIR"));
-        assert_eq!(profile_var("pi"), Some("PI_CODING_AGENT_DIR"));
-        assert_eq!(profile_var("codex"), Some("CODEX_HOME"));
-        assert_eq!(profile_var("aider"), None);
+    fn each_agent_is_named_found_and_resumed_its_own_way() {
+        for harness in Harness::ALL {
+            assert_eq!(Harness::parse(harness.name()), Some(harness));
+        }
+        assert_eq!(Harness::parse("aider"), None);
+        assert_eq!(Harness::Claude.title(), "Claude Code");
+        assert_eq!(Harness::Pi.title(), "pi");
+        assert_eq!(Harness::Codex.title(), "Codex");
+        let home = Path::new("/Users/me");
+        assert_eq!(Harness::Claude.default_folder(home), Path::new("/Users/me/.claude"));
+        assert_eq!(Harness::Pi.default_folder(home), Path::new("/Users/me/.pi/agent"));
+        assert_eq!(Harness::Codex.default_folder(home), Path::new("/Users/me/.codex"));
+        assert_eq!(Harness::Claude.resume("a b"), "claude --resume 'a b'");
+        assert_eq!(Harness::Pi.resume("s1"), "pi --session s1");
+        assert_eq!(Harness::Codex.resume("s1"), "codex resume s1");
+        assert_eq!(Harness::Claude.profile_var(), "CLAUDE_CONFIG_DIR");
+        assert_eq!(Harness::Pi.profile_var(), "PI_CODING_AGENT_DIR");
+        assert_eq!(Harness::Codex.profile_var(), "CODEX_HOME");
     }
 
     #[test]

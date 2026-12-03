@@ -477,7 +477,14 @@ impl TerminalView {
     fn header_name(&self) -> SharedString {
         let harness = self.agent.as_ref().and_then(|agent| agent.harness.as_deref());
         self.name.clone().unwrap_or_else(|| {
-            harness.map_or_else(|| self.title.clone(), |harness| agents::harness_name(harness).into())
+            // An agent Atelier does not know by name is called what it calls itself.
+            harness.map_or_else(
+                || self.title.clone(),
+                |harness| match agents::Harness::parse(harness) {
+                    Some(known) => known.title().into(),
+                    None => harness.to_string().into(),
+                },
+            )
         })
     }
 

@@ -119,7 +119,7 @@ fn status(args: &[String]) {
     // What the hook sent on stdin (Claude Code and Codex send JSON); what was said with flags wins.
     let payload = hook_payload().map(|payload| agents::from_payload(&payload)).unwrap_or_default();
     let harness = said.harness.or(payload.harness);
-    let profile = harness.as_deref().and_then(agents::profile_var).and_then(var);
+    let profile = harness.as_deref().and_then(agents::Harness::parse).map(agents::Harness::profile_var).and_then(var);
     // A command is the one starting (`running`); after a tool runs, its payload still names it.
     let command = said.command.or(payload.command).filter(|_| running);
     let detail = Detail {

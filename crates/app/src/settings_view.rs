@@ -95,8 +95,6 @@ pub struct SettingsView {
     _loading: Option<Task<()>>,
 }
 
-const HARNESSES: [Harness; 3] = [Harness::Claude, Harness::Pi, Harness::Codex];
-
 impl SettingsView {
     pub fn new(setup: Setup, cx: &mut Context<Self>) -> SettingsView {
         let mut view = SettingsView { setup, found: None, rows: Vec::new(), atl_found: true, _loading: None };
@@ -121,10 +119,10 @@ impl SettingsView {
             for agent in found.iter().filter(|agent| agent.program.is_some()) {
                 if !profiles.iter().any(|profile| profile.harness == agent.harness) {
                     profiles
-                        .push(Profile { harness: agent.harness, folder: default_folder(&setup.home, agent.harness) });
+                        .push(Profile { harness: agent.harness, folder: agent.harness.default_folder(&setup.home) });
                 }
             }
-            profiles.sort_by_key(|profile| HARNESSES.iter().position(|harness| *harness == profile.harness));
+            profiles.sort_by_key(|profile| Harness::ALL.iter().position(|harness| *harness == profile.harness));
             let rows = profiles
                 .into_iter()
                 .map(|profile| Row { state: profile.state(&setup.atl), profile, busy: false })
@@ -211,7 +209,7 @@ impl SettingsView {
         let name = div()
             .flex()
             .gap(px(space::S8))
-            .child(harness_title(harness))
+            .child(harness.title())
             .children(row.profile.label().map(|label| div().text_color(colour::TEXT_SECONDARY).child(label)));
         let version = self.version(harness);
         let version_selector = format!("agent-version-{}-{index}", harness.name());
@@ -263,24 +261,6 @@ impl SettingsView {
         ]);
         let note = "call these from the agent\u{2019}s own hooks. TASK_ID is already set in every pane.".to_string();
         agent_row().child(line).child(details(commands, vec![note]))
-    }
-}
-
-/// An agent's own name.
-fn harness_title(harness: Harness) -> &'static str {
-    match harness {
-        Harness::Claude => "Claude Code",
-        Harness::Pi => "pi",
-        Harness::Codex => "Codex",
-    }
-}
-
-/// Where an agent keeps its config when nothing says otherwise.
-fn default_folder(home: &std::path::Path, harness: Harness) -> PathBuf {
-    match harness {
-        Harness::Claude => home.join(".claude"),
-        Harness::Pi => home.join(".pi/agent"),
-        Harness::Codex => home.join(".codex"),
     }
 }
 
@@ -358,12 +338,12 @@ impl Render for SettingsView {
             .child(tab);
         let rows: Vec<Div> = self.rows.iter().enumerate().map(|(index, row)| self.row(index, row, cx)).collect();
         // An agent not on this Mac, and no config of it either: said, with nothing to do.
-        let missing: Vec<Div> = HARNESSES
+        let missing: Vec<Div> = Harness::ALL
             .iter()
             .filter(|harness| self.found.is_some() && !self.rows.iter().any(|row| row.profile.harness == **harness))
             .map(|harness| {
                 agent_row().child(columns([
-                    div().child(harness_title(*harness)).into_any_element(),
+                    div().child(harness.title()).into_any_element(),
                     meta(self.version(*harness), colour::TEXT_SECONDARY).into_any_element(),
                     meta("\u{b7}".into(), colour::TEXT_SECONDARY).into_any_element(),
                     div().into_any_element(),

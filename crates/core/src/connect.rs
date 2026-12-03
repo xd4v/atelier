@@ -4,27 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+pub use crate::agents::Harness;
 use crate::json::Json;
 use crate::quote::{first_word, shell_word};
-
-/// An agent Atelier can connect.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Harness {
-    Claude,
-    Pi,
-    Codex,
-}
-
-impl Harness {
-    /// Its name in `atl status --harness` and in a space file.
-    pub fn name(self) -> &'static str {
-        match self {
-            Harness::Claude => "claude",
-            Harness::Pi => "pi",
-            Harness::Codex => "codex",
-        }
-    }
-}
 
 /// Whether a config has Atelier's hooks.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -322,13 +304,10 @@ pub struct Profile {
 impl Profile {
     /// Its name beside the agent's when not the default: `personal` for `~/.claude-personal`.
     pub fn label(&self) -> Option<String> {
-        let default = match self.harness {
-            Harness::Claude => ".claude",
-            Harness::Pi => "agent",
-            Harness::Codex => ".codex",
-        };
+        let default = self.harness.default_folder(Path::new("/"));
+        let default = default.file_name()?.to_string_lossy().into_owned();
         let name = self.folder.file_name()?.to_string_lossy().into_owned();
-        name.strip_prefix(default)?.strip_prefix('-').map(String::from)
+        name.strip_prefix(&default)?.strip_prefix('-').map(String::from)
     }
 
     /// The file Atelier writes in it.
@@ -533,12 +512,11 @@ impl Record {
 /// (`~/.claude-personal`), folders only.
 pub fn profiles(home: &Path) -> Vec<Profile> {
     let mut found = Vec::new();
-    for (harness, parent, name) in [
-        (Harness::Claude, home.to_path_buf(), ".claude"),
-        (Harness::Pi, home.join(".pi"), "agent"),
-        (Harness::Codex, home.to_path_buf(), ".codex"),
-    ] {
-        let mut others: Vec<PathBuf> = std::fs::read_dir(&parent)
+    for harness in Harness::ALL {
+        let default = harness.default_folder(home);
+        let (Some(parent), Some(name)) = (default.parent(), default.file_name()) else { continue };
+        let name = name.to_string_lossy();
+        let mut others: Vec<PathBuf> = std::fs::read_dir(parent)
             .into_iter()
             .flatten()
             .flatten()
@@ -547,7 +525,6 @@ pub fn profiles(home: &Path) -> Vec<Profile> {
             .filter(|path| path.is_dir())
             .collect();
         others.sort();
-        let default = parent.join(name);
         let folders = default.is_dir().then_some(default).into_iter().chain(others);
         found.extend(folders.map(|folder| Profile { harness, folder }));
     }
