@@ -13,17 +13,21 @@ use atelier_terminal::screen::{CellPoint, Cursor, CursorShape, Frame, Run, Selec
 use atelier_terminal::session::{Options, Session};
 use atelier_terminal::size::{self, GridSize};
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
-    FocusHandle, Focusable, Font, FontStyle, GlobalElementId, Hsla, InspectorElementId, InteractiveElement,
-    IntoElement, KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, ShapedLine, SharedString, StrikethroughStyle, Style,
-    Styled, Subscription, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, font,
-    outline, point, px, relative, size as gpui_size,
+    App, Bounds, ClipboardItem, ContentMask, Context, Element, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, GlobalElementId, Hsla,
+    InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, Keystroke, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, ShapedLine,
+    SharedString, StrikethroughStyle, Style, Styled, Subscription, Task, TextAlign, TextRun, UTF16Selection,
+    UnderlineStyle, Window, actions, div, fill, font, outline, point, px, relative, size as gpui_size,
 };
 
-use crate::theme::{colour, hex, layout, terminal, text};
+use crate::theme::motion::RESIZE_SETTLE;
+use crate::theme::{colour, hex, layout, space, terminal, text};
 
 actions!(terminal, [Copy, Paste]);
+
+/// The pane's program exited: a space closes the pane unless it is its last.
+pub struct Exited;
 
 /// A terminal pane: its session (or why it could not start), and what was last drawn.
 pub struct TerminalView {
@@ -55,6 +59,13 @@ pub struct TerminalView {
     scroll_lines: ScrollLines,
     /// The cell the pointer was last over: a move within one cell reports and repaints nothing.
     pointer: CellTracker,
+    /// What the header says: the program, or your shell.
+    title: SharedString,
+    /// Grid sizes reach the program once settled; a timer looks again when one is due.
+    settle: Settle,
+    settle_timer: Option<Task<()>>,
+    /// How many sizes reached the program: for tests, and the frame log.
+    resizes: usize,
     log_frames: bool,
     _wakeups: Option<Task<()>>,
     _blink: Task<()>,
@@ -71,6 +82,7 @@ struct Row {
 impl TerminalView {
     /// A pane running `program`, or your login shell when `None`.
     pub fn new(program: Option<(String, Vec<String>)>, window: &mut Window, cx: &mut Context<Self>) -> TerminalView {
+        let title = header_title(program.as_ref().map(|(name, _)| name.as_str()));
         let session = Session::spawn(Options {
             program,
             working_directory: None,
@@ -95,6 +107,7 @@ impl TerminalView {
                 let _ = this.update(cx, |view, cx| {
                     view.exit_code = view.session.as_ref().ok().and_then(Session::exit_code);
                     view.blinking = false;
+                    cx.emit(Exited);
                     cx.notify();
                 });
             })
@@ -141,6 +154,10 @@ impl TerminalView {
             pressed: None,
             scroll_lines: ScrollLines::default(),
             pointer: CellTracker::default(),
+            title,
+            settle: Settle::default(),
+            settle_timer: None,
+            resizes: 0,
             log_frames: std::env::var_os("ATELIER_FRAME_LOG").is_some(),
             _wakeups: wakeups,
             _blink: blink,
@@ -187,6 +204,35 @@ impl TerminalView {
         self.modes = frame.modes;
         self.selection = frame.selection;
         self.scrolled = frame.scrolled;
+    }
+
+    /// How many grid sizes have reached the program.
+    pub fn resizes(&self) -> usize {
+        self.resizes
+    }
+
+    /// Fits the program to `grid` once that size has settled (`Settle`), arming a timer to look again
+    /// when a size is pending. Meanwhile the grid keeps its size, clipped to the pane.
+    fn fit(&mut self, grid: GridSize, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let settled = match self.settle.propose(grid, now) {
+            Proposal::Apply(size) => Some(size),
+            Proposal::Wait(at) => {
+                let delay = at.saturating_duration_since(now);
+                self.settle_timer = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }));
+                self.settle.due(now)
+            }
+            Proposal::Nothing => None,
+        };
+        if let (Some(size), Ok(session)) = (settled, &mut self.session) {
+            session.resize(size);
+            self.resizes += 1;
+            self.settle_timer = None;
+        }
+        self.grid = self.settle.applied.unwrap_or(grid);
     }
 
     /// The cell under a window position, if the grid has been laid out.
@@ -307,6 +353,16 @@ impl TerminalView {
     }
 }
 
+impl EventEmitter<Exited> for TerminalView {}
+
+/// The header's name for a pane: the program's file name, or your shell's when it runs the login
+/// shell.
+fn header_title(program: Option<&str>) -> SharedString {
+    let shell = std::env::var("SHELL").ok();
+    let path = program.or(shell.as_deref()).unwrap_or("shell");
+    path.rsplit('/').next().unwrap_or(path).to_string().into()
+}
+
 impl Focusable for TerminalView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -315,17 +371,26 @@ impl Focusable for TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pane = div()
-            .size_full()
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(space::S8))
+            .py(px(layout::PANE_HEADER_PAD.0))
+            .px(px(layout::PANE_HEADER_PAD.1))
+            .border_b(px(layout::HAIRLINE))
+            .border_color(colour::HAIRLINE)
+            .text_size(px(text::META))
+            .line_height(relative(text::LINE_HEIGHT))
+            .text_color(colour::TEXT_SECONDARY)
+            .on_mouse_down(MouseButton::Left, cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)))
+            .child(self.title.clone());
+        let body = div()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .p(px(terminal::PADDING))
-            .bg(colour::GROUND)
-            .track_focus(&self.focus)
-            .key_context("Terminal")
-            .on_key_down(cx.listener(Self::key_down))
-            .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::paste))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
@@ -339,9 +404,9 @@ impl Render for TerminalView {
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
             .on_scroll(cx.listener(Self::scroll_wheel));
-        match &self.session {
-            Err(why) => pane.child(div().text_color(colour::FAILED).text_size(px(text::META)).child(why.clone())),
-            Ok(_) => pane.child(Grid { view: cx.entity() }).children(self.exit_code.map(|code| {
+        let body = match &self.session {
+            Err(why) => body.child(div().text_color(colour::FAILED).text_size(px(text::META)).child(why.clone())),
+            Ok(_) => body.child(Grid { view: cx.entity() }).children(self.exit_code.map(|code| {
                 div()
                     .flex_none()
                     .text_size(px(text::META))
@@ -349,7 +414,19 @@ impl Render for TerminalView {
                     .text_color(colour::TEXT_SECONDARY)
                     .child(format!("exited · {code}"))
             })),
-        }
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(colour::GROUND)
+            .track_focus(&self.focus)
+            .key_context("Terminal")
+            .on_key_down(cx.listener(Self::key_down))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::paste))
+            .child(header)
+            .child(body)
     }
 }
 
@@ -394,7 +471,7 @@ impl Element for Grid {
         cx: &mut App,
     ) -> Option<Instant> {
         let started = Instant::now();
-        self.view.update(cx, |view, _| {
+        self.view.update(cx, |view, cx| {
             let cell_width = view.cell_width(window);
             let grid = size::fit(
                 f32::from(bounds.size.width),
@@ -403,9 +480,8 @@ impl Element for Grid {
                 terminal::ROW_HEIGHT,
             );
             view.grid_bounds = Some(bounds);
-            view.grid = grid;
+            view.fit(grid, cx);
             let Ok(session) = &mut view.session else { return };
-            session.resize(grid);
             let frame = session.frame();
             view.apply(frame);
             for row in &mut view.rows {
@@ -423,6 +499,21 @@ impl Element for Grid {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
+        prepaint_started: &mut Option<Instant>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // A size still settling keeps the old grid: it must not paint into the next pane.
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            self.paint_rows(bounds, prepaint_started, window, cx);
+        });
+    }
+}
+
+impl Grid {
+    fn paint_rows(
+        &mut self,
+        bounds: Bounds<Pixels>,
         prepaint_started: &mut Option<Instant>,
         window: &mut Window,
         cx: &mut App,
@@ -517,7 +608,8 @@ impl Element for Grid {
 
         if let Some(started) = prepaint_started {
             let prepare = painting.duration_since(*started);
-            eprintln!("atelier: frame prepare {prepare:?}, paint {:?}", painting.elapsed());
+            let resizes = self.view.read(cx).resizes();
+            eprintln!("atelier: frame prepare {prepare:?}, paint {:?}, {resizes} resizes so far", painting.elapsed());
         }
         self.view.update(cx, |view, _| {
             view.rows = rows;
@@ -738,6 +830,56 @@ fn selection_kind(clicks: usize) -> SelectionKind {
 /// Whether the mouse goes to the program: when it asked, unless Shift is held to select.
 fn reports_mouse(modes: Modes, shift: bool) -> bool {
     modes.mouse != MouseMode::Off && !shift
+}
+
+/// When a grid size reaches the program: the first one at once, every later one once it has held
+/// still for `motion::RESIZE_SETTLE`. A divider dragged across many cells, or a window resized
+/// live, then costs the program one resize rather than one per cell crossed.
+#[derive(Default)]
+struct Settle {
+    applied: Option<GridSize>,
+    pending: Option<(GridSize, Instant)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Proposal {
+    /// Resize now.
+    Apply(GridSize),
+    /// Look again at this instant.
+    Wait(Instant),
+    /// Nothing to do.
+    Nothing,
+}
+
+impl Settle {
+    fn propose(&mut self, size: GridSize, now: Instant) -> Proposal {
+        match (self.applied, self.pending) {
+            (None, _) => {
+                self.applied = Some(size);
+                Proposal::Apply(size)
+            }
+            (Some(applied), _) if applied == size => {
+                self.pending = None;
+                Proposal::Nothing
+            }
+            (_, Some((pending, since))) if pending == size => Proposal::Wait(since + RESIZE_SETTLE),
+            _ => {
+                self.pending = Some((size, now));
+                Proposal::Wait(now + RESIZE_SETTLE)
+            }
+        }
+    }
+
+    /// The size to apply now, if one has settled.
+    fn due(&mut self, now: Instant) -> Option<GridSize> {
+        let (size, since) = self.pending?;
+        if now < since + RESIZE_SETTLE {
+            return None;
+        }
+        self.pending = None;
+        self.applied = Some(size);
+        Some(size)
+    }
 }
 
 /// Whether the cursor blinks: only where you would see it blink. Anything else holds it still, and
@@ -992,6 +1134,31 @@ mod tests {
         assert!(reports_mouse(asked, false));
         assert!(!reports_mouse(asked, true));
         assert!(!reports_mouse(Modes::default(), false));
+    }
+
+    #[test]
+    fn a_new_size_reaches_the_program_once_it_holds_still() {
+        let size = |columns| GridSize { columns, lines: 24 };
+        let start = Instant::now();
+        let mut settle = Settle::default();
+        assert_eq!(settle.propose(size(80), start), Proposal::Apply(size(80)), "the first size at once");
+        assert_eq!(settle.propose(size(80), start), Proposal::Nothing);
+
+        // Dragged through 79, 78, 77: each change waits, from its own moment.
+        let step = Duration::from_millis(10);
+        assert_eq!(settle.propose(size(79), start), Proposal::Wait(start + RESIZE_SETTLE));
+        assert_eq!(settle.propose(size(78), start + step), Proposal::Wait(start + step + RESIZE_SETTLE));
+        assert_eq!(settle.propose(size(77), start + step * 2), Proposal::Wait(start + step * 2 + RESIZE_SETTLE));
+        assert_eq!(settle.propose(size(77), start + step * 3), Proposal::Wait(start + step * 2 + RESIZE_SETTLE));
+        assert_eq!(settle.due(start + step * 2 + RESIZE_SETTLE - step), None, "not yet");
+        assert_eq!(settle.due(start + step * 2 + RESIZE_SETTLE), Some(size(77)), "once, settled");
+        assert_eq!(settle.due(start + step * 2 + RESIZE_SETTLE * 2), None);
+        assert_eq!(settle.propose(size(77), start + step * 20), Proposal::Nothing);
+
+        // Back to the applied size before settling: nothing to send.
+        assert!(matches!(settle.propose(size(90), start + step * 30), Proposal::Wait(_)));
+        assert_eq!(settle.propose(size(77), start + step * 31), Proposal::Nothing);
+        assert_eq!(settle.due(start + step * 40 + RESIZE_SETTLE), None);
     }
 
     #[test]

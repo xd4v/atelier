@@ -4,6 +4,7 @@ mod assets;
 mod chrome;
 mod dot;
 mod gallery;
+mod space_view;
 mod terminal_view;
 mod theme;
 
@@ -16,7 +17,7 @@ use gpui::{
 
 use assets::{Assets, FONTS};
 use chrome::Chrome;
-use terminal_view::TerminalView;
+use space_view::SpaceView;
 
 actions!(atelier, [Quit]);
 
@@ -34,6 +35,9 @@ fn main() {
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-c", terminal_view::Copy, Some("Terminal")),
             KeyBinding::new("cmd-v", terminal_view::Paste, Some("Terminal")),
+            KeyBinding::new("cmd-d", space_view::SplitRight, Some("Space")),
+            KeyBinding::new("cmd-shift-d", space_view::SplitDown, Some("Space")),
+            KeyBinding::new("cmd-w", space_view::ClosePane, Some("Space")),
         ]);
         cx.set_menus([Menu::new("atelier").items([MenuItem::action("Quit", Quit)])]);
 
@@ -55,9 +59,11 @@ fn main() {
             if show_gallery {
                 return cx.new(|_| Chrome { main: Some(gallery::slot()), padded: true });
             }
-            let terminal = cx.new(|cx| TerminalView::new(None, window, cx));
-            window.focus(&terminal.focus_handle(cx), cx);
-            cx.new(|_| Chrome { main: Some(Box::new(move |_, _| terminal.clone().into_any_element())), padded: false })
+            let space = cx.new(|cx| SpaceView::new(None, window, cx));
+            if let Some(terminal) = space.read(cx).focused_terminal() {
+                window.focus(&terminal.focus_handle(cx), cx);
+            }
+            cx.new(|_| Chrome { main: Some(Box::new(move |_, _| space.clone().into_any_element())), padded: false })
         })
         .expect("open the main window");
         cx.activate(true);

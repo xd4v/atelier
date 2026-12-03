@@ -115,6 +115,13 @@ pub mod layout {
     pub const STATUS_BAR_PAD: (f32, f32) = (S8, S48);
     pub const STATUS_BAR_GAP: f32 = S16;
     pub const HAIRLINE: f32 = 1.0;
+    /// A pane header: one line of meta text with its padding (vertical, horizontal), over a hairline.
+    pub const PANE_HEADER_PAD: (f32, f32) = (S8, S16);
+    /// The smallest pane a split or a divider leaves: about 20 columns and 2 rows with header and
+    /// padding (not in a mockup).
+    pub const PANE_MIN: (f32, f32) = (176.0, 120.0);
+    /// A divider is drawn as a hairline but grabbed across this width (not in a mockup).
+    pub const DIVIDER_GRAB: f32 = 7.0;
     pub const RADIUS: f32 = S4;
     pub const DOT: f32 = 6.0;
 }
@@ -167,6 +174,8 @@ pub mod motion {
     pub const BREATH_FLOOR: f32 = 0.3;
     /// A breath is slow: this many frames a second are enough, and spare the battery.
     pub const BREATH_FPS: f32 = 30.0;
+    /// How long a pane's new size must hold before its program is told: a drag sends one resize.
+    pub const RESIZE_SETTLE: Duration = Duration::from_millis(100);
 }
 
 /// gpui-base's theme, filled from these tokens so its components (input, scrollbars, popovers) draw

@@ -6,6 +6,7 @@ pub mod date;
 pub mod fs;
 pub mod json;
 pub mod ops;
+pub mod space;
 pub mod task;
 pub mod vault;
 
