@@ -186,6 +186,10 @@ pub mod layout {
     pub const BUTTON_SHORTCUT_STRENGTH: f32 = 0.7;
     /// A menu's item: padding vertical, horizontal (the mockups' `.mi`).
     pub const MENU_ITEM_PAD: (f32, f32) = (6.0, 10.0);
+    /// The file reader (`atelier-file-reader`): its text's padding (vertical, horizontal), and the
+    /// space between a line number and its line.
+    pub const READER_PAD: (f32, f32) = (S16, S16);
+    pub const READER_GUTTER_GAP: f32 = S16;
     /// A menu taller than this scrolls.
     pub const MENU_MAX_HEIGHT: f32 = 280.0;
 

@@ -12,6 +12,7 @@ use gpui::{
 use gpui_base::input::{Input, InputState};
 
 use crate::form::{self, Confirm, NextField, PreviousField};
+use crate::paths::tilde;
 use crate::theme::{colour, layout, text};
 
 /// The board a fresh vault starts with, so the window has one to show (a New board screen is
@@ -53,7 +54,7 @@ impl FirstRun {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> FirstRun {
-        let shown = shown(suggested, home.as_deref());
+        let shown = tilde(suggested, home.as_deref());
         let vault = cx.new(|cx| {
             let mut input = form::input(InputState::new(window, cx));
             input.set_value(shown, window, cx);
@@ -144,7 +145,7 @@ impl FirstRun {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = chosen.await else { return };
             let _ = this.update_in(cx, |first_run, window, cx| {
-                let shown = shown(&path, first_run.home.as_deref());
+                let shown = tilde(&path, first_run.home.as_deref());
                 first_run.vault.update(cx, |input, cx| input.set_value(shown, window, cx));
             });
         })
@@ -308,16 +309,6 @@ impl Render for FirstRun {
     }
 }
 
-/// A path as the vault field shows it: under the home folder, with `~`.
-pub fn shown(path: &Path, home: Option<&Path>) -> String {
-    // `strip_prefix` compares whole components: `/Users/meg` is not under `/Users/me`.
-    match home.and_then(|home| path.strip_prefix(home).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
-}
-
 /// The folder the vault field names: `~` is the home folder; anything else must be a full path.
 pub fn vault_path(text: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     let text = text.trim();
@@ -339,15 +330,6 @@ pub fn vault_path(text: &str, home: Option<&Path>) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_home_folder_is_said_with_a_tilde() {
-        let home = Some(Path::new("/Users/me"));
-        assert_eq!(shown(Path::new("/Users/me/Atelier"), home), "~/Atelier");
-        assert_eq!(shown(Path::new("/Users/me"), home), "~");
-        assert_eq!(shown(Path::new("/Users/meg/Atelier"), home), "/Users/meg/Atelier", "not a prefix of a name");
-        assert_eq!(shown(Path::new("/Volumes/x"), None), "/Volumes/x");
-    }
 
     #[test]
     fn the_vault_field_reads_a_tilde_and_wants_a_full_path() {

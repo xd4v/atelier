@@ -36,6 +36,15 @@ actions!(terminal, [Copy, Paste, ClearPane, ClearScreen]);
 /// The pane's program exited: a space closes the pane unless it is its last.
 pub struct Exited;
 
+/// A file was ⌘-clicked: the space opens it in the reader, at its place.
+pub struct OpenFile {
+    pub path: PathBuf,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+}
+
+impl EventEmitter<OpenFile> for TerminalView {}
+
 /// A name typed for the pane (⌘R); empty clears it.
 pub struct Renamed(pub String);
 
@@ -374,6 +383,23 @@ impl TerminalView {
         self.rows.iter().map(row).collect::<Vec<_>>().join("\n")
     }
 
+    /// The window position just inside a cell's left edge, at its vertical middle: where a test
+    /// points at it.
+    #[cfg(test)]
+    pub fn cell_point(&self, line: usize, column: usize) -> gpui::Point<Pixels> {
+        let bounds = self.grid_bounds.expect("drawn");
+        let cell_width = self.cell_width.expect("measured");
+        point(
+            bounds.origin.x + px(cell_width * column as f32 + 1.0),
+            bounds.origin.y + px(self.row_height * (line as f32 + 0.5)),
+        )
+    }
+
+    /// The folder what the pane shows is relative to (see `Session::folder`).
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.session.as_ref().ok().and_then(Session::folder)
+    }
+
     /// The stretches of screen underlined as a link while ⌘ is held.
     #[cfg(test)]
     pub fn link_spans(&self) -> Spans {
@@ -454,9 +480,7 @@ impl TerminalView {
         let asked = self.link.asked;
         let finding = cx.background_executor().spawn(async move {
             let link = links::find(&text, index, folder.as_deref(), home.as_deref(), links::kind_on_disk)?;
-            // A file opens in the file reader, which waits for its design (§18 item 12): until
-            // then a file is not a link.
-            (!matches!(link.opens, Opens::File { .. })).then(|| (text.spans(link.chars), link.opens))
+            Some((text.spans(link.chars), link.opens))
         });
         self.link._finding = Some(cx.spawn(async move |this, cx| {
             let found = finding.await;
@@ -469,12 +493,15 @@ impl TerminalView {
         }));
     }
 
-    /// Opens what a link names: a folder in Finder, a URL in the browser.
+    /// Opens what a link names: a folder in Finder, a URL in the browser, a file in the reader
+    /// beside the pane (the space opens it).
     fn open_link(&self, opens: &Opens, cx: &mut Context<Self>) {
         match opens {
             Opens::Folder(path) => cx.open_with_system(path),
             Opens::Url(url) => cx.open_url(url),
-            Opens::File { .. } => {}
+            Opens::File { path, line, column } => {
+                cx.emit(OpenFile { path: path.clone(), line: *line, column: *column })
+            }
         }
     }
 
@@ -1292,14 +1319,7 @@ mod tests {
         line: usize,
         column: usize,
     ) -> gpui::Point<Pixels> {
-        view.read_with(cx, |view, _| {
-            let bounds = view.grid_bounds.expect("drawn");
-            let cell_width = view.cell_width.expect("measured");
-            point(
-                bounds.origin.x + px(cell_width * column as f32 + 1.0),
-                bounds.origin.y + px(terminal::ROW_HEIGHT * (line as f32 + 0.5)),
-            )
-        })
+        view.read_with(cx, |view, _| view.cell_point(line, column))
     }
 
     fn link_spans(view: &Entity<TerminalView>, cx: &mut VisualTestContext) -> Spans {
@@ -1325,14 +1345,17 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(link_spans(&view, cx).is_empty(), "a name that is not there never lights up");
-        // A file opens in the file reader, which is not built yet: until then, not a link.
+        // A file is a link too: a click asks the space to open it in the reader.
         let over_hosts = cell_position(&view, cx, 0, 24);
         cx.simulate_mouse_move(over_hosts, None, Modifiers::command());
-        for _ in 0..20 {
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(link_spans(&view, cx).is_empty(), "/etc/hosts waits for the reader");
+        assert!(wait_for(&view, cx, |view, cx| link_spans(view, cx) == [(0, 21..31)]), "{:?}", link_spans(&view, cx));
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let heard = asked.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, open: &OpenFile, _| *heard.borrow_mut() = Some(open.path.clone())).detach()
+        });
+        cx.simulate_click(over_hosts, Modifiers::command());
+        assert_eq!(asked.borrow().as_deref(), Some(std::path::Path::new("/etc/hosts")));
     }
 
     #[gpui::test]

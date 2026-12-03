@@ -10,6 +10,8 @@ mod gallery;
 mod keymap;
 mod new_task;
 mod pane;
+mod paths;
+mod reader;
 mod shell;
 mod space_view;
 mod task_file;

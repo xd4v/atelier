@@ -19,8 +19,9 @@ use gpui::{
     Window, actions, canvas, deferred, div, prelude::FluentBuilder, px,
 };
 
+use crate::reader::ReaderView;
 use crate::task_file::TaskFileView;
-use crate::terminal_view::{Bell, Exited, Renamed, TerminalView};
+use crate::terminal_view::{Bell, Exited, OpenFile, Renamed, TerminalView};
 use crate::theme::{colour, layout, motion};
 use crate::vault_model::VaultModel;
 
@@ -80,9 +81,26 @@ pub struct SpaceView {
     model: Option<Entity<VaultModel>>,
     task: Option<TaskId>,
     /// The task file's pane, while it is open: at most one.
-    task_file: Option<(PaneId, Entity<TaskFileView>)>,
+    /// The panes showing a file rather than a terminal: the task's markdown, the file reader;
+    /// at most one of each.
+    files: BTreeMap<PaneId, FilePane>,
     _subscriptions: HashMap<PaneId, Vec<Subscription>>,
     _on_quit: Option<Subscription>,
+}
+
+/// A pane showing a file.
+enum FilePane {
+    Task(Entity<TaskFileView>),
+    Reader(Entity<ReaderView>),
+}
+
+impl FilePane {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self {
+            FilePane::Task(view) => view.focus_handle(cx),
+            FilePane::Reader(view) => view.focus_handle(cx),
+        }
+    }
 }
 
 struct Saving {
@@ -135,8 +153,10 @@ impl SpaceView {
                     if let Some(agent) = saved.agent {
                         space.agents.insert(pane, agent);
                     }
-                    if saved.task_file && space.task_file.is_none() {
+                    if saved.task_file && space.task_file().is_none() {
                         space.open_task_file(pane, window, cx);
+                    } else if let Some(file) = saved.file.filter(|_| space.reader().is_none()) {
+                        space.open_reader(pane, file, None, None, None, window, cx);
                     } else {
                         space.open(pane, saved.cwd, window, cx);
                     }
@@ -171,13 +191,20 @@ impl SpaceView {
 
     /// The task file's pane, while it is open.
     pub fn task_file(&self) -> Option<&Entity<TaskFileView>> {
-        self.task_file.as_ref().map(|(_, view)| view)
+        self.files.values().find_map(|file| match file {
+            FilePane::Task(view) => Some(view),
+            FilePane::Reader(_) => None,
+        })
+    }
+
+    /// Which pane shows the task file, or the reader.
+    fn file_pane(&self, reader: bool) -> Option<PaneId> {
+        self.files.iter().find(|(_, file)| matches!(file, FilePane::Reader(_)) == reader).map(|(pane, _)| *pane)
     }
 
     /// Closes the task file's pane, or opens it beside the focused pane (the title bar's toggle).
     pub fn toggle_task_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((pane, _)) = &self.task_file {
-            let pane = *pane;
+        if let Some(pane) = self.file_pane(false) {
             self.close(pane, window, cx);
             return;
         }
@@ -196,7 +223,65 @@ impl SpaceView {
         let view = cx.new(|cx| TaskFileView::new(model, task, window, cx));
         // The status bar reads its trouble; the space draws again when it changes.
         self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify())]);
-        self.task_file = Some((pane, view));
+        self.files.insert(pane, FilePane::Task(view));
+    }
+
+    /// The file reader, while it is open.
+    pub fn reader(&self) -> Option<&Entity<ReaderView>> {
+        self.files.values().find_map(|file| match file {
+            FilePane::Reader(view) => Some(view),
+            FilePane::Task(_) => None,
+        })
+    }
+
+    /// Opens a file in the reader beside pane `from` (a ⌘-click there), at `line:column`; the
+    /// reader shows it instead if it is open.
+    pub fn open_file(
+        &mut self,
+        from: PaneId,
+        path: PathBuf,
+        line: Option<u32>,
+        column: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Named from the folder of the pane it was opened from.
+        let folder = self.panes.get(&from).and_then(|terminal| terminal.read(cx).folder());
+        let title = crate::reader::title(&path, folder.as_deref(), std::env::home_dir().as_deref());
+        match self.file_pane(true) {
+            Some(pane) => {
+                if let Some(FilePane::Reader(reader)) = self.files.get(&pane) {
+                    reader.update(cx, |reader, cx| reader.show(path, title, line, column, window, cx));
+                }
+                self.layout.focus(pane);
+            }
+            None => {
+                self.layout.focus(from);
+                let pane = self.layout.split(Axis::Row);
+                self.open_reader(pane, path, Some(title), line, column, window, cx);
+            }
+        }
+        // The reader takes the keyboard: ⌘W closes it.
+        self.focus_pane(window, cx);
+        cx.notify();
+    }
+
+    /// Starts the file reader in a pane of the tree.
+    #[allow(clippy::too_many_arguments)]
+    fn open_reader(
+        &mut self,
+        pane: PaneId,
+        path: PathBuf,
+        title: Option<String>,
+        line: Option<u32>,
+        column: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = title.unwrap_or_else(|| crate::paths::tilde(&path, std::env::home_dir().as_deref()));
+        let view = cx.new(|cx| ReaderView::new(path, title, line, column, window, cx));
+        self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify())]);
+        self.files.insert(pane, FilePane::Reader(view));
     }
 
     /// The task's environment, given to every program in the space.
@@ -214,15 +299,15 @@ impl SpaceView {
     /// What has the keyboard in the focused pane: its terminal, or the task file's editor.
     pub fn focused_handle(&self, cx: &App) -> Option<FocusHandle> {
         let focused = self.layout.focused();
-        match &self.task_file {
-            Some((pane, view)) if *pane == focused => Some(view.focus_handle(cx)),
-            _ => self.panes.get(&focused).map(|terminal| terminal.focus_handle(cx)),
+        match self.files.get(&focused) {
+            Some(file) => Some(file.focus_handle(cx)),
+            None => self.panes.get(&focused).map(|terminal| terminal.focus_handle(cx)),
         }
     }
 
     /// What went wrong saving or restoring the space, or its task file, for the status bar.
     pub fn trouble(&self, cx: &App) -> Option<SharedString> {
-        self.trouble.clone().or_else(|| self.task_file.as_ref().and_then(|(_, view)| view.read(cx).trouble()))
+        self.trouble.clone().or_else(|| self.task_file().and_then(|view| view.read(cx).trouble()))
     }
 
     /// A fresh space of one pane, not saved: for tests.
@@ -249,7 +334,7 @@ impl SpaceView {
             env: HashMap::new(),
             model: None,
             task: None,
-            task_file: None,
+            files: BTreeMap::new(),
             _subscriptions: HashMap::new(),
             _on_quit: None,
         }
@@ -312,7 +397,8 @@ impl SpaceView {
             })
             .collect();
         let agents = self.agents.clone();
-        let task_file = self.task_file.as_ref().map(|(pane, _)| *pane);
+        let task_file = self.file_pane(false);
+        let read = self.file_pane(true).zip(self.reader().map(|reader| reader.read(cx).path().to_path_buf()));
         Some(move || {
             let mut written = last_write.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if *written > number {
@@ -322,7 +408,15 @@ impl SpaceView {
                 .into_iter()
                 .map(|(pane, pid, opened_in)| {
                     let cwd = pid.and_then(working_directory).or(opened_in);
-                    (pane, SavedPane { cwd, agent: agents.get(&pane).cloned(), task_file: task_file == Some(pane) })
+                    (
+                        pane,
+                        SavedPane {
+                            cwd,
+                            agent: agents.get(&pane).cloned(),
+                            task_file: task_file == Some(pane),
+                            file: read.as_ref().filter(|(reader, _)| *reader == pane).map(|(_, path)| path.clone()),
+                        },
+                    )
                 })
                 .collect();
             let saved = SavedSpace { layout, panes };
@@ -371,6 +465,9 @@ impl SpaceView {
                 space.close(pane, window, cx);
             }),
             cx.subscribe(&terminal, |_, _, _: &Bell, cx| cx.emit(Rang)),
+            cx.subscribe_in(&terminal, window, move |space, _, open: &OpenFile, window, cx| {
+                space.open_file(pane, open.path.clone(), open.line, open.column, window, cx);
+            }),
             cx.subscribe_in(&terminal, window, move |space, terminal, renamed: &Renamed, _, cx| {
                 space.layout.rename(pane, &renamed.0);
                 let name = space.layout.name(pane).map(String::from);
@@ -408,7 +505,7 @@ impl SpaceView {
         if !self.layout.close(pane) {
             return;
         }
-        if let Some((_, view)) = self.task_file.take_if(|(file, _)| *file == pane) {
+        if let Some(FilePane::Task(view)) = self.files.remove(&pane) {
             // Saved before it goes, unsaved edits included.
             view.update(cx, |view, cx| view.save_in_background(cx)).detach();
         }
@@ -501,7 +598,7 @@ impl SpaceView {
             Node::Pane(pane) => {
                 let measured = self.measured.clone();
                 let pane = *pane;
-                let count = self.panes.len() + usize::from(self.task_file.is_some());
+                let count = self.panes.len() + self.files.len();
                 let strength = pane_strength(pane == self.layout.focused(), count);
                 // A veil over the finished pane, not opacity on each glyph: it catches no clicks.
                 let veil = (strength < 1.0).then(|| {
@@ -512,8 +609,19 @@ impl SpaceView {
                     .relative()
                     .size_full()
                     .children(self.panes.get(&pane).cloned().map(|terminal| terminal.into_any_element()))
-                    .children(self.task_file.as_ref().filter(|(file, _)| *file == pane).map(|(_, view)| {
-                        div().debug_selector(|| "task-file".into()).size_full().child(view.clone()).into_any_element()
+                    .children(self.files.get(&pane).map(|file| {
+                        match file {
+                            FilePane::Task(view) => div()
+                                .debug_selector(|| "task-file".into())
+                                .size_full()
+                                .child(view.clone())
+                                .into_any_element(),
+                            FilePane::Reader(view) => div()
+                                .debug_selector(|| "file-reader".into())
+                                .size_full()
+                                .child(view.clone())
+                                .into_any_element(),
+                        }
                     }))
                     .children(veil)
                     .child(record(move |bounds| {
@@ -589,8 +697,8 @@ impl Render for SpaceView {
         // every render, which every focus change brings, so it cannot drift.
         let holding = self.panes.iter().find(|(_, terminal)| terminal.focus_handle(cx).contains_focused(window, cx));
         let holding = holding.map(|(pane, _)| *pane).or_else(|| {
-            let (pane, view) = self.task_file.as_ref()?;
-            view.focus_handle(cx).contains_focused(window, cx).then_some(*pane)
+            let (pane, _) = self.files.iter().find(|(_, file)| file.focus_handle(cx).contains_focused(window, cx))?;
+            Some(*pane)
         });
         if let Some(pane) = holding {
             self.layout.focus(pane);
@@ -954,6 +1062,131 @@ mod tests {
     }
 
     /// Waits for the task file pane to show `expected`.
+    /// Waits until the reader shows `expected`.
+    fn until_read(space: &Entity<SpaceView>, cx: &mut VisualTestContext, expected: &str) -> bool {
+        for _ in 0..300 {
+            settle_quick(cx);
+            let shown = space.read_with(cx, |space, cx| {
+                space.reader().map(|reader| reader.read(cx).editor().read(cx).value().to_string())
+            });
+            if shown.as_deref() == Some(expected) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    fn numbered(lines: usize) -> String {
+        (1..=lines).map(|n| format!("line {n}\n")).collect()
+    }
+
+    #[gpui::test]
+    fn a_file_opens_in_the_reader_beside_its_pane_at_its_line(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        vault.write("work/notes.txt", &numbered(300));
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let path = vault.0.join("work/notes.txt");
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path.clone(), Some(120), None, window, cx));
+        assert!(until_read(&space, cx, &numbered(300)));
+        assert_eq!(panes(&space, cx).len(), 3, "the shell, the reader, the task file");
+        let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
+        let line = reader.read_with(cx, |reader, cx| reader.editor().read(cx).cursor_position().line);
+        assert_eq!(line, 119, "at line 120");
+        let focused = cx.update(|window, cx| reader.focus_handle(cx).is_focused(window));
+        assert!(focused, "it takes the keyboard: ⌘W closes it");
+        let (shell, read, file) = (
+            cx.debug_bounds("pane-0").unwrap(),
+            cx.debug_bounds("file-reader").unwrap(),
+            cx.debug_bounds("task-file").unwrap(),
+        );
+        assert!(shell.right() <= read.left() && read.right() <= file.left(), "beside the shell it was opened from");
+    }
+
+    #[gpui::test]
+    fn command_clicking_a_compiler_s_place_opens_it_at_its_line(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        dir.write("src/main.rs", &numbered(5));
+        let script = format!("cd '{}' && printf '  --> src/main.rs:3:5' && exec cat", dir.0.display());
+        let program = with_keymap(cx).map(|_| ("/bin/sh".to_string(), vec!["-c".to_string(), script]));
+        let (space, cx) = cx.add_window_view(|window, cx| SpaceView::new(program, window, cx));
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
+        for _ in 0..300 {
+            settle_quick(cx);
+            if terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("main.rs:3:5")) {
+                break;
+            }
+        }
+        let over = terminal.read_with(cx, |terminal, _| terminal.cell_point(0, 10));
+        cx.simulate_modifiers_change(gpui::Modifiers::command());
+        cx.simulate_mouse_move(over, None, gpui::Modifiers::command());
+        for _ in 0..300 {
+            settle_quick(cx);
+            if !terminal.read_with(cx, |terminal, _| terminal.link_spans()).is_empty() {
+                break;
+            }
+        }
+        cx.simulate_click(over, gpui::Modifiers::command());
+        assert!(until_read(&space, cx, &numbered(5)), "the file, in the reader");
+        let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
+        let at = reader.read_with(cx, |reader, cx| reader.editor().read(cx).cursor_position());
+        assert_eq!((at.line, at.character), (2, 4), "at 3:5");
+    }
+
+    #[gpui::test]
+    fn a_file_that_is_not_text_is_said_with_finder_offered(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        std::fs::create_dir_all(vault.0.join("work")).unwrap();
+        std::fs::write(vault.0.join("work/logo.png"), b"\x89PNG\r\n\x1a\n\0\0\0").unwrap();
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let path = vault.0.join("work/logo.png");
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path, None, None, window, cx));
+        let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
+        for _ in 0..300 {
+            settle_quick(cx);
+            if reader.read_with(cx, |reader, _| reader.content().is_some()) {
+                break;
+            }
+        }
+        assert_eq!(reader.read_with(cx, |reader, _| reader.content().cloned()), Some(crate::reader::Content::NotText));
+        assert!(cx.debug_bounds("reader-said").is_some() && cx.debug_bounds("show-in-finder").is_some());
+    }
+
+    #[gpui::test]
+    fn a_second_file_takes_the_reader_and_command_w_closes_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        vault.write("work/a.txt", "a\n");
+        vault.write("work/b.txt", "b\n");
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let (a, b) = (vault.0.join("work/a.txt"), vault.0.join("work/b.txt"));
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), a, None, None, window, cx));
+        assert!(until_read(&space, cx, "a\n"));
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), b, None, None, window, cx));
+        assert!(until_read(&space, cx, "b\n"));
+        assert_eq!(panes(&space, cx).len(), 3, "one reader, showing the newer file");
+        cx.dispatch_action(ClosePane);
+        settle(cx);
+        assert!(space.read_with(cx, |space, _| space.reader().is_none()));
+        assert_eq!(panes(&space, cx).len(), 2);
+    }
+
+    #[gpui::test]
+    fn the_reader_follows_the_file_and_comes_back_with_its_space(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        vault.write("work/live.txt", "before\n");
+        let path = vault.0.join("work/live.txt");
+        {
+            let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+            space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path.clone(), None, None, window, cx));
+            assert!(until_read(&space, cx, "before\n"));
+            std::fs::write(&path, "after, by an agent\n").unwrap();
+            assert!(until_read(&space, cx, "after, by an agent\n"), "it follows the file");
+            space.update(cx, |space, cx| space.save_now(cx));
+        }
+        let saved = space_file::load(&vault.0, &task()).unwrap().unwrap();
+        assert!(saved.panes.values().any(|pane| pane.file.as_deref() == Some(path.as_path())), "remembered");
+    }
+
     fn until_text(file: &Entity<TaskFileView>, cx: &mut VisualTestContext, expected: &str) -> bool {
         for _ in 0..200 {
             cx.run_until_parked();
@@ -986,8 +1219,9 @@ mod tests {
         layout.rename(right, "server");
         layout.focus(PaneId(0));
         let mut panes = BTreeMap::new();
-        panes.insert(PaneId(0), SavedPane { cwd: Some("/gone/away".into()), agent: None, task_file: false });
-        panes.insert(right, SavedPane { cwd: Some(api.clone()), agent: None, task_file: false });
+        panes
+            .insert(PaneId(0), SavedPane { cwd: Some("/gone/away".into()), agent: None, task_file: false, file: None });
+        panes.insert(right, SavedPane { cwd: Some(api.clone()), agent: None, task_file: false, file: None });
         let saved = SavedSpace { layout: layout.clone(), panes };
         space_file::save(&vault.0, &task(), &saved).unwrap();
 

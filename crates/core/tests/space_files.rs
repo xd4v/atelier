@@ -21,7 +21,7 @@ fn sample() -> SavedSpace {
     let right = layout.split(Axis::Row);
     layout.rename(right, "server");
     let mut panes = BTreeMap::new();
-    panes.insert(right, SavedPane { cwd: Some("/work/api".into()), agent: None, task_file: false });
+    panes.insert(right, SavedPane { cwd: Some("/work/api".into()), agent: None, task_file: false, file: None });
     SavedSpace { layout, panes }
 }
 
@@ -63,15 +63,17 @@ fn every_pane_reopens_in_a_folder_that_is_there() {
     let mut layout = Layout::default();
     let (second, third) = (layout.split(Axis::Row), layout.split(Axis::Column));
     let mut panes = BTreeMap::new();
-    panes.insert(PaneId(0), SavedPane { cwd: Some(api.clone()), agent: None, task_file: false });
-    panes.insert(second, SavedPane { cwd: Some(gone), agent: None, task_file: false });
+    panes.insert(PaneId(0), SavedPane { cwd: Some(api.clone()), agent: None, task_file: false, file: None });
+    panes.insert(second, SavedPane { cwd: Some(gone), agent: None, task_file: false, file: None });
+    panes.insert(third, SavedPane { file: Some(api.join("notes.md")), ..SavedPane::default() });
     space_file::save(&vault.0, &task(), &SavedSpace { layout: layout.clone(), panes }).unwrap();
     let reopened = space_file::load_to_reopen(&vault.0, &task(), fallback).unwrap();
     assert_eq!(reopened.layout, layout);
     let cwd = |pane| reopened.panes[&pane].cwd.clone();
-    assert_eq!(cwd(PaneId(0)), Some(api));
+    assert_eq!(cwd(PaneId(0)), Some(api.clone()));
     assert_eq!(cwd(second), Some(fallback.into()), "its folder is gone");
-    assert_eq!(cwd(third), Some(fallback.into()), "no folder was saved");
+    assert_eq!(cwd(third), None, "the file reader has no folder");
+    assert_eq!(reopened.panes[&third].file, Some(api.join("notes.md")), "even a file gone stays the reader's");
 }
 
 #[test]

@@ -29,6 +29,8 @@ pub struct SavedPane {
     pub agent: Option<AgentSession>,
     /// The task's markdown, not a terminal.
     pub task_file: bool,
+    /// The file reader, showing this file, not a terminal.
+    pub file: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +58,9 @@ impl SavedSpace {
             }
             if saved.task_file {
                 fields.push(("task_file".into(), Json::Bool(true)));
+            }
+            if let Some(file) = &saved.file {
+                fields.push(("file".into(), Json::str(file.to_string_lossy())));
             }
             Json::Object(fields)
         });
@@ -91,8 +96,9 @@ impl SavedSpace {
             });
             let cwd = entry.get("cwd").and_then(Json::as_str).map(PathBuf::from);
             let task_file = entry.get("task_file") == Some(&Json::Bool(true));
-            if cwd.is_some() || agent.is_some() || task_file {
-                panes.insert(id, SavedPane { cwd, agent, task_file });
+            let file = entry.get("file").and_then(Json::as_str).map(PathBuf::from);
+            if cwd.is_some() || agent.is_some() || task_file || file.is_some() {
+                panes.insert(id, SavedPane { cwd, agent, task_file, file });
             }
         }
         let layout = Layout::restore(root, focused, names).map_err(|why| invalid(&why))?;
@@ -171,7 +177,8 @@ pub fn load_to_reopen(vault: &Path, task: &TaskId, fallback: &Path) -> Result<Sa
     let mut space = load(vault, task)?.unwrap_or_else(fresh);
     for pane in space.layout.panes() {
         let saved = space.panes.entry(pane).or_default();
-        if !saved.task_file {
+        // The task file and the file reader show a file, not a folder.
+        if !saved.task_file && saved.file.is_none() {
             saved.cwd = Some(reopen_in(saved.cwd.as_deref(), Path::is_dir, fallback));
         }
     }
@@ -208,13 +215,14 @@ mod tests {
         layout.rename(right, "server");
         layout.focus(right);
         let mut panes = BTreeMap::new();
-        panes.insert(PaneId(0), SavedPane { cwd: Some("/work/api".into()), agent: None, task_file: false });
+        panes.insert(PaneId(0), SavedPane { cwd: Some("/work/api".into()), agent: None, task_file: false, file: None });
         panes.insert(
             below,
             SavedPane {
                 cwd: Some("/work/web".into()),
                 agent: Some(AgentSession { harness: "claude".into(), session: "abc123".into() }),
                 task_file: false,
+                file: None,
             },
         );
         SavedSpace { layout, panes }
@@ -283,6 +291,15 @@ mod tests {
         space.panes.entry(pane).or_default().task_file = true;
         let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
         assert!(back.panes[&pane].task_file);
+    }
+
+    #[test]
+    fn the_file_reader_pane_is_remembered() {
+        let mut space = sample();
+        let pane = space.layout.panes()[0];
+        space.panes.entry(pane).or_default().file = Some("/work/api/src/main.rs".into());
+        let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
+        assert_eq!(back.panes[&pane].file.as_deref(), Some(Path::new("/work/api/src/main.rs")));
     }
 
     #[test]
