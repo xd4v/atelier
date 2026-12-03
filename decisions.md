@@ -346,6 +346,7 @@ Rules:
 - MCP server and CLI share the same core crate and the same socket protocol.
 - **No tool call waits longer than 60 seconds.** `run` returns at once; `wait_for_exit` waits at most 60 seconds, then returns `still running · 2m 14s` with the last output line, so the agent gets its turn back and can answer you. A run you stopped returns `stopped by the user after 2m 14s`, so the agent knows it was your call, not a failure.
 - The server's instructions tell agents to use `run` for anything that may take more than a few seconds, so long work lands in a pane you can see (§6 Space).
+- As built (M3.4): the file tools are each one `core::actions::Action`, the same `atl` runs, answered with what `atl --json` says; the vault is read on each call, so what the app or a person changed is seen. A failure an agent can act on is a tool result marked `isError`, in words. In a task's pane, `task` defaults to the pane's own (`TASK_ID`), and `update_task` moves a task to review only with a `summary`, written to its work log in the same write. Checked against the real agents: Claude Code 2.1.336 created a task and moved its pane's own to review; Codex 0.173 did the same through its own MCP client, given `env_vars = ["TASK_ID"]` (Codex starts MCP servers with a filtered environment) and asking approval for each tool call until trusted. Both first probe a newer `server/discover` (MCP `2026-07-28`), then fall back to `initialize`, which is what Atelier speaks for now.
 
 ---
 
