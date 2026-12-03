@@ -1,6 +1,6 @@
 # Task folders and worktrees (M2.4): plan
 
-- **Status:** agreed with David (2026-12-03); building.
+- **Status:** built (M2.4).
 - **Spec:** decisions.md §5; execution plan M2.4.
 
 ## Where
