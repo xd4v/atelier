@@ -1,24 +1,282 @@
 //! The one theme module (decisions.md §16, `mockups/atelier-type-and-colour.html`). Every colour,
 //! size, spacing and duration a view uses comes from here; views never hardcode a value.
+//!
+//! Colours are typed `const`s, so a view cannot pass a stray hex. Measures the mockups use off the
+//! 4 · 8 · 16 · 24 · 32 · 48 scale are kept faithful and named in `layout`.
 
-/// The window ground.
-pub const GROUND: u32 = 0x0E0F13;
+use gpui::Rgba;
 
-/// The default window size in points, the frame every mockup is drawn in.
-pub const WINDOW_SIZE: (f32, f32) = (1440.0, 900.0);
+/// An opaque colour from its `0xRRGGBB` value.
+pub const fn hex(rgb: u32) -> Rgba {
+    Rgba { r: channel(rgb, 16), g: channel(rgb, 8), b: channel(rgb, 0), a: 1.0 }
+}
+
+const fn channel(rgb: u32, shift: u32) -> f32 {
+    ((rgb >> shift) & 0xff) as f32 / 255.0
+}
+
+/// The whole palette is the spec (§16), golden-tested; screens adopt each colour as they land.
+#[allow(dead_code)]
+pub mod colour {
+    use super::hex;
+    use gpui::Rgba;
+
+    pub const GROUND: Rgba = hex(0x0E0F13);
+    pub const HAIRLINE: Rgba = hex(0x1D1E24);
+    pub const TEXT: Rgba = hex(0xE6E6EA);
+    pub const TEXT_SECONDARY: Rgba = hex(0x8B8D98);
+    /// Lime: only where an agent is working.
+    pub const AGENT: Rgba = hex(0xC9FF3B);
+    /// Blue: only where you can act.
+    pub const YOU: Rgba = hex(0x7C9CFF);
+    pub const YOU_HOVER: Rgba = hex(0xA3B8FF);
+    /// Coral: only for what failed. Text and dots, never fills.
+    pub const FAILED: Rgba = hex(0xFF7A6B);
+    /// The idle dot's ring.
+    pub const IDLE_RING: Rgba = hex(0x5C5F6B);
+    /// The signed-off dot, and quiet separators (`/`, `·`).
+    pub const QUIET: Rgba = hex(0x4A4C55);
+    /// Input borders.
+    pub const BORDER: Rgba = hex(0x2A2B32);
+    /// A control under the pointer.
+    pub const HOVER: Rgba = hex(0x1A1B21);
+    /// The current row (the open board in the sidebar).
+    pub const SELECTED: Rgba = hex(0x16171C);
+}
+
+pub mod text {
+    use gpui::FontWeight;
+
+    /// Bundled with the app (§16), never assumed installed.
+    pub const FAMILY: &str = "JetBrains Mono";
+    /// Task titles, boards, body.
+    pub const BODY: f32 = 14.0;
+    /// Meta, terminals, status bar, card titles.
+    pub const META: f32 = 12.0;
+    pub const REGULAR: FontWeight = FontWeight::NORMAL;
+    pub const SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
+    /// Line height as a multiple of the size.
+    pub const LINE_HEIGHT: f32 = 1.5;
+}
+
+/// The spacing scale: 4 · 8 · 16 · 24 · 32 · 48. The whole scale is the spec, used or not yet.
+#[allow(dead_code)]
+pub mod space {
+    pub const S4: f32 = 4.0;
+    pub const S8: f32 = 8.0;
+    pub const S16: f32 = 16.0;
+    pub const S24: f32 = 24.0;
+    pub const S32: f32 = 32.0;
+    pub const S48: f32 = 48.0;
+}
+
+/// Measures of the window chrome, from `mockups/atelier-board.html`. Values off the spacing scale
+/// are the mockup's own, kept faithful.
+pub mod layout {
+    use super::space::*;
+
+    /// The default window size: the frame every mockup is drawn in.
+    pub const WINDOW_SIZE: (f32, f32) = (1440.0, 900.0);
+    pub const TITLE_BAR_HEIGHT: f32 = 40.0;
+    pub const TITLE_BAR_PAD_LEFT: f32 = 20.0;
+    pub const TITLE_BAR_PAD_RIGHT: f32 = 12.0;
+    pub const TITLE_BAR_GAP: f32 = S16;
+    /// The native traffic lights: three 12 px buttons, 8 px apart.
+    pub const TRAFFIC_LIGHT: f32 = 12.0;
+    pub const TRAFFIC_LIGHTS_WIDTH: f32 = TRAFFIC_LIGHT * 3.0 + S8 * 2.0;
+    /// The mockup's spacer between the traffic lights and the icons.
+    pub const AFTER_TRAFFIC_LIGHTS: f32 = S4;
+    pub const ICON_BUTTON: f32 = 28.0;
+    /// Icons are 16 px, drawn with a 1.2 px stroke (in their SVG files).
+    pub const ICON: f32 = S16;
+    pub const ICON_GAP: f32 = S4;
+    pub const BREADCRUMB_INSET: f32 = S4;
+    pub const BREADCRUMB_GAP: f32 = 12.0;
+    pub const SIDEBAR_WIDTH: f32 = 200.0;
+    /// Padding of the sidebar's list: top, sides, bottom.
+    pub const SIDEBAR_PAD: (f32, f32, f32) = (S16, S16, 20.0);
+    /// Padding of the sidebar's bottom row: vertical, horizontal.
+    pub const SIDEBAR_FOOTER_PAD: (f32, f32) = (3.0, S16);
+    /// Padding of the main area: top, sides, bottom.
+    pub const MAIN_PAD: (f32, f32, f32) = (S24, S48, S48);
+    /// Padding of the status bar: vertical, horizontal.
+    pub const STATUS_BAR_PAD: (f32, f32) = (S8, S48);
+    pub const STATUS_BAR_GAP: f32 = S16;
+    pub const HAIRLINE: f32 = 1.0;
+    pub const RADIUS: f32 = S4;
+    pub const DOT: f32 = 6.0;
+}
+
+/// Motion. Feel dials: change one per round, by name.
+pub mod motion {
+    use std::time::Duration;
+
+    /// One breath of a working agent's dot (`thinking` in §7).
+    pub const BREATH: Duration = Duration::from_millis(2400);
+    /// The dot's opacity at the bottom of a breath.
+    pub const BREATH_FLOOR: f32 = 0.3;
+    /// A breath is slow: this many frames a second are enough, and spare the battery.
+    pub const BREATH_FPS: f32 = 30.0;
+}
+
+/// gpui-base's theme, filled from these tokens so its components (input, scrollbars, popovers) draw
+/// in Atelier's colours, type and radius rather than their own defaults.
+pub fn base_theme() -> gpui_base::Theme {
+    use gpui::{Hsla, px};
+    use gpui_base::{ColorTokens, TextStyleToken, Theme, ThemeAppearance};
+
+    let mut theme = Theme::default();
+    theme.appearance = ThemeAppearance::Dark;
+
+    let hsla = Hsla::from;
+    let mut c = ColorTokens::dark();
+    c.background = hsla(colour::GROUND);
+    c.surface = hsla(colour::GROUND);
+    c.foreground = hsla(colour::TEXT);
+    c.surface_foreground = hsla(colour::TEXT);
+    c.muted = hsla(colour::HOVER);
+    c.muted_foreground = hsla(colour::TEXT_SECONDARY);
+    c.accent = hsla(colour::HOVER);
+    c.accent_foreground = hsla(colour::TEXT);
+    c.secondary = hsla(colour::SELECTED);
+    c.secondary_foreground = hsla(colour::TEXT);
+    // Blue is where you can act: the primary control, the focus ring.
+    c.primary = hsla(colour::YOU);
+    c.primary_foreground = hsla(colour::GROUND);
+    c.ring = hsla(colour::YOU);
+    c.destructive = hsla(colour::FAILED);
+    c.destructive_foreground = hsla(colour::GROUND);
+    c.border = hsla(colour::HAIRLINE);
+    c.input = hsla(colour::BORDER);
+    // No mockup draws a text selection yet: a neutral wash keeps blue for what you can act on.
+    c.selection = hsla(colour::BORDER);
+    theme.tokens.colors = c;
+
+    let style = |size: f32| {
+        let mut style = TextStyleToken::default();
+        style.size = px(size);
+        style.line_height = px(size * text::LINE_HEIGHT);
+        style.weight = text::REGULAR;
+        style
+    };
+    let t = &mut theme.tokens.typography;
+    t.sans = text::FAMILY.into();
+    t.mono = text::FAMILY.into();
+    t.xs = style(text::META);
+    t.mono_md = style(text::META);
+    for size in [&mut t.sm, &mut t.md, &mut t.lg, &mut t.xl] {
+        *size = style(text::BODY);
+    }
+
+    let r = &mut theme.tokens.radius;
+    for radius in [&mut r.sm, &mut r.md, &mut r.lg, &mut r.xl] {
+        *radius = px(layout::RADIUS);
+    }
+    theme
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn to_hex(c: Rgba) -> u32 {
+        let byte = |v: f32| (v * 255.0).round() as u32;
+        assert_eq!(c.a, 1.0);
+        byte(c.r) << 16 | byte(c.g) << 8 | byte(c.b)
+    }
+
     /// Golden values: a change here is a change to the visual system, so it changes §16 first.
     #[test]
     fn colours_match_the_spec() {
-        assert_eq!(GROUND, 0x0E0F13);
+        use colour::*;
+        let golden = [
+            (GROUND, 0x0E0F13),
+            (HAIRLINE, 0x1D1E24),
+            (TEXT, 0xE6E6EA),
+            (TEXT_SECONDARY, 0x8B8D98),
+            (AGENT, 0xC9FF3B),
+            (YOU, 0x7C9CFF),
+            (YOU_HOVER, 0xA3B8FF),
+            (FAILED, 0xFF7A6B),
+            (IDLE_RING, 0x5C5F6B),
+            (QUIET, 0x4A4C55),
+            (BORDER, 0x2A2B32),
+            (HOVER, 0x1A1B21),
+            (SELECTED, 0x16171C),
+        ];
+        for (i, (token, value)) in golden.into_iter().enumerate() {
+            assert_eq!(to_hex(token), value, "token {i}: #{value:06X}");
+        }
     }
 
     #[test]
-    fn window_matches_the_mockup_frame() {
+    fn gpui_base_draws_with_our_tokens() {
+        use gpui::{Hsla, px};
+        let theme = base_theme();
+        assert_eq!(theme.appearance, gpui_base::ThemeAppearance::Dark);
+        let c = theme.tokens.colors;
+        let hsla = |rgba: Rgba| Hsla::from(rgba);
+        assert_eq!(
+            (c.background, c.surface, c.foreground),
+            (hsla(colour::GROUND), hsla(colour::GROUND), hsla(colour::TEXT))
+        );
+        assert_eq!((c.muted, c.muted_foreground), (hsla(colour::HOVER), hsla(colour::TEXT_SECONDARY)));
+        assert_eq!((c.accent, c.accent_foreground), (hsla(colour::HOVER), hsla(colour::TEXT)));
+        assert_eq!((c.primary, c.ring, c.destructive), (hsla(colour::YOU), hsla(colour::YOU), hsla(colour::FAILED)));
+        assert_eq!((c.border, c.input), (hsla(colour::HAIRLINE), hsla(colour::BORDER)));
+        let t = &theme.tokens.typography;
+        assert_eq!((t.sans.as_ref(), t.mono.as_ref()), (text::FAMILY, text::FAMILY));
+        assert_eq!(
+            (t.xs.size, t.xs.line_height, t.sm.size, t.md.size, t.xl.size),
+            (px(12.), px(18.), px(14.), px(14.), px(14.))
+        );
+        assert_eq!((theme.tokens.radius.sm, theme.tokens.radius.md, theme.tokens.radius.lg), (px(4.), px(4.), px(4.)));
+    }
+
+    #[test]
+    fn type_matches_the_spec() {
+        use gpui::FontWeight;
+        assert_eq!((text::BODY, text::META), (14.0, 12.0));
+        assert_eq!((text::REGULAR, text::SEMIBOLD), (FontWeight::NORMAL, FontWeight::SEMIBOLD));
+        assert_eq!(text::LINE_HEIGHT, 1.5);
+    }
+
+    #[test]
+    fn spacing_is_the_scale() {
+        use space::*;
+        assert_eq!([S4, S8, S16, S24, S32, S48], [4.0, 8.0, 16.0, 24.0, 32.0, 48.0]);
+    }
+
+    #[test]
+    fn chrome_matches_the_board_mockup() {
+        use layout::*;
         assert_eq!(WINDOW_SIZE, (1440.0, 900.0));
+        assert_eq!(
+            (TITLE_BAR_HEIGHT, TITLE_BAR_PAD_LEFT, TITLE_BAR_PAD_RIGHT, TITLE_BAR_GAP),
+            (40.0, 20.0, 12.0, 16.0)
+        );
+        assert_eq!((TRAFFIC_LIGHT, TRAFFIC_LIGHTS_WIDTH, AFTER_TRAFFIC_LIGHTS), (12.0, 52.0, 4.0));
+        assert_eq!((ICON_BUTTON, ICON, ICON_GAP), (28.0, 16.0, 4.0));
+        assert_eq!((BREADCRUMB_INSET, BREADCRUMB_GAP), (4.0, 12.0));
+        assert_eq!((SIDEBAR_WIDTH, SIDEBAR_PAD, SIDEBAR_FOOTER_PAD), (200.0, (16.0, 16.0, 20.0), (3.0, 16.0)));
+        assert_eq!((MAIN_PAD, STATUS_BAR_PAD, STATUS_BAR_GAP), ((24.0, 48.0, 48.0), (8.0, 48.0), 16.0));
+        assert_eq!((HAIRLINE, RADIUS, DOT), (1.0, 4.0, 6.0));
+    }
+
+    #[test]
+    fn the_sidebar_and_status_bar_bottoms_line_up() {
+        // The sidebar's bottom row (an icon button) and the status bar (one line of meta text) meet
+        // the same hairline in the mockup: both are 34 px tall.
+        use layout::*;
+        let sidebar_footer = SIDEBAR_FOOTER_PAD.0 * 2.0 + ICON_BUTTON;
+        let status_bar = STATUS_BAR_PAD.0 * 2.0 + text::META * text::LINE_HEIGHT;
+        assert_eq!((sidebar_footer, status_bar), (34.0, 34.0));
+    }
+
+    #[test]
+    fn motion_matches_the_task_states_mockup() {
+        use std::time::Duration;
+        assert_eq!(motion::BREATH, Duration::from_millis(2400));
+        assert_eq!((motion::BREATH_FLOOR, motion::BREATH_FPS), (0.3, 30.0));
     }
 }

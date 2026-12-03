@@ -1,39 +1,50 @@
 //! The Atelier desktop app. Thin GPUI wiring: all logic lives in `atelier-core`.
 
+mod assets;
+mod chrome;
+mod dot;
+mod gallery;
 mod theme;
 
+use std::borrow::Cow;
+
 use gpui::{
-    App, Bounds, Context, KeyBinding, Menu, MenuItem, TitlebarOptions, Window, WindowBounds, WindowOptions, actions,
-    div, prelude::*, px, rgb, size,
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, actions, point,
+    px, size,
 };
+
+use assets::{Assets, FONTS};
+use chrome::Chrome;
 
 actions!(atelier, [Quit]);
 
-/// The window's root view. Empty until the chrome lands (M1.1).
-struct Workspace;
-
-impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().bg(rgb(theme::GROUND))
-    }
-}
-
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
+    gpui_platform::application().with_assets(Assets).run(|cx: &mut App| {
         gpui_base::init(cx);
+        *gpui_base::Theme::global_mut(cx) = theme::base_theme();
+        if let Err(e) = cx.text_system().add_fonts(FONTS.map(Cow::Borrowed).to_vec()) {
+            // No window exists yet to show it in; the app still runs on the system's fallback font.
+            eprintln!("atelier: could not load the bundled JetBrains Mono: {e}");
+        }
 
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.set_menus([Menu::new("atelier").items([MenuItem::action("Quit", Quit)])]);
 
-        let (width, height) = theme::WINDOW_SIZE;
-        let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+        let show_gallery = std::env::var_os("ATELIER_GALLERY").is_some();
+        let (width, height) = theme::layout::WINDOW_SIZE;
+        let (light_x, light_y) = chrome::traffic_light_position();
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some("atelier".into()), ..Default::default() }),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("atelier".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(light_x), px(light_y))),
+            }),
             ..Default::default()
         };
-        cx.open_window(options, |_, cx| cx.new(|_| Workspace)).expect("open the main window");
+        cx.open_window(options, |_, cx| cx.new(|_| Chrome { main: show_gallery.then(gallery::slot) }))
+            .expect("open the main window");
         cx.activate(true);
     });
 }

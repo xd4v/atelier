@@ -424,6 +424,7 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `
 - A hairline before a box. Space before a hairline.
 - Spacing in 4 · 8 · 16 · 24 · 32 · 48.
 - The one solid fill in the product: the blue **Sign off** button.
+- Selected text is washed in `#2A2B32`, a neutral grey: blue stays for what you can act on.
 
 ### Logotype
 - The word `atelier`, lowercase, JetBrains Mono. No mark; an icon comes later.

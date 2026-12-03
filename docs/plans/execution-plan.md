@@ -115,6 +115,10 @@ regression is a number, not a feeling.
   pixel-faithful to `atelier-board`.
 - **Done when:** David confirms the chrome is loyal to `screenshots/atelier-board.png` in spacing
   and colour.
+- *Shifted:* the chrome's measures are also checked by headless layout tests (GPUI's
+  `test-support`), and `ATELIER_GALLERY=1` shows the type, colour and task-state sheets drawn with
+  the real tokens, font and dot, to judge against their screenshots. JetBrains Mono 2.304 (400,
+  600) is bundled; gpui-base's theme is filled from our tokens.
 
 ### M1.2 One terminal pane · PLAN FIRST · §13
 - `portable-pty` + `alacritty_terminal`, output read and parsed off-thread, rendered by our own
