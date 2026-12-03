@@ -26,14 +26,21 @@ pub struct VaultModel {
     moves: HashMap<PathBuf, String>,
     /// Files changed by someone else while a move was being written: read again after it.
     read_after_move: HashSet<PathBuf>,
+    /// The number of the last read applied, by file; and of the last whole reload.
+    applied: HashMap<PathBuf, u64>,
+    reloaded: u64,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
 
 /// What the background read of a batch of changes found.
 pub(crate) enum Update {
-    Files { changes: Vec<Change>, unreadable: Vec<String> },
-    Reload(std::io::Result<Vault>),
+    Files {
+        changes: Vec<Read>,
+        unreadable: Vec<String>,
+    },
+    /// The whole vault read again, numbered as a read: anything read before it is older.
+    Reload(std::io::Result<Vault>, u64),
 }
 
 impl EventEmitter<VaultChanged> for VaultModel {}
@@ -79,6 +86,8 @@ impl VaultModel {
             problems,
             moves: HashMap::new(),
             read_after_move: HashSet::new(),
+            applied: HashMap::new(),
+            reloaded: 0,
             _watcher: watcher,
             _follow: follow,
         }
@@ -90,29 +99,38 @@ impl VaultModel {
                 // A file with a move being written is the move's to report, once written: the
                 // watcher would show the columns it passes through on the way.
                 let mut changes = changes;
-                changes.retain(|change| {
-                    let (Change::Written { path, .. } | Change::Removed { path }) = change;
+                changes.retain(|read| {
+                    let path = read.path();
+                    // A read older than one already applied (a watcher's, finishing after a
+                    // move's own read) would show the file as it was: dropped.
+                    if self.applied.get(path).is_some_and(|&seq| seq > read.seq) || read.seq < self.reloaded {
+                        return false;
+                    }
                     let ours = self.moves.contains_key(path);
                     if ours {
                         // Someone else may have changed it too: read once the move is written.
-                        self.read_after_move.insert(path.clone());
+                        self.read_after_move.insert(path.to_path_buf());
                     }
                     !ours
                 });
+                for read in &changes {
+                    self.applied.insert(read.path().to_path_buf(), read.seq);
+                }
                 let mut boards: Vec<String> =
-                    changes.into_iter().filter_map(|change| self.vault.apply(change)).collect();
+                    changes.into_iter().filter_map(|read| self.vault.apply(read.change)).collect();
                 boards.dedup();
                 self.trouble = unreadable.first().map(|why| why.clone().into());
                 for board in boards {
                     cx.emit(VaultChanged(Some(board)));
                 }
             }
-            Update::Reload(Ok(vault)) => {
+            Update::Reload(Ok(vault), seq) => {
+                self.reloaded = seq;
                 self.vault = vault;
                 self.trouble = None;
                 cx.emit(VaultChanged(None));
             }
-            Update::Reload(Err(e)) => self.trouble = Some(format!("cannot read the vault again: {e}").into()),
+            Update::Reload(Err(e), _) => self.trouble = Some(format!("cannot read the vault again: {e}").into()),
         }
         self.problems = problems_note(&self.vault.problems()).map(SharedString::from);
         cx.notify();
@@ -237,6 +255,33 @@ fn problems_note(problems: &[Problem]) -> Option<String> {
     })
 }
 
+/// A file as read from disk, numbered in the order reads finished: a later read of a file is at
+/// least as new, so an older one arriving after it is dropped.
+pub(crate) struct Read {
+    pub change: Change,
+    pub seq: u64,
+}
+
+impl Read {
+    /// A change numbered now: as new as any read so far.
+    pub(crate) fn now(change: Change) -> Read {
+        Read { change, seq: next_read() }
+    }
+
+    fn path(&self) -> &Path {
+        let (Change::Written { path, .. } | Change::Removed { path }) = &self.change;
+        path
+    }
+}
+
+/// Reads finished so far, in this process.
+static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The number of a read just finished: higher than every earlier one.
+fn next_read() -> u64 {
+    READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
 /// Reads what a batch of watcher events changed: each board file once, or the whole vault when a
 /// board folder moved or the system lost track. Disk work, off the UI thread.
 fn read(root: &Path, events: Vec<Event>) -> Update {
@@ -246,7 +291,10 @@ fn read(root: &Path, events: Vec<Event>) -> Update {
     for event in events {
         match refresh_for(root, &event.path, event.rescan) {
             Refresh::Ignore => {}
-            Refresh::Reload => return Update::Reload(Vault::load(root)),
+            Refresh::Reload => {
+                let vault = Vault::load(root);
+                return Update::Reload(vault, next_read());
+            }
             Refresh::File(path) => {
                 files.insert(path);
             }
@@ -264,18 +312,18 @@ fn read(root: &Path, events: Vec<Event>) -> Update {
 
 /// One board file as it now is on disk (`path` relative to `root`): its contents and time, or
 /// gone; and why, if it is there but cannot be read.
-fn read_file(root: &Path, path: PathBuf) -> (Change, Option<String>) {
+fn read_file(root: &Path, path: PathBuf) -> (Read, Option<String>) {
     let read = std::fs::File::open(root.join(&path)).and_then(|mut file| {
         let mut contents = String::new();
         std::io::Read::read_to_string(&mut file, &mut contents)?;
         Ok((contents, file.metadata().and_then(|m| m.modified()).ok()))
     });
     match read {
-        Ok((contents, modified)) => (Change::Written { path, contents, modified }, None),
+        Ok((contents, modified)) => (Read::now(Change::Written { path, contents, modified }), None),
         Err(e) => {
             let why =
                 (e.kind() != std::io::ErrorKind::NotFound).then(|| format!("cannot read {}: {e}", path.display()));
-            (Change::Removed { path }, why)
+            (Read::now(Change::Removed { path }), why)
         }
     }
 }
@@ -324,7 +372,7 @@ pub mod tests {
         assert_eq!(pending, [Event { path: root.to_path_buf(), rescan: true }]);
         gather(&mut pending, vec![event(1)], root);
         assert_eq!(pending.len(), 1, "once a reload is due, nothing more is kept");
-        assert!(matches!(read(root, pending), Update::Reload(_)));
+        assert!(matches!(read(root, pending), Update::Reload(..)));
     }
 
     #[test]
