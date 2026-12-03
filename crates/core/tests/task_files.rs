@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use common::TempDir;
 
-use atelier_core::fs::write_atomic;
+use atelier_core::fs::{write_atomic, write_if_unchanged};
 use atelier_core::task::{EditError, FileError, Task};
 
 const TASK: &str = "---\nstatus: todo\n---\n\n# Undo for task moves\n";
@@ -20,6 +20,21 @@ fn write_atomic_replaces_the_file_and_leaves_nothing_behind() {
     write_atomic(&path, b"new").unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "new");
     assert_eq!(dir.names(), ["undo-task-moves.md"]);
+}
+
+#[test]
+fn write_if_unchanged_writes_only_over_what_was_read() {
+    let dir = TempDir::new();
+    let path = dir.file("settings.json", "as read");
+    assert!(write_if_unchanged(&path, Some("as read"), b"ours").unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "ours");
+    // Someone else wrote meanwhile: theirs is kept, and the caller is told.
+    fs::write(&path, "theirs").unwrap();
+    assert!(!write_if_unchanged(&path, Some("ours"), b"again").unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+    let missing = dir.0.join("missing.json");
+    assert!(write_if_unchanged(&missing, None, b"new").unwrap(), "none read, none there");
+    assert!(!write_if_unchanged(&missing, None, b"over").unwrap(), "one appeared");
 }
 
 #[test]

@@ -376,28 +376,36 @@ impl Profile {
             return Ok(());
         }
         let file = self.file();
-        let current = self.read()?;
-        let written = match self.harness {
-            Harness::Pi => pi_extension(atl),
-            harness => add_hooks(current.as_deref(), atl, harness)
-                .map_err(|why| format!("{} was left as it is: {why}", file.display()))?,
-        };
         let record = self.record(backups);
-        let kept = Record::load(&record)?;
+        // A backup kept by an earlier connect (an atl since moved) is the one to go back to.
+        let earlier = Record::load(&record)?;
         let folder = file.parent().unwrap_or(&self.folder);
-        let (original, made_folder) = match kept {
-            // Connected before (an atl since moved): the first backup is the one to go back to.
-            Some(kept) => (kept.original, kept.made_folder),
-            None => (current, !folder.exists()),
-        };
-        let write = |path: &Path, text: &str| -> Result<(), String> {
-            let parent = path.parent().unwrap_or(Path::new("/"));
-            std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
-            crate::fs::write_atomic(path, text.as_bytes()).map_err(|e| format!("cannot write {}: {e}", path.display()))
-        };
-        // The backup first: a config is never changed without it.
-        write(&record, &Record { file: file.clone(), original, made_folder, written: written.clone() }.to_json())?;
-        write(&self.target(), &written)
+        let made_folder = earlier.as_ref().map_or(!folder.exists(), |earlier| earlier.made_folder);
+        // The agent may rewrite its config while we do (a `/model` switch): written only over what
+        // was read, else read again, a few times.
+        for _ in 0..ATTEMPTS {
+            let current = self.read()?;
+            let written = match self.harness {
+                Harness::Pi => pi_extension(atl),
+                harness => add_hooks(current.as_deref(), atl, harness)
+                    .map_err(|why| format!("{} was left as it is: {why}", file.display()))?,
+            };
+            let original = earlier.as_ref().map_or(current.clone(), |earlier| earlier.original.clone());
+            // The backup first: a config is never changed without it.
+            private_backups(backups, &record)?;
+            let kept = Record { file: file.clone(), original, made_folder, written: written.clone() };
+            write_file(&record, &kept.to_json())?;
+            let target = self.target();
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
+            }
+            if crate::fs::write_if_unchanged(&target, current.as_deref(), written.as_bytes())
+                .map_err(|e| format!("cannot write {}: {e}", file.display()))?
+            {
+                return Ok(());
+            }
+        }
+        Err(format!("{} kept changing while Atelier wrote to it: try again", file.display()))
     }
 
     /// Takes Atelier's hooks out. If the file is still exactly what Atelier wrote, it goes back as
@@ -405,30 +413,34 @@ impl Profile {
     /// Atelier's hooks come out and the rest stays.
     pub fn disconnect(&self, backups: &Path) -> Result<(), String> {
         let file = self.file();
-        let current = self.read()?;
         let record = self.record(backups);
         let kept = Record::load(&record)?;
         let remove = |path: &Path| match std::fs::remove_file(path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("cannot remove {}: {e}", path.display())),
             _ => Ok(()),
         };
-        let target = self.target();
-        let write = |text: &str| {
-            crate::fs::write_atomic(&target, text.as_bytes())
-                .map_err(|e| format!("cannot write {}: {e}", file.display()))
-        };
-        match (&kept, current) {
-            (Some(kept), Some(current)) if current == kept.written => match &kept.original {
-                Some(original) => write(original)?,
-                None => remove(&file)?,
-            },
-            (_, None) => {}
-            (_, Some(current)) => match self.harness {
-                Harness::Pi => remove(&file)?,
-                _ => write(
-                    &remove_hooks(&current).map_err(|why| format!("{} was left as it is: {why}", file.display()))?,
-                )?,
-            },
+        let mut done = false;
+        for _ in 0..ATTEMPTS {
+            let current = self.read()?;
+            let next = match (&kept, &current) {
+                (Some(kept), Some(current)) if *current == kept.written => kept.original.clone(),
+                (_, None) => None,
+                (_, Some(_)) if self.harness == Harness::Pi => None,
+                (_, Some(current)) => {
+                    Some(remove_hooks(current).map_err(|why| format!("{} was left as it is: {why}", file.display()))?)
+                }
+            };
+            done = match next {
+                Some(text) => crate::fs::write_if_unchanged(&self.target(), current.as_deref(), text.as_bytes())
+                    .map_err(|e| format!("cannot write {}: {e}", file.display()))?,
+                None => remove(&file).map(|()| true)?,
+            };
+            if done {
+                break;
+            }
+        }
+        if !done {
+            return Err(format!("{} kept changing while Atelier wrote to it: try again", file.display()));
         }
         // A folder Atelier made for its file goes with it, if nothing else is in it.
         if kept.as_ref().is_some_and(|kept| kept.made_folder)
@@ -445,6 +457,34 @@ impl Profile {
             self.folder.to_string_lossy().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
         backups.join(format!("{}{folder}.json", self.harness.name()))
     }
+}
+
+/// How many times a write is tried while the agent keeps rewriting its config.
+const ATTEMPTS: usize = 3;
+
+/// Makes the backups folder and a record's file private before anything is written in them: a
+/// backup holds what the config holds (an `env` may have secrets).
+fn private_backups(backups: &Path, record: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(backups)
+        .map_err(|e| format!("cannot make {}: {e}", backups.display()))?;
+    if !record.exists() {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(record)
+            .map_err(|e| format!("cannot write {}: {e}", record.display()))?;
+    }
+    Ok(())
+}
+
+/// Writes a file atomically, keeping the permissions of the one it replaces.
+fn write_file(path: &Path, text: &str) -> Result<(), String> {
+    crate::fs::write_atomic(path, text.as_bytes()).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 /// What a connect kept: the file as it was (`None`: there was none), whether Atelier made its
@@ -473,6 +513,11 @@ impl Record {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("cannot read Atelier's backup {}: {e}", path.display())),
         };
+        // Made private, then cut off before a byte of it: the config was never touched (the
+        // backup is always written first), so there is nothing to go back to.
+        if text.is_empty() {
+            return Ok(None);
+        }
         let unreadable = || format!("Atelier's backup {} is unreadable", path.display());
         let json = Json::parse(&text).map_err(|_| unreadable())?;
         Ok(Some(Record {

@@ -55,6 +55,21 @@ fn connecting_and_disconnecting_gives_back_the_very_bytes() {
 }
 
 #[test]
+fn a_config_only_you_can_read_stays_so_and_so_does_its_backup() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let profile = claude(&dir, Some(&fixture("claude-like-yours.json")));
+    fs::set_permissions(profile.file(), fs::Permissions::from_mode(0o600)).unwrap();
+    profile.connect(atl(), &backups(&dir)).unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&profile.file()), 0o600, "its env may hold secrets");
+    let backup = fs::read_dir(backups(&dir)).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(mode(&backup), 0o600, "the backup holds the same");
+    profile.disconnect(&backups(&dir)).unwrap();
+    assert_eq!(mode(&profile.file()), 0o600);
+}
+
+#[test]
 fn a_file_that_was_not_there_is_not_there_after() {
     let dir = TempDir::new();
     let profile = claude(&dir, None);
@@ -97,6 +112,29 @@ fn a_config_that_cannot_be_read_is_left_alone() {
     assert!(why.contains("not valid JSON"), "{why}");
     assert_eq!(fs::read_to_string(profile.file()).unwrap(), original, "untouched");
     assert!(!backups(&dir).exists() || fs::read_dir(backups(&dir)).unwrap().count() == 0, "nothing kept");
+}
+
+#[test]
+fn a_connect_cut_off_before_its_backup_was_written_does_not_block_the_next() {
+    let dir = TempDir::new();
+    let original = fixture("claude-like-yours.json");
+    let profile = claude(&dir, Some(&original));
+    // The private file made, then Atelier gone before a byte of it: the config was never touched.
+    let record = record_of(&profile, &dir);
+    fs::create_dir_all(backups(&dir)).unwrap();
+    fs::write(&record, "").unwrap();
+    profile.connect(atl(), &backups(&dir)).unwrap();
+    profile.disconnect(&backups(&dir)).unwrap();
+    assert_eq!(fs::read_to_string(profile.file()).unwrap(), original, "back byte for byte");
+}
+
+/// Where a connect keeps `profile`'s backup, found by connecting elsewhere and looking.
+fn record_of(profile: &Profile, dir: &TempDir) -> PathBuf {
+    let scratch = dir.0.join("scratch-backups");
+    profile.connect(atl(), &scratch).unwrap();
+    let name = fs::read_dir(&scratch).unwrap().next().unwrap().unwrap().file_name();
+    profile.disconnect(&scratch).unwrap();
+    backups(dir).join(name)
 }
 
 #[test]

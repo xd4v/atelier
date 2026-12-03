@@ -27,6 +27,22 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     written
 }
 
+/// Writes `contents` over `path` atomically, only if it still holds `read` (`None`: nothing there):
+/// whether it did. Another writer between the read and now (an agent rewriting its own config) is
+/// never written over.
+pub fn write_if_unchanged(path: &Path, read: Option<&str>, contents: &[u8]) -> io::Result<bool> {
+    let now = match fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if now.as_deref() != read {
+        return Ok(false);
+    }
+    write_atomic(path, contents)?;
+    Ok(true)
+}
+
 /// Creates `path` with `contents`, atomically, and only if nothing is there yet: never overwrites.
 /// The file is written in full beside `path`, then linked to it: a link fails rather than replaces
 /// when the name is taken, so two creators can never overwrite each other.
