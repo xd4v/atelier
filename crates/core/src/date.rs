@@ -12,6 +12,11 @@ pub fn today() -> String {
     {
         return date;
     }
+    utc_today()
+}
+
+/// Today as `YYYY-MM-DD` in UTC: no process to ask, so cheap anywhere.
+pub fn utc_today() -> String {
     let seconds = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
     format!("{year:04}-{month:02}-{day:02}")

@@ -212,3 +212,20 @@ fn a_team_s_vault_is_cloned_and_must_be_a_vault() {
     let why = invalid(ops::clone_vault(&not_a_vault.to_string_lossy(), &dir.0.join("other")));
     assert!(why.contains("not a vault"), "{why}");
 }
+
+#[test]
+fn a_task_is_checked_then_written() {
+    let dir = vault_with_a_task();
+    let vault = Vault::load(&dir.0).unwrap();
+    let repos = ["github.com/org/api"];
+    let new = NewTask { id: Some("fix-auth"), repos: &repos, spec: "Refresh.", ..new_task("core", "Fix auth") };
+    let ready = ops::check_task(&dir.0, &vault, &new).unwrap();
+    assert_eq!(ready.id.as_str(), "fix-auth");
+    assert_eq!(ready.path, dir.0.join("boards/core/fix-auth.md"));
+    assert!(!ready.path.exists(), "checking writes nothing");
+    ops::write_task(&ready).unwrap();
+    assert_eq!(fs::read_to_string(&ready.path).unwrap(), ready.contents);
+    assert!(invalid(ops::write_task(&ready)).contains("already"), "never over a file");
+    let taken = NewTask { id: Some("undo-task-moves"), ..new_task("core", "T") };
+    assert!(invalid(ops::check_task(&dir.0, &vault, &taken)).contains("already a task"));
+}

@@ -86,38 +86,9 @@ pub fn create_board(
 
 /// Creates a task file. Returns its id and path.
 pub fn create_task(root: &Path, vault: &Vault, new: &NewTask<'_>) -> Result<(TaskId, PathBuf), OpError> {
-    let board =
-        vault.board(new.board).ok_or_else(|| OpError::Invalid(format!("no board `{}` in this vault", new.board)))?;
-    let status = new.status.unwrap_or(&board.config().columns[0]);
-    check_column(board, status)?;
-    let id = match new.id {
-        Some(raw) => {
-            let id = TaskId::parse(raw).map_err(|e| OpError::Invalid(e.to_string()))?;
-            if vault.is_taken(id.as_str()) {
-                let boards: Vec<&str> = vault.boards().filter(|b| b.task(&id).is_some()).map(|b| b.name()).collect();
-                return Err(OpError::Invalid(format!("`{id}` is already a task in {}", boards.join(", "))));
-            }
-            id
-        }
-        None => TaskId::suggest(new.title, |id| {
-            vault.is_taken(id) || TaskId::parse(id).is_ok_and(|id| task_path(root, board.name(), &id).exists())
-        }),
-    };
-    let mut contents = Task::template(new.title, status, new.created, new.spec).map_err(edit_refused)?;
-    if !new.repos.is_empty() {
-        let mut task = Task::from_raw(&contents).map_err(|e| OpError::Invalid(e.to_string()))?;
-        let repos = new.repos.iter().map(|repo| repo.to_string()).collect();
-        task.set_field("repos", Value::List(repos)).map_err(edit_refused)?;
-        contents = task.to_raw().to_string();
-    }
-    let path = task_path(root, board.name(), &id);
-    write_new(&path, contents.as_bytes()).map_err(|e| match e.kind() {
-        io::ErrorKind::AlreadyExists => {
-            OpError::Invalid(format!("a file `{id}.md` is already in board `{}`", board.name()))
-        }
-        _ => OpError::Io(e),
-    })?;
-    Ok((id, path))
+    let ready = check_task(root, vault, new)?;
+    write_task(&ready)?;
+    Ok((ready.id, ready.path))
 }
 
 /// The id a new task titled `title` would get in `board` (§3), for showing before it is made.
@@ -170,6 +141,54 @@ pub fn clone_vault(remote: &str, root: &Path) -> Result<(), OpError> {
         return Err(OpError::Invalid(format!("{remote} is not a vault: it has no boards/ folder")));
     }
     Ok(())
+}
+
+/// A new task checked against the vault and ready to write: its id, its file and what goes in it.
+/// Checking needs the vault (the UI thread holds it); writing does not (off the UI thread).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ready {
+    pub id: TaskId,
+    pub path: PathBuf,
+    pub contents: String,
+}
+
+/// Checks a new task against the vault without writing anything.
+pub fn check_task(root: &Path, vault: &Vault, new: &NewTask<'_>) -> Result<Ready, OpError> {
+    let board =
+        vault.board(new.board).ok_or_else(|| OpError::Invalid(format!("no board `{}` in this vault", new.board)))?;
+    let status = new.status.unwrap_or(&board.config().columns[0]);
+    check_column(board, status)?;
+    let id = match new.id {
+        Some(raw) => {
+            let id = TaskId::parse(raw).map_err(|e| OpError::Invalid(e.to_string()))?;
+            if vault.is_taken(id.as_str()) {
+                let boards: Vec<&str> = vault.boards().filter(|b| b.task(&id).is_some()).map(|b| b.name()).collect();
+                return Err(OpError::Invalid(format!("`{id}` is already a task in {}", boards.join(", "))));
+            }
+            id
+        }
+        None => suggest_id(root, vault, board.name(), new.title),
+    };
+    let mut contents = Task::template(new.title, status, new.created, new.spec).map_err(edit_refused)?;
+    if !new.repos.is_empty() {
+        let mut task = Task::from_raw(&contents).map_err(|e| OpError::Invalid(e.to_string()))?;
+        let repos = new.repos.iter().map(|repo| repo.to_string()).collect();
+        task.set_field("repos", Value::List(repos)).map_err(edit_refused)?;
+        contents = task.to_raw().to_string();
+    }
+    Ok(Ready { path: task_path(root, board.name(), &id), id, contents })
+}
+
+/// Writes a checked task, never over a file already there.
+pub fn write_task(ready: &Ready) -> Result<(), OpError> {
+    write_new(&ready.path, ready.contents.as_bytes()).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => OpError::Invalid(format!(
+            "a file `{}.md` is already in {}",
+            ready.id,
+            ready.path.parent().map(|p| p.display().to_string()).unwrap_or_default()
+        )),
+        _ => OpError::Io(e),
+    })
 }
 
 /// Moves a task to another column of its board.
