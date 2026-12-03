@@ -162,12 +162,14 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ### Space (opening a task)
 - **A terminal pane by default**; panes split right (⌘D) and down (⇧⌘D).
-- Focus moves between panes by direction (⌥⌘ + arrow): the nearest pane on that side, then the one overlapping most. ⌃⇧H / J / K / L move the focused pane's nearest divider that way, 5% of its split a press; ⌃⇧⌘= evens out the splits, nested ones included; ⌘R renames the pane in its header (Return or clicking away keeps the name, Escape leaves it), and the name lives with the pane.
+- Focus moves between panes by direction (⌥⌘ + arrow): the nearest pane on that side, then the one overlapping most. ⌃⇧H / J / K / L move the focused pane's nearest divider that way, 5% of its split a press; ⌃⇧⌘= evens out the splits, nested ones included; ⌘R renames the focused tab in its pane's strip (Return or clicking away keeps the name, Escape leaves it), and the name lives with the tab.
 - With more than one pane, the focused one is drawn at full strength and the others at 65%, so where you are reads at a glance (the caret alone does not).
 - Panes meet on a 1 px hairline, grabbed across 7 px; no pane gets smaller than 176 × 120 px (about 20 columns and 2 rows). A pane's new size reaches its program once it has held still for 100 ms, so a drag costs one resize. A pane closes when its program exits, except the last, which shows how it ended.
-- **⇧⌘T reopens the pane you last closed** in this space; pressed again, the one before (the last 10, kept while the app runs). It comes back where it was: beside the same pane at the same ratio while that pane is still there, else split right of the focused one. A shell reopens in its last folder, under its name; an agent pane resumes its session and comes back waiting on you, as on relaunch. Its old output does not come back: its program has ended.
-- **Pane header:** for an agent, its harness and model plus its state on the right (`● Claude Opus 5.5 high · thinking`, `● Claude Haiku 5.5 · needs permission`); for a shell, `zsh`; for the task file, `drag-cards.md` with edit and preview icons.
-- Several agents can work in one space; each pane carries its own state.
+- **⇧⌘T reopens the tab you last closed** in this space; pressed again, the one before (the last 10, kept while the app runs). It comes back where it was: in its pane at its place in the strip; a pane closed with its last tab comes back beside the same pane at the same ratio while that pane is still there, else split right of the focused one. A shell reopens in its last folder, under its name; an agent pane resumes its session and comes back waiting on you, as on relaunch. Its old output does not come back: its program has ended.
+- **Tabs in panes**, as in cmux: a pane holds one or more terminals as tabs, side by side in a strip along its top. ⌘T opens a shell tab in the focused pane, in the focused tab's folder; ⇧⌘] and ⇧⌘[ step through them, ⌃1 to ⌃9 pick one by place; ⌘W closes the focused tab, and its pane with its last. A tab drags along its strip, or onto another pane's strip; ⌥⇧⌘[ / ⌥⇧⌘] move it along the strip and ⌥⇧⌘ + arrow into the next pane that way. ⌘D and ⇧⌘D split into a new pane with one shell tab.
+- **Every tab carries its own dot.** An agent in a tab you are not looking at still shows lime or blue on that tab, so splitting never has to be the only way to keep an agent in view; ⇧⌘U opens the waiting tab itself. With one tab, the strip is the pane header as drawn in `atelier-space`; the second tab is what makes it a row of tabs (§18 item 14). A tab is what the agent protocol calls a pane: the pane id in its environment, `atl status`, `read_pane` and `run` all name the tab.
+- **Tab header:** for an agent, its harness and model plus its state on the right (`● Claude Opus 5.5 high · thinking`, `● Claude Haiku 5.5 · needs permission`); for a shell, `zsh`; for the task file, `drag-cards.md` with edit and preview icons.
+- Several agents can work in one space; each tab carries its own state.
 - **A running command says so.** The pane header shows it with its elapsed time (`cargo test · 2m 14s`), and `quiet 1m` in grey once it has printed nothing for 60 seconds: slow keeps printing, stuck goes quiet. The task row's meta line says the same (`task-store · cargo test · 4m`).
 - **Long runs pop into view.** A command an agent starts with MCP `run` gets a real terminal pane beside the agent's, shown once it has run for 10 seconds (quick commands never flash a pane), without taking keyboard focus. Ctrl-C stops it (twice insists), ⌘W closes and stops it. Its header settles to `ok · 2m 10s`, `failed · exit 101` in coral, or `stopped by you · 2m 14s` in grey. A successful run folds away when the agent's turn ends; a failed one stays until you close it.
 - **When an agent uses its own shell instead,** its `PreToolUse`/`PostToolUse` hooks still put `running cargo test · 1m 04s` in its pane header, and Esc in that pane interrupts it as the harness always does. Atelier only observes those commands; it never rewrites one.
@@ -195,7 +197,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - Matches across all boards in **titles · bodies · commands**, each hit with its board · column and the line it matched (`body :8`, `cmd :41`). Footer: "7 matches in 4 tasks · 2 boards".
 
 ### Commands (⇧⌘P)
-- A command palette: Split pane right (⌘D), Split pane down (⇧⌘D), Close pane (⌘W), Move pane to a new window, Rename pane, Sync now, …
+- A command palette: Split pane right (⌘D), Split pane down (⇧⌘D), Close tab (⌘W), Move pane to a new window, Rename tab, Sync now, …
 
 ### App menu
 - Settings (⌘,), Shortcuts (⌘/), Theme (dark), Agents (claude · pi), Check for updates, Quit (⌘Q).
@@ -227,12 +229,17 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Send back | ⇧⌘↵ |
   | **panes** | |
   | Split right / down | ⌘D / ⇧⌘D |
-  | Close pane | ⌘W |
-  | Reopen closed pane | ⇧⌘T |
+  | Close tab (its pane with the last) | ⌘W |
+  | Reopen closed tab | ⇧⌘T |
+  | New tab | ⌘T |
+  | Next / previous tab | ⇧⌘] / ⇧⌘[ |
+  | Tab 1 to 9 | ⌃1 to ⌃9 |
+  | Move tab left / right in its strip | ⌥⇧⌘[ / ⌥⇧⌘] |
+  | Move tab to the pane left / right / up / down | ⌥⇧⌘ + arrow |
   | Focus pane left / right / up / down | ⌥⌘← / ⌥⌘→ / ⌥⌘↑ / ⌥⌘↓ |
   | Resize pane | ⌃⇧H / J / K / L |
   | Even out splits | ⌃⇧⌘= |
-  | Rename pane | ⌘R |
+  | Rename tab | ⌘R |
   | Edit or preview | ⇧⌘V |
   | Clear the pane, scrollback included | ⌘K |
   | Clear screen, keep scrollback | ⇧⌘K |
@@ -544,10 +551,11 @@ Still to draw:
 7. ~~**Away from the window:** the macOS notification and Dock badge when an agent starts waiting.~~ Drawn: `atelier-notifications` (§7).
 8. **Settings → General.**
 9. **Light theme.**
-10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 26, in the same four groups.
+10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 31, in the same four groups.
 11. **Find in a terminal pane** (§6 Open).
 12. **The file reader** (§6 Space, ⌘-click). Drawn and built (M2.6): `atelier-file-reader`. The brief: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).
 13. **The task menu** (§6 Board, right-click), and the confirmation when deleting a task with live agents. The column menu is the pattern.
+14. **Tabs in a pane** (§6 Space): the strip with two or more tabs, each with its dot, name and close; the focused tab; a tab being dragged and where it would land. With one tab it stays the pane header of `atelier-space`.
 
 ---
 

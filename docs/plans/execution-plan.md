@@ -202,6 +202,23 @@ regression is a number, not a feeling.
   reopens as a shell in its folder.
 - **Done when:** close three panes, ⇧⌘T three times, and the layout matches the one before the
   first close, ratios included.
+- *Shifted:* with tabs (M1.8) the stack holds closed tabs, a pane closed with its last tab among
+  them; a tab comes back in its pane at its place in the strip. Built after M1.8, or with it.
+
+### M1.8 Tabs in panes · DESIGN FIRST (the strip with 2+ tabs, §18 item 14) · §6 Space
+- In `core::space`, pure and tested: a pane holds an ordered list of tabs and a focused one; new,
+  close (the pane goes with its last), next and previous, by number, move along the strip, move
+  to the pane that way. The focused pane's focused tab is what keys reach.
+- The space file (`.atelier/spaces/`, M1.5) stores tabs per pane: schema version up, and a file
+  from before reads as one tab per pane.
+- A tab is the terminal the protocol already calls a pane: its own PTY, pane id in its
+  environment, its own state in the rollup (M3.2), so `atl status`, `read_pane` and `run` need no
+  change. A tab out of view keeps running and keeps its dot on its tab; ⇧⌘U focuses that tab.
+- Keys from §6 in the M1.4 keymap: ⌘T, ⇧⌘] / ⇧⌘[, ⌃1 to ⌃9, ⌥⇧⌘[ / ⌥⇧⌘], ⌥⇧⌘ + arrow; ⌘W
+  and ⌘R move from pane to tab. Tabs drag along their strip and onto another pane's.
+- **Done when:** the strip matches its mockup by screenshot; the tab model is fully unit-tested;
+  an agent in a hidden tab turns its tab blue within a frame of `atl status waiting`; a space
+  saved with tabs reopens with them, and one saved before tabs reopens as it was.
 
 ---
 
@@ -391,7 +408,7 @@ Each matches its mockup by screenshot.
 - [ ] **M5.2 Views and the filter query**, New view on ⌘F from a board · PLAN FIRST (the query grammar) · `atelier-board-views-menu`, `atelier-new-view`
 - [ ] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu`
-- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 26 first (§18 item 10); rebinding edits the M1.4 keymap
+- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 31 first (§18 item 10); rebinding edits the M1.4 keymap
 - [ ] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · blocked on M3.2, M2.3 and a signed bundle: `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, diff, General, light theme** · DESIGN FIRST (§18)
 
