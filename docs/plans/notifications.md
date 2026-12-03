@@ -43,14 +43,13 @@ and its badge counts what waits on you, and can be turned off.
    (grouping) and the notification identifier (merging); no sound unless turned on. The action and
    a click on the banner open the task's space. The badge through `NSDockTile`.
 3. **The lens.** The Dock icon's lens follows the status bar: lime while agents work, blue while
-   something waits on you, unlit otherwise. Needs the app icon as an asset and a Dock tile drawn
-   per state.
+   something waits on you, unlit otherwise. The three images exist (`crates/app/icon/states/`,
+   see its README and decisions.md §2); set through `NSApplication.applicationIconImage`, only on
+   a state change.
 4. **Settings › Notifications**: the soft sound, the badge on or off. Not drawn yet beyond the
    rule; designed before built.
 
 ## Open
 
-- **The app icon**: the mockup draws one (a grid of nine lenses, one lit blue). §2 says an icon
-  comes later, drawn separately: is this the one?
 - **The soft sound**: which one.
 - **The terminal bell (BEL)**: decided, never notifies (§16 Terminal).
