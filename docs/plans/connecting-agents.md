@@ -1,6 +1,6 @@
 # Connecting agents (M3.3): plan
 
-- **Status:** decided, with the investigation of all three agents; building next.
+- **Status:** built (M3.3).
 - **Spec:** decisions.md §6 Settings › Agents (`atelier-settings-agents`), §6 Space (restore on
   relaunch, agent pane headers), §7, execution plan M3.3.
 
