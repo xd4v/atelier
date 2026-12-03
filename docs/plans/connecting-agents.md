@@ -135,14 +135,15 @@ login was never copied (a refresh in a copy can rotate the real one out).
   payload says `needs permission` even without words of its own (Codex).
 - **After an approval, an agent says nothing until the tool ends.** `PostToolUse` now matches any
   tool, so an approved edit is working again as soon as it is made; an approved long command
-  stays `needs permission` while it runs (Open: see below).
+  would stay `needs permission` while it runs, so Enter answers it (below).
 - **Codex asks once:** "Hooks need review: 5 hooks are new or changed", Trust all and continue.
 
-## Open
+## Decided after the check (David)
 
-- **An approved long command still reads `needs permission` until it ends:** no hook fires between
-  approval and the run. Proposed: a keystroke into the pane of an agent waiting on a permission
-  turns it back to working (you have answered); needs David's call.
+- **Enter answers a permission prompt.** No hook fires between an approval and the run, so Enter
+  in the pane of an agent asking a permission turns it back to working, running what it asked to
+  (`running cargo test · 0s`). Only Enter, as only sending a message starts a turn: typing, or
+  moving through the choices, answers nothing. A denial ends the turn, and its `Stop` says done.
 
 ## Not in M3.3
 
