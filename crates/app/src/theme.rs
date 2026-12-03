@@ -11,6 +11,12 @@ pub const fn hex(rgb: u32) -> Rgba {
     Rgba { r: channel(rgb, 16), g: channel(rgb, 8), b: channel(rgb, 0), a: 1.0 }
 }
 
+/// A colour as `#RRGGBB`, the way §16 writes it.
+pub fn hex_string(colour: Rgba) -> String {
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", byte(colour.r), byte(colour.g), byte(colour.b))
+}
+
 const fn channel(rgb: u32, shift: u32) -> f32 {
     ((rgb >> shift) & 0xff) as f32 / 255.0
 }
@@ -77,6 +83,8 @@ pub mod layout {
 
     /// The default window size: the frame every mockup is drawn in.
     pub const WINDOW_SIZE: (f32, f32) = (1440.0, 900.0);
+    /// The smallest window: the sidebar, the main area's padding and one board column still fit.
+    pub const WINDOW_MIN_SIZE: (f32, f32) = (640.0, 400.0);
     pub const TITLE_BAR_HEIGHT: f32 = 40.0;
     pub const TITLE_BAR_PAD_LEFT: f32 = 20.0;
     pub const TITLE_BAR_PAD_RIGHT: f32 = 12.0;
@@ -179,12 +187,6 @@ pub fn base_theme() -> gpui_base::Theme {
 mod tests {
     use super::*;
 
-    fn to_hex(c: Rgba) -> u32 {
-        let byte = |v: f32| (v * 255.0).round() as u32;
-        assert_eq!(c.a, 1.0);
-        byte(c.r) << 16 | byte(c.g) << 8 | byte(c.b)
-    }
-
     /// Golden values: a change here is a change to the visual system, so it changes §16 first.
     #[test]
     fn colours_match_the_spec() {
@@ -204,8 +206,9 @@ mod tests {
             (HOVER, 0x1A1B21),
             (SELECTED, 0x16171C),
         ];
-        for (i, (token, value)) in golden.into_iter().enumerate() {
-            assert_eq!(to_hex(token), value, "token {i}: #{value:06X}");
+        for (token, value) in golden {
+            assert_eq!(token.a, 1.0);
+            assert_eq!(hex_string(token), format!("#{value:06X}"));
         }
     }
 
@@ -231,6 +234,20 @@ mod tests {
             (px(12.), px(18.), px(14.), px(14.), px(14.))
         );
         assert_eq!((theme.tokens.radius.sm, theme.tokens.radius.md, theme.tokens.radius.lg), (px(4.), px(4.), px(4.)));
+    }
+
+    #[test]
+    fn hex_strings_read_like_the_spec() {
+        assert_eq!(hex_string(colour::GROUND), "#0E0F13");
+        assert_eq!(hex_string(colour::AGENT), "#C9FF3B");
+    }
+
+    #[test]
+    fn the_smallest_window_still_holds_the_chrome() {
+        use layout::*;
+        assert_eq!(WINDOW_MIN_SIZE, (640.0, 400.0));
+        let one_column = 220.0; // the board's narrowest column, `minmax(220px, 1fr)`
+        assert!(WINDOW_MIN_SIZE.0 >= SIDEBAR_WIDTH + MAIN_PAD.1 * 2.0 + one_column);
     }
 
     #[test]

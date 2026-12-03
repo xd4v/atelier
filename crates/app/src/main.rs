@@ -33,6 +33,7 @@ fn main() {
 
         let show_gallery = std::env::var_os("ATELIER_GALLERY").is_some();
         let (width, height) = theme::layout::WINDOW_SIZE;
+        let (min_width, min_height) = theme::layout::WINDOW_MIN_SIZE;
         let (light_x, light_y) = chrome::traffic_light_position();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))),
@@ -41,6 +42,7 @@ fn main() {
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(light_x), px(light_y))),
             }),
+            window_min_size: Some(size(px(min_width), px(min_height))),
             ..Default::default()
         };
         cx.open_window(options, |_, cx| cx.new(|_| Chrome { main: show_gallery.then(gallery::slot) }))

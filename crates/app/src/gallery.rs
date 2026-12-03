@@ -7,7 +7,16 @@ use gpui::{AnyElement, App, IntoElement, ParentElement, Rgba, Styled, Window, di
 
 use crate::chrome::Slot;
 use crate::dot::{DotState, dot};
-use crate::theme::{colour, layout, space, text};
+use crate::theme::{colour, hex_string, layout, space, text};
+
+/// The sheet's own layout, from `mockups/atelier-type-and-colour.html` (a 12-column grid at 1440):
+/// the widths of the label, primary and secondary columns, a swatch, and the 12 px gaps the sheet
+/// uses between a swatch and its label and between a dot and its name.
+const LABEL_WIDTH: f32 = 140.0;
+const PRIMARY_WIDTH: f32 = 380.0;
+const SECONDARY_WIDTH: f32 = 280.0;
+const SWATCH_WIDTH: f32 = 96.0;
+const SHEET_GAP: f32 = 12.0;
 
 /// The gallery as the main area's slot.
 pub fn slot() -> Slot {
@@ -43,11 +52,11 @@ fn row() -> gpui::Div {
 fn type_rows() -> impl IntoElement {
     let sample = |label: &str, size: f32, weight, primary: &str, other: &str, used: &str| {
         row()
-            .child(div().w(px(140.)).child(secondary(label)))
-            .child(div().w(px(380.)).text_size(px(size)).font_weight(weight).child(primary.to_string()))
+            .child(div().w(px(LABEL_WIDTH)).child(secondary(label)))
+            .child(div().w(px(PRIMARY_WIDTH)).text_size(px(size)).font_weight(weight).child(primary.to_string()))
             .child(
                 div()
-                    .w(px(280.))
+                    .w(px(SECONDARY_WIDTH))
                     .text_size(px(size))
                     .font_weight(weight)
                     .text_color(colour::TEXT_SECONDARY)
@@ -85,26 +94,26 @@ fn type_rows() -> impl IntoElement {
 }
 
 fn swatches() -> impl IntoElement {
-    let swatch = |colour: Rgba, name: &str, value: &str| {
+    let swatch = |colour: Rgba, name: &str| {
         div()
-            .w(px(96.))
+            .w(px(SWATCH_WIDTH))
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(SHEET_GAP))
             .child(div().h(px(space::S48)).bg(colour).border(px(layout::HAIRLINE)).border_color(colour::BORDER))
             .child(secondary(name))
-            .child(secondary(value))
+            .child(secondary(&hex_string(colour)))
     };
     div()
         .flex()
         .gap(px(space::S16))
-        .child(swatch(colour::GROUND, "ground", "#0E0F13"))
-        .child(swatch(colour::HAIRLINE, "hairline", "#1D1E24"))
-        .child(swatch(colour::TEXT, "primary", "#E6E6EA"))
-        .child(swatch(colour::TEXT_SECONDARY, "secondary", "#8B8D98"))
-        .child(swatch(colour::AGENT, "agent", "#C9FF3B"))
-        .child(swatch(colour::YOU, "you", "#7C9CFF"))
-        .child(swatch(colour::FAILED, "failed", "#FF7A6B"))
+        .child(swatch(colour::GROUND, "ground"))
+        .child(swatch(colour::HAIRLINE, "hairline"))
+        .child(swatch(colour::TEXT, "primary"))
+        .child(swatch(colour::TEXT_SECONDARY, "secondary"))
+        .child(swatch(colour::AGENT, "agent"))
+        .child(swatch(colour::YOU, "you"))
+        .child(swatch(colour::FAILED, "failed"))
 }
 
 fn task_states(reduce_motion: bool) -> impl IntoElement {
@@ -115,8 +124,13 @@ fn task_states(reduce_motion: bool) -> impl IntoElement {
             .border_t(px(layout::HAIRLINE))
             .border_color(colour::HAIRLINE)
             .flex()
-            .gap(px(12.))
-            .child(div().pt(px(7.)).child(dot(which, name.to_string(), reduce_motion)))
+            .gap(px(SHEET_GAP))
+            // Centres the dot on the first line of its name: (line height - dot) / 2.
+            .child(div().pt(px((text::BODY * text::LINE_HEIGHT - layout::DOT) / 2.0)).child(dot(
+                which,
+                name.to_string(),
+                reduce_motion,
+            )))
             .child(div().flex().flex_col().gap(px(space::S4)).child(name.to_string()).child(secondary(says)))
     };
     div()
