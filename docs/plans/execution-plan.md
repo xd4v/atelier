@@ -150,9 +150,17 @@ regression is a number, not a feeling.
   reports it, and the row shows it from M2.1.
 
 ### M1.4 Panes · GO · §6 Space
-- A pure pane tree (split right ⌘D, down ⇧⌘D, close ⌘W, next ⌘], resize by ratio) with tests,
-  then GPUI wiring and draggable hairline dividers.
-- Pane headers: `zsh`, or harness + model + state (the state comes in M3.2).
+- **One keymap.** Every action Atelier binds lives in one table: the action, its default keys from
+  §6 Shortcuts, the context it applies in (board, space, pane, terminal). A pure function from a
+  key press and the current context to an action, with tests. Every later milestone adds its keys
+  here, never a stray `KeyBinding`; M5.5 rebinds by editing this table. The bindings already in
+  `main.rs` (⌘Q, ⌘C, ⌘V) move into it.
+- A pure pane tree (split right ⌘D, down ⇧⌘D, close ⌘W, focus by direction ⌥⌘ + arrow, resize
+  by ratio with ⌃⇧H / J / K / L, even out ⌃⇧⌘=) with tests, then GPUI wiring and draggable
+  hairline dividers. Directional focus picks the nearest pane on that side, tested on uneven trees.
+- Pane headers: `zsh`, or harness + model + state (the state comes in M3.2); ⌘R renames a pane.
+- Terminal keys: ⇧⌘K clears the screen and keeps the scrollback; ⌃⌘= / ⌃⌘- / ⌃⌘0 step the
+  terminal text size (§16 Terminal). ⌃⌘F toggles full screen.
 - **Done when:** the layout math is fully unit-tested; splitting and resizing resize each PTY once
   per settled size.
 
@@ -160,7 +168,8 @@ regression is a number, not a feeling.
 - `.atelier/spaces/<task-id>.json`: tree, ratios, cwd per pane, agent session ids; saved on every
   change (debounced), restored on reopen. A missing cwd falls back to the task folder.
 - The last location (a board or a task's space) is saved and reopened on launch (§6 Space,
-  restore on relaunch). Agent panes store their session id; resuming them lands in M3.3.
+  restore on relaunch). ⇧⌘N opens a new window on the current board; each window keeps its own
+  location. Agent panes store their session id; resuming them lands in M3.3.
 - **Done when:** serialize/restore round-trips in tests, and a schema version is written so later
   changes can migrate.
 
@@ -183,6 +192,7 @@ regression is a number, not a feeling.
   tasks grey; sidebar of boards.
 - File watcher feeding `Vault::apply`; our own writes don't bounce.
 - A task whose pane rang the bell while out of view says `bell` in its meta line (§16 Terminal).
+- ⌘B shows and hides the sidebar; ⌘1 to ⌘9 open the boards in sidebar order.
 - **Done when:** matches `atelier-board` by screenshot; editing a task file in another editor
   updates its row within a frame of the watcher event; the 1,000-task board scrolls within budget.
 
@@ -191,7 +201,8 @@ regression is a number, not a feeling.
 - **Done when:** a drag is one line in one file; Escape cancels; order inside a column is kept.
 
 ### M2.3 Opening a task · PLAN FIRST · §6 Space, `atelier-space`
-- Task → space, ⌘[ back, breadcrumb.
+- Task → space, breadcrumb. ⌘[ and ⌘] go back and forward through where you have been, a pure
+  history (boards and spaces) with tests; from a space just opened, back is its board.
 - The markdown pane: plain-text editing with highlighting, rendered preview on ⇧⌘V (our own
   renderer over `pulldown-cmark`; Zed's is GPL).
 - **Done when:** matches `atelier-space` by screenshot (preview is DESIGN FIRST, §18 item 3, and
@@ -233,6 +244,8 @@ regression is a number, not a feeling.
   "3 agents working · 4 waiting on you" in the status bar, the blue half clickable.
 - A running command in a pane header and task row, with its elapsed time and `quiet 1m` after 60
   seconds without output (§6 Space).
+- ⇧⌘U jumps to the next task waiting on you, longest waiting first: its space opens with the
+  waiting pane focused. The order is a pure function over the rollup, with tests.
 - **Done when:** the rollup is unit-tested; a scripted fake agent flips every surface within one
   frame. **This is the first build that replaces tabs for daily work.**
 
@@ -315,10 +328,10 @@ regression is a number, not a feeling.
 Each matches its mockup by screenshot.
 
 - [ ] **M5.1 Go to (⌘P) and commands (⇧⌘P)** · GO · `atelier-go-to`, `atelier-commands`
-- [ ] **M5.2 Views and the filter query** · PLAN FIRST (the query grammar) · `atelier-board-views-menu`, `atelier-new-view`
+- [ ] **M5.2 Views and the filter query**, New view on ⌘F from a board · PLAN FIRST (the query grammar) · `atelier-board-views-menu`, `atelier-new-view`
 - [ ] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu`
-- [ ] **M5.5 Settings: shortcuts and theme** · GO · `atelier-settings-shortcuts`, `atelier-settings-theme`
+- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 24 first (§18 item 10); rebinding edits the M1.4 keymap
 - [ ] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · blocked on M3.2, M2.3 and a signed bundle: `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, diff, General, light theme** · DESIGN FIRST (§18)
 

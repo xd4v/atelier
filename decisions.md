@@ -135,8 +135,10 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ### Window
 - **Title bar:** sidebar toggle, `+` (new task), then a breadcrumb: `board / view ▾ · 9 tasks` on a board, `board / task title` in a space or at sign-off.
-- **Sidebar:** the boards (projects), the current one highlighted. Each board shows **one dot per live agent** (lime working, blue waiting on you), so `monom-core ●●●●` reads at a glance. Settings icon at the bottom.
+- **Sidebar:** the boards (projects), the current one highlighted. Each board shows **one dot per live agent** (lime working, blue waiting on you), so `monom-core ●●●●` reads at a glance. Settings icon at the bottom. ⌘B shows and hides it; ⌘1 to ⌘9 open the boards in sidebar order.
 - **Status bar:** left, app-wide: `● 3 agents working · ● 4 waiting on you` (blue part is clickable). Right, in a space or at sign-off: the branch and its state (`task/drag-cards · 12m`, `task/pane-layout · 4 ahead of main`). Sync notes appear here too (§12).
+- **⇧⌘U jumps to the next task waiting on you**, from anywhere: its space opens with the waiting pane focused. Pressed again, the next one, longest waiting first.
+- **⌘[ and ⌘] go back and forward** through where you have been (boards and spaces), like a browser. From a space you just opened, back is its board.
 
 ### Board
 - Columns come from `board.yml` (`todo`, `in-progress`, `review`, `done`). Each column header: name, count, `···` menu, `+` to add a task there.
@@ -147,11 +149,12 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - Drag and drop between columns.
 
 ### Views (the `▾` in the breadcrumb)
-- Saved filters over the board: **all**, **needs me** (`state:waiting`), **mine** (`assignee:me`), and **New view** (⌘F): type a filter query, see "4 of 9 tasks", **Save view**.
+- Saved filters over the board: **all**, **needs me** (`state:waiting`), **mine** (`assignee:me`), and **New view** (⌘F on a board): type a filter query, see "4 of 9 tasks", **Save view**.
 - Views can span all boards (go-to shows `needs me · all boards · state:waiting`).
 
 ### Space (opening a task)
 - **A terminal pane by default**; panes split right (⌘D) and down (⇧⌘D).
+- Focus moves between panes by direction (⌥⌘ + arrow). ⌃⇧H / J / K / L resize the focused pane, ⌃⇧⌘= evens out the splits, ⌘R renames the pane.
 - **Pane header:** for an agent, its harness and model plus its state on the right (`● Claude Opus 5.5 high · thinking`, `● Claude Haiku 5.5 · needs permission`); for a shell, `zsh`; for the task file, `drag-cards.md` with edit and preview icons.
 - Several agents can work in one space; each pane carries its own state.
 - **A running command says so.** The pane header shows it with its elapsed time (`cargo test · 2m 14s`), and `quiet 1m` in grey once it has printed nothing for 60 seconds: slow keeps printing, stuck goes quiet. The task row's meta line says the same (`task-store · cargo test · 4m`).
@@ -189,22 +192,36 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   - Claude Code (`claude · 2.1.4`, connected, disconnect). Its hooks, written to `~/.claude/settings.json`: `UserPromptSubmit → atl status working`, `Notification → atl status waiting`, `Stop → atl status done`, plus `PreToolUse` and `PostToolUse` on shell commands, observe-only, for the running command (§6 Space) and the command log (§8).
   - pi (`pi · 0.84.2`, not connected, connect). Codex (not found, install).
   - **Other, any CLI agent:** call `atl status working | waiting | done` from the agent's own hooks. `TASK_ID` is already set in every pane.
-- **Shortcuts:** click a shortcut to change it ("press keys · esc to cancel"), Reset all. Defaults:
+- **Shortcuts:** click a shortcut to change it ("press keys · esc to cancel"), Reset all. The defaults are cmux's wherever both apps have the action, so hands trained there work here; Atelier's own actions keep their keys (⌘↵ signs off, ⇧⌘↵ sends back, where cmux zooms a pane). Defaults:
 
   | | |
   |---|---|
+  | **navigate** | |
   | Go to task or board | ⌘P |
   | Commands | ⇧⌘P |
-  | Back to board | ⌘[ |
-  | Toggle sidebar | ⌘\\ |
+  | Back / forward | ⌘[ / ⌘] |
+  | Next task waiting on you | ⇧⌘U |
+  | Board 1 to 9 | ⌘1 to ⌘9 |
+  | Toggle sidebar | ⌘B |
+  | **tasks** | |
   | New task | ⌘N |
   | Move task left / right | ⌥← / ⌥→ |
+  | New view (on a board) | ⌘F |
   | Sign off | ⌘↵ |
   | Send back | ⇧⌘↵ |
+  | **panes** | |
   | Split right / down | ⌘D / ⇧⌘D |
   | Close pane | ⌘W |
-  | Next pane | ⌘] |
+  | Focus pane left / right / up / down | ⌥⌘← / ⌥⌘→ / ⌥⌘↑ / ⌥⌘↓ |
+  | Resize pane | ⌃⇧H / J / K / L |
+  | Even out splits | ⌃⇧⌘= |
+  | Rename pane | ⌘R |
   | Edit or preview | ⇧⌘V |
+  | Clear screen, keep scrollback | ⇧⌘K |
+  | Terminal text bigger / smaller / reset | ⌃⌘= / ⌃⌘- / ⌃⌘0 |
+  | **window** | |
+  | New window | ⇧⌘N |
+  | Full screen | ⌃⌘F |
   | Settings | ⌘, |
   | Quit | ⌘Q |
 
@@ -212,6 +229,9 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ### First run
 - "Your atelier". **Start fresh:** choose where the vault lives (movable later), Create (⌘↵). **Or join a team:** paste the git remote of an existing vault, Clone.
+
+### Open
+- [ ] Find in a terminal pane (⌘F in a space, cmux's binding; ⌘G / ⌥⌘G for next and previous). Not designed yet (§18 item 11).
 
 ---
 
@@ -442,6 +462,7 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `
 - The cursor is a blue block where you type (`#7C9CFF`), blinking every 1.1 s; still when macOS reduces motion.
 - Selecting: drag for characters, double-click for a word, triple-click for a line; Shift takes the mouse back from a program that asked for it. Selected text is washed in `#2A2B32`. ⌘C copies without a final newline, so pasting a copied line into a shell never runs it; ⌘V pastes bracketed when the program asks, with any escape byte removed so a paste cannot break out of its brackets.
 - A program's bell never notifies (only waiting does, §7). Nothing shows while you look at the pane that rang; when its task is out of view, its task row's meta line says `bell`.
+- ⌃⌘= and ⌃⌘- step the terminal text by 1 px in this window, rows keeping their proportion on whole pixels; ⌃⌘0 returns to the Theme setting. ⇧⌘K clears the screen and keeps the scrollback.
 - The wheel scrolls history (10,000 lines); typing returns to the live screen. In a full-screen program it sends arrow keys, or mouse reports when the program asked for the mouse.
 - Programs' 16 colours are a muted set made for the ground, none of them lime, blue or coral, so program output never borrows the meaning of an agent working, your move, or a failure. The values live in the theme module.
 
@@ -503,6 +524,8 @@ Still to draw:
 7. ~~**Away from the window:** the macOS notification and Dock badge when an agent starts waiting.~~ Drawn: `atelier-notifications` (§7).
 8. **Settings → General.**
 9. **Light theme.**
+10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 24, in the same four groups.
+11. **Find in a terminal pane** (§6 Open).
 
 ---
 
