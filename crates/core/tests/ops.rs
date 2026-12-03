@@ -108,10 +108,12 @@ fn edit_task_applies_every_edit_or_none() {
         Edit::Field("assignee".into(), Value::Text("david".into())),
         Edit::Field("tags".into(), Value::List(vec!["ux".into()])),
         Edit::Decision { date: "2026-12-02".into(), text: "per session, not in git".into() },
+        Edit::Log { date: "2026-12-03".into(), text: "Undo moves back one step.".into() },
     ];
     let task = ops::edit_task(&dir.0, &vault, "core/undo-task-moves", &edits).unwrap();
     assert_eq!((task.title(), task.assignee(), task.tags()), (Some("Undo any task move"), Some("david"), vec!["ux"]));
     assert!(task.section(Section::Decisions).unwrap().contains("- 2026-12-02: per session, not in git"));
+    assert!(task.section(Section::WorkLog).unwrap().contains("- 2026-12-03: Undo moves back one step."));
 
     let path = dir.0.join("boards/core/undo-task-moves.md");
     let before = fs::read_to_string(&path).unwrap();

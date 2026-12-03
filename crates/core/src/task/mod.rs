@@ -171,14 +171,23 @@ impl Task {
 
     /// Adds `- <date>: <text>` to `## Decisions`. `date` is `YYYY-MM-DD`.
     pub fn append_decision(&mut self, date: &str, text: &str) -> Result<(), EditError> {
+        self.append_dated(Section::Decisions, date, text, "a decision")
+    }
+
+    /// Adds `- <date>: <text>` to `## Work log`: what was done (an agent's summary, §9).
+    pub fn append_log(&mut self, date: &str, text: &str) -> Result<(), EditError> {
+        self.append_dated(Section::WorkLog, date, text, "a work log entry")
+    }
+
+    /// Adds `- <date>: <text>` to `section`, the text folded onto one line.
+    fn append_dated(&mut self, section: Section, date: &str, text: &str, what: &str) -> Result<(), EditError> {
         if !is_date(date) {
             return Err(EditError::Invalid(format!("`{date}` is not a date: use YYYY-MM-DD")));
         }
-        let line = format!("- {date}: {}", folded(text, "a decision")?);
-        let new_raw = body::append_line(&self.raw, &self.body, Section::Decisions, &line);
-        self.commit(new_raw, Change::Section(Section::Decisions), |task| {
-            task.section(Section::Decisions).and_then(|s| s.lines().rev().find(|l| !l.trim().is_empty()))
-                == Some(line.as_str())
+        let line = format!("- {date}: {}", folded(text, what)?);
+        let new_raw = body::append_line(&self.raw, &self.body, section, &line);
+        self.commit(new_raw, Change::Section(section), |task| {
+            task.section(section).and_then(|s| s.lines().rev().find(|l| !l.trim().is_empty())) == Some(line.as_str())
         })
     }
 
@@ -473,6 +482,20 @@ Requirements.
                 "- 2026-12-01: chose X over Y\n- 2026-12-02: kept the line short\n"
             )
         );
+    }
+
+    #[test]
+    fn append_log_adds_a_dated_line_to_the_work_log_made_in_its_place() {
+        let mut task = task();
+        task.append_log("2026-12-03", "Fixed the race:\n  refresh now  holds the lock.").unwrap();
+        task.append_log("2026-12-04", "Added the test.").unwrap();
+        assert_eq!(
+            task.section(Section::WorkLog).map(str::trim_end),
+            Some("- 2026-12-03: Fixed the race: refresh now holds the lock.\n- 2026-12-04: Added the test.")
+        );
+        let raw = task.to_raw();
+        assert!(raw.find("## Spec") < raw.find("## Work log") && raw.find("## Work log") < raw.find("## Decisions"));
+        assert!(task.append_log("today", "x").is_err(), "a date is YYYY-MM-DD");
     }
 
     #[test]

@@ -15,7 +15,7 @@ usage: atl [--vault <path>] [--json] <command>
   task new <title> --board <b> [--status <s>] [--id <id>] [--spec <text>]
   task show <task>                    the task file; <task> is an id, or board/id
   task move <task> <status>
-  task edit <task> [--title <t>] [--set key=value]... [--decision <text>]...
+  task edit <task> [--title <t>] [--set key=value]... [--decision <text>]... [--log <text>]...
   status working|waiting|done         an agent's state, from its hooks, in a task's pane
 
   --vault <path>  the vault (default: $ATELIER_VAULT, then ~/Atelier)
@@ -135,10 +135,11 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
         }
         ["task", "edit", task] => {
             let mut edits = Vec::new();
-            for (flag, value) in options(&flags, "task edit", &["--title", "--set", "--decision"])? {
+            for (flag, value) in options(&flags, "task edit", &["--title", "--set", "--decision", "--log"])? {
                 edits.push(match flag.as_str() {
                     "--title" => Change::Title(value),
                     "--decision" => Change::Decision(value),
+                    "--log" => Change::Log(value),
                     _ => match value.split_once('=') {
                         Some((key, value)) => Change::Set(key.to_string(), value.to_string()),
                         None => return usage("`--set` takes key=value"),
@@ -146,7 +147,7 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
                 });
             }
             if edits.is_empty() {
-                return usage("nothing to edit: use --title, --set key=value or --decision");
+                return usage("nothing to edit: use --title, --set key=value, --decision or --log");
             }
             Command::Act(Action::TaskEdit { task: task.to_string(), edits })
         }
@@ -238,7 +239,7 @@ mod tests {
             Command::Act(Action::TaskMove { task: "undo".into(), status: "done".into() })
         );
         assert_eq!(
-            command("task edit undo --set assignee=david --title New --decision kept --set tags=[a]"),
+            command("task edit undo --set assignee=david --title New --decision kept --set tags=[a] --log done"),
             Command::Act(Action::TaskEdit {
                 task: "undo".into(),
                 edits: vec![
@@ -246,6 +247,7 @@ mod tests {
                     Change::Title("New".into()),
                     Change::Decision("kept".into()),
                     Change::Set("tags".into(), "[a]".into()),
+                    Change::Log("done".into()),
                 ],
             })
         );

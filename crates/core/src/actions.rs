@@ -28,6 +28,7 @@ pub enum Change {
     /// `key=value`; the value is read by `Value::parse_inline`.
     Set(String, String),
     Decision(String),
+    Log(String),
 }
 
 /// What an action said: its answer, and the files of the vault it could not use (never silent,
@@ -99,6 +100,7 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                         .map(|value| Edit::Field(key.clone(), value))
                         .map_err(|e| format!("--set {key}: {}", e.message)),
                     Change::Decision(text) => Ok(Edit::Decision { date: today.to_string(), text }),
+                    Change::Log(text) => Ok(Edit::Log { date: today.to_string(), text }),
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             let edited = ops::edit_task(root, &vault, &task, &edits).map_err(|e| e.to_string())?;

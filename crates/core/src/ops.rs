@@ -51,7 +51,15 @@ pub struct NewTask<'a> {
 pub enum Edit {
     Title(String),
     Field(String, Value),
-    Decision { date: String, text: String },
+    Decision {
+        date: String,
+        text: String,
+    },
+    /// What was done, to `## Work log`.
+    Log {
+        date: String,
+        text: String,
+    },
 }
 
 pub fn task_path(root: &Path, board: &str, id: &TaskId) -> PathBuf {
@@ -225,6 +233,7 @@ pub fn edit_task(root: &Path, vault: &Vault, reference: &str, edits: &[Edit]) ->
                 Edit::Title(title) => task.set_title(title)?,
                 Edit::Field(key, value) => task.set_field(key, value.clone())?,
                 Edit::Decision { date, text } => task.append_decision(date, text)?,
+                Edit::Log { date, text } => task.append_log(date, text)?,
             }
         }
         Ok(())
