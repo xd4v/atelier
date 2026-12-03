@@ -5,6 +5,7 @@
 //! most one repaint per frame. Each frame takes only the rows that changed, re-shapes just those,
 //! and keeps the rest from before.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -102,15 +103,18 @@ impl TerminalView {
     pub fn new(
         program: Option<(String, Vec<String>)>,
         cwd: Option<PathBuf>,
+        extra_env: HashMap<String, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> TerminalView {
         let title = header_title(program.as_ref().map(|(name, _)| name.as_str()));
         // Your shell starts with the integration when the app prepared it (`shell::prepare`).
-        let (program, env) = match (program, cx.try_global::<ShellStart>()) {
+        let (program, mut env) = match (program, cx.try_global::<ShellStart>()) {
             (None, Some(start)) => (Some(start.program.clone()), start.env.clone()),
-            (program, _) => (program, Default::default()),
+            (program, _) => (program, HashMap::new()),
         };
+        // The task's own (`TASK_ID`, `TASK_DIR`, ...), for every program in its panes.
+        env.extend(extra_env);
         let session = Session::spawn(Options {
             program,
             working_directory: cwd,
@@ -1107,12 +1111,22 @@ mod tests {
         let program = ("/bin/sh".to_string(), vec!["-c".to_string(), "echo \"started $HOW\"; sleep 5".to_string()]);
         let env = [("HOW".to_string(), "prepared".to_string())].into();
         cx.update(|cx| cx.set_global(ShellStart { program, env }));
-        let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(None, None, window, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(None, None, HashMap::new(), window, cx));
         let started = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
             view.read_with(cx, |view, _| view.screen_text().contains("started prepared"))
         };
         assert!(wait_for(&view, cx, started), "{}", view.read_with(cx, |view, _| view.screen_text()));
         assert_eq!(view.read_with(cx, |view, _| view.title.clone()), header_title(None), "the header names your shell");
+    }
+
+    #[gpui::test]
+    fn the_program_gets_the_task_s_environment(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let program =
+            Some(("/bin/sh".to_string(), vec!["-c".to_string(), "echo \"task=$TASK_ID\"; sleep 5".to_string()]));
+        let env = HashMap::from([("TASK_ID".to_string(), "fix-auth".to_string())]);
+        let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(program, None, env, window, cx));
+        assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains("task=fix-auth")), "{}", screen(&view, cx));
     }
 
     #[gpui::test]
@@ -1133,7 +1147,7 @@ mod tests {
     ) -> (Entity<TerminalView>, &'a mut VisualTestContext) {
         cx.executor().allow_parking();
         let program = Some(("/bin/sh".to_string(), vec!["-c".to_string(), script.to_string()]));
-        let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(program, None, window, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(program, None, HashMap::new(), window, cx));
         cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
         assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains(ready)), "{}", screen(&view, cx));
         (view, cx)
@@ -1219,8 +1233,9 @@ mod tests {
     fn typing_reaches_the_program_and_its_output_reaches_the_screen(cx: &mut TestAppContext) {
         // A real program on a real PTY: its reader thread wakes the view from outside the scheduler.
         cx.executor().allow_parking();
-        let (view, cx) =
-            cx.add_window_view(|window, cx| TerminalView::new(Some(("/bin/cat".into(), Vec::new())), None, window, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            TerminalView::new(Some(("/bin/cat".into(), Vec::new())), None, HashMap::new(), window, cx)
+        });
         cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
         cx.simulate_input("hello");
         cx.simulate_keystrokes("enter");

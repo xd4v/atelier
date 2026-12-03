@@ -74,6 +74,8 @@ pub struct SpaceView {
     saving: Option<Saving>,
     /// What went wrong saving or restoring, for the status bar.
     trouble: Option<SharedString>,
+    /// The task's environment (`TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`), for every program.
+    env: HashMap<String, String>,
     /// The vault, for the task file's pane; `None` for a space of no task (tests).
     model: Option<Entity<VaultModel>>,
     task: Option<TaskId>,
@@ -115,12 +117,14 @@ impl SpaceView {
         store: Store,
         model: Entity<VaultModel>,
         loaded: Result<SavedSpace, StateFileError>,
+        env: HashMap<String, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> SpaceView {
         let task = store.task.clone();
         let mut space = SpaceView::empty(program, cx);
         space.model = Some(model);
+        space.env = env;
         space.task = Some(task);
         match loaded {
             Ok(saved) => {
@@ -195,6 +199,18 @@ impl SpaceView {
         self.task_file = Some((pane, view));
     }
 
+    /// The task's environment, given to every program in the space.
+    #[cfg(test)]
+    pub fn env(&self) -> &HashMap<String, String> {
+        &self.env
+    }
+
+    /// The folder the first terminal pane opened in.
+    #[cfg(test)]
+    pub fn first_folder(&self) -> Option<PathBuf> {
+        self.layout.panes().iter().find_map(|pane| self.opened_in.get(pane).cloned())
+    }
+
     /// What has the keyboard in the focused pane: its terminal, or the task file's editor.
     pub fn focused_handle(&self, cx: &App) -> Option<FocusHandle> {
         let focused = self.layout.focused();
@@ -230,6 +246,7 @@ impl SpaceView {
             agents: BTreeMap::new(),
             saving: None,
             trouble: None,
+            env: HashMap::new(),
             model: None,
             task: None,
             task_file: None,
@@ -337,13 +354,14 @@ impl SpaceView {
     /// focus and its exit.
     fn open(&mut self, pane: PaneId, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let program = self.program.clone();
+        let env = self.env.clone();
         let text_size = self.text_size;
         let name = self.layout.name(pane).map(String::from);
         if let Some(cwd) = &cwd {
             self.opened_in.insert(pane, cwd.clone());
         }
         let terminal = cx.new(|cx| {
-            let mut terminal = TerminalView::new(program, cwd, window, cx);
+            let mut terminal = TerminalView::new(program, cwd, env, window, cx);
             terminal.set_text_size(text_size, cx);
             terminal.set_name(name, cx);
             terminal
@@ -839,8 +857,9 @@ mod tests {
         let store = Store { vault: vault.to_path_buf(), task: task() };
         let loaded = space_file::load_to_reopen(vault, &task(), fallback);
         let model = model(cx, vault);
-        let (space, cx) =
-            cx.add_window_view(move |window, cx| SpaceView::reopen(program, store, model, loaded, window, cx));
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+        });
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("a pane");
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
         settle(cx);

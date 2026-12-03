@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use atelier_core::task::TaskId;
 use atelier_core::vault::Vault;
 use atelier_core::windows::{self, Location};
 use gpui::{
@@ -13,7 +14,7 @@ use gpui::{
 use crate::chrome::{Chrome, Slot};
 use crate::theme::{colour, layout, text};
 use crate::vault_model::VaultModel;
-use crate::workspace::Workspace;
+use crate::workspace::{Folder, Workspace};
 
 /// A window on the vault at `root`, where it last was (a board or a space) or on the first board;
 /// `note` (why something is off at launch, like the shell integration) joins the status bar. The
@@ -32,7 +33,8 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         }
     };
     let model = cx.new(|cx| VaultModel::new(root.to_path_buf(), vault, cx));
-    let workspace = cx.new(|cx| Workspace::new(model.clone(), start, window, cx));
+    let machine = crate::workspace::Machine::here(root);
+    let workspace = cx.new(|cx| Workspace::new(model.clone(), machine, start, window, cx));
     // The slots read the workspace, its board and the vault: the chrome draws again when they change.
     let board = workspace.read(cx).board().clone();
     cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
@@ -87,17 +89,32 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             Location::Board(_) => None,
         };
         let vault = model.read(cx);
+        let folder = match workspace.read(cx).current() {
+            Location::Space(task) => workspace.read(cx).folder(task).cloned().map(|folder| (task.clone(), folder)),
+            Location::Board(_) => None,
+        };
+        let folder_errors: Vec<SharedString> =
+            folder.iter().flat_map(|(_, folder)| folder.errors.iter().cloned().map(SharedString::from)).collect();
         let said = [vault.trouble(), vault.problems(), workspace.read(cx).trouble()]
             .into_iter()
             .chain([space.and_then(|space| space.read(cx).trouble(cx))])
-            .flatten();
+            .flatten()
+            .chain(folder_errors);
+        let repos = folder.map(|(task, folder)| repo_lines(&workspace, &task, &folder)).unwrap_or_default();
         div()
             .flex()
             .flex_wrap()
             .gap(px(layout::STATUS_BAR_GAP))
-            .text_color(colour::FAILED)
-            .children(said)
-            .children(notes.clone())
+            .children(repos)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(layout::STATUS_BAR_GAP))
+                    .text_color(colour::FAILED)
+                    .children(said)
+                    .children(notes.clone()),
+            )
             .into_any_element()
     });
     Chrome {
@@ -109,6 +126,52 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         padded: false,
         ..Chrome::default()
     }
+}
+
+/// A task's repos not on this Mac, each with what to do (link a folder, clone), and those being
+/// cloned (decisions.md §5).
+fn repo_lines(workspace: &Entity<Workspace>, task: &TaskId, folder: &Folder) -> Vec<gpui::AnyElement> {
+    let mut lines = Vec::new();
+    for repo in &folder.missing {
+        let name = repo.rsplit('/').next().unwrap_or(repo);
+        if folder.cloning.contains(repo) {
+            lines.push(
+                div()
+                    .text_color(colour::TEXT_SECONDARY)
+                    .child(SharedString::from(format!("cloning {name}\u{2026}")))
+                    .into_any_element(),
+            );
+            continue;
+        }
+        let action = |kind: &'static str, label: &'static str| {
+            let (workspace, task, repo) = (workspace.clone(), task.clone(), repo.clone());
+            let id = format!("{kind}-{repo}");
+            div()
+                .id(SharedString::from(id.clone()))
+                .debug_selector(move || id)
+                .cursor_pointer()
+                .text_color(colour::YOU)
+                .on_click(move |_, window, cx| {
+                    workspace.update(cx, |workspace, cx| match kind {
+                        "clone" => workspace.ask_to_clone(&task, &repo, window, cx),
+                        _ => workspace.ask_to_link(&task, &repo, window, cx),
+                    })
+                })
+                .child(label)
+        };
+        let selector = format!("missing-{repo}");
+        lines.push(
+            div()
+                .debug_selector(move || selector)
+                .flex()
+                .gap(px(layout::BREADCRUMB_GAP))
+                .child(SharedString::from(format!("{repo} is not on this Mac")))
+                .child(action("link", "link a folder"))
+                .child(action("clone", "clone"))
+                .into_any_element(),
+        );
+    }
+    lines
 }
 
 /// Where you are: on a board, its name and how many tasks; in a space, `board / task title`, the
@@ -222,6 +285,29 @@ mod tests {
         cx.simulate_click(toggle.center(), Modifiers::default());
         redraw(cx);
         assert!(bounds(cx, "task-file").is_some(), "back");
+    }
+
+    #[gpui::test]
+    fn a_repo_not_on_this_mac_is_said_with_what_to_do(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[(
+            "boards/alpha/one.md",
+            "---\nstatus: todo\nrepos: [github.com/org/nowhere-at-all]\n---\n# One\n",
+        )]);
+        let cx = open(cx, &vault);
+        let row = bounds(cx, "row-one").expect("a task");
+        cx.simulate_click(row.center(), Modifiers::default());
+        for _ in 0..100 {
+            redraw(cx);
+            if bounds(cx, "missing-github.com/org/nowhere-at-all").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let status = bounds(cx, "status-bar").unwrap();
+        let missing = bounds(cx, "missing-github.com/org/nowhere-at-all").expect("said in the status bar");
+        assert!(status.contains(&missing.origin));
+        assert!(bounds(cx, "link-github.com/org/nowhere-at-all").is_some(), "link a folder");
+        assert!(bounds(cx, "clone-github.com/org/nowhere-at-all").is_some(), "clone");
     }
 
     #[gpui::test]

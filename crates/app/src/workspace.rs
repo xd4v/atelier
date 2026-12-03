@@ -3,14 +3,18 @@
 //! space starts the first time its task opens, its saved layout read off the UI thread.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use atelier_core::history::History;
-use atelier_core::space_file;
+use atelier_core::space_file::{self, SavedSpace};
+use atelier_core::state::StateFileError;
 use atelier_core::task::TaskId;
+use atelier_core::task_folder;
+use atelier_core::vault::task_path;
 use atelier_core::windows::{self, Location};
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, Styled, Subscription, Window, actions, div, px,
+    SharedString, Styled, Subscription, Task, Window, actions, div, px,
 };
 
 use crate::board::{BoardView, OpenTask};
@@ -26,6 +30,34 @@ actions!(
     ]
 );
 
+/// Where this machine keeps what is its own: task folders, and where its clones are.
+#[derive(Clone, Debug)]
+pub struct Machine {
+    /// Task folders: `ATELIER_WORK`, or `work/` in the vault.
+    pub work: PathBuf,
+    /// The clones this machine knows (`repos.json`).
+    pub clones: PathBuf,
+}
+
+impl Machine {
+    /// This machine's, for the vault at `vault`.
+    pub fn here(vault: &Path) -> Machine {
+        let home = std::env::home_dir();
+        let work = task_folder::work_root(vault, std::env::var("ATELIER_WORK").ok().as_deref(), home.as_deref());
+        let support = home.unwrap_or_default().join("Library/Application Support/Atelier");
+        Machine { work, clones: support.join("repos.json") }
+    }
+}
+
+/// How a task's folder stands: repos to link or clone, and what went wrong making it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Folder {
+    pub missing: Vec<String>,
+    /// Repos being cloned, said meanwhile.
+    pub cloning: Vec<String>,
+    pub errors: Vec<String>,
+}
+
 pub struct Workspace {
     model: Entity<VaultModel>,
     board: Entity<BoardView>,
@@ -34,6 +66,9 @@ pub struct Workspace {
     starting: HashSet<TaskId>,
     /// Tasks whose pane rang the bell while their space was out of view.
     rang: BTreeSet<TaskId>,
+    machine: Machine,
+    /// How each started task's folder stands.
+    folders: HashMap<TaskId, Folder>,
     history: History,
     trouble: Option<SharedString>,
     focus: FocusHandle,
@@ -44,6 +79,7 @@ impl Workspace {
     /// A window opening at `start` (its last place) if it is still there, or on the first board.
     pub fn new(
         model: Entity<VaultModel>,
+        machine: Machine,
         start: Option<Location>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -78,6 +114,8 @@ impl Workspace {
             spaces: HashMap::new(),
             starting: HashSet::new(),
             rang: BTreeSet::new(),
+            machine,
+            folders: HashMap::new(),
             history: History::new(place, behind),
             trouble: None,
             focus: cx.focus_handle(),
@@ -103,6 +141,116 @@ impl Workspace {
     /// The space of `task`, if it has started.
     pub fn space(&self, task: &TaskId) -> Option<&Entity<SpaceView>> {
         self.spaces.get(task)
+    }
+
+    /// How a task's folder stands, once its space has started.
+    pub fn folder(&self, task: &TaskId) -> Option<&Folder> {
+        self.folders.get(task)
+    }
+
+    /// Links `folder` as this machine's clone of `repo` for `task`'s missing repo, then adds the
+    /// task's worktree for it. Git off the UI thread.
+    pub fn link_repo(&mut self, task: &TaskId, repo: &str, folder: PathBuf, cx: &mut Context<Self>) {
+        let (root, machine, board, repos) = self.folder_inputs(task, cx);
+        let repo = repo.to_string();
+        let job = cx.background_executor().spawn({
+            let task = task.clone();
+            async move {
+                task_folder::link(&machine.clones, &repo, &folder)?;
+                Ok(make_folder(&root, &machine, &board, &task, &repos).1)
+            }
+        });
+        self.after_folder_job(task.clone(), job, cx);
+    }
+
+    /// Clones `repo` for `task` into `parent` (off the UI thread, said meanwhile), links it and
+    /// adds the task's worktree.
+    pub fn clone_repo(&mut self, task: &TaskId, repo: &str, parent: PathBuf, cx: &mut Context<Self>) {
+        let (root, machine, board, repos) = self.folder_inputs(task, cx);
+        // Cloned from the URL as `repos:` writes it.
+        let written = repos.iter().find(|raw| task_folder::normalize(raw).as_deref() == Some(repo)).cloned();
+        let written = written.unwrap_or_else(|| repo.to_string());
+        let repo = repo.to_string();
+        if let Some(folder) = self.folders.get_mut(task) {
+            folder.cloning.push(repo.clone());
+        }
+        cx.notify();
+        let job = cx.background_executor().spawn({
+            let task = task.clone();
+            async move {
+                let clone = task_folder::clone_into(&written, &parent)?;
+                task_folder::link(&machine.clones, &repo, &clone)?;
+                Ok(make_folder(&root, &machine, &board, &task, &repos).1)
+            }
+        });
+        self.after_folder_job(task.clone(), job, cx);
+    }
+
+    /// Asks where `repo` is on this Mac (the system's folder picker), then links it.
+    pub fn ask_to_link(&mut self, task: &TaskId, repo: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_for_folder(task, repo, "Link", false, window, cx);
+    }
+
+    /// Asks where to clone `repo` (the system's folder picker), then clones it there.
+    pub fn ask_to_clone(&mut self, task: &TaskId, repo: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_for_folder(task, repo, "Clone here", true, window, cx);
+    }
+
+    fn ask_for_folder(
+        &mut self,
+        task: &TaskId,
+        repo: &str,
+        prompt: &str,
+        clone: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let options = gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(prompt.to_string().into()),
+        };
+        let chosen = cx.prompt_for_paths(options);
+        let (task, repo) = (task.clone(), repo.to_string());
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let Some(folder) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |workspace, cx| match clone {
+                true => workspace.clone_repo(&task, &repo, folder, cx),
+                false => workspace.link_repo(&task, &repo, folder, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// What making a task's folder needs: the vault, this machine, the task's board and repos.
+    fn folder_inputs(&self, task: &TaskId, cx: &App) -> (PathBuf, Machine, String, Vec<String>) {
+        let vault = self.model.read(cx).vault();
+        let board = vault.board_of(task).unwrap_or_default().to_string();
+        let repos = vault.find(task).map(|(_, summary)| summary.repos.clone()).unwrap_or_default();
+        (self.model.read(cx).root().to_path_buf(), self.machine.clone(), board, repos)
+    }
+
+    /// Shows how the task's folder stands once a link or a clone is done, or why it failed.
+    fn after_folder_job(&mut self, task: TaskId, job: Task<Result<Folder, String>>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let done = job.await;
+            let _ = this.update(cx, |workspace, cx| {
+                match done {
+                    Ok(folder) => {
+                        workspace.folders.insert(task, folder);
+                    }
+                    Err(why) => {
+                        let folder = workspace.folders.entry(task).or_default();
+                        folder.cloning.clear();
+                        folder.errors.push(why);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// What went wrong saving where the window is, for the status bar.
@@ -197,19 +345,24 @@ impl Workspace {
             return;
         }
         let root = self.model.read(cx).root().to_path_buf();
-        // Panes open in your home folder until tasks have folders (M2.4).
-        let fallback = std::env::home_dir().unwrap_or_else(|| "/".into());
+        let vault = self.model.read(cx).vault();
+        let board = vault.board_of(&task).unwrap_or_default().to_string();
+        let repos = vault.find(&task).map(|(_, summary)| summary.repos.clone()).unwrap_or_default();
+        let machine = self.machine.clone();
+        // Git and the disk, off the UI thread: the task folder first, so the space's shells open
+        // where they work.
         let load = cx.background_executor().spawn({
             let (root, task) = (root.clone(), task.clone());
-            async move { space_file::load_to_reopen(&root, &task, &fallback) }
+            async move { open_task_folder(&root, &machine, &board, &task, &repos) }
         });
         cx.spawn_in(window, async move |this, cx| {
-            let loaded = load.await;
+            let (loaded, env, folder) = load.await;
             let _ = this.update_in(cx, |workspace, window, cx| {
                 workspace.starting.remove(&task);
+                workspace.folders.insert(task.clone(), folder);
                 let store = Store { vault: root, task: task.clone() };
                 let model = workspace.model.clone();
-                let space = cx.new(|cx| SpaceView::reopen(None, store, model, loaded, window, cx));
+                let space = cx.new(|cx| SpaceView::reopen(None, store, model, loaded, env, window, cx));
                 // The status bar reads the space: it draws again when the space changes.
                 workspace._subscriptions.push(cx.observe(&space, |_, _, cx| cx.notify()));
                 let rung = task.clone();
@@ -242,6 +395,57 @@ impl Workspace {
         })
         .detach();
     }
+}
+
+/// Makes a task's folder and worktrees (git: off the UI thread), and reads its space's layout,
+/// its panes falling back to where the task's work is: the task's environment, and how its folder
+/// stands.
+fn open_task_folder(
+    root: &Path,
+    machine: &Machine,
+    board: &str,
+    task: &TaskId,
+    repos: &[String],
+) -> (Result<SavedSpace, StateFileError>, HashMap<String, String>, Folder) {
+    let (plan, folder, fallback) = make_folder(root, machine, board, task, repos);
+    let env = HashMap::from([
+        ("TASK_ID".to_string(), task.to_string()),
+        ("TASK_FILE".to_string(), root.join(task_path(board, task)).to_string_lossy().into_owned()),
+        ("TASK_DIR".to_string(), plan.dir.to_string_lossy().into_owned()),
+        ("BOARD".to_string(), board.to_string()),
+    ]);
+    (space_file::load_to_reopen(root, task, &fallback), env, folder)
+}
+
+/// Makes a task's folder and its worktrees as this machine's clones allow (git: off the UI thread):
+/// the plan, how the folder stands, and where its panes open.
+fn make_folder(
+    root: &Path,
+    machine: &Machine,
+    board: &str,
+    task: &TaskId,
+    repos: &[String],
+) -> (task_folder::Plan, Folder, PathBuf) {
+    let mut folder = Folder::default();
+    let clones = task_folder::load_clones(&machine.clones).unwrap_or_else(|e| {
+        folder.errors.push(format!("the clones this Mac knows are unreadable: {e}"));
+        task_folder::Clones::new()
+    });
+    let repos: Vec<&str> = repos.iter().map(String::as_str).collect();
+    let plan = task_folder::plan(&machine.work, board, task, &repos, &clones);
+    folder.missing = plan.missing.clone();
+    folder.errors.extend(plan.invalid.iter().map(|repo| format!("`{repo}` in repos: names no repo")));
+    let fallback = match task_folder::check_work_root(&machine.work, root) {
+        Ok(()) => {
+            folder.errors.extend(task_folder::prepare(&machine.work, &plan).errors);
+            plan.open_in.clone()
+        }
+        Err(why) => {
+            folder.errors.push(why);
+            std::env::home_dir().unwrap_or_else(|| "/".into())
+        }
+    };
+    (plan, folder, fallback)
 }
 
 /// Gives the keyboard to a space's focused pane.
@@ -321,9 +525,112 @@ mod tests {
         let root = vault.0.clone();
         let loaded = Vault::load(&root).unwrap();
         let model = cx.new(|cx| VaultModel::new(root, loaded, cx));
-        let (workspace, cx) = cx.add_window_view(|window, cx| Workspace::new(model, start, window, cx));
+        let machine = Machine { work: root_work(vault), clones: vault.0.join("clones.json") };
+        let (workspace, cx) = cx.add_window_view(|window, cx| Workspace::new(model, machine, start, window, cx));
         settle(cx);
         (workspace, cx)
+    }
+
+    fn root_work(vault: &TempDir) -> PathBuf {
+        vault.0.join("work")
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// A throwaway clone of `github.com/org/<name>`, known to this machine (`clones.json`).
+    fn known_clone(vault: &TempDir, name: &str) -> PathBuf {
+        let clone = vault.0.join("src").join(name);
+        std::fs::create_dir_all(&clone).unwrap();
+        git(&clone, &["init", "-q"]);
+        std::fs::write(clone.join("README"), "x\n").unwrap();
+        git(&clone, &["add", "README"]);
+        git(&clone, &["commit", "-q", "-m", "first"]);
+        let path = vault.0.join("clones.json");
+        let mut clones = atelier_core::task_folder::load_clones(&path).unwrap();
+        clones.insert(format!("github.com/org/{name}"), clone.clone());
+        atelier_core::task_folder::save_clones(&path, &clones).unwrap();
+        clone
+    }
+
+    /// Lets the task folder be made and the space start: git runs for real.
+    fn until_started(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str) -> Entity<SpaceView> {
+        for _ in 0..300 {
+            settle(cx);
+            if let Some(space) = workspace.read_with(cx, |w, _| w.space(&task(id)).cloned()) {
+                return space;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the space never started");
+    }
+
+    #[gpui::test]
+    fn a_task_with_one_repo_opens_in_its_worktree_with_its_environment(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[("boards/b/api-task.md", "---\nstatus: todo\nrepos: [github.com/org/api]\n---\n# Api\n")]);
+        known_clone(&vault, "api");
+        let (workspace, cx) = workspace(cx, &vault, None);
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("api-task"), window, cx));
+        let space = until_started(&workspace, cx, "api-task");
+        let worktree = root_work(&vault).join("b/api-task/api");
+        assert!(worktree.join("README").is_file(), "the worktree was added");
+        let (env, shell_in) = space.read_with(cx, |space, _| (space.env().clone(), space.first_folder()));
+        assert_eq!(shell_in, Some(worktree), "one repo: panes open in its worktree");
+        assert_eq!(env["TASK_ID"], "api-task");
+        assert_eq!(env["BOARD"], "b");
+        assert_eq!(PathBuf::from(&env["TASK_DIR"]), root_work(&vault).join("b/api-task"));
+        assert_eq!(PathBuf::from(&env["TASK_FILE"]), vault.0.join("boards/b/api-task.md"));
+        assert_eq!(workspace.read_with(cx, |w, _| w.folder(&task("api-task")).cloned()), Some(Folder::default()));
+    }
+
+    #[gpui::test]
+    fn linking_a_folder_brings_the_repo_in(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[("boards/b/web-task.md", "---\nstatus: todo\nrepos: [github.com/org/web]\n---\n# Web\n")]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("web-task"), window, cx));
+        until_started(&workspace, cx, "web-task");
+        let web = vault.0.join("src/web");
+        std::fs::create_dir_all(&web).unwrap();
+        git(&web, &["init", "-q"]);
+        std::fs::write(web.join("README"), "web\n").unwrap();
+        git(&web, &["add", "README"]);
+        git(&web, &["commit", "-q", "-m", "first"]);
+        git(&web, &["remote", "add", "origin", "git@github.com:org/web.git"]);
+        workspace.update(cx, |w, cx| w.link_repo(&task("web-task"), "github.com/org/web", web.clone(), cx));
+        let linked = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, _| w.folder(&task("web-task")).is_some_and(|f| f.missing.is_empty()))
+        };
+        for _ in 0..200 {
+            settle(cx);
+            if linked(cx) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(linked(cx), "{:?}", workspace.read_with(cx, |w, _| w.folder(&task("web-task")).cloned()));
+        assert!(root_work(&vault).join("b/web-task/web/README").is_file(), "its worktree added");
+    }
+
+    #[gpui::test]
+    fn a_repo_not_on_this_machine_is_said_and_the_task_opens_in_its_folder(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[("boards/b/web-task.md", "---\nstatus: todo\nrepos: [github.com/org/web]\n---\n# Web\n")]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("web-task"), window, cx));
+        let space = until_started(&workspace, cx, "web-task");
+        let folder = workspace.read_with(cx, |w, _| w.folder(&task("web-task")).cloned()).expect("its folder");
+        assert_eq!(folder.missing, ["github.com/org/web"]);
+        assert_eq!(space.read_with(cx, |s, _| s.first_folder()), Some(root_work(&vault).join("b/web-task")));
     }
 
     fn settle(cx: &mut VisualTestContext) {
