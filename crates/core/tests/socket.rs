@@ -65,6 +65,23 @@ fn a_ping_round_trips() {
 }
 
 #[test]
+fn a_thread_can_accept_while_the_listener_stays_with_the_app() {
+    let dir = Short::new();
+    let path = dir.0.join("atelier.sock");
+    let listener = socket::listen(&path).unwrap();
+    let acceptor = listener.acceptor().unwrap();
+    let server = thread::spawn(move || {
+        let mut stream = acceptor.accept().unwrap();
+        socket::read_request(&mut stream).unwrap();
+        socket::answer(&mut stream, &Ok(Reply::Pong { version: "test".into(), pid: 1 })).unwrap();
+    });
+    assert!(ping(&path).is_ok());
+    server.join().unwrap();
+    drop(listener);
+    assert!(!path.exists(), "the listener, kept by the app, removes the file");
+}
+
+#[test]
 fn with_no_app_a_call_fails_at_once_and_says_so() {
     let dir = Short::new();
     let start = Instant::now();

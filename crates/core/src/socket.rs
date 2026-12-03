@@ -80,7 +80,7 @@ pub fn call(path: &Path, request: &Request, timeout: Duration) -> Result<Respons
 
 /// The app's listening socket; its file is removed when it goes, if it is still its own.
 pub struct Listener {
-    listener: UnixListener,
+    acceptor: Acceptor,
     path: PathBuf,
     /// The socket file made (device, inode): a newer app's file at the same path is not ours.
     made: Option<(u64, u64)>,
@@ -119,13 +119,39 @@ pub fn listen(preferred: &Path) -> io::Result<Listener> {
 impl Listener {
     fn made(listener: UnixListener, path: &Path) -> Listener {
         let made = std::fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino()));
-        Listener { listener, path: path.to_path_buf(), made }
+        Listener { acceptor: Acceptor { listener }, path: path.to_path_buf(), made }
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
 
+    /// A handle a thread accepts connections with, while the listener stays with the app.
+    pub fn acceptor(&self) -> io::Result<Acceptor> {
+        Ok(Acceptor { listener: self.acceptor.listener.try_clone()? })
+    }
+
+    /// The next connection from this user (see `Acceptor::accept`).
+    pub fn accept(&self) -> io::Result<UnixStream> {
+        self.acceptor.accept()
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let now = std::fs::symlink_metadata(&self.path).ok().map(|m| (m.dev(), m.ino()));
+        if now.is_some() && now == self.made {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Accepts the listener's connections on another thread; dropping it leaves the socket file.
+pub struct Acceptor {
+    listener: UnixListener,
+}
+
+impl Acceptor {
     /// The next connection from this user; another user's is closed unanswered and skipped.
     pub fn accept(&self) -> io::Result<UnixStream> {
         loop {
@@ -135,15 +161,6 @@ impl Listener {
                 stream.set_write_timeout(Some(IO_TIMEOUT))?;
                 return Ok(stream);
             }
-        }
-    }
-}
-
-impl Drop for Listener {
-    fn drop(&mut self) {
-        let now = std::fs::symlink_metadata(&self.path).ok().map(|m| (m.dev(), m.ino()));
-        if now.is_some() && now == self.made {
-            let _ = std::fs::remove_file(&self.path);
         }
     }
 }

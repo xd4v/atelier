@@ -13,6 +13,7 @@ mod pane;
 mod paths;
 mod reader;
 mod shell;
+mod socket_server;
 mod space_view;
 mod task_file;
 mod terminal_view;
@@ -30,7 +31,7 @@ use gpui::{
 };
 
 use assets::{Assets, FONTS};
-use atelier_core::{settings, vault};
+use atelier_core::{settings, socket, vault};
 use chrome::Chrome;
 
 actions!(atelier, [Quit, FullScreen]);
@@ -102,6 +103,24 @@ fn main() {
         if let Some(start) = shell_start {
             cx.set_global(start);
         }
+        // Before the first pane too: each pane is told where its app listens. Binding takes well
+        // under a millisecond; only another app at the same path that does not answer makes it
+        // wait, half a second at most.
+        let support = std::env::home_dir().map_or_else(std::env::temp_dir, |home| settings::support_dir(&home));
+        let socket_note = match socket_server::AppSocket::start(&socket::default_path(&support, &std::env::temp_dir()))
+        {
+            Ok(socket) => {
+                cx.set_global(socket);
+                // Its file goes with the app, so the next launch finds no stale one to clear.
+                cx.on_app_quit(|cx| {
+                    cx.global_mut::<socket_server::AppSocket>().stop();
+                    async {}
+                })
+                .detach();
+                None
+            }
+            Err(why) => Some(why),
+        };
 
         let show_gallery = std::env::var_os("ATELIER_GALLERY").is_some();
         let (width, height) = theme::layout::WINDOW_SIZE;
@@ -125,7 +144,7 @@ fn main() {
             // never makes one behind your back: with none there, the first run asks.
             let home = std::env::home_dir();
             let settings_file = home.as_deref().map(|home| settings::support_dir(home).join("settings.json"));
-            let mut notes: Vec<String> = shell_note.into_iter().collect();
+            let mut notes: Vec<String> = shell_note.into_iter().chain(socket_note).collect();
             let remembered = match settings_file.as_deref().map(settings::load) {
                 Some(Ok(settings)) => settings.vault,
                 Some(Err(e)) => {

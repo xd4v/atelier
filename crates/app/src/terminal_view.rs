@@ -28,8 +28,10 @@ use gpui::{
 use gpui_base::input::{Input, InputEvent, InputState};
 
 use crate::shell::ShellStart;
+use crate::socket_server::AppSocket;
 use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, terminal, text};
+use atelier_core::socket::SOCKET_ENV;
 
 actions!(terminal, [Copy, Paste, ClearPane, ClearScreen]);
 
@@ -150,6 +152,10 @@ impl TerminalView {
         };
         // The task's own (`TASK_ID`, `TASK_DIR`, ...), for every program in its panes.
         env.extend(extra_env);
+        // Which app owns the pane: `atl` in it reports there, even with two apps open.
+        if let Some(socket) = cx.try_global::<AppSocket>() {
+            env.insert(SOCKET_ENV.to_string(), socket.path().to_string_lossy().into_owned());
+        }
         let session = Session::spawn(Options {
             program,
             working_directory: cwd,
@@ -1286,6 +1292,21 @@ mod tests {
         let env = HashMap::from([("TASK_ID".to_string(), "fix-auth".to_string())]);
         let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(program, None, env, window, cx));
         assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains("task=fix-auth")), "{}", screen(&view, cx));
+    }
+
+    #[gpui::test]
+    fn a_program_knows_which_app_s_socket_its_pane_reports_to(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = PathBuf::from(format!("/tmp/atl-pane-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = crate::socket_server::AppSocket::start(&dir.join("atelier.sock")).unwrap();
+        cx.update(|cx| cx.set_global(socket));
+        let program =
+            Some(("/bin/sh".to_string(), vec!["-c".to_string(), "echo \"at=$ATELIER_SOCKET\"; sleep 5".into()]));
+        let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(program, None, HashMap::new(), window, cx));
+        let expected = format!("at={}", dir.join("atelier.sock").display());
+        assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains(&expected)), "{}", screen(&view, cx));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[gpui::test]
