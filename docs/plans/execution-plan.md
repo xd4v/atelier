@@ -143,6 +143,10 @@ regression is a number, not a feeling.
   (block, bar, underline), wide characters and emoji-width glyphs from programs, IME, the bell.
 - **Done when:** each item has a test or a scripted check (`vttest` sections where they apply),
   and the reference list of programs from M1.2 still passes.
+- *Done:* each item is tested (pure encoders, emulator-level selection and scrolling, real-PTY
+  paste, bell and scroll tests, headless view tests for drag-copy, paste, wheel and IME). `vttest`
+  was not run: it is not installed, and installing it changes the dev machine. Open: what the bell
+  looks like (no mockup); the plumbing is in, nothing is drawn yet.
 
 ### M1.4 Panes · GO · §6 Space
 - A pure pane tree (split right ⌘D, down ⇧⌘D, close ⌘W, next ⌘], resize by ratio) with tests,

@@ -432,6 +432,8 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `
 ### Terminal
 - 12 px text on 20 px rows (the mockup's 1.7 line height, rounded so every row sits on whole pixels), 16 px padding.
 - The cursor is a blue block where you type (`#7C9CFF`), blinking every 1.1 s; still when macOS reduces motion.
+- Selecting: drag for characters, double-click for a word, triple-click for a line; Shift takes the mouse back from a program that asked for it. Selected text is washed in `#2A2B32`. ⌘C copies without a final newline, so pasting a copied line into a shell never runs it; ⌘V pastes bracketed when the program asks, with any escape byte removed so a paste cannot break out of its brackets.
+- The wheel scrolls history (10,000 lines); typing returns to the live screen. In a full-screen program it sends arrow keys, or mouse reports when the program asked for the mouse.
 - Programs' 16 colours are a muted set made for the ground, none of them lime, blue or coral, so program output never borrows the meaning of an agent working, your move, or a failure. The values live in the theme module.
 
 ### Logotype

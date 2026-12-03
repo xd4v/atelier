@@ -135,6 +135,8 @@ pub mod terminal {
     /// this thick (not in a mockup).
     pub const CURSOR_HEIGHT: f32 = 14.0;
     pub const CURSOR_BAR: f32 = 2.0;
+    /// Selected text's wash (§16: neutral, so blue keeps its meaning).
+    pub const SELECTION: gpui::Rgba = super::colour::BORDER;
     /// One blink of the cursor: shown for half, hidden for half.
     pub const BLINK: Duration = Duration::from_millis(1100);
     /// Lines kept above the screen.

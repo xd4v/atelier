@@ -30,7 +30,11 @@ fn main() {
         }
 
         cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.bind_keys([
+            KeyBinding::new("cmd-q", Quit, None),
+            KeyBinding::new("cmd-c", terminal_view::Copy, Some("Terminal")),
+            KeyBinding::new("cmd-v", terminal_view::Paste, Some("Terminal")),
+        ]);
         cx.set_menus([Menu::new("atelier").items([MenuItem::action("Quit", Quit)])]);
 
         let show_gallery = std::env::var_os("ATELIER_GALLERY").is_some();
