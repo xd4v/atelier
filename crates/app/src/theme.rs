@@ -212,9 +212,12 @@ pub mod layout {
     pub const AGENT_ROW_GAP: f32 = 10.0;
     pub const AGENT_COLUMNS: [f32; 4] = [3.0, 4.0, 3.0, 2.0];
     pub const AGENT_COLUMN_GAP: f32 = S16;
-    /// A hook's event column (`18ch` at the meta size), and the space between its lines.
-    pub const HOOK_EVENT_WIDTH: f32 = 18.0 * 0.6 * 12.0;
+    /// A hook's event column (`28ch` at the meta size, so `tool_execution_start · bash` fits), and
+    /// the space between its lines.
+    pub const HOOK_EVENT_WIDTH: f32 = 28.0 * 0.6 * 12.0;
     pub const HOOK_LINE_GAP: f32 = S4;
+    /// Above a connected row's hooks, once shown (`padding-top: 6px`).
+    pub const HOOKS_SHOWN_PAD: f32 = 6.0;
     /// The title after the traffic lights in a bare title bar (`gap: 24px`).
     pub const BARE_TITLE_INSET: f32 = S8;
     /// A menu taller than this scrolls.

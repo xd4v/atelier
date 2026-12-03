@@ -83,6 +83,8 @@ pub struct Row {
     pub profile: Profile,
     pub state: Result<Hooked, String>,
     pub busy: bool,
+    /// Its hooks listed, on asking ("show hooks").
+    pub hooks_shown: bool,
 }
 
 pub struct SettingsView {
@@ -125,7 +127,7 @@ impl SettingsView {
             profiles.sort_by_key(|profile| Harness::ALL.iter().position(|harness| *harness == profile.harness));
             let rows = profiles
                 .into_iter()
-                .map(|profile| Row { state: profile.state(&setup.atl), profile, busy: false })
+                .map(|profile| Row { state: profile.state(&setup.atl), profile, busy: false, hooks_shown: false })
                 .collect();
             (found, rows, setup.atl.is_file())
         });
@@ -223,19 +225,56 @@ impl SettingsView {
         ]);
         let connected = matches!(row.state, Ok(Hooked::Yes) | Ok(Hooked::Stale));
         let file = tilde(&row.profile.file(), Some(&self.setup.home));
-        let hooks = connected.then(|| {
-            let lines =
-                connect::described(harness).into_iter().map(|(event, word)| (event, format!("atl status {word}")));
-            let mut notes = vec![format!("in {file}")];
-            if harness == Harness::Codex {
-                notes.push("Codex asks once to trust these hooks, the next time it starts.".into());
-            }
-            details(lines.collect(), notes).debug_selector(move || format!("agent-hooks-{index}"))
+        // What connecting does, said plainly; the hooks themselves only on asking.
+        let said = connected.then(|| {
+            let toggle = div()
+                .id(("agent-show-hooks", index))
+                .debug_selector(move || format!("agent-show-hooks-{index}"))
+                .cursor_pointer()
+                .text_color(colour::YOU)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if let Some(row) = view.rows.get_mut(index) {
+                        row.hooks_shown = !row.hooks_shown;
+                        cx.notify();
+                    }
+                }))
+                .child(if row.hooks_shown { "hide hooks" } else { "show hooks" });
+            let hooks = row.hooks_shown.then(|| {
+                let lines =
+                    connect::described(harness).into_iter().map(|(event, word)| (event, format!("atl status {word}")));
+                hook_lines(lines.collect())
+                    .pt(px(layout::HOOKS_SHOWN_PAD))
+                    .debug_selector(move || format!("agent-hooks-{index}"))
+            });
+            let codex = (harness == Harness::Codex).then(|| {
+                meta("Codex asks once to trust these hooks, the next time it starts.".into(), colour::TEXT_SECONDARY)
+            });
+            indented(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(layout::HOOK_LINE_GAP))
+                    .text_size(px(text::META))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("agent-said-{index}"))
+                            .child("tells Atelier when it works, waits on you, or is done"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .text_color(colour::TEXT_SECONDARY)
+                            .child(format!("in {file} \u{b7}\u{a0}"))
+                            .child(toggle),
+                    )
+                    .children(codex)
+                    .children(hooks),
+            )
         });
         let error = row.state.as_ref().err().map(|why| {
             indented(meta(why.clone(), colour::FAILED).debug_selector(move || format!("agent-error-{index}")))
         });
-        agent_row().child(line).children(hooks).children(error)
+        agent_row().child(line).children(said).children(error)
     }
 
     /// The "Other" row: the three commands any agent's own hooks can call, to copy.
@@ -300,23 +339,27 @@ fn indented(child: Div) -> Div {
 
 /// A row's details: each event and what it runs, then its notes.
 fn details(lines: Vec<(String, String)>, notes: Vec<String>) -> Div {
+    let notes = notes.into_iter().map(|note| div().pt(px(space::S4)).text_color(colour::TEXT_SECONDARY).child(note));
+    indented(hook_lines(lines).children(notes))
+}
+
+/// Each event, and what it runs, a line each.
+fn hook_lines(lines: Vec<(String, String)>) -> Div {
     let lines = lines.into_iter().map(|(event, command)| {
         div()
             .flex()
             .gap(px(space::S16))
-            .child(div().flex_none().w(px(layout::HOOK_EVENT_WIDTH)).text_color(colour::TEXT_SECONDARY).child(event))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(layout::HOOK_EVENT_WIDTH))
+                    .whitespace_nowrap()
+                    .text_color(colour::TEXT_SECONDARY)
+                    .child(event),
+            )
             .child(command)
     });
-    let notes = notes.into_iter().map(|note| div().pt(px(space::S4)).text_color(colour::TEXT_SECONDARY).child(note));
-    indented(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(layout::HOOK_LINE_GAP))
-            .text_size(px(text::META))
-            .children(lines)
-            .children(notes),
-    )
+    div().flex().flex_col().gap(px(layout::HOOK_LINE_GAP)).text_size(px(text::META)).children(lines)
 }
 
 impl Render for SettingsView {
@@ -472,7 +515,15 @@ mod tests {
         let written = std::fs::read_to_string(home.0.join(".claude-personal/settings.json")).unwrap();
         assert!(written.contains("status working --harness claude"), "{written}");
         assert_eq!(std::fs::read_to_string(home.0.join(".claude/settings.json")).unwrap(), YOURS, "only that one");
-        assert!(cx.debug_bounds("agent-hooks-1").is_some(), "a connected row lists what it wrote");
+        // Said plainly; the hooks themselves only on asking.
+        assert!(cx.debug_bounds("agent-said-1").is_some(), "a connected row says what it does");
+        assert!(cx.debug_bounds("agent-hooks-1").is_none());
+        let show = cx.debug_bounds("agent-show-hooks-1").expect("show hooks");
+        cx.simulate_click(show.center(), gpui::Modifiers::default());
+        assert!(cx.debug_bounds("agent-hooks-1").is_some(), "then it lists what it wrote");
+        let hide = cx.debug_bounds("agent-show-hooks-1").expect("hide hooks");
+        cx.simulate_click(hide.center(), gpui::Modifiers::default());
+        assert!(cx.debug_bounds("agent-hooks-1").is_none());
 
         let disconnect = cx.debug_bounds("agent-action-1").expect("its disconnect");
         cx.simulate_click(disconnect.center(), gpui::Modifiers::default());
