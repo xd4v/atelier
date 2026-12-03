@@ -1,6 +1,6 @@
 # Socket and protocol (M3.1): plan
 
-- **Status:** proposed, waiting for a nod.
+- **Status:** built (M3.1). The queue to the UI comes with its first user, M3.2.
 - **Spec:** decisions.md §10 (live tools over a local socket; one protocol for `atl` and the MCP
   server), §7 (`atl status` is a fast, silent no-op without the app), execution plan M3.1.
 
@@ -45,9 +45,11 @@ messages to it without changing how it works.
 - **Every pane gets `ATELIER_SOCKET`** with the path its app listens on, beside `TASK_ID`, so `atl`
   in a pane always talks to the app that owns that pane. Outside a pane, clients use the
   well-known path.
-- **Two apps at once** (a `cargo run` while the installed one runs): the first owns the well-known
-  path; the second finds it answering a ping, listens on `atelier-<pid>.sock` beside it instead, and
-  its panes' `ATELIER_SOCKET` points there. Neither steals the other's agents.
+- **Two apps at once** (a `cargo run` while the installed one runs, or a test vault beside the
+  real one): the first owns the well-known path; the second sends it a ping, and if anything is
+  there (an answer, or none within half a second: a busy app is still an app) it listens on
+  `atelier-<pid>.sock` beside it instead, its panes' `ATELIER_SOCKET` pointing there. Neither steals
+  the other's agents. Only a refused connect (nobody there) lets it take the path over.
 - **A stale socket file** (the app crashed): on launch, a connect that is refused means nobody
   listens; the file is removed and bound afresh. On quit, the app removes its socket file, only if
   it is still the one it made (same inode), so it never deletes a newer app's.
@@ -59,8 +61,8 @@ messages to it without changing how it works.
 - A **listener thread** accepts connections; each connection is read and answered on a thread of
   its own, at most 32 at once (`wait_for_exit` holds one for up to a minute; past 32: answered
   `code: "busy"`). Nothing touches the UI thread except through the queue below.
-- `ping` is answered on the connection's thread. Requests that need the app's state (M3.2 on) go
-  into a **bounded queue** (256) and wake the UI the way the vault watcher does (`Wakeup`, never
+- `ping` is answered on the connection's thread. Requests that need the app's state (M3.2 on) will
+  go into a **bounded queue** (256), built with the first of them, and wake the UI the way the vault watcher does (`Wakeup`, never
   polled); the UI handles a batch in one frame and hands each answer back to its waiting thread. A
   full queue answers `busy` at once rather than growing.
 - If the socket cannot be made, the app works anyway and the status bar says why ("agents cannot
@@ -86,9 +88,11 @@ messages to it without changing how it works.
 - App: a ping round-trips through the real listener; quitting removes the socket file; a pane's
   environment carries `ATELIER_SOCKET`.
 
-## For a nod
+## Decided (David)
 
 1. **One request per connection**, rather than a long-lived connection with request ids: simpler,
    and fast enough for hooks.
-2. **Two apps at once:** the second listens on its own socket and its panes report to it.
+2. **Two apps at once:** the second listens on its own socket and its panes report to it. A single
+   app (a second launch bringing the first forward) would rule out a test vault beside the real
+   one; one shared socket would send a pane's agent to the wrong window.
 3. **No new `atl` command** in M3.1; `atl status` (M3.2) is the first thing that uses it.

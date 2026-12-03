@@ -331,7 +331,7 @@ Minimum tool surface:
 
 Rules:
 - File-only operations (tasks, boards) work **without the app running**; they act on files directly.
-- Live operations (panes, run, read) need the app; they go over a **local socket** to the running app.
+- Live operations (panes, run, read) need the app; they go over a **local socket** to the running app: `~/Library/Application Support/Atelier/atelier.sock`, one request per connection, a line of versioned JSON each way (`docs/plans/socket-and-protocol.md`). Every pane gets `ATELIER_SOCKET`, the socket of the app that owns it; a second app open at once listens beside the first rather than taking its place.
 - The server is served by **`atl mcp`** (the `mcp` crate is a library), so there is one binary to install and one line in an agent's MCP config.
 - MCP server and CLI share the same core crate and the same socket protocol.
 - **No tool call waits longer than 60 seconds.** `run` returns at once; `wait_for_exit` waits at most 60 seconds, then returns `still running · 2m 14s` with the last output line, so the agent gets its turn back and can answer you. A run you stopped returns `stopped by the user after 2m 14s`, so the agent knows it was your call, not a failure.
