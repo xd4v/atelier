@@ -2,6 +2,7 @@
 //! protocol. `cli`, `mcp` and `app` are thin layers over this crate.
 
 pub mod board;
+pub mod board_view;
 pub mod date;
 pub mod fs;
 pub mod json;

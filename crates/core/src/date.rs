@@ -1,4 +1,4 @@
-//! Today's date, for a task's `created:` and its decisions.
+//! Dates: today's, for a task's `created:` and its decisions, and how long ago something was.
 
 use std::process::Command;
 use std::time::SystemTime;
@@ -15,6 +15,22 @@ pub fn today() -> String {
     let seconds = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
     format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// How long ago, the way a task row says it: `just now`, `4m ago`, `3h ago`, `2d ago`, `3w ago`,
+/// `5mo ago`, `2y ago`. Rounded down, so a label never claims more time than passed.
+pub fn ago(elapsed: std::time::Duration) -> String {
+    let minutes = elapsed.as_secs() / 60;
+    let (hours, days) = (minutes / 60, minutes / (60 * 24));
+    match () {
+        _ if minutes == 0 => "just now".to_string(),
+        _ if hours == 0 => format!("{minutes}m ago"),
+        _ if days == 0 => format!("{hours}h ago"),
+        _ if days < 14 => format!("{days}d ago"),
+        _ if days < 60 => format!("{}w ago", days / 7),
+        _ if days < 365 => format!("{}mo ago", days / 30),
+        _ => format!("{}y ago", days / 365),
+    }
 }
 
 /// The calendar date of a day counted from 1970-01-01, as `(year, month, day)` (Howard Hinnant's
@@ -34,6 +50,24 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ages_read_like_a_person_says_them() {
+        let ago = |seconds: u64| ago(std::time::Duration::from_secs(seconds));
+        let (minute, hour, day) = (60, 3_600, 86_400);
+        assert_eq!(ago(59), "just now");
+        assert_eq!(ago(minute), "1m ago");
+        assert_eq!(ago(59 * minute + 59), "59m ago");
+        assert_eq!(ago(hour), "1h ago");
+        assert_eq!(ago(23 * hour), "23h ago");
+        assert_eq!(ago(day), "1d ago");
+        assert_eq!(ago(13 * day), "13d ago");
+        assert_eq!(ago(14 * day), "2w ago");
+        assert_eq!(ago(59 * day), "8w ago");
+        assert_eq!(ago(60 * day), "2mo ago");
+        assert_eq!(ago(364 * day), "12mo ago");
+        assert_eq!(ago(365 * day), "1y ago");
+    }
 
     #[test]
     fn converts_days_to_calendar_dates() {

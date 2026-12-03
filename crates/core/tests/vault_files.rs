@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 
-use atelier_core::vault::{Vault, is_vault};
+use atelier_core::vault::{Change, Vault, is_vault};
 use common::TempDir;
 
 const TASK: &str = "---\nstatus: todo\n---\n\n# A task\n";
@@ -37,7 +37,13 @@ fn loading_from_disk_matches_building_from_the_same_files() {
     for (path, contents) in files {
         dir.file(path, contents);
     }
-    assert_eq!(Vault::load(&dir.0).unwrap(), Vault::from_raw(files));
+    // The same files, each with the time the disk gives it.
+    let mut expected = Vault::default();
+    for (path, contents) in files {
+        let modified = fs::metadata(dir.0.join(path)).unwrap().modified().ok();
+        expected.apply(Change::Written { path: path.into(), contents: contents.into(), modified });
+    }
+    assert_eq!(Vault::load(&dir.0).unwrap(), expected);
 }
 
 #[test]
@@ -53,6 +59,26 @@ fn an_unreadable_file_is_a_problem_not_a_failure() {
     let problems = vault.problems();
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0].path.to_string_lossy(), "boards/b/binary.md");
+}
+
+#[test]
+fn a_task_knows_when_its_file_last_changed() {
+    let dir = TempDir::new();
+    let path = dir.file("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n");
+    let on_disk = fs::metadata(&path).unwrap().modified().unwrap();
+    let vault = Vault::load(&dir.0).unwrap();
+    let task = vault.board("b").unwrap().tasks().next().unwrap();
+    assert_eq!(task.modified, Some(on_disk));
+
+    let mut vault = vault;
+    let later = on_disk + std::time::Duration::from_secs(60);
+    let change = Change::Written {
+        path: "boards/b/fix-auth.md".into(),
+        contents: "---\nstatus: todo\n---\n# Fixed\n".into(),
+        modified: Some(later),
+    };
+    vault.apply(change);
+    assert_eq!(vault.board("b").unwrap().tasks().next().unwrap().modified, Some(later), "a change brings its time");
 }
 
 #[test]

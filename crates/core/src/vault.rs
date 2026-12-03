@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use std::{fmt, fs, io};
 
 use crate::board::BoardConfig;
@@ -20,6 +21,8 @@ pub struct TaskSummary {
     pub status: Option<String>,
     pub assignee: Option<String>,
     pub tags: Vec<String>,
+    /// When its file last changed, as the disk says; `None` for a vault built from text.
+    pub modified: Option<SystemTime>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,8 +42,15 @@ pub struct Problem {
 /// A change to one file or folder. Paths are relative to the vault root (`boards/core/fix-auth.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    Written { path: PathBuf, contents: String },
-    Removed { path: PathBuf },
+    /// A file's contents, and when it last changed if the disk said.
+    Written {
+        path: PathBuf,
+        contents: String,
+        modified: Option<SystemTime>,
+    },
+    Removed {
+        path: PathBuf,
+    },
 }
 
 /// Why an id names no single task.
@@ -141,11 +151,27 @@ fn parse(path: &Path, contents: &str) -> Parsed {
     }
 }
 
-/// Reads and parses `files` (relative to `root`) on every core, in their given order.
+/// A parsed task given the time its file last changed.
+fn dated(mut parsed: Parsed, modified: Option<SystemTime>) -> Parsed {
+    if let Parsed::Task { task: Ok(summary), .. } = &mut parsed {
+        summary.modified = modified;
+    }
+    parsed
+}
+
+/// Reads and parses `files` (relative to `root`) on every core, in their given order. The time a
+/// file last changed comes from the open file, at no extra lookup by path.
 fn parse_in_parallel(root: &Path, files: &[PathBuf]) -> Vec<Parsed> {
-    let read = |path: &PathBuf| match fs::read_to_string(root.join(path)) {
-        Ok(contents) => parse(path, &contents),
-        Err(e) => unreadable(path, &e),
+    let read = |path: &PathBuf| {
+        let read = fs::File::open(root.join(path)).and_then(|mut file| {
+            let mut contents = String::new();
+            io::Read::read_to_string(&mut file, &mut contents)?;
+            Ok((contents, file.metadata().and_then(|m| m.modified()).ok()))
+        });
+        match read {
+            Ok((contents, modified)) => dated(parse(path, &contents), modified),
+            Err(e) => unreadable(path, &e),
+        }
     };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let chunk = files.len().div_ceil(threads).max(64);
@@ -179,6 +205,7 @@ impl TaskSummary {
             status: task.status().map(str::to_string),
             assignee: task.assignee().map(str::to_string),
             tags: task.tags().into_iter().map(str::to_string).collect(),
+            modified: None,
         }
     }
 }
@@ -250,7 +277,7 @@ impl Vault {
         let (Change::Written { path, .. } | Change::Removed { path }) = &change;
         debug_assert!(path.is_relative(), "vault changes are relative to its root: {}", path.display());
         match change {
-            Change::Written { path, contents } => self.insert(parse(&path, &contents)),
+            Change::Written { path, contents, modified } => self.insert(dated(parse(&path, &contents), modified)),
             Change::Removed { path } => self.remove(&path),
         }
     }
@@ -462,7 +489,7 @@ mod tests {
     }
 
     fn written(path: &str, contents: &str) -> Change {
-        Change::Written { path: path.into(), contents: contents.into() }
+        Change::Written { path: path.into(), contents: contents.into(), modified: None }
     }
 
     fn problem_paths(vault: &Vault) -> Vec<String> {
