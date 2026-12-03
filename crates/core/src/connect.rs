@@ -372,7 +372,7 @@ impl Profile {
         let made_folder = earlier.as_ref().map_or(!folder.exists(), |earlier| earlier.made_folder);
         // The agent may rewrite its config while we do (a `/model` switch): written only over what
         // was read, else read again, a few times.
-        for _ in 0..ATTEMPTS {
+        let mut attempt = || -> Result<bool, String> {
             let current = self.read()?;
             let written = match self.harness {
                 Harness::Pi => pi_extension(atl),
@@ -389,18 +389,34 @@ impl Profile {
                 std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
             }
             meanwhile();
-            if crate::fs::write_if_unchanged(&target, current.as_deref(), written.as_bytes())
-                .map_err(|e| format!("cannot write {}: {e}", file.display()))?
-            {
-                return Ok(());
+            crate::fs::write_if_unchanged(&target, current.as_deref(), written.as_bytes())
+                .map_err(|e| format!("cannot write {}: {e}", file.display()))
+        };
+        let mut failed = format!("{} kept changing while Atelier wrote to it: try again", file.display());
+        for _ in 0..ATTEMPTS {
+            match attempt() {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(why) => {
+                    failed = why;
+                    break;
+                }
             }
         }
-        // Nothing was changed, so nothing is kept: a backup of a file as it no longer is would
-        // undo the agent's own writes on a later disconnect.
-        if earlier.is_none() {
-            let _ = std::fs::remove_file(&record);
+        // The config was not changed, so the backup goes back to what it was: none (one of the
+        // file as it no longer is would undo the agent's own writes on a later disconnect), or
+        // the earlier connect's, whose `written` is what the config still holds.
+        let restored = match &earlier {
+            None => match std::fs::remove_file(&record) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            },
+            Some(earlier) => write_file(&record, &earlier.to_json()),
+        };
+        if let Err(e) = restored {
+            failed = format!("{failed}; and Atelier's backup {} could not be put back: {e}", record.display());
         }
-        Err(format!("{} kept changing while Atelier wrote to it: try again", file.display()))
+        Err(failed)
     }
 
     /// Takes Atelier's hooks out. If the file is still exactly what Atelier wrote, it goes back as
@@ -613,6 +629,37 @@ mod tests {
         );
         // No backup of a file never changed: a later connect keeps the file as it is then.
         assert_eq!(std::fs::read_dir(&backups).map_or(0, |dir| dir.count()), 0);
+        let _ = std::fs::remove_dir_all(backups.parent().unwrap());
+    }
+
+    #[test]
+    fn a_connect_that_fails_to_write_keeps_no_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        let (profile, backups) = claude_profile(BEFORE);
+        let folder = profile.folder.clone();
+        let lock = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        // The config's folder turns read-only before the write: nothing can be put beside it.
+        let why = profile.connect_with(atl(), &backups, &mut || lock(0o500)).unwrap_err();
+        lock(0o700);
+        assert!(why.contains("cannot write"), "{why}");
+        assert_eq!(std::fs::read_to_string(profile.file()).unwrap(), BEFORE, "untouched");
+        assert_eq!(std::fs::read_dir(&backups).map_or(0, |dir| dir.count()), 0, "no backup of a change never made");
+        let _ = std::fs::remove_dir_all(backups.parent().unwrap());
+    }
+
+    #[test]
+    fn a_reconnect_that_fails_keeps_the_exact_undo() {
+        use std::os::unix::fs::PermissionsExt;
+        // Formatted your way: only the backup gives these bytes back.
+        let yours = r#"{"model":"opus"}"#;
+        let (profile, backups) = claude_profile(yours);
+        profile.connect(Path::new("/old/place/atl"), &backups).unwrap();
+        let folder = profile.folder.clone();
+        let lock = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        profile.connect_with(atl(), &backups, &mut || lock(0o500)).unwrap_err();
+        lock(0o700);
+        profile.disconnect(&backups).unwrap();
+        assert_eq!(std::fs::read_to_string(profile.file()).unwrap(), yours, "byte for byte");
         let _ = std::fs::remove_dir_all(backups.parent().unwrap());
     }
 
