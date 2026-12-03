@@ -173,6 +173,97 @@ fn status_never_fails_a_hook_but_says_what_is_wrong() {
     assert!(err.contains("working, waiting or done"), "{err}");
 }
 
+/// Runs `atl status <args>` with `stdin` written to it (or held open, never written, if `None`).
+fn status_with_input(env: &[(&str, &str)], args: &[&str], stdin: Option<&str>) -> (i32, std::time::Duration) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_atl"));
+    command.arg("status").args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    for name in ["TASK_ID", "ATELIER_PANE", "ATELIER_SOCKET", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "CODEX_HOME"]
+    {
+        command.env_remove(name);
+    }
+    command.envs(env.iter().copied());
+    let start = std::time::Instant::now();
+    let mut child = command.spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    if let Some(text) = stdin {
+        input.write_all(text.as_bytes()).unwrap();
+        drop(input);
+        let code = child.wait().unwrap().code().unwrap();
+        return (code, start.elapsed());
+    }
+    let code = child.wait().unwrap().code().unwrap();
+    drop(input);
+    (code, start.elapsed())
+}
+
+#[test]
+fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
+    use atelier_core::agents::{Detail, Report};
+    use atelier_core::protocol::{Reply, Request};
+    use atelier_core::socket;
+
+    let dir = socket_dir("detail");
+    let path = dir.join("atelier.sock");
+    let listener = socket::listen(&path).unwrap();
+    // The app hears until the test's own ping says it has run everything: a call that never
+    // comes fails the test rather than hanging it.
+    let app = std::thread::spawn(move || {
+        let mut heard = Vec::new();
+        loop {
+            let mut stream = listener.accept().unwrap();
+            let request = socket::read_request(&mut stream).unwrap();
+            socket::answer(&mut stream, &Ok(Reply::Noted)).unwrap();
+            if request == Request::Ping {
+                return heard;
+            }
+            heard.push(request);
+        }
+    });
+    let socket_path = path.to_str().unwrap();
+    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2"), ("ATELIER_SOCKET", socket_path)];
+    let claude = [env[0], env[1], env[2], ("CLAUDE_CONFIG_DIR", "/Users/me/.claude-personal")];
+    let payload = r#"{"session_id":"5f1c","message":"Claude needs your permission to use Bash"}"#;
+    assert_eq!(status_with_input(&claude, &["waiting", "--harness", "claude"], Some(payload)).0, 0);
+    let tool = r#"{"session_id":"5f1c","tool_name":"Bash","tool_input":{"command":"cargo test"}}"#;
+    assert_eq!(status_with_input(&env, &["running", "--harness", "claude"], Some(tool)).0, 0);
+    // pi's extension says it with flags.
+    let pi = ["running", "--harness", "pi", "--session", "01a2", "--command", "echo hi"];
+    assert_eq!(status_with_input(&env, &pi, Some("")).0, 0);
+    // A stdin held open and never written: the hook is not held up.
+    let (code, took) = status_with_input(&env, &["done"], None);
+    assert_eq!(code, 0);
+    assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+
+    let _ = socket::call(&path, &Request::Ping, std::time::Duration::from_secs(2));
+    let heard = app.join().unwrap();
+    assert_eq!(heard.len(), 4, "{heard:?}");
+    let detail = |request: &Request| match request {
+        Request::Status { report, detail, .. } => (*report, detail.clone()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        detail(&heard[0]),
+        (
+            Report::NeedsYou,
+            Detail {
+                harness: Some("claude".into()),
+                session: Some("5f1c".into()),
+                profile: Some("/Users/me/.claude-personal".into()),
+                message: Some("Claude needs your permission to use Bash".into()),
+                command: None,
+            }
+        )
+    );
+    assert_eq!(detail(&heard[1]).0, Report::Working, "running is working, with its command");
+    assert_eq!(detail(&heard[1]).1.command.as_deref(), Some("cargo test"));
+    assert_eq!(detail(&heard[2]).1.session.as_deref(), Some("01a2"));
+    assert_eq!(detail(&heard[2]).1.command.as_deref(), Some("echo hi"));
+    assert_eq!(detail(&heard[3]).0, Report::Done);
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn status_reaches_the_app_that_owns_the_pane() {
     use atelier_core::agents::Report;
@@ -203,8 +294,13 @@ fn status_reaches_the_app_that_owns_the_pane() {
     assert_eq!(
         app.join().unwrap(),
         [
-            Request::Status { task: task.clone(), pane: PaneId(2), report: Report::NeedsYou },
-            Request::Status { task, pane: PaneId(2), report: Report::Done },
+            Request::Status {
+                task: task.clone(),
+                pane: PaneId(2),
+                report: Report::NeedsYou,
+                detail: Default::default()
+            },
+            Request::Status { task, pane: PaneId(2), report: Report::Done, detail: Default::default() },
         ]
     );
     let _ = fs::remove_dir_all(dir);

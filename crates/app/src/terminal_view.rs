@@ -32,7 +32,7 @@ use crate::shell::ShellStart;
 use crate::socket_server::AppSocket;
 use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, terminal, text};
-use atelier_core::agents::{self, Report, Running};
+use atelier_core::agents::{self, Agent, Running};
 use atelier_core::socket::SOCKET_ENV;
 
 actions!(terminal, [Copy, Paste, ClearPane, ClearScreen]);
@@ -94,7 +94,9 @@ pub struct TerminalView {
     /// ⌘-click: the link under the pointer while ⌘ is held.
     link: LinkHover,
     /// What the pane's agent last said (decisions.md §7), shown in the header.
-    agent: Option<Report>,
+    agent: Option<Agent>,
+    /// Draws the header again when the agent's own command's label next reads differently.
+    _agent_tick: Option<Task<()>>,
     /// The command running, as shown and told: its start and last output as the session clocks
     /// them (to tell a change), and as shown.
     running: Option<(Instant, Instant, Running)>,
@@ -252,6 +254,7 @@ impl TerminalView {
             pointer: CellTracker::default(),
             link: LinkHover::default(),
             agent: None,
+            _agent_tick: None,
             running: None,
             _running_tick: None,
             #[cfg(test)]
@@ -425,15 +428,67 @@ impl TerminalView {
 
     /// What the pane's agent last said, shown in its header.
     #[cfg(test)]
-    pub fn agent(&self) -> Option<Report> {
-        self.agent
+    pub fn agent(&self) -> Option<atelier_core::agents::Report> {
+        self.agent.as_ref().map(|agent| agent.report)
     }
 
-    /// Shows what the pane's agent said (`None`: no agent), in the header.
-    pub fn set_agent(&mut self, agent: Option<Report>, cx: &mut Context<Self>) {
-        if agent != self.agent {
-            self.agent = agent;
-            cx.notify();
+    /// Shows what the pane's agent said (`None`: no agent), in the header; while it runs a command
+    /// of its own, its count is drawn again as it ticks.
+    pub fn set_agent(&mut self, agent: Option<Agent>, cx: &mut Context<Self>) {
+        if agent == self.agent {
+            return;
+        }
+        self.agent = agent;
+        self.tick_agent(cx);
+        cx.notify();
+    }
+
+    /// Arms one timer for when the agent's command's label next reads differently.
+    fn tick_agent(&mut self, cx: &mut Context<Self>) {
+        let started = self.agent.as_ref().and_then(|agent| agent.command.as_ref()).map(|(_, started)| *started);
+        self._agent_tick = started.map(|started| {
+            // Its output is the agent's to see, not the pane's: it is never said to be quiet.
+            let now = SystemTime::now();
+            let wait = agents::until_label_changes(started, now, now);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |view, cx| {
+                    view.tick_agent(cx);
+                    cx.notify();
+                });
+            })
+        });
+    }
+
+    /// What the header says: its name, and what it says at the right.
+    #[cfg(test)]
+    pub fn header_words(&self) -> (String, Option<String>) {
+        (self.header_name().to_string(), self.header_right().map(|(words, _)| words))
+    }
+
+    /// The header's name: one you gave the pane, else the agent in it, else its program.
+    fn header_name(&self) -> SharedString {
+        let harness = self.agent.as_ref().and_then(|agent| agent.harness.as_deref());
+        self.name.clone().unwrap_or_else(|| {
+            harness.map_or_else(|| self.title.clone(), |harness| agents::harness_name(harness).into())
+        })
+    }
+
+    /// What the header says at the right, and whether it is a command running: the agent's own
+    /// command (`running cargo test · 1m 04s`), else what it said (`needs permission`), else the
+    /// command running at the prompt (`cargo test · 4m`).
+    fn header_right(&self) -> Option<(String, bool)> {
+        let now = SystemTime::now();
+        match (&self.agent, &self.running) {
+            (Some(agent), _) => Some(match agent.command.clone() {
+                Some((line, started)) => {
+                    let running = Running { line: Some(line), started, quiet_since: None };
+                    (format!("running {}", running.label(now)), true)
+                }
+                None => (agent.words().to_string(), false),
+            }),
+            (None, Some((_, _, running))) => Some((running.label(now), true)),
+            (None, None) => None,
         }
     }
 
@@ -754,19 +809,16 @@ impl Focusable for TerminalView {
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The pane's agent: its dot before the name, what it said at the right (`thinking`).
-        let agent_dot = self.agent.map(|report| {
-            let state = DotState::from(report.lit());
+        let agent_dot = self.agent.as_ref().map(|agent| {
+            let state = DotState::from(agent.report.lit());
             let id = SharedString::from(format!("pane-agent-{}", cx.entity_id()));
             div().debug_selector(|| "pane-agent".into()).child(dot(state, id, cx.reduce_motion()))
         });
-        // At the right: what its agent said, else the command running (`cargo test · 4m`).
-        let agent_words = match (self.agent, &self.running) {
-            (Some(report), _) => Some(div().ml_auto().child(report.words())),
-            (None, Some((_, _, running))) => {
-                Some(div().debug_selector(|| "pane-running".into()).ml_auto().child(running.label(SystemTime::now())))
-            }
-            (None, None) => None,
-        };
+        // At the right: what its agent is doing, else the command running at the prompt.
+        let agent_words = self.header_right().map(|(words, running)| {
+            let right = div().ml_auto().child(words);
+            if running { right.debug_selector(|| "pane-running".into()) } else { right }
+        });
         let header = crate::pane::header()
             .on_mouse_down(MouseButton::Left, cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)))
             .children(agent_dot);
@@ -784,7 +836,7 @@ impl Render for TerminalView {
                     }))
                     .child(Input::new(input)),
             ),
-            None => header.child(self.name.clone().unwrap_or_else(|| self.title.clone())).children(agent_words),
+            None => header.child(self.header_name()).children(agent_words),
         };
         let body = div()
             .flex_1()

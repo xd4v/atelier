@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-use atelier_core::agents::{Agents, Report, Running};
+use atelier_core::agents::{Agents, Detail, Report, Running};
 use atelier_core::protocol::{Code, Refusal, Reply, Request, Response};
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
@@ -50,6 +50,7 @@ impl AgentsModel {
     }
 
     /// An agent's report, from `atl status` in its pane: noted, or refused for a pane not open.
+    #[cfg(test)]
     pub fn report(
         &mut self,
         task: &TaskId,
@@ -61,7 +62,23 @@ impl AgentsModel {
         if !self.live.contains(&(task.clone(), pane)) {
             return Err(Refusal::new(Code::Failed, format!("no pane {} of {task} is open in this Atelier", pane.0)));
         }
-        if self.agents.report(task, pane, report, at) {
+        self.report_with(task, pane, report, Detail::default(), at, cx)
+    }
+
+    /// An agent's report with what its hook said (who it is, why it waits, what it runs).
+    pub fn report_with(
+        &mut self,
+        task: &TaskId,
+        pane: PaneId,
+        report: Report,
+        detail: Detail,
+        at: SystemTime,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        if !self.live.contains(&(task.clone(), pane)) {
+            return Err(Refusal::new(Code::Failed, format!("no pane {} of {task} is open in this Atelier", pane.0)));
+        }
+        if self.agents.report_with(task, pane, report, detail, at) {
             cx.notify();
         }
         Ok(Reply::Noted)
@@ -70,7 +87,9 @@ impl AgentsModel {
     /// Answers what the socket asked of the app's state.
     fn answer(&mut self, request: &Request, cx: &mut Context<Self>) -> Response {
         match request {
-            Request::Status { task, pane, report } => self.report(task, *pane, *report, SystemTime::now(), cx),
+            Request::Status { task, pane, report, detail } => {
+                self.report_with(task, *pane, *report, detail.clone(), SystemTime::now(), cx)
+            }
             Request::Ping => Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }),
         }
     }

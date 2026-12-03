@@ -430,6 +430,7 @@ mod tests {
                 task: TaskId::parse("two").unwrap(),
                 pane: atelier_core::space::PaneId(0),
                 report: Report::Working,
+                detail: Default::default(),
             };
             atelier_core::socket::call(&path, &request, std::time::Duration::from_secs(2))
         });

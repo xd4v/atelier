@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use crate::date;
+use crate::json::Json;
 use crate::space::PaneId;
 use crate::task::TaskId;
 
@@ -52,6 +53,57 @@ impl Report {
     }
 }
 
+/// What an agent's hook said with its state: which agent, its session and profile (to resume it),
+/// its own words, and the command it runs in its own shell. Each optional.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Detail {
+    /// `claude`, `pi`, `codex`.
+    pub harness: Option<String>,
+    pub session: Option<String>,
+    /// Its config folder, when not the default (`CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`,
+    /// `CODEX_HOME`).
+    pub profile: Option<String>,
+    pub message: Option<String>,
+    pub command: Option<String>,
+}
+
+/// The variable that names a harness's profile, its config folder: `CLAUDE_CONFIG_DIR`, ...
+pub fn profile_var(harness: &str) -> Option<&'static str> {
+    match harness {
+        "claude" => Some("CLAUDE_CONFIG_DIR"),
+        "pi" => Some("PI_CODING_AGENT_DIR"),
+        "codex" => Some("CODEX_HOME"),
+        _ => None,
+    }
+}
+
+/// How an agent is named in its pane's header.
+pub fn harness_name(harness: &str) -> &str {
+    match harness {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        other => other,
+    }
+}
+
+/// What an agent's hook payload (the JSON Claude Code and Codex send on stdin) says: its
+/// session, its message (`Notification`), and the command a shell tool runs (`PreToolUse`).
+pub fn from_payload(payload: &Json) -> Detail {
+    let said = |key: &str| payload.get(key).and_then(Json::as_str).map(String::from);
+    let input = payload.get("tool_input");
+    let command = input.and_then(|input| match input.get("command").or_else(|| input.get("cmd"))? {
+        Json::Str(line) => Some(line.clone()),
+        // An argv: the script a shell is handed with `-c` / `-lc` is the command; else its words.
+        Json::Array(argv) => {
+            let words: Vec<&str> = argv.iter().filter_map(Json::as_str).collect();
+            let script = words.iter().position(|word| matches!(*word, "-c" | "-lc")).and_then(|at| words.get(at + 1));
+            Some(script.map_or_else(|| words.join(" "), |script| script.to_string()))
+        }
+        _ => None,
+    });
+    Detail { harness: None, session: said("session_id"), profile: None, message: said("message"), command }
+}
+
 /// A lit dot: an agent working (lime), or one waiting on you (blue).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Lit {
@@ -60,10 +112,40 @@ pub enum Lit {
 }
 
 /// One agent: what it said, and since when it has been saying it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
     pub report: Report,
     pub since: SystemTime,
+    /// Which agent, and its session and profile, to resume it: kept from whichever report said.
+    pub harness: Option<String>,
+    pub session: Option<String>,
+    pub profile: Option<String>,
+    /// What it said while it waits on you, for that wait only.
+    pub message: Option<String>,
+    /// The command it runs in its own shell, and since when, until its next report.
+    pub command: Option<(String, SystemTime)>,
+}
+
+impl Agent {
+    /// How its pane header says what it is doing: `thinking`, `needs permission`, `needs you`,
+    /// `done`.
+    pub fn words(&self) -> &'static str {
+        match self.report {
+            Report::NeedsYou if self.asks_permission() => "needs permission",
+            report => report.words(),
+        }
+    }
+
+    /// Whether what it waits on is a permission, as its own words say.
+    pub fn asks_permission(&self) -> bool {
+        self.report == Report::NeedsYou && self.message.as_deref().is_some_and(|message| message.contains("permission"))
+    }
+
+    /// Its command, as a running one is said.
+    fn running(&self) -> Option<Running> {
+        let (line, started) = self.command.clone()?;
+        Some(Running { line: Some(line), started, quiet_since: None })
+    }
 }
 
 /// A task's agents, counted.
@@ -71,6 +153,8 @@ pub struct Agent {
 pub struct TaskAgents {
     pub working: usize,
     pub needs_you: usize,
+    /// Of those that need you, the ones asking a permission.
+    pub asks_permission: usize,
     pub done: usize,
     /// When what the task shows last changed: the newest of its agents' states.
     pub since: Option<SystemTime>,
@@ -91,15 +175,17 @@ impl TaskAgents {
     pub fn words(&self) -> Option<String> {
         let count = self.working + self.needs_you + self.done;
         if count == 1 {
-            let report = match () {
-                _ if self.working == 1 => Report::Working,
-                _ if self.needs_you == 1 => Report::NeedsYou,
-                _ => Report::Done,
+            let words = match () {
+                _ if self.working == 1 => Report::Working.words(),
+                _ if self.asks_permission == 1 => "needs permission",
+                _ if self.needs_you == 1 => Report::NeedsYou.words(),
+                _ => Report::Done.words(),
             };
-            return Some(report.words().to_string());
+            return Some(words.to_string());
         }
         // Several: what most needs you, said first.
         let detail = match () {
+            _ if self.asks_permission == 1 && self.needs_you == 1 => Some("1 needs permission".to_string()),
             _ if self.needs_you == 1 => Some("1 needs you".to_string()),
             _ if self.needs_you > 1 => Some(format!("{} need you", self.needs_you)),
             _ if self.done > 0 => Some(format!("{} done", self.done)),
@@ -181,17 +267,39 @@ pub struct Agents {
 impl Agents {
     /// An agent's report; its `since` moves only when what it says changes. Whether anything did.
     pub fn report(&mut self, task: &TaskId, pane: PaneId, report: Report, at: SystemTime) -> bool {
-        match self.panes.get_mut(&(task.clone(), pane)) {
-            Some(agent) if agent.report == report => false,
-            Some(agent) => {
-                *agent = Agent { report, since: at };
-                true
-            }
-            None => {
-                self.panes.insert((task.clone(), pane), Agent { report, since: at });
-                true
-            }
+        self.report_with(task, pane, report, Detail::default(), at)
+    }
+
+    /// An agent's report with what its hook said: who it is (kept until said otherwise), why it
+    /// waits, what it runs. Whether anything shown changed.
+    pub fn report_with(&mut self, task: &TaskId, pane: PaneId, report: Report, detail: Detail, at: SystemTime) -> bool {
+        let key = (task.clone(), pane);
+        let before = self.panes.get(&key);
+        let mut agent = before.cloned().unwrap_or(Agent {
+            report,
+            since: at,
+            harness: None,
+            session: None,
+            profile: None,
+            message: None,
+            command: None,
+        });
+        if agent.report != report {
+            (agent.report, agent.since) = (report, at);
         }
+        agent.harness = detail.harness.or(agent.harness);
+        agent.session = detail.session.or(agent.session);
+        agent.profile = detail.profile.or(agent.profile);
+        agent.message = detail.message.filter(|_| report == Report::NeedsYou);
+        agent.command = match (detail.command, agent.command) {
+            // The same command still running keeps its start.
+            (Some(line), Some((same, started))) if line == same => Some((same, started)),
+            (Some(line), _) if report == Report::Working => Some((line, at)),
+            _ => None,
+        };
+        let changed = before != Some(&agent);
+        self.panes.insert(key, agent);
+        changed
     }
 
     /// A pane closed, or its program ended: its agent goes. Whether there was one.
@@ -214,19 +322,26 @@ impl Agents {
     }
 
     /// The task's command running now: of its panes', the one started last.
-    pub fn running(&self, task: &TaskId) -> Option<&Running> {
+    pub fn running(&self, task: &TaskId) -> Option<Running> {
         let range = (task.clone(), PaneId(0))..=(task.clone(), PaneId(u64::MAX));
-        self.running.range(range).map(|(_, running)| running).max_by_key(|running| running.started)
+        let shells = self.running.range(range).map(|(_, running)| running.clone());
+        let agents = self.task_range(task).filter_map(|(_, agent)| agent.running());
+        shells.chain(agents).max_by_key(|running| running.started)
     }
 
-    pub fn of_pane(&self, task: &TaskId, pane: PaneId) -> Option<Agent> {
-        self.panes.get(&(task.clone(), pane)).copied()
+    /// The command an agent runs in its own shell, in its pane.
+    pub fn agent_running(&self, task: &TaskId, pane: PaneId) -> Option<Running> {
+        self.of_pane(task, pane)?.running()
+    }
+
+    pub fn of_pane(&self, task: &TaskId, pane: PaneId) -> Option<&Agent> {
+        self.panes.get(&(task.clone(), pane))
     }
 
     /// A task's agents: a range of the map, never a walk of all of it.
-    fn task_range<'a>(&'a self, task: &TaskId) -> impl Iterator<Item = (PaneId, Agent)> + 'a {
+    fn task_range<'a>(&'a self, task: &TaskId) -> impl Iterator<Item = (PaneId, &'a Agent)> + 'a {
         let range = (task.clone(), PaneId(0))..=(task.clone(), PaneId(u64::MAX));
-        self.panes.range(range).map(|((_, pane), agent)| (*pane, *agent))
+        self.panes.range(range).map(|((_, pane), agent)| (*pane, agent))
     }
 
     pub fn of_task(&self, task: &TaskId) -> TaskAgents {
@@ -234,7 +349,10 @@ impl Agents {
         for (_, agent) in self.task_range(task) {
             match agent.report {
                 Report::Working => counted.working += 1,
-                Report::NeedsYou => counted.needs_you += 1,
+                Report::NeedsYou => {
+                    counted.needs_you += 1;
+                    counted.asks_permission += usize::from(agent.asks_permission());
+                }
                 Report::Done => counted.done += 1,
             }
             counted.since = counted.since.max(Some(agent.since));
@@ -298,6 +416,80 @@ mod tests {
     }
 
     #[test]
+    fn a_hook_s_payload_says_its_session_its_words_and_its_command() {
+        let read = |text: &str| from_payload(&Json::parse(text).unwrap());
+        let claude = read(
+            r#"{"session_id":"5f1c","hook_event_name":"Notification","message":"Claude needs your permission to use Bash"}"#,
+        );
+        assert_eq!(claude.session.as_deref(), Some("5f1c"));
+        assert_eq!(claude.message.as_deref(), Some("Claude needs your permission to use Bash"));
+        let tool = read(
+            r#"{"session_id":"5f1c","tool_name":"Bash","tool_input":{"command":"cargo test","description":"run"}}"#,
+        );
+        assert_eq!(tool.command.as_deref(), Some("cargo test"));
+        let codex =
+            read(r#"{"session_id":"019a","tool_name":"shell","tool_input":{"command":["bash","-lc","cargo build"]}}"#);
+        assert_eq!(codex.command.as_deref(), Some("cargo build"), "a shell's own -lc");
+        let argv = read(r#"{"tool_input":{"command":["git","status","--short"]}}"#);
+        assert_eq!(argv.command.as_deref(), Some("git status --short"));
+        let exec = read(r#"{"tool_input":{"cmd":"ls -la"}}"#);
+        assert_eq!(exec.command.as_deref(), Some("ls -la"));
+        let edit = read(r#"{"tool_name":"Edit","tool_input":{"file_path":"/a.rs"}}"#);
+        assert_eq!(edit.command, None, "not a shell");
+        assert_eq!(read("{}"), Detail::default());
+    }
+
+    #[test]
+    fn each_harness_names_its_profile_in_its_own_variable() {
+        assert_eq!(profile_var("claude"), Some("CLAUDE_CONFIG_DIR"));
+        assert_eq!(profile_var("pi"), Some("PI_CODING_AGENT_DIR"));
+        assert_eq!(profile_var("codex"), Some("CODEX_HOME"));
+        assert_eq!(profile_var("aider"), None);
+    }
+
+    #[test]
+    fn an_agent_keeps_who_it_is_says_why_it_waits_and_what_it_runs() {
+        let mut agents = Agents::default();
+        let (t, pane) = (task("fix-auth"), PaneId(0));
+        let who = Detail {
+            harness: Some("claude".into()),
+            session: Some("5f1c".into()),
+            profile: Some("/Users/me/.claude-personal".into()),
+            ..Detail::default()
+        };
+        assert!(agents.report_with(&t, pane, Report::Working, who, at(1)));
+        let runs = Detail { command: Some("cargo test".into()), ..Detail::default() };
+        assert!(agents.report_with(&t, pane, Report::Working, runs, at(2)), "a command starting is a change");
+        let agent = agents.of_pane(&t, pane).unwrap();
+        assert_eq!((agent.harness.as_deref(), agent.session.as_deref()), (Some("claude"), Some("5f1c")), "kept");
+        assert_eq!(agent.since, at(1), "still working since it began");
+        assert_eq!(agent.words(), "thinking");
+        let running = Running { line: Some("cargo test".into()), started: at(2), quiet_since: None };
+        assert_eq!(agents.running(&t), Some(running.clone()), "its command is its task's");
+        assert_eq!(agents.agent_running(&t, pane), Some(running));
+
+        let asks = Detail { message: Some("Claude needs your permission to use Bash".into()), ..Detail::default() };
+        agents.report_with(&t, pane, Report::NeedsYou, asks, at(3));
+        assert_eq!(agents.of_pane(&t, pane).unwrap().words(), "needs permission");
+        assert_eq!(agents.of_task(&t).words().as_deref(), Some("needs permission"));
+        assert_eq!(agents.agent_running(&t, pane), None, "its command is over");
+        let waits = Detail { message: Some("Claude is waiting for your input".into()), ..Detail::default() };
+        agents.report_with(&t, pane, Report::NeedsYou, waits, at(4));
+        assert_eq!(agents.of_pane(&t, pane).unwrap().words(), "needs you");
+        agents.report_with(
+            &t,
+            PaneId(1),
+            Report::NeedsYou,
+            Detail { message: Some("needs your permission".into()), ..Detail::default() },
+            at(5),
+        );
+        assert_eq!(agents.of_task(&t).words().as_deref(), Some("2 agents, 2 need you"));
+        agents.report(&t, pane, Report::Done, at(6));
+        assert_eq!(agents.of_task(&t).words().as_deref(), Some("2 agents, 1 needs permission"));
+        assert_eq!(agents.of_pane(&t, pane).unwrap().message, None, "said for that wait only");
+    }
+
+    #[test]
     fn the_words_atl_status_takes() {
         assert_eq!(Report::parse("working"), Some(Report::Working));
         assert_eq!(Report::parse("waiting"), Some(Report::NeedsYou));
@@ -313,7 +505,8 @@ mod tests {
         let mut agents = Agents::default();
         assert!(agents.report(&task("a"), PaneId(0), Report::Working, at(10)));
         assert!(!agents.report(&task("a"), PaneId(0), Report::Working, at(20)), "nothing changed");
-        assert_eq!(agents.of_pane(&task("a"), PaneId(0)), Some(Agent { report: Report::Working, since: at(10) }));
+        let agent = agents.of_pane(&task("a"), PaneId(0)).unwrap();
+        assert_eq!((agent.report, agent.since), (Report::Working, at(10)));
         assert!(agents.report(&task("a"), PaneId(0), Report::Done, at(30)));
         assert_eq!(agents.of_pane(&task("a"), PaneId(0)).unwrap().since, at(30));
         assert!(agents.forget(&task("a"), PaneId(0)));
@@ -402,9 +595,9 @@ mod tests {
         assert!(agents.set_running(&task("a"), PaneId(0), Some(run(10))));
         assert!(!agents.set_running(&task("a"), PaneId(0), Some(run(10))), "nothing changed");
         agents.set_running(&task("a"), PaneId(1), Some(run(20)));
-        assert_eq!(agents.running(&task("a")), Some(&run(20)));
+        assert_eq!(agents.running(&task("a")), Some(run(20)));
         agents.set_running(&task("a"), PaneId(1), None);
-        assert_eq!(agents.running(&task("a")), Some(&run(10)));
+        assert_eq!(agents.running(&task("a")), Some(run(10)));
         agents.forget(&task("a"), PaneId(0));
         assert_eq!(agents.running(&task("a")), None, "a pane that goes takes its command");
     }

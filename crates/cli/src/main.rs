@@ -10,8 +10,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use args::{Cli, Command, EditArg};
-use atelier_core::agents::Report;
+use atelier_core::agents::{self, Detail, Report};
 use atelier_core::date::today;
+use atelier_core::json::Json;
 use atelier_core::ops::{self, Edit, NewTask};
 use atelier_core::protocol::Request;
 use atelier_core::settings;
@@ -51,6 +52,27 @@ fn main() -> ExitCode {
     }
 }
 
+/// The most of a hook's payload `atl status` reads, and how long it waits for it: a hook that
+/// sends nothing, or never closes stdin, does not hold it up.
+const MAX_PAYLOAD: u64 = 64 * 1024;
+const PAYLOAD_WAIT: Duration = Duration::from_millis(100);
+
+/// The JSON an agent's hook sent on stdin, if it sent any: never read from a terminal.
+fn hook_payload() -> Option<Json> {
+    use std::io::{IsTerminal, Read};
+    if std::io::stdin().is_terminal() {
+        return None;
+    }
+    let (sent, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::stdin().take(MAX_PAYLOAD).read_to_string(&mut text);
+        let _ = sent.send(text);
+    });
+    let text = read.recv_timeout(PAYLOAD_WAIT).ok()?;
+    Json::parse(text.trim()).ok()
+}
+
 /// How long `atl status` waits for the app: a stuck app never stalls an agent's hook.
 const STATUS_TIMEOUT: Duration = Duration::from_millis(200);
 
@@ -58,14 +80,31 @@ const STATUS_TIMEOUT: Duration = Duration::from_millis(200);
 /// what its agent is doing. Outside a task's pane, or with no app running, it does nothing, at
 /// once, silently: the hooks are global. What is wrong is said on stderr, never as a failure.
 fn status(args: &[String]) {
-    let report = match args {
-        [word] => Report::parse(word),
-        _ => None,
-    };
-    let Some(report) = report else {
+    let Some((word, flags)) = args.split_first() else {
         eprintln!("atl status: say working, waiting or done");
         return;
     };
+    // `running`: a command the agent runs in its own shell; it is working, with that command.
+    let running = word == "running";
+    let Some(report) = (if running { Some(Report::Working) } else { Report::parse(word) }) else {
+        eprintln!("atl status: say working, waiting or done, not `{word}`");
+        return;
+    };
+    let mut said = Detail::default();
+    let mut flags = flags.iter();
+    while let Some(flag) = flags.next() {
+        let slot = match flag.as_str() {
+            "--harness" => &mut said.harness,
+            "--session" => &mut said.session,
+            "--message" => &mut said.message,
+            "--command" => &mut said.command,
+            other => {
+                eprintln!("atl status: `{other}` is not one of --harness, --session, --message, --command");
+                return;
+            }
+        };
+        *slot = flags.next().cloned();
+    }
     let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     let (Some(task), Some(pane)) = (var("TASK_ID"), var("ATELIER_PANE")) else { return };
     let (Ok(task), Ok(pane)) = (TaskId::parse(&task), pane.parse::<u64>()) else {
@@ -77,7 +116,20 @@ fn status(args: &[String]) {
         let support = home.map_or_else(std::env::temp_dir, |home| settings::support_dir(&home));
         socket::default_path(&support, &std::env::temp_dir())
     });
-    let request = Request::Status { task, pane: PaneId(pane), report };
+    // What the hook sent on stdin (Claude Code and Codex send JSON); what was said with flags wins.
+    let payload = hook_payload().map(|payload| agents::from_payload(&payload)).unwrap_or_default();
+    let harness = said.harness.or(payload.harness);
+    let profile = harness.as_deref().and_then(agents::profile_var).and_then(var);
+    // A command is the one starting (`running`); after a tool runs, its payload still names it.
+    let command = said.command.or(payload.command).filter(|_| running);
+    let detail = Detail {
+        harness,
+        session: said.session.or(payload.session),
+        profile,
+        message: said.message.or(payload.message),
+        command,
+    };
+    let request = Request::Status { task, pane: PaneId(pane), report, detail };
     match socket::call(&path, &request, STATUS_TIMEOUT) {
         Ok(Ok(_)) | Err(ClientError::NotRunning) => {}
         Ok(Err(refused)) => eprintln!("atl status: {refused}"),

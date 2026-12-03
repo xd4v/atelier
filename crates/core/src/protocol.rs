@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use crate::agents::Report;
+use crate::agents::{Detail, Report};
 use crate::json::Json;
 use crate::space::PaneId;
 use crate::task::TaskId;
@@ -24,8 +24,9 @@ pub const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub enum Request {
     /// Is the app there? Answered `Pong`.
     Ping,
-    /// An agent's state (`atl status`), from the pane it runs in. Answered `Noted`.
-    Status { task: TaskId, pane: PaneId, report: Report },
+    /// An agent's state (`atl status`), from the pane it runs in, and what its hook said of it.
+    /// Answered `Noted`.
+    Status { task: TaskId, pane: PaneId, report: Report, detail: Detail },
 }
 
 /// What the app answers when it can.
@@ -67,12 +68,20 @@ impl Request {
         let mut fields = vec![("v", Json::Int(VERSION))];
         match self {
             Request::Ping => fields.push(("kind", Json::str("ping"))),
-            Request::Status { task, pane, report } => fields.extend([
-                ("kind", Json::str("status")),
-                ("task", Json::str(task.as_str())),
-                ("pane", Json::Int(pane.0 as i64)),
-                ("report", Json::str(report.as_str())),
-            ]),
+            Request::Status { task, pane, report, detail } => {
+                fields.extend([
+                    ("kind", Json::str("status")),
+                    ("task", Json::str(task.as_str())),
+                    ("pane", Json::Int(pane.0 as i64)),
+                    ("report", Json::str(report.as_str())),
+                ]);
+                // What was not said is not written.
+                for (key, value) in detail_fields(detail) {
+                    if let Some(value) = value {
+                        fields.push((key, Json::str(value)));
+                    }
+                }
+            }
         }
         format!("{}\n", Json::object(fields))
     }
@@ -98,11 +107,30 @@ impl Request {
                 let word = text("report")?;
                 let report = Report::parse(word)
                     .ok_or_else(|| malformed(&format!("`{word}` is not a state: working, waiting or done")))?;
-                Ok(Request::Status { task, pane, report })
+                let said = |key: &str| json.get(key).and_then(Json::as_str).map(String::from);
+                let detail = Detail {
+                    harness: said("harness"),
+                    session: said("session"),
+                    profile: said("profile"),
+                    message: said("message"),
+                    command: said("command"),
+                };
+                Ok(Request::Status { task, pane, report, detail })
             }
             kind => Err(Refusal::new(Code::Unknown, format!("this Atelier does not know `{kind}`: update Atelier"))),
         }
     }
+}
+
+/// A status's details by the names the protocol writes them under.
+fn detail_fields(detail: &Detail) -> [(&'static str, Option<&str>); 5] {
+    [
+        ("harness", detail.harness.as_deref()),
+        ("session", detail.session.as_deref()),
+        ("profile", detail.profile.as_deref()),
+        ("message", detail.message.as_deref()),
+        ("command", detail.command.as_deref()),
+    ]
 }
 
 /// An answer as a line to send, its newline included.
@@ -203,8 +231,12 @@ mod tests {
 
     #[test]
     fn an_agent_s_status_is_a_request_and_noted_its_answer() {
-        let status =
-            Request::Status { task: TaskId::parse("fix-auth").unwrap(), pane: PaneId(3), report: Report::NeedsYou };
+        let status = Request::Status {
+            task: TaskId::parse("fix-auth").unwrap(),
+            pane: PaneId(3),
+            report: Report::NeedsYou,
+            detail: Detail::default(),
+        };
         let line = status.to_line();
         assert_eq!(line, "{\"v\":1,\"kind\":\"status\",\"task\":\"fix-auth\",\"pane\":3,\"report\":\"waiting\"}\n");
         assert_eq!(Request::from_line(&line), Ok(status));
@@ -223,6 +255,22 @@ mod tests {
             Code::Malformed,
             "no pane"
         );
+    }
+
+    #[test]
+    fn a_status_carries_what_the_agent_s_hook_said_and_only_that() {
+        let task = TaskId::parse("fix-auth").unwrap();
+        let detail = Detail {
+            harness: Some("claude".into()),
+            session: Some("5f1c".into()),
+            profile: Some("/Users/me/.claude-personal".into()),
+            message: Some("Claude needs your permission to use Bash".into()),
+            command: Some("cargo test".into()),
+        };
+        let status = Request::Status { task: task.clone(), pane: PaneId(3), report: Report::Working, detail };
+        assert_eq!(Request::from_line(&status.to_line()), Ok(status));
+        let bare = Request::Status { task, pane: PaneId(3), report: Report::Done, detail: Detail::default() };
+        assert!(!bare.to_line().contains("harness"), "nothing said, nothing written: {}", bare.to_line());
     }
 
     #[test]

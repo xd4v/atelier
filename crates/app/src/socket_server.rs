@@ -198,6 +198,7 @@ mod tests {
             task: atelier_core::task::TaskId::parse("fix-auth").unwrap(),
             pane: atelier_core::space::PaneId(1),
             report: atelier_core::agents::Report::Working,
+            detail: Default::default(),
         }
     }
 

@@ -517,7 +517,7 @@ impl SpaceView {
         let shown: Vec<_> = self
             .panes
             .iter()
-            .map(|(pane, terminal)| (terminal.clone(), agents.of_pane(task, *pane).map(|agent| agent.report)))
+            .map(|(pane, terminal)| (terminal.clone(), agents.of_pane(task, *pane).cloned()))
             .collect();
         for (terminal, report) in shown {
             terminal.update(cx, |terminal, cx| terminal.set_agent(report, cx));
@@ -1090,6 +1090,21 @@ mod tests {
         let shown = terminal.read_with(cx, |terminal, _| terminal.agent());
         assert_eq!(shown, Some(atelier_core::agents::Report::Working), "its header shows it");
         assert!(cx.debug_bounds("pane-agent").is_some(), "a dot in the pane's header");
+        // As Claude, running a command of its own, then asking a permission.
+        let said = |cx: &mut VisualTestContext, report, detail| {
+            agents.update(cx, |agents, cx| {
+                agents.report_with(&task(), PaneId(0), report, detail, SystemTime::now(), cx).unwrap()
+            });
+            settle_quick(cx);
+            terminal.read_with(cx, |terminal, _| terminal.header_words())
+        };
+        use atelier_core::agents::{Detail, Report};
+        let claude = Detail { harness: Some("claude".into()), command: Some("cargo test".into()), ..Detail::default() };
+        let (name, right) = said(cx, Report::Working, claude);
+        assert_eq!(name, "Claude Code");
+        assert!(right.as_deref().is_some_and(|right| right.starts_with("running cargo test \u{b7} ")), "{right:?}");
+        let asks = Detail { message: Some("Claude needs your permission to use Bash".into()), ..Detail::default() };
+        assert_eq!(said(cx, Report::NeedsYou, asks), ("Claude Code".into(), Some("needs permission".into())));
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
         cx.dispatch_action(ClosePane);
         settle(cx);
