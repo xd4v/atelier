@@ -24,11 +24,13 @@ Atelier is a fast, native desktop workspace for developers running coding agents
 - **Vocabulary stays plain:** boards, tasks, panes. The brand carries the theme; nouns are not themed.
 - **Direction:** a craft studio. Dieter Rams, "less, but better", Swiss grid. Draft lines: "The master composes. The atelier paints. You sign." / "Your atelier."
 - **Flattery lives in the product:** possessive copy ("your atelier"), and a **sign-off** moment when a task is completed.
-- **Logotype:** the word `atelier`, lowercase, JetBrains Mono. No mark; an icon comes later, drawn separately.
+- **Logotype:** the word `atelier`, lowercase, JetBrains Mono. No mark in the UI.
+- **App icon:** "Grille", a dark body with a 5 × 5 speaker grille whose top-right hole is a lens, lit lime. The app uses only this lit icon for now. The files and their grid live in `crates/app/icon/` (see its README).
 - Visual system: see §16.
 
 ### Open
 - [ ] Domain: try `atelier.sh`, then `atelier.dev`, `getatelier.com`
+- [ ] Dock icon following agent state (lens off when idle, lime when working, blue when waiting on you). The variants exist in `crates/app/icon/states/`; explore once the app runs agents.
 - [ ] GitHub org (`atelier` / `atelier-sh`), crates.io names, Homebrew formula/cask name, social handles
 - [ ] Trademark search for "Atelier" in software (EUIPO, INPI, USPTO; classes 9 and 42)
 
@@ -427,7 +429,7 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `
 - Selected text is washed in `#2A2B32`, a neutral grey: blue stays for what you can act on.
 
 ### Logotype
-- The word `atelier`, lowercase, JetBrains Mono. No mark; an icon comes later.
+- The word `atelier`, lowercase, JetBrains Mono. No mark in the UI; the app icon is in §2.
 
 ### Open
 - [ ] The light theme's palette (Settings offers Light; no light mockup yet). A candidate: paper `#F2F1EC`, ink `#1D1D1B`, grey `#8C8B86`, rule `#DDDBD4`, agent `#7FA800`, you `#3A5BD9` (from `~/mockups/atelier-brand/quiet.html`).
