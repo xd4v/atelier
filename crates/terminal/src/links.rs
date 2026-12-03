@@ -5,10 +5,12 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use crate::screen::TextLine;
+
 /// Words joined across single spaces at most, either side: `My Project Notes.md` is three.
 pub const MAX_WORDS: usize = 4;
 
-/// Something on a row that ⌘-click could open.
+/// Something on a row that ⌘-click could open. `columns` are characters of the row's text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub target: Target,
@@ -71,6 +73,74 @@ pub fn candidates(row: &str, column: usize) -> Vec<Candidate> {
         }
     }
     found
+}
+
+/// What a path is on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Folder,
+    File,
+}
+
+/// What ⌘-click opens: a folder (in Finder), a file (at a line), or a URL (in the browser).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opens {
+    Folder(PathBuf),
+    File { path: PathBuf, line: Option<u32>, column: Option<u32> },
+    Url(String),
+}
+
+/// A link found on a line: what it opens, and the characters of the line it covers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub opens: Opens,
+    pub chars: Range<usize>,
+}
+
+/// The link at character `index` of `line`, if any: an OSC 8 link the program printed; else the
+/// first candidate that is a URL or a path that exists, as `kind_of` says (the disk: called off
+/// the UI thread, a dozen times at most).
+pub fn find(
+    line: &TextLine,
+    index: usize,
+    folder: &Path,
+    home: Option<&Path>,
+    kind_of: impl Fn(&Path) -> Option<Kind>,
+) -> Option<Link> {
+    // A file is opened as a path, wherever its URL came from, and only if it is there.
+    let open_url = |url: &str| match file_url(url) {
+        Some(path) => opens_path(path, None, None, &kind_of),
+        None => Some(Opens::Url(url.to_string())),
+    };
+    if let Some((url, chars)) = line.link_at(index) {
+        return open_url(url).map(|opens| Link { opens, chars });
+    }
+    candidates(&line.text, index).into_iter().find_map(|candidate| {
+        let opens = match candidate.target {
+            Target::Url(url) => open_url(&url)?,
+            Target::Path { path, line, column } => opens_path(resolve(&path, folder, home)?, line, column, &kind_of)?,
+        };
+        Some(Link { opens, chars: candidate.columns })
+    })
+}
+
+/// What a path opens as, if it is there.
+fn opens_path(
+    path: PathBuf,
+    line: Option<u32>,
+    column: Option<u32>,
+    kind_of: &impl Fn(&Path) -> Option<Kind>,
+) -> Option<Opens> {
+    match kind_of(&path)? {
+        Kind::Folder => Some(Opens::Folder(path)),
+        Kind::File => Some(Opens::File { path, line, column }),
+    }
+}
+
+/// What a path is on this disk, if anything: a few microseconds of IO, never on the UI thread.
+pub fn kind_on_disk(path: &Path) -> Option<Kind> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(if metadata.is_dir() { Kind::Folder } else { Kind::File })
 }
 
 /// The file a `file://` URL names (an OSC 8 link's, often): this Mac's, whatever host it says.
@@ -279,6 +349,67 @@ mod tests {
     fn a_long_row_offers_a_bounded_number_of_candidates() {
         let row = "a ".repeat(10_000);
         assert!(candidates(&row, 10_000).len() <= MAX_WORDS * MAX_WORDS);
+    }
+
+    /// A line of plain text, one cell per character on line 0, `links` covering char ranges.
+    fn line(text: &str, links: &[(&str, Range<usize>)]) -> TextLine {
+        let cells = (0..text.chars().count())
+            .map(|column| crate::screen::TextCell {
+                line: 0,
+                column,
+                width: 1,
+                link: links.iter().position(|(_, range)| range.contains(&column)),
+            })
+            .collect();
+        TextLine { text: text.into(), cells, links: links.iter().map(|(url, _)| url.to_string()).collect() }
+    }
+
+    /// A disk holding `folders` and `files`, by full path.
+    fn disk<'a>(folders: &'a [&'a str], files: &'a [&'a str]) -> impl Fn(&Path) -> Option<Kind> + 'a {
+        move |path: &Path| {
+            let path = path.to_str()?;
+            if folders.contains(&path) {
+                Some(Kind::Folder)
+            } else if files.contains(&path) {
+                Some(Kind::File)
+            } else {
+                None
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_candidate_that_exists_is_the_link() {
+        let (folder, home) = (Path::new("/w"), Some(Path::new("/Users/me")));
+        let ls = line("drwxr-xr-x  3 me  staff   96 Dec  3 17:41 crates", &[]);
+        let crates = find(&ls, 44, folder, home, disk(&["/w/crates"], &[]));
+        assert_eq!(crates, Some(Link { opens: Opens::Folder("/w/crates".into()), chars: 42..48 }));
+        assert_eq!(find(&ls, 19, folder, home, disk(&["/w/crates"], &[])), None, "`staff` is not there");
+
+        let error = line("  --> src/main.rs:42:5", &[]);
+        let opens = find(&error, 8, folder, home, disk(&[], &["/w/src/main.rs"])).map(|link| link.opens);
+        assert_eq!(opens, Some(Opens::File { path: "/w/src/main.rs".into(), line: Some(42), column: Some(5) }));
+
+        let spaced = line("My Project Plan.md", &[]);
+        let both = disk(&[], &["/w/Project", "/w/My Project Plan.md"]);
+        assert_eq!(find(&spaced, 5, folder, home, both).map(|link| link.chars), Some(0..18), "the longest there");
+    }
+
+    #[test]
+    fn a_url_needs_no_disk_and_a_program_s_link_comes_first() {
+        let (folder, home) = (Path::new("/w"), None);
+        let url = line("see https://e.com/a now", &[]);
+        let opens = find(&url, 6, folder, home, disk(&[], &[])).map(|link| link.opens);
+        assert_eq!(opens, Some(Opens::Url("https://e.com/a".into())));
+
+        let printed = line("build log", &[("https://ci.example/run/7", 0..5)]);
+        let link = find(&printed, 2, folder, home, disk(&[], &["/w/build"]));
+        assert_eq!(link, Some(Link { opens: Opens::Url("https://ci.example/run/7".into()), chars: 0..5 }));
+
+        let file = line("notes", &[("file:///tmp/my%20notes.md", 0..5)]);
+        let opens = find(&file, 1, folder, home, disk(&[], &["/tmp/my notes.md"])).map(|link| link.opens);
+        assert_eq!(opens, Some(Opens::File { path: "/tmp/my notes.md".into(), line: None, column: None }));
+        assert_eq!(find(&file, 1, folder, home, disk(&[], &[])), None, "a file link to nothing is no link");
     }
 
     #[test]
