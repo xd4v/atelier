@@ -109,6 +109,16 @@ fn a_crashed_app_s_socket_file_is_recovered() {
 }
 
 #[test]
+fn a_file_that_is_not_a_socket_is_never_removed() {
+    let dir = Short::new();
+    let path = dir.0.join("atelier.sock");
+    std::fs::write(&path, "someone's notes").unwrap();
+    let listener = socket::listen(&path).unwrap();
+    assert_ne!(listener.path(), path, "listening beside it");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "someone's notes");
+}
+
+#[test]
 fn a_second_app_listens_beside_the_first_and_leaves_it_alone() {
     let dir = Short::new();
     let path = dir.0.join("atelier.sock");

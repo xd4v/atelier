@@ -1297,16 +1297,14 @@ mod tests {
     #[gpui::test]
     fn a_program_knows_which_app_s_socket_its_pane_reports_to(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
-        let dir = PathBuf::from(format!("/tmp/atl-pane-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let socket = crate::socket_server::AppSocket::start(&dir.join("atelier.sock")).unwrap();
+        let dir = crate::test_support::SocketDir::new();
+        let socket = crate::socket_server::AppSocket::start(&dir.socket()).unwrap();
         cx.update(|cx| cx.set_global(socket));
         let program =
             Some(("/bin/sh".to_string(), vec!["-c".to_string(), "echo \"at=$ATELIER_SOCKET\"; sleep 5".into()]));
         let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(program, None, HashMap::new(), window, cx));
-        let expected = format!("at={}", dir.join("atelier.sock").display());
+        let expected = format!("at={}", dir.socket().display());
         assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains(&expected)), "{}", screen(&view, cx));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[gpui::test]

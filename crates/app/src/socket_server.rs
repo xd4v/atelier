@@ -61,26 +61,32 @@ fn serve(acceptor: Acceptor) {
             let refusal = Refusal::new(Code::Busy, "Atelier is busy with other requests: try again");
             let _ = socket::answer(&mut stream, &Err(refusal));
         };
-        if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-            open.fetch_sub(1, Ordering::SeqCst);
+        let Some(counted) = Counted::admit(&open) else {
             busy(stream);
             continue;
-        }
-        let counted = Counted(open.clone());
-        let answering = std::thread::Builder::new().name("atelier-request".into()).spawn(move || {
+        };
+        // If the thread cannot start, the closure is dropped with its `Counted`: the count stays
+        // right, and the client sees the connection close.
+        let _ = std::thread::Builder::new().name("atelier-request".into()).spawn(move || {
             let _counted = counted;
             let response = socket::read_request(&mut stream).and_then(handle);
             // The client may have gone; nothing to tell anyone.
             let _ = socket::answer(&mut stream, &response);
         });
-        if answering.is_err() {
-            open.fetch_sub(1, Ordering::SeqCst);
-        }
     }
 }
 
-/// One connection being answered, counted until its thread ends, however it ends.
+/// One connection being answered, counted until it is dropped, however its thread ends: the
+/// only place the count goes down.
 struct Counted(Arc<AtomicUsize>);
+
+impl Counted {
+    /// Counts one more connection, unless `MAX_CONNECTIONS` are open.
+    fn admit(open: &Arc<AtomicUsize>) -> Option<Counted> {
+        let admitted = open.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_CONNECTIONS).then_some(n + 1));
+        admitted.is_ok().then(|| Counted(open.clone()))
+    }
+}
 
 impl Drop for Counted {
     fn drop(&mut self) {
@@ -98,30 +104,13 @@ fn handle(request: Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::SocketDir;
     use std::time::Instant;
-
-    /// A short folder for sockets (a socket's path must fit in 104 bytes).
-    struct Short(PathBuf);
-
-    impl Short {
-        fn new(name: &str) -> Short {
-            let dir = PathBuf::from(format!("/tmp/atl-app-{}-{name}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Short(dir)
-        }
-    }
-
-    impl Drop for Short {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn a_ping_is_answered_with_this_app_s_version_and_pid_and_stopping_removes_the_file() {
-        let dir = Short::new("ping");
-        let path = dir.0.join("atelier.sock");
+        let dir = SocketDir::new();
+        let path = dir.socket();
         let mut app = AppSocket::start(&path).unwrap();
         assert_eq!(app.path(), path);
         let answer = socket::call(&path, &Request::Ping, Duration::from_secs(2)).unwrap();
@@ -135,9 +124,19 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_is_counted_once_and_let_go_once() {
+        let open = Arc::new(AtomicUsize::new(0));
+        let all: Vec<Counted> = (0..MAX_CONNECTIONS).map(|_| Counted::admit(&open).unwrap()).collect();
+        assert!(Counted::admit(&open).is_none(), "full");
+        assert_eq!(open.load(Ordering::SeqCst), MAX_CONNECTIONS, "a refusal counts nothing");
+        drop(all);
+        assert_eq!(open.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
     fn too_many_connections_at_once_are_answered_busy_at_once() {
-        let dir = Short::new("busy");
-        let path = dir.0.join("atelier.sock");
+        let dir = SocketDir::new();
+        let path = dir.socket();
         let _app = AppSocket::start(&path).unwrap();
         // Clients that connect and say nothing hold their threads.
         let held: Vec<UnixStream> = (0..MAX_CONNECTIONS).map(|_| UnixStream::connect(&path).unwrap()).collect();

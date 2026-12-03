@@ -39,3 +39,29 @@ impl Drop for TempDir {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// A fresh folder with a short path, for sockets: a socket's path must fit in 104 bytes, and the
+/// system temp folder's is long. Removed when dropped.
+pub struct SocketDir(pub PathBuf);
+
+impl SocketDir {
+    pub fn new() -> SocketDir {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir =
+            PathBuf::from(format!("/tmp/atl-app-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        SocketDir(dir)
+    }
+
+    /// Where an app's socket goes in it.
+    pub fn socket(&self) -> PathBuf {
+        self.0.join("atelier.sock")
+    }
+}
+
+impl Drop for SocketDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

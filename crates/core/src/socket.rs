@@ -3,7 +3,7 @@
 
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -98,8 +98,11 @@ pub fn listen(preferred: &Path) -> io::Result<Listener> {
     match UnixListener::bind(preferred) {
         Ok(listener) => Ok(Listener::made(listener, preferred)),
         Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+            // Only a socket nobody answers is taken over: never a file of any other kind,
+            // whatever error connecting to it gives.
+            let socket_file = std::fs::symlink_metadata(preferred).is_ok_and(|m| m.file_type().is_socket());
             match call(preferred, &Request::Ping, LOOK_TIMEOUT) {
-                Err(ClientError::NotRunning) => {
+                Err(ClientError::NotRunning) if socket_file => {
                     std::fs::remove_file(preferred)?;
                     Ok(Listener::made(UnixListener::bind(preferred)?, preferred))
                 }
