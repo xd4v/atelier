@@ -276,6 +276,9 @@ regression is a number, not a feeling.
 - Resume per harness: `atl status` forwards the session id from the hook payload into the space
   file; opening the space runs the harness's resume command (`claude --resume <session>`, pi's
   equivalent) and the pane comes back waiting on you (§6 Space, restore on relaunch).
+- **Then revisit shell scrollback** (David, after M1.5): §6 keeps it unsaved (size and secrets).
+  With agents resuming, ask whether plain shells coming back blank still feels wrong; if so, plan
+  the last ~1000 lines per pane, owner-only, shown above a hairline, as a change to §6.
 - **Done when:** connect is idempotent, preserves every unrelated key and hook, backs up first, and
   disconnect restores the original byte for byte (tested on real-world settings fixtures).
 - **Plan first because:** it writes the user's real config.
