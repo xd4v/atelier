@@ -4,6 +4,7 @@
 pub mod agents;
 pub mod board;
 pub mod board_view;
+pub mod connect;
 pub mod date;
 pub mod fs;
 pub mod git;
@@ -12,6 +13,7 @@ pub mod json;
 pub mod merge;
 pub mod ops;
 pub mod protocol;
+pub mod quote;
 pub mod settings;
 pub mod socket;
 pub mod space;

@@ -29,7 +29,7 @@ impl AgentSession {
     /// command, its profile in front when not the default. `None` for a harness Atelier does not
     /// know how to resume.
     pub fn resume_command(&self) -> Option<String> {
-        let session = shell_word(&self.session);
+        let session = crate::quote::shell_word(&self.session);
         let resume = match self.harness.as_str() {
             "claude" => format!("claude --resume {session}"),
             "pi" => format!("pi --session {session}"),
@@ -38,17 +38,10 @@ impl AgentSession {
         };
         let profile = self.profile.as_deref().zip(crate::agents::profile_var(&self.harness));
         Some(match profile {
-            Some((profile, var)) => format!("{var}={} {resume}", shell_word(profile)),
+            Some((profile, var)) => format!("{var}={} {resume}", crate::quote::shell_word(profile)),
             None => resume,
         })
     }
-}
-
-/// A word as a shell reads it back unchanged: as it is when it holds nothing a shell would act
-/// on, else in single quotes.
-fn shell_word(word: &str) -> String {
-    let plain = !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:@+=,%".contains(c));
-    if plain { word.to_string() } else { format!("'{}'", word.replace('\'', "'\\''")) }
 }
 
 /// What a pane keeps between launches; scrollback is never saved (size and secrets).

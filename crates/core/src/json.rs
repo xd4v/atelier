@@ -57,6 +57,44 @@ pub const MAX_DEPTH: usize = 64;
 
 impl Json {
     /// Reads one JSON value, with nothing after it but whitespace.
+    /// The JSON indented two spaces, as JavaScript's `JSON.stringify(value, null, 2)` writes it
+    /// (how Claude Code writes its settings): a file we change reads like one it wrote.
+    pub fn pretty(&self) -> String {
+        let mut out = String::new();
+        self.write_pretty(&mut out, 0);
+        out
+    }
+
+    fn write_pretty(&self, out: &mut String, depth: usize) {
+        let indent = |out: &mut String, depth: usize| out.extend(std::iter::repeat_n("  ", depth));
+        match self {
+            Json::Array(items) if !items.is_empty() => {
+                out.push_str("[\n");
+                for (i, item) in items.iter().enumerate() {
+                    indent(out, depth + 1);
+                    item.write_pretty(out, depth + 1);
+                    out.push_str(if i + 1 < items.len() { ",\n" } else { "\n" });
+                }
+                indent(out, depth);
+                out.push(']');
+            }
+            Json::Object(fields) if !fields.is_empty() => {
+                out.push_str("{\n");
+                for (i, (key, value)) in fields.iter().enumerate() {
+                    indent(out, depth + 1);
+                    out.push_str(&Json::Str(key.clone()).to_string());
+                    out.push_str(": ");
+                    value.write_pretty(out, depth + 1);
+                    out.push_str(if i + 1 < fields.len() { ",\n" } else { "\n" });
+                }
+                indent(out, depth);
+                out.push('}');
+            }
+            // Empty ones, and everything else, as the compact form writes them.
+            other => out.push_str(&other.to_string()),
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Json, JsonError> {
         let mut reader = Reader { text, at: 0 };
         let value = reader.value(0)?;
@@ -361,6 +399,8 @@ fn write_str(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
             '\n' => f.write_str("\\n")?,
             '\r' => f.write_str("\\r")?,
             '\t' => f.write_str("\\t")?,
+            '\u{8}' => f.write_str("\\b")?,
+            '\u{c}' => f.write_str("\\f")?,
             c if (c as u32) < 0x20 => write!(f, "\\u{:04x}", c as u32)?,
             c => write!(f, "{c}")?,
         }
@@ -371,6 +411,17 @@ fn write_str(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_indented_json_as_javascript_does() {
+        let text = "{\"a\":1,\"b\":[true,null,\"x\"],\"c\":{},\"d\":[],\"e\":{\"f\":\"caf\u{e9} \\b\\f\\u0001\"}}";
+        let pretty = Json::parse(text).unwrap().pretty();
+        assert_eq!(
+            pretty,
+            "{\n  \"a\": 1,\n  \"b\": [\n    true,\n    null,\n    \"x\"\n  ],\n  \"c\": {},\n  \"d\": [],\n  \"e\": {\n    \"f\": \"caf\u{e9} \\b\\f\\u0001\"\n  }\n}"
+        );
+        assert_eq!(Json::parse(&pretty).unwrap(), Json::parse(text).unwrap(), "reads back the same");
+    }
 
     #[test]
     fn writes_compact_json_with_keys_in_order() {
