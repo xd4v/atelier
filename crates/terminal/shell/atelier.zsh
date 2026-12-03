@@ -1,0 +1,51 @@
+# Atelier shell integration for zsh: marks each prompt and command (OSC 133) and the folder (OSC 7)
+# for the terminal to read. Nothing is printed but those escapes, and $? is never changed.
+#
+# The hooks go in on the first prompt, after your .zshrc: precmd first, to read the status of
+# what ran before anything changes it, preexec last.
+
+# Sets _atelier_url to $1 percent-encoded, byte by byte.
+_atelier_urlencode() {
+    builtin emulate -L zsh -o no_multibyte
+    builtin local text=$1 out= char hex
+    builtin local -i i
+    for (( i = 1; i <= $#text; i++ )); do
+        char=$text[i]
+        if [[ $char == [a-zA-Z0-9/._~-] ]]; then
+            out+=$char
+        else
+            builtin printf -v hex '%%%02X' "'$char"
+            out+=$hex
+        fi
+    done
+    builtin typeset -g _atelier_url=$out
+}
+
+_atelier_precmd() {
+    builtin local -i ret=$?
+    builtin emulate -L zsh
+    _atelier_urlencode $PWD
+    builtin printf '\e]133;D;%d\a\e]7;file://%s%s\a\e]133;A\a' $ret $HOST $_atelier_url
+    return ret
+}
+
+_atelier_preexec() {
+    builtin emulate -L zsh
+    if [[ -n $1 ]]; then
+        _atelier_urlencode $1
+        builtin printf '\e]133;C;cmdline_url=%s\a' $_atelier_url
+    else
+        builtin printf '\e]133;C\a'
+    fi
+}
+
+_atelier_first_prompt() {
+    builtin local -i ret=$?
+    precmd_functions=(_atelier_precmd ${precmd_functions:#(_atelier_first_prompt|_atelier_precmd)})
+    preexec_functions=(${preexec_functions:#_atelier_preexec} _atelier_preexec)
+    _atelier_precmd
+    return ret
+}
+
+builtin typeset -ga precmd_functions preexec_functions
+precmd_functions+=(_atelier_first_prompt)
