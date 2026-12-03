@@ -1,0 +1,12 @@
+{
+  "note": "café, Zoë, 日本: tab\there \"quoted\" back\\slash",
+  "ratio": 0.75,
+  "big": 12345678901,
+  "negative": -3,
+  "nested": {
+    "empty": [],
+    "deeper": {
+      "flag": null
+    }
+  }
+}

@@ -2,7 +2,7 @@
 //! the hooks that make it report through `atl status`, merged into its config, and taken out again
 //! exactly. Pure here, on text; reading and writing the files, with their backup, is `install`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::json::Json;
 use crate::quote::{first_word, shell_word};
@@ -194,11 +194,18 @@ const ATL = {atl};
 export default function (pi: any) {{
   // Outside an Atelier pane there is nothing to tell.
   if (!process.env.TASK_ID || !process.env.ATELIER_PANE) return;
+  // One call at a time, in pi's order: separate processes would arrive in any order. Never
+  // awaited, so pi is never held up.
+  let queue: Promise<void> = Promise.resolve();
   const status = (word: string, ctx: any, more: string[] = []) => {{
     const session = ctx?.sessionManager?.getSessionId?.();
     const args = ["status", word, "--harness", "pi", ...(session ? ["--session", session] : []), ...more];
-    // Its arguments as a list, never through a shell; it never holds pi up.
-    spawn(ATL, args, {{ stdio: "ignore" }}).on("error", () => {{}});
+    queue = queue.then(() => new Promise<void>((done) => {{
+      // Its arguments as a list, never through a shell.
+      const call = spawn(ATL, args, {{ stdio: "ignore" }});
+      call.on("exit", done);
+      call.on("error", () => done());
+    }}));
   }};
   pi.on("agent_start", (_event: any, ctx: any) => status("working", ctx));
   pi.on("agent_settled", (_event: any, ctx: any) => status("done", ctx));
@@ -211,6 +218,192 @@ export default function (pi: any) {{
 }}
 "#
     )
+}
+
+/// A config folder of an agent: `~/.claude`, `~/.claude-personal`, `~/.pi/agent`, `~/.codex`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub harness: Harness,
+    pub folder: PathBuf,
+}
+
+impl Profile {
+    /// The file Atelier writes in it.
+    pub fn file(&self) -> PathBuf {
+        match self.harness {
+            Harness::Claude => self.folder.join("settings.json"),
+            Harness::Codex => self.folder.join("hooks.json"),
+            Harness::Pi => self.folder.join("extensions").join("atelier.ts"),
+        }
+    }
+
+    /// Where its file's bytes are: through a link to it (a config kept in a dotfiles repo), the
+    /// file linked to, so a write leaves the link a link.
+    fn target(&self) -> PathBuf {
+        let file = self.file();
+        std::fs::canonicalize(&file).unwrap_or(file)
+    }
+
+    /// The file's text; `None` when there is none.
+    fn read(&self) -> Result<Option<String>, String> {
+        match std::fs::read_to_string(self.file()) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("cannot read {}: {e}", self.file().display())),
+        }
+    }
+
+    /// Whether it has Atelier's hooks, for this `atl`. Reads the disk.
+    pub fn state(&self, atl: &Path) -> Result<Hooked, String> {
+        let text = self.read()?;
+        Ok(match self.harness {
+            Harness::Pi => match text {
+                None => Hooked::No,
+                Some(text) if text == pi_extension(atl) => Hooked::Yes,
+                Some(_) => Hooked::Stale,
+            },
+            harness => hooked(text.as_deref(), atl, harness),
+        })
+    }
+
+    /// Adds Atelier's hooks. Before the first write, the file as it was (or that there was none) is
+    /// kept in `backups`, with what was written; connecting again changes nothing.
+    pub fn connect(&self, atl: &Path, backups: &Path) -> Result<(), String> {
+        if self.state(atl)? == Hooked::Yes {
+            return Ok(());
+        }
+        let file = self.file();
+        let current = self.read()?;
+        let written = match self.harness {
+            Harness::Pi => pi_extension(atl),
+            harness => add_hooks(current.as_deref(), atl, harness)
+                .map_err(|why| format!("{} was left as it is: {why}", file.display()))?,
+        };
+        let record = self.record(backups);
+        let kept = Record::load(&record)?;
+        let folder = file.parent().unwrap_or(&self.folder);
+        let (original, made_folder) = match kept {
+            // Connected before (an atl since moved): the first backup is the one to go back to.
+            Some(kept) => (kept.original, kept.made_folder),
+            None => (current, !folder.exists()),
+        };
+        let write = |path: &Path, text: &str| -> Result<(), String> {
+            let parent = path.parent().unwrap_or(Path::new("/"));
+            std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
+            crate::fs::write_atomic(path, text.as_bytes()).map_err(|e| format!("cannot write {}: {e}", path.display()))
+        };
+        // The backup first: a config is never changed without it.
+        write(&record, &Record { file: file.clone(), original, made_folder, written: written.clone() }.to_json())?;
+        write(&self.target(), &written)
+    }
+
+    /// Takes Atelier's hooks out. If the file is still exactly what Atelier wrote, it goes back as
+    /// it was, byte for byte (or goes, if there was none); if something changed it since, only
+    /// Atelier's hooks come out and the rest stays.
+    pub fn disconnect(&self, backups: &Path) -> Result<(), String> {
+        let file = self.file();
+        let current = self.read()?;
+        let record = self.record(backups);
+        let kept = Record::load(&record)?;
+        let remove = |path: &Path| match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("cannot remove {}: {e}", path.display())),
+            _ => Ok(()),
+        };
+        let target = self.target();
+        let write = |text: &str| {
+            crate::fs::write_atomic(&target, text.as_bytes())
+                .map_err(|e| format!("cannot write {}: {e}", file.display()))
+        };
+        match (&kept, current) {
+            (Some(kept), Some(current)) if current == kept.written => match &kept.original {
+                Some(original) => write(original)?,
+                None => remove(&file)?,
+            },
+            (_, None) => {}
+            (_, Some(current)) => match self.harness {
+                Harness::Pi => remove(&file)?,
+                _ => write(
+                    &remove_hooks(&current).map_err(|why| format!("{} was left as it is: {why}", file.display()))?,
+                )?,
+            },
+        }
+        // A folder Atelier made for its file goes with it, if nothing else is in it.
+        if kept.as_ref().is_some_and(|kept| kept.made_folder)
+            && let Some(folder) = file.parent()
+        {
+            let _ = std::fs::remove_dir(folder);
+        }
+        remove(&record)
+    }
+
+    /// Where its backup is kept: named after the harness and the folder.
+    fn record(&self, backups: &Path) -> PathBuf {
+        let folder: String =
+            self.folder.to_string_lossy().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+        backups.join(format!("{}{folder}.json", self.harness.name()))
+    }
+}
+
+/// What a connect kept: the file as it was (`None`: there was none), whether Atelier made its
+/// folder, and what it wrote, to tell whether anything changed it since.
+struct Record {
+    file: PathBuf,
+    original: Option<String>,
+    made_folder: bool,
+    written: String,
+}
+
+impl Record {
+    fn to_json(&self) -> String {
+        let json = Json::object([
+            ("file", Json::str(self.file.to_string_lossy())),
+            ("original", Json::opt_str(self.original.as_deref())),
+            ("made_folder", Json::Bool(self.made_folder)),
+            ("written", Json::str(&self.written)),
+        ]);
+        format!("{}\n", json.pretty())
+    }
+
+    fn load(path: &Path) -> Result<Option<Record>, String> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("cannot read Atelier's backup {}: {e}", path.display())),
+        };
+        let unreadable = || format!("Atelier's backup {} is unreadable", path.display());
+        let json = Json::parse(&text).map_err(|_| unreadable())?;
+        Ok(Some(Record {
+            file: PathBuf::from(json.get("file").and_then(Json::as_str).ok_or_else(unreadable)?),
+            original: json.get("original").and_then(Json::as_str).map(String::from),
+            made_folder: json.get("made_folder") == Some(&Json::Bool(true)),
+            written: json.get("written").and_then(Json::as_str).ok_or_else(unreadable)?.to_string(),
+        }))
+    }
+}
+
+/// The agents' config folders in a home folder: the default of each, then its other profiles
+/// (`~/.claude-personal`), folders only.
+pub fn profiles(home: &Path) -> Vec<Profile> {
+    let mut found = Vec::new();
+    for (harness, parent, name) in [
+        (Harness::Claude, home.to_path_buf(), ".claude"),
+        (Harness::Pi, home.join(".pi"), "agent"),
+        (Harness::Codex, home.to_path_buf(), ".codex"),
+    ] {
+        let mut others: Vec<PathBuf> = std::fs::read_dir(&parent)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(&format!("{name}-")))
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        others.sort();
+        let default = parent.join(name);
+        let folders = default.is_dir().then_some(default).into_iter().chain(others);
+        found.extend(folders.map(|folder| Profile { harness, folder }));
+    }
+    found
 }
 
 #[cfg(test)]
@@ -320,5 +513,8 @@ mod tests {
         assert!(extension.contains("process.env.TASK_ID") && extension.contains("process.env.ATELIER_PANE"));
         assert!(extension.contains("getSessionId"));
         assert!(extension.contains("--harness") && extension.contains("\"pi\""));
+        // One at a time, in pi's order: separate processes would arrive in any order.
+        assert!(extension.contains("queue = queue.then("), "{extension}");
+        assert!(extension.contains("on(\"exit\", done)"));
     }
 }

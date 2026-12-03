@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "allow": [
+      "Bash(cargo test:*)",
+      "WebFetch(domain:docs.rs)"
+    ]
+  },
+  "model": "opus",
+  "statusLine": {
+    "type": "command",
+    "command": "~/.claude/statusline.sh"
+  },
+  "enabledPlugins": {
+    "example@marketplace": true
+  },
+  "extraKnownMarketplaces": {},
+  "effortLevel": "high",
+  "modelSettings": {
+    "opus": {
+      "thinking": true
+    }
+  },
+  "theme": "dark",
+  "skipAutoPermissionPrompt": false,
+  "env": {
+    "EXAMPLE_FLAG": "1"
+  }
+}
