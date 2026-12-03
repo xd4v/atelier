@@ -1,58 +1,56 @@
-//! What a window shows when it opens: a board of the vault (decisions.md §6 Board), with the
-//! sidebar's boards, the breadcrumb and the status bar around it.
+//! What a window shows when it opens (decisions.md §6): the workspace (a board, or a task's
+//! space), with the sidebar's boards, the breadcrumb and the status bar around it.
 
 use std::path::Path;
 
 use atelier_core::vault::Vault;
 use atelier_core::windows::{self, Location};
 use gpui::{
-    AppContext, Context, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use crate::board::BoardView;
 use crate::chrome::{Chrome, Slot};
 use crate::theme::{colour, layout, text};
 use crate::vault_model::VaultModel;
+use crate::workspace::Workspace;
 
-/// A window on the vault at `root`: the board it last showed, or the first; `note` (why something
-/// is off at launch, like the shell integration) joins the status bar. The vault is read before
-/// the window first draws, so no frame waits on it.
+/// A window on the vault at `root`, where it last was (a board or a space) or on the first board;
+/// `note` (why something is off at launch, like the shell integration) joins the status bar. The
+/// vault is read before the window first draws, so no frame waits on it.
 pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: &mut Context<Chrome>) -> Chrome {
     let mut notes: Vec<SharedString> = note.into_iter().map(SharedString::from).collect();
     let vault = Vault::load(root).unwrap_or_else(|e| {
         notes.push(format!("cannot read the vault at {}: {e}", root.display()).into());
         Vault::default()
     });
-    let saved = match windows::load(root) {
-        Ok(saved) => saved.into_iter().find_map(|location| match location {
-            Location::Board(board) => Some(board),
-            Location::Space(_) => None,
-        }),
+    let start = match windows::load(root) {
+        Ok(saved) => saved.into_iter().next(),
         Err(e) => {
             notes.push(format!("where this window was is lost: {e}").into());
             None
         }
     };
     let model = cx.new(|cx| VaultModel::new(root.to_path_buf(), vault, cx));
-    let board = cx.new(|cx| BoardView::new(model.clone(), saved, cx));
-    window.focus(&board.focus_handle(cx), cx);
-    // The slots read the board and the vault: the chrome draws again when either changes.
+    let workspace = cx.new(|cx| Workspace::new(model.clone(), start, window, cx));
+    // The slots read the workspace, its board and the vault: the chrome draws again when they change.
+    let board = workspace.read(cx).board().clone();
+    cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
     cx.observe(&board, |_, _, cx| cx.notify()).detach();
     cx.observe(&model, |_, _, cx| cx.notify()).detach();
 
     let main: Slot = {
-        let board = board.clone();
-        Box::new(move |_, _| board.clone().into_any_element())
+        let workspace = workspace.clone();
+        Box::new(move |_, _| workspace.clone().into_any_element())
     };
     let sidebar: Slot = {
-        let (model, board) = (model.clone(), board.clone());
+        let (model, workspace) = (model.clone(), workspace.clone());
         Box::new(move |_, cx| {
-            let shown = board.read(cx).board().map(String::from);
+            let shown = workspace.read(cx).board().read(cx).board().map(String::from);
             let names: Vec<String> = model.read(cx).vault().boards().map(|b| b.name().to_string()).collect();
             let entries = names.into_iter().map(|name| {
                 let selected = shown.as_deref() == Some(name.as_str());
-                let (board, open, selector) = (board.clone(), name.clone(), format!("sidebar-{name}"));
+                let (workspace, open, selector) = (workspace.clone(), name.clone(), format!("sidebar-{name}"));
                 div()
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector)
@@ -62,36 +60,26 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .cursor_pointer()
                     .text_color(if selected { colour::TEXT } else { colour::TEXT_SECONDARY })
                     .when(selected, |entry| entry.bg(colour::SELECTED))
-                    .on_click(move |_, _, cx| board.update(cx, |board, cx| board.open(&open, cx)))
+                    .on_click(move |_, window, cx| workspace.update(cx, |w, cx| w.open_board(&open, window, cx)))
                     .child(SharedString::from(name))
             });
             div().flex().flex_col().text_size(px(text::BODY)).children(entries).into_any_element()
         })
     };
     let breadcrumb: Slot = {
-        let board = board.clone();
-        Box::new(move |_, cx| {
-            let board = board.read(cx);
-            let Some(name) = board.board().map(String::from) else { return div().into_any_element() };
-            let count = board.task_count();
-            let tasks = if count == 1 { "1 task".to_string() } else { format!("{count} tasks") };
-            let (name_selector, count_selector) = (format!("crumb-{name}"), format!("crumb-count-{count}"));
-            div()
-                .flex()
-                .gap(px(layout::BREADCRUMB_GAP))
-                .child(div().debug_selector(move || name_selector).child(SharedString::from(name)))
-                .child(
-                    div()
-                        .debug_selector(move || count_selector)
-                        .text_color(colour::TEXT_SECONDARY)
-                        .child(SharedString::from(tasks)),
-                )
-                .into_any_element()
-        })
+        let workspace = workspace.clone();
+        Box::new(move |_, cx| breadcrumb(&workspace, cx))
     };
     let status: Slot = Box::new(move |_, cx| {
-        let (vault, shown) = (model.read(cx), board.read(cx));
-        let said = [vault.trouble(), vault.problems(), shown.trouble()].into_iter().flatten();
+        let space = match workspace.read(cx).current() {
+            Location::Space(task) => workspace.read(cx).space(task).cloned(),
+            Location::Board(_) => None,
+        };
+        let vault = model.read(cx);
+        let said = [vault.trouble(), vault.problems(), workspace.read(cx).trouble()]
+            .into_iter()
+            .chain([space.and_then(|space| space.read(cx).trouble())])
+            .flatten();
         div()
             .flex()
             .flex_wrap()
@@ -106,7 +94,55 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         sidebar: Some(sidebar),
         breadcrumb: Some(breadcrumb),
         status: Some(status),
+        padded: false,
         ..Chrome::default()
+    }
+}
+
+/// Where you are: on a board, its name and how many tasks; in a space, `board / task title`, the
+/// board a way back to it.
+fn breadcrumb(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> gpui::AnyElement {
+    let here = workspace.read(cx).current().clone();
+    let board_view = workspace.read(cx).board().read(cx);
+    let Some(board) = board_view.board().map(String::from) else { return div().into_any_element() };
+    match here {
+        Location::Board(_) => {
+            let count = board_view.task_count();
+            let tasks = if count == 1 { "1 task".to_string() } else { format!("{count} tasks") };
+            let (name_selector, count_selector) = (format!("crumb-{board}"), format!("crumb-count-{count}"));
+            div()
+                .flex()
+                .gap(px(layout::BREADCRUMB_GAP))
+                .child(div().debug_selector(move || name_selector).child(SharedString::from(board)))
+                .child(
+                    div()
+                        .debug_selector(move || count_selector)
+                        .text_color(colour::TEXT_SECONDARY)
+                        .child(SharedString::from(tasks)),
+                )
+                .into_any_element()
+        }
+        Location::Space(task) => {
+            let title = workspace.read(cx).model().read(cx).vault().find(&task).ok().and_then(|(_, t)| t.title.clone());
+            let title = title.unwrap_or_else(|| task.to_string());
+            let (board_selector, title_selector) = (format!("crumb-{board}"), format!("crumb-title-{task}"));
+            let (workspace, open) = (workspace.clone(), board.clone());
+            div()
+                .flex()
+                .gap(px(layout::BREADCRUMB_GAP))
+                .child(
+                    div()
+                        .id("crumb-board")
+                        .debug_selector(move || board_selector)
+                        .cursor_pointer()
+                        .text_color(colour::TEXT_SECONDARY)
+                        .on_click(move |_, window, cx| workspace.update(cx, |w, cx| w.open_board(&open, window, cx)))
+                        .child(SharedString::from(board)),
+                )
+                .child(div().text_color(colour::QUIET).child("/"))
+                .child(div().debug_selector(move || title_selector).child(SharedString::from(title)))
+                .into_any_element()
+        }
     }
 }
 

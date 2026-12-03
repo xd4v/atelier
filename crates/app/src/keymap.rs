@@ -13,6 +13,8 @@ pub enum Command {
     Quit,
     FullScreen,
     ToggleSidebar,
+    GoBack,
+    GoForward,
     MoveTaskLeft,
     MoveTaskRight,
     Board1,
@@ -86,6 +88,8 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::FullScreen, "ctrl-cmd-f", Scope::App),
     // boards
     bind(Command::ToggleSidebar, "cmd-b", Scope::App),
+    bind(Command::GoBack, "cmd-[", Scope::App),
+    bind(Command::GoForward, "cmd-]", Scope::App),
     // On a board only: in a terminal ⌥← and ⌥→ move by word.
     bind(Command::MoveTaskLeft, "alt-left", Scope::Board),
     bind(Command::MoveTaskRight, "alt-right", Scope::Board),
@@ -192,6 +196,8 @@ mod tests {
         let expected = [
             (Quit, "cmd-q", Scope::App),
             (ToggleSidebar, "cmd-b", Scope::App),
+            (GoBack, "cmd-[", Scope::App),
+            (GoForward, "cmd-]", Scope::App),
             (MoveTaskLeft, "alt-left", Scope::Board),
             (MoveTaskRight, "alt-right", Scope::Board),
             (Board1, "cmd-1", Scope::App),

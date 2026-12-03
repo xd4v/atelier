@@ -9,33 +9,18 @@ use std::time::SystemTime;
 
 use atelier_core::board_view::{self, ColumnView, RowState, RowView, Side};
 use atelier_core::task::TaskId;
-use atelier_core::windows::{self, Location};
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement,
-    ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, Task, WeakEntity, Window, actions, canvas, div, list, prelude::FluentBuilder, px, relative,
+    AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, actions, canvas, div, list,
+    prelude::FluentBuilder, px, relative,
 };
 
 use crate::dot::{DotState, dot};
 use crate::theme::{colour, layout, motion, text};
 use crate::vault_model::{VaultChanged, VaultModel};
 
-actions!(
-    board,
-    [
-        OpenBoard1,
-        OpenBoard2,
-        OpenBoard3,
-        OpenBoard4,
-        OpenBoard5,
-        OpenBoard6,
-        OpenBoard7,
-        OpenBoard8,
-        OpenBoard9,
-        MoveTaskLeft,
-        MoveTaskRight
-    ]
-);
+actions!(board, [MoveTaskLeft, MoveTaskRight]);
 
 pub struct BoardView {
     model: Entity<VaultModel>,
@@ -45,8 +30,6 @@ pub struct BoardView {
     /// One per column: what it has laid out and where it is scrolled.
     lists: Vec<ListState>,
     focus: FocusHandle,
-    /// What went wrong saving where the window is.
-    trouble: Option<SharedString>,
     /// The row under the pointer: what ⌥← and ⌥→ move.
     hovered: Option<TaskId>,
     /// The task a key just moved: the keys keep moving it, wherever its row went, until the
@@ -85,7 +68,6 @@ impl BoardView {
             columns: Vec::new(),
             lists: Vec::new(),
             focus: cx.focus_handle(),
-            trouble: None,
             hovered: None,
             held: None,
             dragging: None,
@@ -108,34 +90,13 @@ impl BoardView {
         self.columns.iter().map(|column| column.rows.len()).sum()
     }
 
-    /// What went wrong saving where the window is, for the status bar.
-    pub fn trouble(&self) -> Option<SharedString> {
-        self.trouble.clone()
-    }
-
     /// Shows `board`, if the vault has it.
     pub fn open(&mut self, board: &str, cx: &mut Context<Self>) {
         if self.board.as_deref() != Some(board) && self.model.read(cx).vault().board(board).is_some() {
             self.board = Some(board.to_string());
             self.lists.clear();
             self.refresh(cx);
-            self.save_location(cx);
         }
-    }
-
-    /// Saves the board shown, so the next launch opens it (off the UI thread).
-    fn save_location(&mut self, cx: &mut Context<Self>) {
-        let Some(board) = self.board.clone() else { return };
-        let root = self.model.read(cx).root().to_path_buf();
-        let saving = cx.background_executor().spawn(async move { windows::save(&root, &[Location::Board(board)]) });
-        cx.spawn(async move |this, cx| {
-            let saved = saving.await;
-            let _ = this.update(cx, |view, cx| {
-                view.trouble = saved.err().map(|e| format!("where this window is was not saved: {e}").into());
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Moves the task under the pointer to the column beside it (⌥← / ⌥→).
@@ -154,14 +115,6 @@ impl BoardView {
         let Some(to) = self.columns.get(index).map(|column| column.name.clone()) else { return };
         self.held = None;
         self.model.update(cx, |model, cx| model.move_task(&dragged.id, &to, cx));
-    }
-
-    /// Shows the board at `index` in sidebar order (⌘1 to ⌘9), if there is one.
-    fn open_nth(&mut self, index: usize, cx: &mut Context<Self>) {
-        let name = self.model.read(cx).vault().boards().nth(index).map(|board| board.name().to_string());
-        if let Some(name) = name {
-            self.open(&name, cx);
-        }
     }
 
     /// Builds the columns again from the vault; the screen changes only if they did. A board that
@@ -273,15 +226,6 @@ impl Render for BoardView {
             }))
             .on_action(cx.listener(|view, _: &MoveTaskLeft, _, cx| view.move_hovered(Side::Left, cx)))
             .on_action(cx.listener(|view, _: &MoveTaskRight, _, cx| view.move_hovered(Side::Right, cx)))
-            .on_action(cx.listener(|view, _: &OpenBoard1, _, cx| view.open_nth(0, cx)))
-            .on_action(cx.listener(|view, _: &OpenBoard2, _, cx| view.open_nth(1, cx)))
-            .on_action(cx.listener(|view, _: &OpenBoard3, _, cx| view.open_nth(2, cx)))
-            .on_action(cx.listener(|view, _: &OpenBoard4, _, cx| view.open_nth(3, cx)))
-            .on_action(cx.listener(|view, _: &OpenBoard5, _, cx| view.open_nth(4, cx)))
-            .on_action(cx.listener(|view, _: &OpenBoard6, _, cx| view.open_nth(5, cx)))
-            .on_action(cx.listener(|view, _: &OpenBoard7, _, cx| view.open_nth(6, cx)))
-            .on_action(cx.listener(|view, _: &OpenBoard8, _, cx| view.open_nth(7, cx)))
-            .on_action(cx.listener(|view, _: &OpenBoard9, _, cx| view.open_nth(8, cx)))
             .size_full()
             .overflow_x_scroll()
             .text_size(px(text::META))
@@ -289,6 +233,12 @@ impl Render for BoardView {
             .child(div().h_full().min_w_full().flex().gap(px(layout::COLUMN_GAP)).children(columns))
     }
 }
+
+/// A task's row was clicked: open its space.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenTask(pub TaskId);
+
+impl EventEmitter<OpenTask> for BoardView {}
 
 /// A task being dragged: which, and from which column.
 #[derive(Clone, Debug)]
@@ -348,7 +298,7 @@ fn row(row: &RowView, column: usize, veiled: bool, width: Pixels, board: WeakEnt
     let (selector, veil) = (format!("row-{id}"), format!("veil-{id}"));
     let preview = row.clone();
     let dragged = DraggedTask { id: task.clone(), from: column };
-    let on_drag_board = board.clone();
+    let (on_drag_board, on_click_board) = (board.clone(), board.clone());
     div()
         .id(SharedString::from(format!("row-{id}")))
         .debug_selector(move || selector)
@@ -361,6 +311,12 @@ fn row(row: &RowView, column: usize, veiled: bool, width: Pixels, board: WeakEnt
                     board.hovered = None;
                 }
             });
+        })
+        .on_click({
+            let (board, task) = (on_click_board, row.id.clone());
+            move |_, _, cx| {
+                let _ = board.update(cx, |_, cx| cx.emit(OpenTask(task.clone())));
+            }
         })
         .on_drag(dragged, move |dragged, _, _, cx| {
             let copy = cx.new(|_| DragPreview { row: preview.clone(), width });
@@ -559,33 +515,6 @@ mod tests {
         assert!(until(cx, |cx| view.read_with(cx, |v, _| v.board() == Some("other"))), "a board that is gone");
     }
 
-    #[gpui::test]
-    fn command_and_a_number_opens_that_board_in_sidebar_order(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(FILES);
-        let (view, cx) = board(cx, &vault, 1000.);
-        cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
-        cx.dispatch_action(OpenBoard2);
-        cx.run_until_parked();
-        assert_eq!(view.read_with(cx, |v, _| v.board().map(String::from)), Some("other".into()));
-        cx.dispatch_action(OpenBoard9);
-        cx.run_until_parked();
-        assert_eq!(view.read_with(cx, |v, _| v.board().map(String::from)), Some("other".into()), "no ninth board");
-        cx.dispatch_action(OpenBoard1);
-        cx.run_until_parked();
-        assert_eq!(view.read_with(cx, |v, _| v.board().map(String::from)), Some("b".into()));
-    }
-
-    #[gpui::test]
-    fn the_board_shown_is_saved_for_the_next_launch(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(FILES);
-        let (view, cx) = board(cx, &vault, 1000.);
-        assert_eq!(windows::load(&vault.0).unwrap(), [], "showing the board it was given saves nothing");
-        view.update(cx, |view, cx| view.open("other", cx));
-        cx.run_until_parked();
-        assert_eq!(windows::load(&vault.0).unwrap(), [Location::Board("other".into())]);
-        assert_eq!(view.read_with(cx, |view, _| view.trouble()), None);
-    }
-
     /// A frame of a 1,000-task board, drawn with the real macOS text system and the bundled font
     /// (the default test platform shapes no text): the first, then each step of a trackpad scroll
     /// through the longest column. `cargo test -p atelier-app -- --ignored a_thousand`; CI sets
@@ -651,7 +580,10 @@ mod tests {
                 contents,
                 modified: Some(std::time::SystemTime::now()),
             };
-            let update = crate::vault_model::Update::Files { changes: vec![change], unreadable: Vec::new() };
+            let update = crate::vault_model::Update::Files {
+                changes: vec![crate::vault_model::Read::now(change)],
+                unreadable: Vec::new(),
+            };
             let start = Instant::now();
             // As the app does it: the model updated, its event rebuilding the board, then one
             // frame (in tests GPUI draws a changed window as the update's effects settle).

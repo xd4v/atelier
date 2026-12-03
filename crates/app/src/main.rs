@@ -14,18 +14,18 @@ mod test_support;
 mod theme;
 mod vault_model;
 mod window;
+mod workspace;
 
 use std::borrow::Cow;
 
 use gpui::{
-    App, AppContext, Bounds, Focusable, IntoElement, Menu, MenuItem, ParentElement, SharedString, Styled,
-    TitlebarOptions, WindowBounds, WindowOptions, actions, div, point, px, size,
+    App, AppContext, Bounds, IntoElement, Menu, MenuItem, ParentElement, SharedString, Styled, TitlebarOptions,
+    WindowBounds, WindowOptions, actions, div, point, px, size,
 };
 
 use assets::{Assets, FONTS};
-use atelier_core::{space_file, vault};
+use atelier_core::vault;
 use chrome::Chrome;
-use space_view::{SpaceView, Store};
 
 actions!(atelier, [Quit, FullScreen]);
 
@@ -36,17 +36,19 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         Quit => Box::new(self::Quit),
         FullScreen => Box::new(self::FullScreen),
         ToggleSidebar => Box::new(chrome::ToggleSidebar),
+        GoBack => Box::new(workspace::GoBack),
+        GoForward => Box::new(workspace::GoForward),
         MoveTaskLeft => Box::new(board::MoveTaskLeft),
         MoveTaskRight => Box::new(board::MoveTaskRight),
-        Board1 => Box::new(board::OpenBoard1),
-        Board2 => Box::new(board::OpenBoard2),
-        Board3 => Box::new(board::OpenBoard3),
-        Board4 => Box::new(board::OpenBoard4),
-        Board5 => Box::new(board::OpenBoard5),
-        Board6 => Box::new(board::OpenBoard6),
-        Board7 => Box::new(board::OpenBoard7),
-        Board8 => Box::new(board::OpenBoard8),
-        Board9 => Box::new(board::OpenBoard9),
+        Board1 => Box::new(workspace::OpenBoard1),
+        Board2 => Box::new(workspace::OpenBoard2),
+        Board3 => Box::new(workspace::OpenBoard3),
+        Board4 => Box::new(workspace::OpenBoard4),
+        Board5 => Box::new(workspace::OpenBoard5),
+        Board6 => Box::new(workspace::OpenBoard6),
+        Board7 => Box::new(workspace::OpenBoard7),
+        Board8 => Box::new(workspace::OpenBoard8),
+        Board9 => Box::new(workspace::OpenBoard9),
         SplitRight => Box::new(space_view::SplitRight),
         SplitDown => Box::new(space_view::SplitDown),
         ClosePane => Box::new(space_view::ClosePane),
@@ -92,9 +94,6 @@ fn main() {
         let shell_note = shell_note.map(SharedString::from);
 
         let show_gallery = std::env::var_os("ATELIER_GALLERY").is_some();
-        // Until a task opens its space (M2.3), the space this milestone's work lives in stays one
-        // switch away, for development.
-        let show_space = std::env::var_os("ATELIER_SPACE").is_some();
         let (width, height) = theme::layout::WINDOW_SIZE;
         let (min_width, min_height) = theme::layout::WINDOW_MIN_SIZE;
         let (light_x, light_y) = chrome::traffic_light_position();
@@ -116,57 +115,20 @@ fn main() {
             // status bar says so.
             let home = std::env::home_dir();
             let vault = vault::default_root(std::env::var("ATELIER_VAULT").ok().as_deref(), home.as_deref());
-            if !show_space {
-                return match vault.filter(|vault| vault::is_vault(vault)) {
-                    Some(vault) => {
-                        let note = shell_note.map(String::from);
-                        cx.new(|cx| window::board_window(&vault, note, window, cx))
-                    }
-                    None => {
-                        let why: SharedString =
-                            "no vault: set ATELIER_VAULT, or make a board with `atl board new <name>`".into();
-                        let status: chrome::Slot = Box::new(move |_, _| {
-                            div().text_color(theme::colour::FAILED).child(why.clone()).into_any_element()
-                        });
-                        cx.new(|_| Chrome { status: Some(status), ..Chrome::default() })
-                    }
-                };
-            }
-            let fallback = std::env::current_dir().ok().or(home).unwrap_or_else(|| "/".into());
-            let (space, unsaved) = match vault.filter(|vault| vault::is_vault(vault)) {
+            match vault.filter(|vault| vault::is_vault(vault)) {
                 Some(vault) => {
-                    // Read before the first window draws, so there is no UI thread to block yet;
-                    // opening a task's space (M2.3) reads on the background executor.
-                    let loaded = space_file::load_to_reopen(&vault, None, &fallback);
-                    let store = Store { vault, task: None };
-                    (cx.new(|cx| SpaceView::reopen(None, store, loaded, window, cx)), None)
+                    let note = shell_note.map(String::from);
+                    cx.new(|cx| window::board_window(&vault, note, window, cx))
                 }
                 None => {
-                    let why = "layout not saved: no vault (set ATELIER_VAULT, or `atl board new <name>`)";
-                    (cx.new(|cx| SpaceView::new(None, window, cx)), Some(SharedString::from(why)))
+                    let why: SharedString =
+                        "no vault: set ATELIER_VAULT, or make a board with `atl board new <name>`".into();
+                    let status: chrome::Slot = Box::new(move |_, _| {
+                        div().text_color(theme::colour::FAILED).child(why.clone()).into_any_element()
+                    });
+                    cx.new(|_| Chrome { status: Some(status), ..Chrome::default() })
                 }
-            };
-            if let Some(terminal) = space.read(cx).focused_terminal() {
-                window.focus(&terminal.focus_handle(cx), cx);
             }
-            let main = space.clone();
-            let status: chrome::Slot = Box::new(move |_, cx| {
-                let trouble = space.read(cx).trouble().or_else(|| unsaved.clone());
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(theme::layout::STATUS_BAR_GAP))
-                    .text_color(theme::colour::FAILED)
-                    .children(trouble)
-                    .children(shell_note.clone())
-                    .into_any_element()
-            });
-            cx.new(|_| Chrome {
-                main: Some(Box::new(move |_, _| main.clone().into_any_element())),
-                status: Some(status),
-                padded: false,
-                ..Chrome::default()
-            })
         })
         .expect("open the main window");
         cx.activate(true);

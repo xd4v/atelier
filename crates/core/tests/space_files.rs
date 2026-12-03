@@ -12,6 +12,10 @@ use atelier_core::state::StateFileError;
 use atelier_core::task::TaskId;
 use common::TempDir;
 
+fn task() -> TaskId {
+    TaskId::parse("fix-auth").unwrap()
+}
+
 fn sample() -> SavedSpace {
     let mut layout = Layout::default();
     let right = layout.split(Axis::Row);
@@ -25,21 +29,22 @@ fn sample() -> SavedSpace {
 fn a_saved_space_loads_back_from_its_task_file() {
     let vault = TempDir::new();
     let task = TaskId::parse("fix-auth").unwrap();
-    assert!(space_file::load(&vault.0, Some(&task)).unwrap().is_none(), "nothing saved yet");
-    space_file::save(&vault.0, Some(&task), &sample()).unwrap();
+    assert!(space_file::load(&vault.0, &task).unwrap().is_none(), "nothing saved yet");
+    space_file::save(&vault.0, &task, &sample()).unwrap();
     assert!(vault.0.join(".atelier/spaces/fix-auth.json").is_file());
-    assert_eq!(space_file::load(&vault.0, Some(&task)).unwrap(), Some(sample()));
-    assert!(space_file::load(&vault.0, None).unwrap().is_none(), "the untitled space is its own file");
+    assert_eq!(space_file::load(&vault.0, &task).unwrap(), Some(sample()));
+    let other = TaskId::parse("other").unwrap();
+    assert!(space_file::load(&vault.0, &other).unwrap().is_none(), "each task has its own file");
 }
 
 #[test]
 fn the_state_folder_ignores_itself_in_git() {
     let vault = TempDir::new();
-    space_file::save(&vault.0, None, &sample()).unwrap();
-    assert_eq!(space_file::path(&vault.0, None), vault.0.join(".atelier/spaces/_untitled.json"));
+    space_file::save(&vault.0, &task(), &sample()).unwrap();
+    assert_eq!(space_file::path(&vault.0, &task()), vault.0.join(".atelier/spaces/fix-auth.json"));
     assert_eq!(fs::read_to_string(vault.0.join(".atelier/.gitignore")).unwrap(), "*\n");
     fs::write(vault.0.join(".atelier/.gitignore"), "# mine\n*\n").unwrap();
-    space_file::save(&vault.0, None, &sample()).unwrap();
+    space_file::save(&vault.0, &task(), &sample()).unwrap();
     assert_eq!(fs::read_to_string(vault.0.join(".atelier/.gitignore")).unwrap(), "# mine\n*\n", "never rewritten");
 }
 
@@ -49,7 +54,7 @@ fn every_pane_reopens_in_a_folder_that_is_there() {
     let (api, gone) = (vault.0.join("api"), vault.0.join("gone"));
     fs::create_dir(&api).unwrap();
     let fallback = Path::new("/");
-    let fresh = space_file::load_to_reopen(&vault.0, None, fallback).unwrap();
+    let fresh = space_file::load_to_reopen(&vault.0, &task(), fallback).unwrap();
     assert_eq!(fresh.layout, Layout::default());
     assert_eq!(fresh.panes[&PaneId(0)].cwd.as_deref(), Some(fallback), "nothing saved: one pane");
 
@@ -58,8 +63,8 @@ fn every_pane_reopens_in_a_folder_that_is_there() {
     let mut panes = BTreeMap::new();
     panes.insert(PaneId(0), SavedPane { cwd: Some(api.clone()), agent: None });
     panes.insert(second, SavedPane { cwd: Some(gone), agent: None });
-    space_file::save(&vault.0, None, &SavedSpace { layout: layout.clone(), panes }).unwrap();
-    let reopened = space_file::load_to_reopen(&vault.0, None, fallback).unwrap();
+    space_file::save(&vault.0, &task(), &SavedSpace { layout: layout.clone(), panes }).unwrap();
+    let reopened = space_file::load_to_reopen(&vault.0, &task(), fallback).unwrap();
     assert_eq!(reopened.layout, layout);
     let cwd = |pane| reopened.panes[&pane].cwd.clone();
     assert_eq!(cwd(PaneId(0)), Some(api));
@@ -70,6 +75,6 @@ fn every_pane_reopens_in_a_folder_that_is_there() {
 #[test]
 fn a_damaged_file_is_an_error_not_an_empty_space() {
     let vault = TempDir::new();
-    vault.file(".atelier/spaces/_untitled.json", "{\"schema\":1,");
-    assert!(matches!(space_file::load(&vault.0, None), Err(StateFileError::Json(_))));
+    vault.file(".atelier/spaces/fix-auth.json", "{\"schema\":1,");
+    assert!(matches!(space_file::load(&vault.0, &task()), Err(StateFileError::Json(_))));
 }

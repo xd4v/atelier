@@ -1,8 +1,8 @@
 # Reopening the last location, and ⇧⌘N: plan
 
-- **Status:** half built. M2.1 saves the board a window shows and reopens it
-  (`core::windows::{load, save}`, `BoardView::open`). Blocked on task spaces for the rest (M2.3),
-  and on more than one window for ⇧⌘N.
+- **Status:** built but for ⇧⌘N, which waits for more than one window. A window saves where it is,
+  a board or a task's space, and reopens there (M2.1, M2.3: `Workspace`); the untitled space and
+  `ATELIER_SPACE=1` are gone.
 - **Spec:** decisions.md §6 Space, restore on relaunch; execution plan M1.5.
 
 ## What is left

@@ -131,19 +131,17 @@ fn node(json: &Json) -> Result<Node, String> {
     Ok(Node::Split(Split { id: SplitId(split), axis, ratio, first: Box::new(first), second: Box::new(second) }))
 }
 
-/// Where a space is saved: its task's id, or `_untitled` (not a valid id, so it never clashes)
-/// for the space Atelier opens before tasks do (M2.3).
-pub fn path(vault: &Path, task: Option<&TaskId>) -> PathBuf {
+/// Where a task's space is saved.
+pub fn path(vault: &Path, task: &TaskId) -> PathBuf {
     vault.join(STATE_DIR).join(relative(task))
 }
 
-fn relative(task: Option<&TaskId>) -> PathBuf {
-    let name = task.map_or("_untitled", TaskId::as_str);
-    Path::new("spaces").join(format!("{name}.json"))
+fn relative(task: &TaskId) -> PathBuf {
+    Path::new("spaces").join(format!("{task}.json"))
 }
 
 /// The saved space, or `None` if there is none yet.
-pub fn load(vault: &Path, task: Option<&TaskId>) -> Result<Option<SavedSpace>, StateFileError> {
+pub fn load(vault: &Path, task: &TaskId) -> Result<Option<SavedSpace>, StateFileError> {
     let text = match fs::read_to_string(path(vault, task)) {
         Ok(text) => text,
         // Nothing there, or a file where the state folder would be: no saved space.
@@ -155,7 +153,7 @@ pub fn load(vault: &Path, task: Option<&TaskId>) -> Result<Option<SavedSpace>, S
 }
 
 /// Saves a space atomically, creating the state folder and its `.gitignore` as needed.
-pub fn save(vault: &Path, task: Option<&TaskId>, space: &SavedSpace) -> Result<(), StateFileError> {
+pub fn save(vault: &Path, task: &TaskId, space: &SavedSpace) -> Result<(), StateFileError> {
     let path = state::prepare(vault, &relative(task)).map_err(StateFileError::Io)?;
     crate::fs::write_atomic(&path, format!("{}\n", space.to_json()).as_bytes()).map_err(StateFileError::Io)
 }
@@ -163,7 +161,7 @@ pub fn save(vault: &Path, task: Option<&TaskId>, space: &SavedSpace) -> Result<(
 /// The saved space as it reopens: every pane given a folder that is there, its saved one or
 /// `fallback`; with nothing saved, one pane in `fallback`. Disk work (the file, a look at each
 /// folder), so off the UI thread.
-pub fn load_to_reopen(vault: &Path, task: Option<&TaskId>, fallback: &Path) -> Result<SavedSpace, StateFileError> {
+pub fn load_to_reopen(vault: &Path, task: &TaskId, fallback: &Path) -> Result<SavedSpace, StateFileError> {
     let mut space =
         load(vault, task)?.unwrap_or_else(|| SavedSpace { layout: Layout::default(), panes: BTreeMap::new() });
     for pane in space.layout.panes() {

@@ -92,7 +92,7 @@ struct Saving {
 #[derive(Clone, Debug)]
 pub struct Store {
     pub vault: PathBuf,
-    pub task: Option<TaskId>,
+    pub task: TaskId,
 }
 
 impl SpaceView {
@@ -145,7 +145,8 @@ impl SpaceView {
         self.trouble.clone()
     }
 
-    /// A fresh space of one pane, not saved.
+    /// A fresh space of one pane, not saved: for tests.
+    #[cfg(test)]
     pub fn new(program: Program, window: &mut Window, cx: &mut Context<Self>) -> SpaceView {
         let mut space = SpaceView::empty(program, cx);
         space.open(space.layout.focused(), None, window, cx);
@@ -240,7 +241,7 @@ impl SpaceView {
                 })
                 .collect();
             let saved = SavedSpace { layout, panes };
-            space_file::save(&store.vault, store.task.as_ref(), &saved).map_err(|e| e.to_string())?;
+            space_file::save(&store.vault, &store.task, &saved).map_err(|e| e.to_string())?;
             *written = number;
             Ok(())
         })
@@ -559,6 +560,10 @@ mod tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
     use std::path::Path;
 
+    fn task() -> TaskId {
+        TaskId::parse("fix-auth").unwrap()
+    }
+
     /// Binds the app's keymap, lets real PTY threads run, and gives the program panes run.
     fn with_keymap(cx: &mut TestAppContext) -> Program {
         cx.executor().allow_parking();
@@ -748,8 +753,8 @@ mod tests {
         fallback: &Path,
     ) -> (Entity<SpaceView>, &'a mut VisualTestContext) {
         let program = with_keymap(cx);
-        let store = Store { vault: vault.to_path_buf(), task: None };
-        let loaded = space_file::load_to_reopen(vault, None, fallback);
+        let store = Store { vault: vault.to_path_buf(), task: task() };
+        let loaded = space_file::load_to_reopen(vault, &task(), fallback);
         let (space, cx) = cx.add_window_view(move |window, cx| SpaceView::reopen(program, store, loaded, window, cx));
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("a pane");
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
@@ -781,7 +786,7 @@ mod tests {
         panes.insert(PaneId(0), SavedPane { cwd: Some("/gone/away".into()), agent: None });
         panes.insert(right, SavedPane { cwd: Some(api.clone()), agent: None });
         let saved = SavedSpace { layout: layout.clone(), panes };
-        space_file::save(&vault.0, None, &saved).unwrap();
+        space_file::save(&vault.0, &task(), &saved).unwrap();
 
         let (space, cx) = saved_space(cx, &vault.0, &vault.0);
         assert!(space.read_with(cx, |space, _| space.layout == layout), "tree, ratio, name and focus");
@@ -800,7 +805,7 @@ mod tests {
     fn changes_are_saved_once_they_settle(cx: &mut TestAppContext) {
         let vault = TempDir::new();
         let (space, cx) = saved_space(cx, &vault.0, &vault.0);
-        let file = space_file::path(&vault.0, None);
+        let file = space_file::path(&vault.0, &task());
         after(2_000, cx);
         assert!(!file.exists(), "nothing changed, nothing written");
         cx.dispatch_action(SplitRight);
@@ -810,7 +815,7 @@ mod tests {
         after(300, cx);
         assert!(!file.exists(), "still changing 300 ms ago");
         after(250, cx);
-        let saved = space_file::load(&vault.0, None).unwrap().expect("saved");
+        let saved = space_file::load(&vault.0, &task()).unwrap().expect("saved");
         assert!(space.read_with(cx, |space, _| space.layout == saved.layout));
         let focused = space.read_with(cx, |space, _| space.layout.focused());
         assert_eq!(saved.panes[&focused].cwd, std::env::current_dir().ok(), "where the pane's program works");
@@ -823,14 +828,14 @@ mod tests {
         cx.dispatch_action(SplitRight);
         after(0, cx);
         space.update(cx, |space, cx| space.save_now(cx));
-        let saved = space_file::load(&vault.0, None).unwrap().expect("saved on quit, not 500 ms later");
+        let saved = space_file::load(&vault.0, &task()).unwrap().expect("saved on quit, not 500 ms later");
         assert_eq!(saved.layout.panes().len(), 2);
     }
 
     #[gpui::test]
     fn a_file_it_cannot_read_is_left_alone_and_said(cx: &mut TestAppContext) {
         let vault = TempDir::new();
-        let file = space_file::path(&vault.0, None);
+        let file = space_file::path(&vault.0, &task());
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "{\"schema\":1,").unwrap();
         let (space, cx) = saved_space(cx, &vault.0, &vault.0);
