@@ -1,6 +1,7 @@
 //! Everything in Atelier that is not UI: boards, tasks, frontmatter, git, logs and the socket
 //! protocol. `cli`, `mcp` and `app` are thin layers over this crate.
 
+pub mod agents;
 pub mod board;
 pub mod board_view;
 pub mod date;
