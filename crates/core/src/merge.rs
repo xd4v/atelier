@@ -13,10 +13,21 @@ pub enum Merged {
 }
 
 pub fn merge(base: &str, ours: &str, theirs: &str) -> Merged {
-    let (base, ours, theirs) = (lines(base), lines(ours), lines(theirs));
-    let (mine, others) = (hunks(&base, &ours), hunks(&base, &theirs));
+    match merge_parts(base, ours, theirs) {
+        Some((merged, _)) => Merged::Clean(merged),
+        None => Merged::Clash,
+    }
+}
+
+/// The merge walked once: the merged text, and the edits that make it from `ours`.
+fn merge_parts(base: &str, ours: &str, theirs: &str) -> Option<(String, Vec<Edit>)> {
+    let (base, ours_lines, theirs_lines) = (lines(base), lines(ours), lines(theirs));
+    let (mine, others) = (hunks(&base, &ours_lines), hunks(&base, &theirs_lines));
+    let bytes = |lines: &[&str]| lines.iter().map(|line| line.len()).sum::<usize>();
     let mut merged = String::new();
-    let (mut at, mut i, mut j) = (0, 0, 0);
+    let mut edits = Vec::new();
+    // Where the walk is in the base (lines) and in ours (bytes).
+    let (mut at, mut in_ours, mut i, mut j) = (0, 0, 0, 0);
     while i < mine.len() || j < others.len() {
         // The next change, and every change of either side touching it: one region of the base.
         let first = match (mine.get(i), others.get(j)) {
@@ -39,19 +50,48 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Merged {
             }
         }
         merged.extend(base[at..first].iter().copied());
+        in_ours += bytes(&base[at..first]);
         let region = first..end;
-        let mine_there = apply(&base, &ours, &mine[from_mine..i], region.clone());
-        let others_there = apply(&base, &theirs, &others[from_others..j], region);
+        let mine_there = apply(&base, &ours_lines, &mine[from_mine..i], region.clone());
+        let others_there = apply(&base, &theirs_lines, &others[from_others..j], region.clone());
         match (from_mine == i, from_others == j) {
             (false, true) => merged.push_str(&mine_there),
-            (true, false) => merged.push_str(&others_there),
+            (true, false) => {
+                // Ours left this region as the base had it: theirs replaces it there.
+                let length = bytes(&base[region]);
+                edits.push(Edit { range: in_ours..in_ours + length, text: others_there.clone() });
+                merged.push_str(&others_there);
+            }
             _ if mine_there == others_there => merged.push_str(&mine_there),
-            _ => return Merged::Clash,
+            _ => return None,
         }
+        in_ours += if from_others != j && from_mine == i { bytes(&base[first..end]) } else { mine_there.len() };
         at = end;
     }
     merged.extend(base[at..].iter().copied());
-    Merged::Clean(merged)
+    Some((merged, edits))
+}
+
+/// A change to make to your text to merge theirs in: replace these bytes of yours with `text`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edit {
+    pub range: std::ops::Range<usize>,
+    pub text: String,
+}
+
+/// The merge as edits to `ours`, in order, so an editor applies only what came from `theirs` and
+/// keeps its cursor; `None` on a clash.
+pub fn merge_edits(base: &str, ours: &str, theirs: &str) -> Option<Vec<Edit>> {
+    merge_parts(base, ours, theirs).map(|(_, edits)| edits)
+}
+
+/// Applies `edits` (in order, as `merge_edits` gives them) to `text`.
+pub fn apply_edits(text: &str, edits: &[Edit]) -> String {
+    let mut out = text.to_string();
+    for edit in edits.iter().rev() {
+        out.replace_range(edit.range.clone(), &edit.text);
+    }
+    out
 }
 
 /// A text's lines, each with its newline (the last may have none).
@@ -270,6 +310,33 @@ mod tests {
             assert_eq!(merge(&base, &new, &base), Merged::Clean(new.clone()));
             assert_eq!(merge(&base, &base, &new), Merged::Clean(new.clone()));
             assert_eq!(merge(&base, &new, &new), Merged::Clean(new.clone()));
+        }
+    }
+
+    #[test]
+    fn a_merge_is_also_edits_to_your_text() {
+        let ours = BASE.replace("Refresh tokens.", "Refresh tokens.\nAnd log them.");
+        let theirs = BASE.replace("status: todo", "status: review");
+        let edits = merge_edits(BASE, &ours, &theirs).expect("clean");
+        let at = ours.find("todo").unwrap();
+        assert_eq!(edits, [Edit { range: at - 8..at + 5, text: "status: review\n".into() }]);
+        assert_eq!(merge_edits(BASE, BASE, BASE), Some(Vec::new()));
+        let rotate = BASE.replace("Refresh", "Rotate");
+        assert_eq!(merge_edits(BASE, &rotate, &BASE.replace("Refresh", "Revoke")), None, "a clash");
+    }
+
+    #[test]
+    fn edits_to_your_text_always_make_the_merge() {
+        let mut seed = 11;
+        for _ in 0..5_000 {
+            let base = random_lines(&mut seed).concat();
+            let (ours, theirs) = (random_lines(&mut seed).concat(), random_lines(&mut seed).concat());
+            if let Merged::Clean(merged) = merge(&base, &ours, &theirs) {
+                let edits = merge_edits(&base, &ours, &theirs).expect("clean too");
+                assert_eq!(apply_edits(&ours, &edits), merged, "{base:?} {ours:?} {theirs:?}");
+            } else {
+                assert_eq!(merge_edits(&base, &ours, &theirs), None);
+            }
         }
     }
 
