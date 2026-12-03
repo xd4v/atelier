@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use atelier_terminal::screen::{Palette, Run};
+use atelier_terminal::screen::{CellPoint, Palette, Run, SelectionKind};
 use atelier_terminal::session::{Options, Session};
 use atelier_terminal::size::GridSize;
 
@@ -132,4 +132,57 @@ fn the_title_a_program_sets_is_kept() {
         sleep(Duration::from_millis(10));
     }
     assert_eq!(session.title().as_deref(), Some("building"));
+}
+
+#[test]
+fn the_bell_is_reported_once() {
+    let session = Session::spawn(options("/bin/sh", &["-c", "printf '\\a'; sleep 5"])).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !session.take_bell() {
+        assert!(Instant::now() < deadline, "the bell never rang");
+        sleep(Duration::from_millis(10));
+    }
+    assert!(!session.take_bell(), "taken once");
+}
+
+#[test]
+fn a_bracketed_paste_reaches_the_program_wrapped() {
+    // `cat -v` shows the escape bytes: the program sees the paste markers, and only those.
+    let session = Session::spawn(options("/bin/sh", &["-c", "printf '\\033[?2004h'; exec cat -v"])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |_| true));
+    sleep(Duration::from_millis(100));
+    assert!(session.paste("hi\x1b[201~there\n"));
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("^[[200~hi[201~there")), "{}", screen.text());
+}
+
+#[test]
+fn a_plain_paste_sends_returns() {
+    let session = Session::spawn(options("/bin/cat", &[])).unwrap();
+    assert!(session.paste("one\ntwo\n"));
+    let mut screen = Screen::default();
+    // Each line is echoed as typed, then printed back by `cat`.
+    assert!(wait_for(&session, &mut screen, |s| s.text().matches("two").count() == 2), "{}", screen.text());
+}
+
+#[test]
+fn typing_returns_to_the_live_screen() {
+    let session = Session::spawn(options("/bin/sh", &["-c", "seq 1 100; exec cat"])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("100")), "{}", screen.text());
+    session.scroll(10);
+    assert_eq!(session.frame().scrolled, 10);
+    session.write(b"x".as_slice());
+    assert_eq!(session.frame().scrolled, 0);
+}
+
+#[test]
+fn a_selection_copies_from_the_screen() {
+    let session = Session::spawn(options("/bin/sh", &["-c", "printf 'copy me'; sleep 5"])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("copy me")), "{}", screen.text());
+    session.select(CellPoint { line: 0, column: 0, right_half: false }, SelectionKind::Line);
+    assert_eq!(session.selected_text().as_deref(), Some("copy me"));
+    session.clear_selection();
+    assert_eq!(session.selected_text(), None);
 }

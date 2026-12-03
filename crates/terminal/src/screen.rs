@@ -1,16 +1,20 @@
 //! What the view draws, read from the emulator: each changed row as runs of text sharing a style,
 //! with every colour resolved through the app's palette, and the cursor.
 
+use std::ops::Range;
+
 use alacritty_terminal::Term;
 use alacritty_terminal::event::EventListener;
-use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionRange, SelectionType};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
-use alacritty_terminal::term::{TermDamage, TermMode};
-use alacritty_terminal::vte::ansi::{Color, CursorShape as VteCursorShape, NamedColor, Rgb};
+use alacritty_terminal::term::test::TermSize;
+use alacritty_terminal::term::{Config, TermDamage, TermMode};
+use alacritty_terminal::vte::ansi::{Color, CursorShape as VteCursorShape, CursorStyle, NamedColor, Rgb};
 
-use crate::keys::Modes;
+use crate::keys::{Modes, MouseMode};
 
 /// The colours a terminal draws with, as `0xRRGGBB`. The app fills it from its theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +53,27 @@ pub struct Cursor {
     pub line: usize,
     pub column: usize,
     pub shape: CursorShape,
+    /// It blinks, unless the program asked for a steady cursor.
+    pub blinking: bool,
+}
+
+/// A cell on screen, and which half of it: a selection that starts on a cell's right half starts
+/// after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellPoint {
+    pub line: usize,
+    pub column: usize,
+    pub right_half: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionKind {
+    /// Character by character: a drag.
+    Simple,
+    /// Whole words: a double click.
+    Word,
+    /// Whole lines: a triple click.
+    Line,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,9 +93,72 @@ pub struct Frame {
     pub full: bool,
     /// The rows that changed, by viewport line, each as its runs.
     pub rows: Vec<(usize, Vec<Run>)>,
-    /// `None` when the program hid it.
+    /// `None` when the program hid it, or it is scrolled out of view.
     pub cursor: Option<Cursor>,
     pub modes: Modes,
+    /// The selected columns of each line on screen that has some, in order.
+    pub selection: Vec<(usize, Range<usize>)>,
+    /// How many lines of history are scrolled into view: 0 is the live screen.
+    pub scrolled: usize,
+}
+
+/// An emulator of `columns` x `lines` keeping `scrollback` lines of history. Its cursor blinks
+/// unless a program asks for a steady one (§16 Terminal).
+pub fn new_term<L: EventListener>(columns: usize, lines: usize, scrollback: usize, listener: L) -> Term<L> {
+    let config = Config {
+        scrolling_history: scrollback,
+        default_cursor_style: CursorStyle { shape: VteCursorShape::Block, blinking: true },
+        ..Config::default()
+    };
+    Term::new(config, &TermSize::new(columns, lines), listener)
+}
+
+/// The grid point under a cell on screen, given how far history is scrolled.
+fn grid_point<L: EventListener>(term: &Term<L>, at: CellPoint) -> (Point, Side) {
+    let line = Line(at.line as i32 - term.grid().display_offset() as i32);
+    let column = Column(at.column.min(term.columns().saturating_sub(1)));
+    (Point::new(line, column), if at.right_half { Side::Right } else { Side::Left })
+}
+
+/// Starts a selection at a cell on screen (scrolled history included).
+pub fn select<L: EventListener>(term: &mut Term<L>, at: CellPoint, kind: SelectionKind) {
+    let (point, side) = grid_point(term, at);
+    let kind = match kind {
+        SelectionKind::Simple => SelectionType::Simple,
+        SelectionKind::Word => SelectionType::Semantic,
+        SelectionKind::Line => SelectionType::Lines,
+    };
+    term.selection = Some(Selection::new(kind, point, side));
+}
+
+/// Moves the selection's far end to a cell on screen.
+pub fn extend_selection<L: EventListener>(term: &mut Term<L>, to: CellPoint) {
+    let (point, side) = grid_point(term, to);
+    if let Some(selection) = &mut term.selection {
+        selection.update(point, side);
+    }
+}
+
+pub fn clear_selection<L: EventListener>(term: &mut Term<L>) {
+    term.selection = None;
+}
+
+/// The selected text, lines joined by newlines, as a copy should take it: without a final newline,
+/// so pasting a copied line into a shell places it at the prompt rather than running it.
+pub fn selected_text<L: EventListener>(term: &Term<L>) -> Option<String> {
+    let text = term.selection_to_string()?;
+    let text = text.strip_suffix('\n').unwrap_or(&text);
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// Scrolls through history: positive is up, into older lines; never past either end.
+pub fn scroll<L: EventListener>(term: &mut Term<L>, lines: i32) {
+    term.scroll_display(Scroll::Delta(lines));
+}
+
+/// Back to the live screen.
+pub fn scroll_to_bottom<L: EventListener>(term: &mut Term<L>) {
+    term.scroll_display(Scroll::Bottom);
 }
 
 /// The rows that changed since the last call, then marks everything drawn.
@@ -85,6 +173,7 @@ pub fn frame<L: EventListener>(term: &mut Term<L>, palette: &Palette) -> Frame {
     damaged.dedup();
     let rows = damaged.into_iter().filter(|line| *line < lines).map(|line| (line, row(term, line, palette))).collect();
 
+    let blinking = term.cursor_style().blinking;
     let content = term.renderable_content();
     let line = content.cursor.point.line.0 + content.display_offset as i32;
     let shape = match content.cursor.shape {
@@ -96,9 +185,51 @@ pub fn frame<L: EventListener>(term: &mut Term<L>, palette: &Palette) -> Frame {
     };
     let cursor = shape
         .filter(|_| content.mode.contains(TermMode::SHOW_CURSOR) && (0..lines as i32).contains(&line))
-        .map(|shape| Cursor { line: line as usize, column: content.cursor.point.column.0, shape });
-    let modes = Modes { app_cursor: content.mode.contains(TermMode::APP_CURSOR) };
-    Frame { columns, lines, full, rows, cursor, modes }
+        .map(|shape| Cursor { line: line as usize, column: content.cursor.point.column.0, shape, blinking });
+    let modes = modes(content.mode);
+    let selection = content
+        .selection
+        .map_or_else(Vec::new, |range| selected_columns(range, content.display_offset, columns, lines));
+    Frame { columns, lines, full, rows, cursor, modes, selection, scrolled: content.display_offset }
+}
+
+/// The input modes a program has set.
+pub fn modes(mode: TermMode) -> Modes {
+    Modes {
+        app_cursor: mode.contains(TermMode::APP_CURSOR),
+        bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+        mouse: if mode.contains(TermMode::MOUSE_MOTION) {
+            MouseMode::Motion
+        } else if mode.contains(TermMode::MOUSE_DRAG) {
+            MouseMode::Drag
+        } else if mode.contains(TermMode::MOUSE_REPORT_CLICK) {
+            MouseMode::Click
+        } else {
+            MouseMode::Off
+        },
+        sgr_mouse: mode.contains(TermMode::SGR_MOUSE),
+        utf8_mouse: mode.contains(TermMode::UTF8_MOUSE),
+        alt_screen: mode.contains(TermMode::ALT_SCREEN),
+        alternate_scroll: mode.contains(TermMode::ALTERNATE_SCROLL),
+    }
+}
+
+/// The selected columns of each line on screen, from a selection in grid lines.
+fn selected_columns(range: SelectionRange, offset: usize, columns: usize, lines: usize) -> Vec<(usize, Range<usize>)> {
+    let (start, end) = (range.start, range.end);
+    (start.line.0..=end.line.0)
+        .filter_map(|grid_line| {
+            let line = usize::try_from(grid_line + offset as i32).ok().filter(|line| *line < lines)?;
+            let (from, to) = if range.is_block {
+                (start.column.0, end.column.0)
+            } else {
+                let from = if grid_line == start.line.0 { start.column.0 } else { 0 };
+                let to = if grid_line == end.line.0 { end.column.0 } else { columns - 1 };
+                (from, to)
+            };
+            Some((line, from..to + 1))
+        })
+        .collect()
 }
 
 /// A colour as the palette draws it, honouring any change a program made with OSC 4, 10 or 11.
@@ -276,7 +407,6 @@ impl From<&Run> for Style {
 pub(crate) mod tests {
     use super::*;
     use alacritty_terminal::event::VoidListener;
-    use alacritty_terminal::term::{Config, test::TermSize};
     use alacritty_terminal::vte::ansi::{NamedColor, Processor, Rgb};
 
     pub const PALETTE: Palette = Palette {
@@ -291,7 +421,7 @@ pub(crate) mod tests {
 
     /// A 20 x 4 emulator that has read `bytes`.
     pub fn term(bytes: &str) -> Term<VoidListener> {
-        let mut term = Term::new(Config::default(), &TermSize::new(20, 4), VoidListener);
+        let mut term = new_term(20, 4, 100, VoidListener);
         Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new().advance(&mut term, bytes.as_bytes());
         term
     }
@@ -380,16 +510,103 @@ pub(crate) mod tests {
     fn the_frame_carries_the_cursor_and_the_modes() {
         let mut term = term("ab\r\nc");
         let f = frame(&mut term, &PALETTE);
-        assert_eq!(f.cursor, Some(Cursor { line: 1, column: 1, shape: CursorShape::Block }));
+        assert_eq!(f.cursor, Some(Cursor { line: 1, column: 1, shape: CursorShape::Block, blinking: true }));
         assert!(!f.modes.app_cursor);
 
         feed(&mut term, "\x1b[?1h\x1b[6 q");
         let f = frame(&mut term, &PALETTE);
         assert!(f.modes.app_cursor);
-        assert_eq!(f.cursor.map(|c| c.shape), Some(CursorShape::Beam));
+        assert_eq!(f.cursor.map(|c| (c.shape, c.blinking)), Some((CursorShape::Beam, false)));
+        feed(&mut term, "\x1b[5 q");
+        assert_eq!(frame(&mut term, &PALETTE).cursor.map(|c| (c.shape, c.blinking)), Some((CursorShape::Beam, true)));
 
         feed(&mut term, "\x1b[?25l");
         assert_eq!(frame(&mut term, &PALETTE).cursor, None);
+    }
+
+    #[test]
+    fn the_frame_carries_every_input_mode() {
+        use crate::keys::MouseMode;
+        let mut term = term("");
+        // The wheel scrolls full-screen programs by default, as it does in other terminals.
+        assert_eq!(frame(&mut term, &PALETTE).modes, Modes { alternate_scroll: true, ..Modes::default() });
+        feed(&mut term, "\x1b[?2004h\x1b[?1002h\x1b[?1006h\x1b[?1049h\x1b[?1007h");
+        let modes = frame(&mut term, &PALETTE).modes;
+        assert!(modes.bracketed_paste && modes.sgr_mouse && modes.alt_screen && modes.alternate_scroll);
+        assert_eq!(modes.mouse, MouseMode::Drag);
+        feed(&mut term, "\x1b[?1003h");
+        assert_eq!(frame(&mut term, &PALETTE).modes.mouse, MouseMode::Motion);
+    }
+
+    fn at(line: usize, column: usize) -> CellPoint {
+        CellPoint { line, column, right_half: false }
+    }
+
+    #[test]
+    fn a_drag_selects_across_lines_and_copies_as_text() {
+        let mut term = term("first line\r\nsecond line");
+        select(&mut term, at(0, 6), SelectionKind::Simple);
+        extend_selection(&mut term, CellPoint { line: 1, column: 5, right_half: true });
+        assert_eq!(selected_text(&term).as_deref(), Some("line\nsecond"));
+        let f = frame(&mut term, &PALETTE);
+        assert_eq!(f.selection, [(0, 6..20), (1, 0..6)]);
+        clear_selection(&mut term);
+        assert_eq!(selected_text(&term), None);
+        assert!(frame(&mut term, &PALETTE).selection.is_empty());
+    }
+
+    #[test]
+    fn double_and_triple_clicks_select_words_and_lines() {
+        let mut term = term("cargo test --release");
+        select(&mut term, at(0, 8), SelectionKind::Word);
+        assert_eq!(selected_text(&term).as_deref(), Some("test"));
+        select(&mut term, at(0, 2), SelectionKind::Line);
+        assert_eq!(selected_text(&term).as_deref(), Some("cargo test --release"));
+    }
+
+    #[test]
+    fn scrolling_shows_history_and_never_goes_past_it() {
+        let lines: String = (0..10).map(|i| format!("line {i}\r\n")).collect();
+        let mut term = term(&lines); // 4 lines on screen: 7, 8, 9 and an empty one
+        let _ = frame(&mut term, &PALETTE);
+        scroll(&mut term, 2);
+        let f = frame(&mut term, &PALETTE);
+        assert_eq!((f.full, f.scrolled), (true, 2));
+        assert_eq!(f.rows[0].1[0].text, "line 5");
+        assert_eq!(f.cursor, None, "the cursor's line is out of view");
+
+        scroll(&mut term, 100);
+        assert_eq!(frame(&mut term, &PALETTE).scrolled, 7);
+        scroll(&mut term, -1);
+        assert_eq!(frame(&mut term, &PALETTE).scrolled, 6);
+        scroll_to_bottom(&mut term);
+        assert_eq!(frame(&mut term, &PALETTE).scrolled, 0);
+    }
+
+    #[test]
+    fn a_selection_in_history_stays_with_its_text_when_scrolling() {
+        let lines: String = (0..10).map(|i| format!("line {i}\r\n")).collect();
+        let mut term = term(&lines);
+        scroll(&mut term, 3);
+        select(&mut term, at(0, 0), SelectionKind::Line);
+        assert_eq!(selected_text(&term).as_deref(), Some("line 4"));
+        // One line further into history: the selected line moves down a row with its text.
+        scroll(&mut term, 1);
+        assert_eq!(frame(&mut term, &PALETTE).selection, [(1, 0..20)]);
+        // Back toward the live screen, it leaves the view; the selection stays, off screen.
+        scroll(&mut term, -2);
+        assert!(frame(&mut term, &PALETTE).selection.is_empty());
+        assert_eq!(selected_text(&term).as_deref(), Some("line 4"));
+    }
+
+    #[test]
+    fn emoji_take_two_columns() {
+        // Escapes, not literal emoji: CLAUDE.md keeps emoji out of code.
+        let runs = row(&term("a\u{1F44D}b"), 0, &PALETTE);
+        assert_eq!(
+            runs.iter().map(|r| (r.column, r.columns, r.wide)).collect::<Vec<_>>(),
+            [(0, 1, false), (1, 2, true), (3, 1, false)]
+        );
     }
 
     #[test]

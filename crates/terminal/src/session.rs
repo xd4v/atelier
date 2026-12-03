@@ -13,11 +13,12 @@ use alacritty_terminal::Term;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::{Config, test::TermSize};
+use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::tty::{self, Shell};
 use alacritty_terminal::vte::ansi::Rgb;
 
-use crate::screen::{self, Frame, Palette};
+use crate::keys;
+use crate::screen::{self, CellPoint, Frame, Palette, SelectionKind};
 use crate::size::GridSize;
 use crate::wakeup::Wakeup;
 
@@ -50,6 +51,7 @@ pub struct Session {
 /// What the reader thread reports, read by the view between frames.
 struct State {
     title: Option<String>,
+    bell: bool,
     exit_code: Option<i32>,
     /// To answer a program's questions (cursor position, colours, size) on its input.
     sender: Option<EventLoopSender>,
@@ -95,8 +97,8 @@ impl EventListener for Listener {
                 self.wakeup.close();
                 return;
             }
+            Event::Bell => state.bell = true,
             Event::Wakeup // handled above
-            | Event::Bell
             | Event::Exit
             | Event::MouseCursorDirty
             | Event::CursorBlinkingChange
@@ -145,15 +147,15 @@ impl Session {
         let wakeup = Wakeup::new();
         let state = Arc::new(Mutex::new(State {
             title: None,
+            bell: false,
             exit_code: None,
             sender: None,
             palette: options.palette,
             window,
         }));
         let listener = Listener { wakeup: wakeup.clone(), state: state.clone() };
-        let config = Config { scrolling_history: options.scrollback, ..Config::default() };
-        let size = TermSize::new(options.size.columns, options.size.lines);
-        let term = Arc::new(FairMutex::new(Term::new(config, &size, listener.clone())));
+        let term = screen::new_term(options.size.columns, options.size.lines, options.scrollback, listener.clone());
+        let term = Arc::new(FairMutex::new(term));
         let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let sender = event_loop.channel();
         lock(&state).sender = Some(sender.clone());
@@ -161,9 +163,14 @@ impl Session {
         Ok(Session { term, sender, state, wakeup, size: options.size, palette: options.palette })
     }
 
-    /// Bytes for the program, in order. `false` once the program has exited.
+    /// Bytes for the program, in order. Typing returns the screen to its live end, as in any
+    /// terminal. `false` once the program has exited.
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) -> bool {
-        self.exit_code().is_none() && self.sender.send(Msg::Input(bytes.into())).is_ok()
+        if self.exit_code().is_some() {
+            return false;
+        }
+        screen::scroll_to_bottom(&mut self.term.lock());
+        self.sender.send(Msg::Input(bytes.into())).is_ok()
     }
 
     /// Fits the terminal and the program to a new grid. Nothing happens if the size is the same.
@@ -200,6 +207,38 @@ impl Session {
     /// The program's exit code once it has exited.
     pub fn exit_code(&self) -> Option<i32> {
         lock(&self.state).exit_code
+    }
+
+    /// Pastes text the way the program asked for pastes (bracketed or not).
+    pub fn paste(&self, text: &str) -> bool {
+        let modes = screen::modes(*self.term.lock().mode());
+        self.write(keys::paste(text, modes))
+    }
+
+    /// Whether the bell rang since the last call.
+    pub fn take_bell(&self) -> bool {
+        std::mem::take(&mut lock(&self.state).bell)
+    }
+
+    pub fn select(&self, at: CellPoint, kind: SelectionKind) {
+        screen::select(&mut self.term.lock(), at, kind);
+    }
+
+    pub fn extend_selection(&self, to: CellPoint) {
+        screen::extend_selection(&mut self.term.lock(), to);
+    }
+
+    pub fn clear_selection(&self) {
+        screen::clear_selection(&mut self.term.lock());
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        screen::selected_text(&self.term.lock())
+    }
+
+    /// Scrolls through history: positive is up, into older lines.
+    pub fn scroll(&self, lines: i32) {
+        screen::scroll(&mut self.term.lock(), lines);
     }
 }
 

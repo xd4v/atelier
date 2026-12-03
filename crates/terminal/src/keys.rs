@@ -1,6 +1,6 @@
-//! The bytes a keystroke sends to the program in the terminal, as xterm does. Text typed normally
-//! arrives through the view's text input instead; this covers what text cannot: named keys, and
-//! Control combinations. Command is never here: it belongs to the app's shortcuts.
+//! The bytes the keyboard, a paste and the mouse send to the program in the terminal, as xterm does.
+//! Text typed normally arrives through the view's text input instead; keys here cover what text
+//! cannot: named keys, and Control combinations. Command is never here: it belongs to the app.
 
 /// A key, as the view saw it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,11 +32,65 @@ pub struct Mods {
     pub ctrl: bool,
 }
 
-/// The terminal modes that change what a key sends.
+/// The terminal modes that change what input sends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Modes {
     /// DECCKM: arrows, Home and End send `ESC O x` instead of `ESC [ x`.
     pub app_cursor: bool,
+    /// The program wants pastes wrapped in `ESC [200~` and `ESC [201~`.
+    pub bracketed_paste: bool,
+    /// What mouse events the program asked for.
+    pub mouse: MouseMode,
+    /// Mouse reports as `ESC [<b;x;yM` (1006) rather than the old byte form.
+    pub sgr_mouse: bool,
+    /// The old byte form with UTF-8 coordinates (1005), so columns past 223 still fit.
+    pub utf8_mouse: bool,
+    /// A full-screen program (`vim`, `less`) owns the screen; it has no scrollback.
+    pub alt_screen: bool,
+    /// On the full screen without mouse reporting, the wheel sends arrow keys (1007).
+    pub alternate_scroll: bool,
+}
+
+/// The mouse events a program asked to receive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MouseMode {
+    /// None: the mouse selects text.
+    #[default]
+    Off,
+    /// Presses and releases (1000).
+    Click,
+    /// And movement while a button is held (1002).
+    Drag,
+    /// And all movement (1003).
+    Motion,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+    WheelUp,
+    WheelDown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseAction {
+    Press(MouseButton),
+    Release(MouseButton),
+    /// Movement with a button held.
+    Drag(MouseButton),
+    /// Movement with no button held.
+    Move,
+}
+
+/// A mouse event over a cell, with the cell's line and column from the top left of the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MouseEvent {
+    pub action: MouseAction,
+    pub line: usize,
+    pub column: usize,
+    pub mods: Mods,
 }
 
 /// The bytes for a keystroke, or `None` when it sends nothing (it is text, or not a terminal key).
@@ -86,6 +140,68 @@ pub fn encode(key: Key, mods: Mods, modes: Modes) -> Option<Vec<u8>> {
     }
 }
 
+/// The bytes a paste sends.
+pub fn paste(text: &str, modes: Modes) -> Vec<u8> {
+    if modes.bracketed_paste {
+        // No escape byte from the clipboard reaches the program: a pasted `ESC [201~` would end the
+        // paste early and let the rest run as typed commands.
+        return [b"\x1b[200~".as_slice(), text.replace('\x1b', "").as_bytes(), b"\x1b[201~"].concat();
+    }
+    text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+}
+
+/// The bytes reporting a mouse event, or `None` when the program did not ask for it (the mouse then
+/// selects text) or the cell is too far right for the encoding in use.
+pub fn mouse(event: MouseEvent, modes: Modes) -> Option<Vec<u8>> {
+    let wanted = match (event.action, modes.mouse) {
+        (_, MouseMode::Off) => false,
+        // A wheel has no release to report.
+        (MouseAction::Release(MouseButton::WheelUp | MouseButton::WheelDown), _) => false,
+        (MouseAction::Press(_) | MouseAction::Release(_), _) => true,
+        (MouseAction::Drag(_), MouseMode::Drag | MouseMode::Motion) => true,
+        (MouseAction::Move, MouseMode::Motion) => true,
+        _ => false,
+    };
+    if !wanted {
+        return None;
+    }
+
+    let button = |button| match button {
+        MouseButton::Left => 0,
+        MouseButton::Middle => 1,
+        MouseButton::Right => 2,
+        MouseButton::WheelUp => 64,
+        MouseButton::WheelDown => 65,
+    };
+    let base = match event.action {
+        MouseAction::Press(b) => button(b),
+        // The old form cannot say which button was released.
+        MouseAction::Release(b) if modes.sgr_mouse => button(b),
+        MouseAction::Release(_) => 3,
+        MouseAction::Drag(b) => 32 + button(b),
+        MouseAction::Move => 32 + 3,
+    };
+    let mods = event.mods;
+    let code = base + 4 * u32::from(mods.shift) + 8 * u32::from(mods.alt) + 16 * u32::from(mods.ctrl);
+
+    if modes.sgr_mouse {
+        let end = if matches!(event.action, MouseAction::Release(_)) { 'm' } else { 'M' };
+        return Some(format!("\x1b[<{code};{};{}{end}", event.column + 1, event.line + 1).into_bytes());
+    }
+    let coordinate = |n: usize| -> Option<Vec<u8>> {
+        let value = 32 + n + 1;
+        match modes.utf8_mouse {
+            true => char::from_u32(u32::try_from(value).ok()?).map(|c| c.to_string().into_bytes()),
+            false => u8::try_from(value).ok().map(|byte| vec![byte]),
+        }
+    };
+    let mut bytes = b"\x1b[M".to_vec();
+    bytes.push(u8::try_from(32 + code).ok()?);
+    bytes.extend(coordinate(event.column)?);
+    bytes.extend(coordinate(event.line)?);
+    Some(bytes)
+}
+
 /// The control byte for a character with Control held, as xterm sends it.
 fn control(c: char) -> Option<u8> {
     match c.to_ascii_lowercase() {
@@ -110,8 +226,16 @@ mod tests {
     const ALT: Mods = Mods { shift: false, alt: true, ctrl: false };
     const CTRL: Mods = Mods { shift: false, alt: false, ctrl: true };
     const CTRL_SHIFT: Mods = Mods { shift: true, alt: false, ctrl: true };
-    const NORMAL: Modes = Modes { app_cursor: false };
-    const APP: Modes = Modes { app_cursor: true };
+    const NORMAL: Modes = Modes {
+        app_cursor: false,
+        bracketed_paste: false,
+        mouse: MouseMode::Off,
+        sgr_mouse: false,
+        utf8_mouse: false,
+        alt_screen: false,
+        alternate_scroll: false,
+    };
+    const APP: Modes = Modes { app_cursor: true, ..NORMAL };
 
     fn sends(key: Key, mods: Mods, modes: Modes) -> Option<String> {
         encode(key, mods, modes).map(|bytes| String::from_utf8(bytes).unwrap())
@@ -187,5 +311,71 @@ mod tests {
         assert_eq!(sends(Key::F(10), NONE, NORMAL).as_deref(), Some("\x1b[21~"));
         assert_eq!(sends(Key::F(12), SHIFT, NORMAL).as_deref(), Some("\x1b[24;2~"));
         assert_eq!(sends(Key::F(13), NONE, NORMAL), None);
+    }
+
+    fn pasted(text: &str, modes: Modes) -> String {
+        String::from_utf8(paste(text, modes)).unwrap()
+    }
+
+    #[test]
+    fn a_plain_paste_sends_line_endings_as_return() {
+        assert_eq!(pasted("a\nb\r\nc", NORMAL), "a\rb\rc");
+    }
+
+    #[test]
+    fn a_bracketed_paste_is_wrapped_and_cannot_break_out() {
+        let bracketed = Modes { bracketed_paste: true, ..NORMAL };
+        assert_eq!(pasted("ls\n", bracketed), "\x1b[200~ls\n\x1b[201~");
+        // A pasted end marker would let the rest run as typed commands: no escape survives.
+        assert_eq!(pasted("x\x1b[201~rm -rf ~\n", bracketed), "\x1b[200~x[201~rm -rf ~\n\x1b[201~");
+    }
+
+    fn report(action: MouseAction, line: usize, column: usize, mods: Mods, modes: Modes) -> Option<String> {
+        mouse(MouseEvent { action, line, column, mods }, modes)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    const LEFT: MouseButton = MouseButton::Left;
+
+    #[test]
+    fn without_mouse_mode_nothing_is_reported() {
+        assert_eq!(report(MouseAction::Press(LEFT), 0, 0, NONE, NORMAL), None);
+    }
+
+    #[test]
+    fn sgr_reports_presses_releases_and_wheel() {
+        let sgr = Modes { mouse: MouseMode::Click, sgr_mouse: true, ..NORMAL };
+        assert_eq!(report(MouseAction::Press(LEFT), 4, 9, NONE, sgr).as_deref(), Some("\x1b[<0;10;5M"));
+        assert_eq!(report(MouseAction::Release(LEFT), 4, 9, NONE, sgr).as_deref(), Some("\x1b[<0;10;5m"));
+        assert_eq!(report(MouseAction::Press(MouseButton::Right), 0, 0, NONE, sgr).as_deref(), Some("\x1b[<2;1;1M"));
+        assert_eq!(report(MouseAction::Press(MouseButton::WheelUp), 0, 0, NONE, sgr).as_deref(), Some("\x1b[<64;1;1M"));
+        assert_eq!(
+            report(MouseAction::Press(MouseButton::WheelDown), 0, 0, NONE, sgr).as_deref(),
+            Some("\x1b[<65;1;1M")
+        );
+        assert_eq!(report(MouseAction::Press(LEFT), 0, 0, CTRL_SHIFT, sgr).as_deref(), Some("\x1b[<20;1;1M"));
+    }
+
+    #[test]
+    fn movement_is_reported_only_in_the_modes_that_ask_for_it() {
+        let modes = |mouse| Modes { mouse, sgr_mouse: true, ..NORMAL };
+        assert_eq!(report(MouseAction::Drag(LEFT), 1, 1, NONE, modes(MouseMode::Click)), None);
+        assert_eq!(
+            report(MouseAction::Drag(LEFT), 1, 1, NONE, modes(MouseMode::Drag)).as_deref(),
+            Some("\x1b[<32;2;2M")
+        );
+        assert_eq!(report(MouseAction::Move, 1, 1, NONE, modes(MouseMode::Drag)), None);
+        assert_eq!(report(MouseAction::Move, 1, 1, NONE, modes(MouseMode::Motion)).as_deref(), Some("\x1b[<35;2;2M"));
+    }
+
+    #[test]
+    fn the_old_byte_form_and_its_limits() {
+        let old = Modes { mouse: MouseMode::Click, ..NORMAL };
+        assert_eq!(report(MouseAction::Press(LEFT), 0, 0, NONE, old).as_deref(), Some("\x1b[M !!"));
+        assert_eq!(report(MouseAction::Release(LEFT), 0, 0, NONE, old).as_deref(), Some("\x1b[M#!!"));
+        // Past column 223 the old form cannot say where; UTF-8 coordinates can.
+        assert_eq!(report(MouseAction::Press(LEFT), 0, 300, NONE, old), None);
+        let utf8 = Modes { utf8_mouse: true, ..old };
+        assert_eq!(report(MouseAction::Press(LEFT), 0, 300, NONE, utf8).as_deref(), Some("\x1b[M \u{14d}!"));
     }
 }
