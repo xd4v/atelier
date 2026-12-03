@@ -317,7 +317,7 @@ Each matches its mockup by screenshot.
 - [ ] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu`
 - [ ] **M5.5 Settings: shortcuts and theme** · GO · `atelier-settings-shortcuts`, `atelier-settings-theme`
-- [ ] **M5.6 Away from the window**, notification and Dock badge · DESIGN FIRST (§18 item 7)
+- [ ] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · blocked on M3.2, M2.3 and a signed bundle: `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, diff, General, light theme** · DESIGN FIRST (§18)
 
 ## Phase 6: Ship

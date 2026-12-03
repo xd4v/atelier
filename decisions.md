@@ -233,6 +233,14 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 - A task can have several agents; its meta line says so (`2 agents, 1 needs permission`). The sidebar shows one dot per live agent.
 - The status bar always says it app-wide: **"3 agents working · 4 waiting on you"**.
 
+### Away from the window (`atelier-notifications`)
+- Native macOS banners, never a window of ours, and **only for what waits on you**: an agent needs permission (Open task), asks a question (Answer), is ready to sign off (Review), or a sign-off hook failed (Open task). Working, done or idle never notify.
+- The title says what you need to do; the second line is `board · task`; the body is the agent's own words. One action, the one that opens the right place.
+- Grouped per task, so a busy task stacks instead of flooding; changes within 10 seconds merge into one banner; nothing while you are looking at that task in Atelier.
+- No sound by default; Settings › Notifications can turn on a soft one.
+- The Dock's lens follows the status bar; its badge counts what waits on you, and can be turned off.
+- Plan and blockers: `docs/plans/notifications.md`.
+
 ---
 
 ## 8. Work log and commands: Decided
@@ -482,7 +490,7 @@ Refined into one-conversation TDD milestones in `docs/plans/execution-plan.md`, 
 
 ## 18. Screens still to design
 
-Drawn so far: board (+ app, column and views menus, new view), space, new task, go to, search, commands, sign-off (+ failed), sync states, task states, settings (agents, shortcuts, theme), first run, type and colour.
+Drawn so far: board (+ app, column and views menus, new view), space, new task, go to, search, commands, sign-off (+ failed), sync states, task states, notifications, settings (agents, shortcuts, theme), first run, type and colour.
 
 Still to draw:
 1. **Board settings** (Settings → Boards): `board.yml`, columns and their hooks.
@@ -491,7 +499,7 @@ Still to draw:
 4. **The full work log** ("open log" at sign-off).
 5. **The diff** ("open diff" at sign-off).
 6. **Empty board**, and **no agents connected**.
-7. **Away from the window:** the macOS notification and Dock badge when an agent starts waiting.
+7. ~~**Away from the window:** the macOS notification and Dock badge when an agent starts waiting.~~ Drawn: `atelier-notifications` (§7).
 8. **Settings → General.**
 9. **Light theme.**
 
@@ -526,6 +534,7 @@ All in this folder. Each HTML file has a matching PNG in `screenshots/`. The HTM
 | `atelier-sign-off-failed` | sign-off stopped by a failing hook |
 | `atelier-sync-states` | the status bar's six sync states |
 | `atelier-task-states` | the four dots |
+| `atelier-notifications` | macOS banners for what waits on you, light and dark, and their rules |
 | `atelier-settings-agents` | connecting Claude Code, pi, Codex, any CLI agent |
 | `atelier-settings-shortcuts` | shortcuts |
 | `atelier-settings-theme` | theme |
