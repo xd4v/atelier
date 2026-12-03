@@ -1,0 +1,207 @@
+//! A shell on a PTY, emulated on alacritty's reader thread. The thread reads and parses output while
+//! holding the emulator only in short leases, and signals a `Wakeup` after each batch; the view then
+//! takes a `Frame`. Input and resizes go to the thread's queue, so neither ever blocks the UI.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::io;
+use std::os::unix::process::ExitStatusExt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use alacritty_terminal::Term;
+use alacritty_terminal::event::{Event, EventListener, WindowSize};
+use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::{Config, test::TermSize};
+use alacritty_terminal::tty::{self, Shell};
+use alacritty_terminal::vte::ansi::Rgb;
+
+use crate::screen::{self, Frame, Palette};
+use crate::size::GridSize;
+use crate::wakeup::Wakeup;
+
+/// What to run, where, and how big.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// A program and its arguments; `None` is your login shell, the way Terminal.app starts it.
+    pub program: Option<(String, Vec<String>)>,
+    pub working_directory: Option<PathBuf>,
+    /// Added to the environment (`TERM` and `COLORTERM` are always set).
+    pub env: HashMap<String, String>,
+    pub size: GridSize,
+    /// A cell's size in pixels, which programs can ask for.
+    pub cell_width: u16,
+    pub cell_height: u16,
+    /// Lines kept above the screen.
+    pub scrollback: usize,
+    pub palette: Palette,
+}
+
+pub struct Session {
+    term: Arc<FairMutex<Term<Listener>>>,
+    sender: EventLoopSender,
+    state: Arc<Mutex<State>>,
+    wakeup: Wakeup,
+    size: GridSize,
+    palette: Palette,
+}
+
+/// What the reader thread reports, read by the view between frames.
+struct State {
+    title: Option<String>,
+    exit_code: Option<i32>,
+    /// To answer a program's questions (cursor position, colours, size) on its input.
+    sender: Option<EventLoopSender>,
+    palette: Palette,
+    window: WindowSize,
+}
+
+/// Hears the emulator on the reader thread. It may be called while the emulator is locked, so it
+/// never touches the emulator itself.
+#[derive(Clone)]
+struct Listener {
+    wakeup: Wakeup,
+    state: Arc<Mutex<State>>,
+}
+
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        let mut state = lock(&self.state);
+        let reply = |state: &State, text: String| {
+            if let Some(sender) = &state.sender {
+                // The program may already be gone; there is no one left to answer.
+                let _ = sender.send(Msg::Input(Cow::Owned(text.into_bytes())));
+            }
+        };
+        match event {
+            Event::Title(title) => state.title = Some(title),
+            Event::ResetTitle => state.title = None,
+            Event::PtyWrite(text) => reply(&state, text),
+            Event::ColorRequest(index, format) => {
+                let colour = colour_at(&state.palette, index);
+                reply(&state, format(colour));
+            }
+            Event::TextAreaSizeRequest(format) => reply(&state, format(state.window)),
+            Event::ChildExit(status) => {
+                state.exit_code = Some(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)));
+                drop(state);
+                self.wakeup.signal();
+                self.wakeup.close();
+                return;
+            }
+            Event::Wakeup
+            | Event::Bell
+            | Event::Exit
+            | Event::MouseCursorDirty
+            | Event::CursorBlinkingChange
+            | Event::ClipboardStore(..)
+            | Event::ClipboardLoad(..) => {}
+        }
+        drop(state);
+        self.wakeup.signal();
+    }
+}
+
+/// The colour a program asks about (OSC 4, 10, 11, 12): from the palette.
+fn colour_at(palette: &Palette, index: usize) -> Rgb {
+    let packed = match index {
+        0..=15 => palette.ansi[index],
+        257 => palette.background,
+        _ => palette.foreground,
+    };
+    Rgb { r: (packed >> 16) as u8, g: (packed >> 8) as u8, b: packed as u8 }
+}
+
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn window_size(size: GridSize, cell_width: u16, cell_height: u16) -> WindowSize {
+    let cells = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+    WindowSize { num_lines: cells(size.lines), num_cols: cells(size.columns), cell_width, cell_height }
+}
+
+impl Session {
+    pub fn spawn(options: Options) -> io::Result<Session> {
+        let window = window_size(options.size, options.cell_width, options.cell_height);
+        let mut env = options.env;
+        env.insert("TERM".into(), "xterm-256color".into());
+        env.insert("COLORTERM".into(), "truecolor".into());
+        env.insert("TERM_PROGRAM".into(), "Atelier".into());
+        let tty_options = tty::Options {
+            shell: options.program.map(|(program, args)| Shell::new(program, args)),
+            working_directory: options.working_directory,
+            drain_on_exit: true,
+            env,
+        };
+        let pty = tty::new(&tty_options, window, 0)?;
+
+        let wakeup = Wakeup::new();
+        let state = Arc::new(Mutex::new(State {
+            title: None,
+            exit_code: None,
+            sender: None,
+            palette: options.palette,
+            window,
+        }));
+        let listener = Listener { wakeup: wakeup.clone(), state: state.clone() };
+        let config = Config { scrolling_history: options.scrollback, ..Config::default() };
+        let size = TermSize::new(options.size.columns, options.size.lines);
+        let term = Arc::new(FairMutex::new(Term::new(config, &size, listener.clone())));
+        let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
+        let sender = event_loop.channel();
+        lock(&state).sender = Some(sender.clone());
+        event_loop.spawn();
+        Ok(Session { term, sender, state, wakeup, size: options.size, palette: options.palette })
+    }
+
+    /// Bytes for the program, in order. `false` once the program has exited.
+    pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) -> bool {
+        self.exit_code().is_none() && self.sender.send(Msg::Input(bytes.into())).is_ok()
+    }
+
+    /// Fits the terminal and the program to a new grid. Nothing happens if the size is the same.
+    pub fn resize(&mut self, size: GridSize) {
+        if size == self.size {
+            return;
+        }
+        self.size = size;
+        self.term.lock().resize(TermSize::new(size.columns, size.lines));
+        let window = {
+            let mut state = lock(&self.state);
+            state.window = window_size(size, state.window.cell_width, state.window.cell_height);
+            state.window
+        };
+        // A program that already exited has no size to learn.
+        let _ = self.sender.send(Msg::Resize(window));
+    }
+
+    /// What changed since the last frame.
+    pub fn frame(&self) -> Frame {
+        screen::frame(&mut self.term.lock(), &self.palette)
+    }
+
+    /// Signals after each batch of output; closes once the program has exited.
+    pub fn wakeup(&self) -> Wakeup {
+        self.wakeup.clone()
+    }
+
+    /// The window title the program set, if any.
+    pub fn title(&self) -> Option<String> {
+        lock(&self.state).title.clone()
+    }
+
+    /// The program's exit code once it has exited.
+    pub fn exit_code(&self) -> Option<i32> {
+        lock(&self.state).exit_code
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // The reader thread may have stopped already, with the program.
+        let _ = self.sender.send(Msg::Shutdown);
+        self.wakeup.close();
+    }
+}

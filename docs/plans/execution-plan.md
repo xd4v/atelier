@@ -128,6 +128,9 @@ regression is a number, not a feeling.
 - **Plan first because:** the render architecture (damage tracking, glyph cache, how output reaches
   the frame) is the heart of the product and expensive to redo. Zed's terminal view is GPL:
   reference only.
+- *Agreed:* a fifth crate `terminal` (no GPUI); alacritty's own PTY layer, no `portable-pty`; a
+  muted 16-colour set; 20 px rows. Output wakes the UI through a coalescing signal, at most one
+  pending; the view re-shapes only damaged rows.
 
 ### M1.3 Terminal fidelity · GO
 - Selection and copy, paste (bracketed), scrollback with a cap, mouse reporting, cursor shapes

@@ -1,0 +1,10 @@
+[package]
+name = "atelier-terminal"
+description = "A terminal session: PTY, emulation, key encoding and the rows a view draws. No UI dependencies."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Emulation and PTYs (decisions.md §13), pinned like GPUI: a terminal's behaviour changes with it.
+alacritty_terminal = { version = "=0.26.0", default-features = false }

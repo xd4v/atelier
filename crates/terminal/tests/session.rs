@@ -1,0 +1,135 @@
+//! A real program on a real PTY.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use atelier_terminal::screen::{Palette, Run};
+use atelier_terminal::session::{Options, Session};
+use atelier_terminal::size::GridSize;
+
+const PALETTE: Palette = Palette {
+    ansi: [
+        0x000000, 0xaa0000, 0x00aa00, 0xaaaa00, 0x0000aa, 0xaa00aa, 0x00aaaa, 0xaaaaaa, 0x555555, 0xff5555, 0x55ff55,
+        0xffff55, 0x5555ff, 0xff55ff, 0x55ffff, 0xffffff,
+    ],
+    foreground: 0xe6e6ea,
+    background: 0x0e0f13,
+    dim_foreground: 0x8b8d98,
+};
+
+fn options(program: &str, args: &[&str]) -> Options {
+    Options {
+        program: Some((program.into(), args.iter().map(|a| a.to_string()).collect())),
+        working_directory: None,
+        env: HashMap::new(),
+        size: GridSize { columns: 40, lines: 6 },
+        cell_width: 7,
+        cell_height: 20,
+        scrollback: 100,
+        palette: PALETTE,
+    }
+}
+
+/// The screen as the view would hold it: each line's runs, kept up to date frame by frame.
+#[derive(Default)]
+struct Screen(BTreeMap<usize, Vec<Run>>);
+
+impl Screen {
+    fn text(&self) -> String {
+        self.0
+            .values()
+            .map(|runs| runs.iter().map(|r| r.text.as_str()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// Takes frames until `done` holds for the screen, for up to five seconds.
+fn wait_for(session: &Session, screen: &mut Screen, done: impl Fn(&Screen) -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let frame = session.frame();
+        if frame.full {
+            screen.0.clear();
+        }
+        screen.0.extend(frame.rows);
+        if done(screen) {
+            return true;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+#[test]
+fn output_reaches_the_grid_with_its_style() {
+    let session = Session::spawn(options("/bin/sh", &["-c", "printf '\\033[1mhi\\033[0m there'; sleep 5"])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("hi there")), "{}", screen.text());
+    let line = &screen.0[&0];
+    assert!(line[0].bold && line[0].text == "hi", "{line:?}");
+}
+
+#[test]
+fn typed_bytes_reach_the_program() {
+    let session = Session::spawn(options("/bin/cat", &[])).unwrap();
+    assert!(session.write(b"typed\r".as_slice()));
+    let mut screen = Screen::default();
+    // The PTY echoes the line, then `cat` prints it back.
+    assert!(wait_for(&session, &mut screen, |s| s.text().matches("typed").count() == 2), "{}", screen.text());
+}
+
+#[test]
+fn a_resize_reaches_the_program() {
+    let mut session = Session::spawn(options("/bin/sh", &["-c", "read x; stty size; sleep 5"])).unwrap();
+    session.resize(GridSize { columns: 50, lines: 7 });
+    assert!(session.write(b"\r".as_slice()));
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("7 50")), "{}", screen.text());
+}
+
+#[test]
+fn the_environment_and_working_directory_are_passed() {
+    let mut opts = options("/bin/sh", &["-c", "printf '%s %s' \"$ATELIER_CHECK\" \"$(pwd -P)\"; sleep 5"]);
+    opts.env.insert("ATELIER_CHECK".into(), "passed".into());
+    let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    opts.working_directory = Some(PathBuf::from(&dir));
+    // Wide enough that the temp path does not wrap.
+    opts.size = GridSize { columns: 200, lines: 6 };
+    let session = Session::spawn(opts).unwrap();
+    let mut screen = Screen::default();
+    let expected = format!("passed {}", dir.display());
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains(&expected)), "{}", screen.text());
+}
+
+#[test]
+fn the_exit_code_is_reported() {
+    let session = Session::spawn(options("/bin/sh", &["-c", "exit 3"])).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session.exit_code().is_none() && Instant::now() < deadline {
+        sleep(Duration::from_millis(10));
+    }
+    assert_eq!(session.exit_code(), Some(3));
+    assert!(!session.write(b"x".as_slice()));
+}
+
+#[test]
+fn a_program_s_question_gets_an_answer() {
+    // `ESC [6n` asks where the cursor is; the answer comes back as input, which the PTY echoes.
+    let session = Session::spawn(options("/bin/sh", &["-c", "printf '\\033[6n'; sleep 5"])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("[1;1R")), "{}", screen.text());
+}
+
+#[test]
+fn the_title_a_program_sets_is_kept() {
+    let session = Session::spawn(options("/bin/sh", &["-c", "printf '\\033]0;building\\007'; sleep 5"])).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session.title().is_none() && Instant::now() < deadline {
+        let _ = session.frame();
+        sleep(Duration::from_millis(10));
+    }
+    assert_eq!(session.title().as_deref(), Some("building"));
+}
