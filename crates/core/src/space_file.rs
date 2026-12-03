@@ -4,10 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::{fmt, fs, io};
+use std::{fs, io};
 
-use crate::json::{Json, JsonError};
+use crate::json::Json;
 use crate::space::{Axis, Layout, Node, PaneId, Split, SplitId};
+use crate::state::{self, STATE_DIR, StateFileError};
 use crate::task::TaskId;
 
 /// The version this Atelier writes, and the newest it reads.
@@ -33,30 +34,6 @@ pub struct SavedSpace {
     pub layout: Layout,
     pub panes: BTreeMap<PaneId, SavedPane>,
 }
-
-#[derive(Debug)]
-pub enum SpaceFileError {
-    Io(std::io::Error),
-    Json(JsonError),
-    /// Written by a newer Atelier: left as it is.
-    Newer(i64),
-    Invalid(String),
-}
-
-impl fmt::Display for SpaceFileError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            SpaceFileError::Io(e) => write!(f, "{e}"),
-            SpaceFileError::Json(e) => write!(f, "{e}"),
-            SpaceFileError::Newer(schema) => {
-                write!(f, "saved by a newer Atelier (version {schema}, this one reads up to {SCHEMA})")
-            }
-            SpaceFileError::Invalid(why) => f.write_str(why),
-        }
-    }
-}
-
-impl std::error::Error for SpaceFileError {}
 
 impl SavedSpace {
     pub fn to_json(&self) -> Json {
@@ -85,11 +62,11 @@ impl SavedSpace {
         ])
     }
 
-    pub fn from_json(json: &Json) -> Result<SavedSpace, SpaceFileError> {
-        let invalid = |why: &str| SpaceFileError::Invalid(format!("not a saved space: {why}"));
+    pub fn from_json(json: &Json) -> Result<SavedSpace, StateFileError> {
+        let invalid = |why: &str| StateFileError::Invalid(format!("not a saved space: {why}"));
         let schema = json.get("schema").and_then(Json::as_i64).ok_or_else(|| invalid("no schema version"))?;
         if schema > SCHEMA {
-            return Err(SpaceFileError::Newer(schema));
+            return Err(StateFileError::Newer(schema));
         }
         let root = node(json.get("root").ok_or_else(|| invalid("no panes"))?).map_err(|why| invalid(&why))?;
         let focused = PaneId(json.get("focused").and_then(Json::as_i64).ok_or_else(|| invalid("no focus"))? as u64);
@@ -154,42 +131,50 @@ fn node(json: &Json) -> Result<Node, String> {
     Ok(Node::Split(Split { id: SplitId(split), axis, ratio, first: Box::new(first), second: Box::new(second) }))
 }
 
-/// The vault's folder of derived, per-machine state (§3): never synced, and ignoring itself in git
-/// whatever the vault's own `.gitignore` says.
-pub const STATE_DIR: &str = ".atelier";
-
 /// Where a space is saved: its task's id, or `_untitled` (not a valid id, so it never clashes)
 /// for the space Atelier opens before tasks do (M2.3).
 pub fn path(vault: &Path, task: Option<&TaskId>) -> PathBuf {
+    vault.join(STATE_DIR).join(relative(task))
+}
+
+fn relative(task: Option<&TaskId>) -> PathBuf {
     let name = task.map_or("_untitled", TaskId::as_str);
-    vault.join(STATE_DIR).join("spaces").join(format!("{name}.json"))
+    Path::new("spaces").join(format!("{name}.json"))
 }
 
 /// The saved space, or `None` if there is none yet.
-pub fn load(vault: &Path, task: Option<&TaskId>) -> Result<Option<SavedSpace>, SpaceFileError> {
+pub fn load(vault: &Path, task: Option<&TaskId>) -> Result<Option<SavedSpace>, StateFileError> {
     let text = match fs::read_to_string(path(vault, task)) {
         Ok(text) => text,
         // Nothing there, or a file where the state folder would be: no saved space.
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
-        Err(e) => return Err(SpaceFileError::Io(e)),
+        Err(e) => return Err(StateFileError::Io(e)),
     };
-    let json = Json::parse(&text).map_err(SpaceFileError::Json)?;
+    let json = Json::parse(&text).map_err(StateFileError::Json)?;
     SavedSpace::from_json(&json).map(Some)
 }
 
 /// Saves a space atomically, creating the state folder and its `.gitignore` as needed.
-pub fn save(vault: &Path, task: Option<&TaskId>, space: &SavedSpace) -> Result<(), SpaceFileError> {
-    let path = path(vault, task);
-    fs::create_dir_all(path.parent().expect("a space file is in a folder")).map_err(SpaceFileError::Io)?;
-    match crate::fs::write_new(&vault.join(STATE_DIR).join(".gitignore"), b"*\n") {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(SpaceFileError::Io(e)),
-        _ => {}
+pub fn save(vault: &Path, task: Option<&TaskId>, space: &SavedSpace) -> Result<(), StateFileError> {
+    let path = state::prepare(vault, &relative(task)).map_err(StateFileError::Io)?;
+    crate::fs::write_atomic(&path, format!("{}\n", space.to_json()).as_bytes()).map_err(StateFileError::Io)
+}
+
+/// The saved space as it reopens: every pane given a folder that is there, its saved one or
+/// `fallback`; with nothing saved, one pane in `fallback`. Disk work (the file, a look at each
+/// folder), so off the UI thread.
+pub fn load_to_reopen(vault: &Path, task: Option<&TaskId>, fallback: &Path) -> Result<SavedSpace, StateFileError> {
+    let mut space =
+        load(vault, task)?.unwrap_or_else(|| SavedSpace { layout: Layout::default(), panes: BTreeMap::new() });
+    for pane in space.layout.panes() {
+        let saved = space.panes.entry(pane).or_default();
+        saved.cwd = Some(reopen_in(saved.cwd.as_deref(), Path::is_dir, fallback));
     }
-    crate::fs::write_atomic(&path, format!("{}\n", space.to_json()).as_bytes()).map_err(SpaceFileError::Io)
+    Ok(space)
 }
 
 /// Where a pane reopens: its saved folder if it is still there, else `fallback`.
-pub fn reopen_in(saved: Option<&Path>, exists: impl Fn(&Path) -> bool, fallback: &Path) -> PathBuf {
+fn reopen_in(saved: Option<&Path>, exists: impl Fn(&Path) -> bool, fallback: &Path) -> PathBuf {
     saved.filter(|path| exists(path)).unwrap_or(fallback).to_path_buf()
 }
 
@@ -240,7 +225,7 @@ mod tests {
         if let Json::Object(fields) = &mut json {
             fields[0].1 = Json::Int(SCHEMA + 1);
         }
-        assert!(matches!(SavedSpace::from_json(&json), Err(SpaceFileError::Newer(2))));
+        assert!(matches!(SavedSpace::from_json(&json), Err(StateFileError::Newer(2))));
     }
 
     #[test]
@@ -258,9 +243,9 @@ mod tests {
             Node::Pane(_) => panic!("a split"),
         }
         let twice = r#"{"schema":1,"focused":0,"root":{"split":1,"axis":"row","ratio":0.5,"first":{"pane":0},"second":{"pane":0}},"panes":[]}"#;
-        assert!(matches!(read(twice), Err(SpaceFileError::Invalid(_))));
-        assert!(matches!(read(r#"{"schema":1}"#), Err(SpaceFileError::Invalid(_))));
-        assert!(matches!(read(r#"{"focused":0}"#), Err(SpaceFileError::Invalid(_))));
+        assert!(matches!(read(twice), Err(StateFileError::Invalid(_))));
+        assert!(matches!(read(r#"{"schema":1}"#), Err(StateFileError::Invalid(_))));
+        assert!(matches!(read(r#"{"focused":0}"#), Err(StateFileError::Invalid(_))));
     }
 
     #[test]

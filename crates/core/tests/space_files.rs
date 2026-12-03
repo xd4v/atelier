@@ -4,9 +4,11 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
-use atelier_core::space::{Axis, Layout};
-use atelier_core::space_file::{self, SavedPane, SavedSpace, SpaceFileError};
+use atelier_core::space::{Axis, Layout, PaneId};
+use atelier_core::space_file::{self, SavedPane, SavedSpace};
+use atelier_core::state::StateFileError;
 use atelier_core::task::TaskId;
 use common::TempDir;
 
@@ -42,8 +44,32 @@ fn the_state_folder_ignores_itself_in_git() {
 }
 
 #[test]
+fn every_pane_reopens_in_a_folder_that_is_there() {
+    let vault = TempDir::new();
+    let (api, gone) = (vault.0.join("api"), vault.0.join("gone"));
+    fs::create_dir(&api).unwrap();
+    let fallback = Path::new("/");
+    let fresh = space_file::load_to_reopen(&vault.0, None, fallback).unwrap();
+    assert_eq!(fresh.layout, Layout::default());
+    assert_eq!(fresh.panes[&PaneId(0)].cwd.as_deref(), Some(fallback), "nothing saved: one pane");
+
+    let mut layout = Layout::default();
+    let (second, third) = (layout.split(Axis::Row), layout.split(Axis::Column));
+    let mut panes = BTreeMap::new();
+    panes.insert(PaneId(0), SavedPane { cwd: Some(api.clone()), agent: None });
+    panes.insert(second, SavedPane { cwd: Some(gone), agent: None });
+    space_file::save(&vault.0, None, &SavedSpace { layout: layout.clone(), panes }).unwrap();
+    let reopened = space_file::load_to_reopen(&vault.0, None, fallback).unwrap();
+    assert_eq!(reopened.layout, layout);
+    let cwd = |pane| reopened.panes[&pane].cwd.clone();
+    assert_eq!(cwd(PaneId(0)), Some(api));
+    assert_eq!(cwd(second), Some(fallback.into()), "its folder is gone");
+    assert_eq!(cwd(third), Some(fallback.into()), "no folder was saved");
+}
+
+#[test]
 fn a_damaged_file_is_an_error_not_an_empty_space() {
     let vault = TempDir::new();
     vault.file(".atelier/spaces/_untitled.json", "{\"schema\":1,");
-    assert!(matches!(space_file::load(&vault.0, None), Err(SpaceFileError::Json(_))));
+    assert!(matches!(space_file::load(&vault.0, None), Err(StateFileError::Json(_))));
 }

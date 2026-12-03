@@ -8,6 +8,7 @@ pub mod json;
 pub mod ops;
 pub mod space;
 pub mod space_file;
+pub mod state;
 pub mod task;
 pub mod vault;
 pub mod windows;

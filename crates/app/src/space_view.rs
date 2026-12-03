@@ -3,13 +3,14 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use atelier_core::space::{Axis, Direction, Layout, Node, PaneId, SplitId};
 use atelier_core::space_file::{self, AgentSession, SavedPane, SavedSpace};
+use atelier_core::state::StateFileError;
 use atelier_core::task::TaskId;
 use atelier_terminal::session::working_directory;
 use gpui::{
@@ -95,32 +96,26 @@ pub struct Store {
 }
 
 impl SpaceView {
-    /// The space saved in `store` as it was, or a fresh one; every change is saved from then on.
-    /// A pane whose folder is gone reopens in `fallback`.
-    pub fn open_saved(
+    /// The space `store` saved, as `space_file::load_to_reopen` read it (off the UI thread), or a
+    /// fresh one if it could not be read; every change is saved from then on.
+    pub fn reopen(
         program: Program,
         store: Store,
-        fallback: PathBuf,
+        loaded: Result<SavedSpace, StateFileError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> SpaceView {
         let mut space = SpaceView::empty(program, cx);
-        match space_file::load(&store.vault, store.task.as_ref()) {
+        match loaded {
             Ok(saved) => {
-                let mut folders = HashMap::new();
-                if let Some(saved) = saved {
-                    space.layout = saved.layout;
-                    for (pane, saved) in saved.panes {
-                        folders.insert(pane, saved.cwd);
-                        if let Some(agent) = saved.agent {
-                            space.agents.insert(pane, agent);
-                        }
-                    }
-                }
+                space.layout = saved.layout;
+                let mut panes = saved.panes;
                 for pane in space.layout.panes() {
-                    let folder = folders.remove(&pane).flatten();
-                    let cwd = space_file::reopen_in(folder.as_deref(), Path::is_dir, &fallback);
-                    space.open(pane, Some(cwd), window, cx);
+                    let saved = panes.remove(&pane).unwrap_or_default();
+                    if let Some(agent) = saved.agent {
+                        space.agents.insert(pane, agent);
+                    }
+                    space.open(pane, saved.cwd, window, cx);
                 }
                 space.saving = Some(Saving {
                     store,
@@ -561,6 +556,7 @@ fn can_split(extent: f32, divider: f32, min: f32) -> bool {
 mod tests {
     use super::*;
     use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
+    use std::path::Path;
 
     /// Binds the app's keymap, lets real PTY threads run, and gives the program panes run.
     fn with_keymap(cx: &mut TestAppContext) -> Program {
@@ -774,9 +770,8 @@ mod tests {
     ) -> (Entity<SpaceView>, &'a mut VisualTestContext) {
         let program = with_keymap(cx);
         let store = Store { vault: vault.to_path_buf(), task: None };
-        let fallback = fallback.to_path_buf();
-        let (space, cx) =
-            cx.add_window_view(move |window, cx| SpaceView::open_saved(program, store, fallback, window, cx));
+        let loaded = space_file::load_to_reopen(vault, None, fallback);
+        let (space, cx) = cx.add_window_view(move |window, cx| SpaceView::reopen(program, store, loaded, window, cx));
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("a pane");
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
         settle(cx);

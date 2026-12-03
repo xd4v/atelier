@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use assets::{Assets, FONTS};
-use atelier_core::vault;
+use atelier_core::{space_file, vault};
 use chrome::Chrome;
 use space_view::{SpaceView, Store};
 
@@ -90,8 +90,11 @@ fn main() {
             let fallback = std::env::current_dir().ok().or(home).unwrap_or_else(|| "/".into());
             let (space, unsaved) = match vault.filter(|vault| vault::is_vault(vault)) {
                 Some(vault) => {
+                    // Read before the first window draws, so there is no UI thread to block yet;
+                    // opening a task's space (M2.3) reads on the background executor.
+                    let loaded = space_file::load_to_reopen(&vault, None, &fallback);
                     let store = Store { vault, task: None };
-                    (cx.new(|cx| SpaceView::open_saved(None, store, fallback, window, cx)), None)
+                    (cx.new(|cx| SpaceView::reopen(None, store, loaded, window, cx)), None)
                 }
                 None => {
                     let why = "layout not saved: no vault (set ATELIER_VAULT, or `atl board new <name>`)";

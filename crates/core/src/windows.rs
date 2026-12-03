@@ -3,7 +3,7 @@
 //! `.atelier/windows.json` once the app opens boards (M2.1).
 
 use crate::json::Json;
-use crate::space_file::SpaceFileError;
+use crate::state::StateFileError;
 use crate::task::{TaskId, is_slug};
 
 /// The version this Atelier writes, and the newest it reads.
@@ -28,13 +28,13 @@ pub fn to_json(windows: &[Location]) -> Json {
 
 /// The locations read back; an entry this version cannot read is skipped, never fatal: the worst
 /// case is a window that opens on the default board.
-pub fn from_json(json: &Json) -> Result<Vec<Location>, SpaceFileError> {
+pub fn from_json(json: &Json) -> Result<Vec<Location>, StateFileError> {
     let schema = json
         .get("schema")
         .and_then(Json::as_i64)
-        .ok_or_else(|| SpaceFileError::Invalid("not a list of windows: no schema version".into()))?;
+        .ok_or_else(|| StateFileError::Invalid("not a list of windows: no schema version".into()))?;
     if schema > SCHEMA {
-        return Err(SpaceFileError::Newer(schema));
+        return Err(StateFileError::Newer(schema));
     }
     let entry = |entry: &Json| {
         if let Some(name) = entry.get("board").and_then(Json::as_str).filter(|name| is_slug(name)) {
@@ -65,7 +65,7 @@ mod tests {
         let read = |text: &str| from_json(&Json::parse(text).unwrap());
         let mixed = r#"{"schema":1,"windows":[{"space":"Not An Id"},{"view":"x"},7,{"board":"atelier"}]}"#;
         assert_eq!(read(mixed).unwrap(), vec![Location::Board("atelier".into())]);
-        assert!(matches!(read(r#"{"schema":2,"windows":[]}"#), Err(SpaceFileError::Newer(2))));
-        assert!(matches!(read(r#"{"windows":[]}"#), Err(SpaceFileError::Invalid(_))));
+        assert!(matches!(read(r#"{"schema":2,"windows":[]}"#), Err(StateFileError::Newer(2))));
+        assert!(matches!(read(r#"{"windows":[]}"#), Err(StateFileError::Invalid(_))));
     }
 }
