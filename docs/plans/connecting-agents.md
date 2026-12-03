@@ -23,9 +23,9 @@ does nothing, as today.
 |---|---|---|---|
 | How it hooks in | hooks in `settings.json` | an extension file, `extensions/atelier.ts` | hooks in `hooks.json` |
 | working | `UserPromptSubmit` | `agent_start` | `UserPromptSubmit` |
-| waiting | `Notification` (its message: `needs permission`, or a question) | (pi asks no permissions) | `PermissionRequest` (`needs permission`) |
+| waiting | `PermissionRequest` (`needs permission`), and `Notification` for a question | (pi asks no permissions) | `PermissionRequest` (`needs permission`) |
 | done | `Stop` | `agent_settled` (pi's "won't continue on its own") | `Stop` |
-| a command it runs | `PreToolUse` / `PostToolUse`, matcher `Bash` | `tool_execution_start` / `_end`, tool `bash` | `PreToolUse` / `PostToolUse`, its shell tool |
+| a command it runs | `PreToolUse` matcher `Bash`; `PostToolUse` any tool | `tool_execution_start` / `_end`, tool `bash` | `PreToolUse` / `PostToolUse`, its shell tool (`exec_command`) |
 | session id | the hook's payload (`session_id`) | `ctx.sessionManager.getSessionId()` | the hook's payload (`session_id`) |
 | resume | `claude --resume <id>` | `pi --session <id>` | `codex resume <id>` |
 | profiles | `CLAUDE_CONFIG_DIR` (`~/.claude`, `~/.claude-personal`, ...) | `PI_CODING_AGENT_DIR` (`~/.pi/agent`, `~/.pi/agent-personal`) | `CODEX_HOME` (`~/.codex`) |
@@ -113,6 +113,36 @@ The rules CLAUDE.md sets for your real config: plan first, merge, back up, undo 
 The Settings window (⌘,), drawn in `atelier-settings-agents`, with only the tabs that work: Agents
 for now. General, Boards, Shortcuts and Theme appear as each is built (no control before what it
 does).
+
+## Checked against the real agents
+
+Run by hand after the build (Claude Code 2.1.336, Codex 0.173), each hooked through Atelier's own
+`connect` into a throwaway profile and reporting to a stand-in for the app on a throwaway socket;
+no real config was written. Claude Code ran on its own login (`claude --settings`, a few turns of
+Haiku, under a cent); Codex ran against a local fake model in a throwaway `CODEX_HOME`, so its
+login was never copied (a refresh in a copy can rotate the real one out).
+
+- **Both:** working, running `<command>`, working, done, with the session id the agent itself
+  reports; that id resumes the conversation (`claude -p --resume`, `codex exec resume`).
+- **Claude's `Notification` is not one thing.** Its `notification_type` says what: of its kinds
+  only `permission_prompt`, `worker_permission_prompt`, `elicitation_dialog`,
+  `elicitation_url_dialog` and `agent_needs_input` wait on you. `idle_prompt` comes 60 s after
+  every finished turn and would have turned `done` into `needs you` for nothing;
+  `elicitation_complete` is an answer given. `atl status waiting` now drops the kinds that are not
+  a wait (`agents::waits_on_you`).
+- **Claude's permission prompt is `PermissionRequest`,** the moment it shows; `Notification`'s
+  `permission_prompt` came 6 s later, and not at all when answered first. A `PermissionRequest`
+  payload says `needs permission` even without words of its own (Codex).
+- **After an approval, an agent says nothing until the tool ends.** `PostToolUse` now matches any
+  tool, so an approved edit is working again as soon as it is made; an approved long command
+  stays `needs permission` while it runs (Open: see below).
+- **Codex asks once:** "Hooks need review: 5 hooks are new or changed", Trust all and continue.
+
+## Open
+
+- **An approved long command still reads `needs permission` until it ends:** no hook fires between
+  approval and the run. Proposed: a keystroke into the pane of an agent waiting on a permission
+  turns it back to working (you have answered); needs David's call.
 
 ## Not in M3.3
 
