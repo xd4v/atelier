@@ -338,7 +338,8 @@ impl Workspace {
     }
 
     fn go(&mut self, place: Location, window: &mut Window, cx: &mut Context<Self>) {
-        if self.current() == &place {
+        // A sheet holds the window, as on the Mac, until it closes.
+        if self.current() == &place || self.sheet.is_some() {
             return;
         }
         self.history.go(place);
@@ -348,6 +349,9 @@ impl Workspace {
 
     /// ⌘[ and ⌘]: back or forward to the nearest place still there.
     fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet.is_some() {
+            return;
+        }
         let vault = self.model.read(cx).vault();
         let exists = |place: &Location| match place {
             Location::Board(board) => vault.board(board).is_some(),
@@ -720,6 +724,24 @@ mod tests {
         }
         let file = std::fs::read_to_string(&path).unwrap();
         assert!(file.contains("repos: [github.com/org/api]"), "{file}");
+    }
+
+    #[gpui::test]
+    fn the_window_stays_put_while_the_sheet_is_open(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("drag-cards"), window, cx));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-n");
+        settle(cx);
+        cx.simulate_keystrokes("cmd-[");
+        cx.simulate_keystrokes("cmd-2");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("drag-cards")), "a sheet holds the window");
+        assert!(sheet_is_open(&workspace, cx));
+        cx.simulate_keystrokes("escape cmd-[");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()), "closed, back works again");
     }
 
     #[gpui::test]
