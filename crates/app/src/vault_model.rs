@@ -170,6 +170,13 @@ impl VaultModel {
         }
     }
 
+    /// A task just written by Atelier (the new task sheet): on the board at once, before the
+    /// watcher says so. `path` is relative to the vault.
+    pub fn created(&mut self, path: PathBuf, contents: String, cx: &mut Context<Self>) {
+        let change = Change::Written { path, contents, modified: Some(SystemTime::now()) };
+        self.apply(Update::Files { changes: vec![Read::now(change)], unreadable: Vec::new() }, cx);
+    }
+
     /// Reads one file again off the UI thread and applies it.
     fn read_again(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let root = self.root.clone();

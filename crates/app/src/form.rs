@@ -1,0 +1,261 @@
+//! Forms, as the mockups draw them (`atelier-new-task`, `atelier-first-run`): a field is a quiet
+//! label over a box, blue while it has the keyboard; buttons are blue text, or the one solid blue
+//! of the screen's main action.
+
+use gpui::{
+    App, Context, Div, Edges, ElementId, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, deferred,
+    div, prelude::FluentBuilder, px, relative,
+};
+
+use gpui_base::input::{InputEditorStyle, InputState, TextareaState};
+
+use crate::theme::{colour, layout, space, text};
+
+gpui::actions!(form, [Confirm, Cancel, NextField, PreviousField]);
+
+/// The colours of a text field's text, caret and selection.
+fn input_style() -> InputEditorStyle {
+    InputEditorStyle {
+        foreground: colour::TEXT.into(),
+        muted_foreground: colour::TEXT_SECONDARY.into(),
+        selection: crate::theme::terminal::SELECTION.into(),
+        caret: colour::YOU.into(),
+        ..InputEditorStyle::default()
+    }
+}
+
+/// A one-line field's state, in Atelier's colours.
+pub fn input(mut state: InputState) -> InputState {
+    state.set_editor_style(input_style());
+    state
+}
+
+/// A multi-line field's state, in Atelier's colours, padded inside its box so a click anywhere
+/// in the box lands in it.
+pub fn textarea(mut state: TextareaState) -> TextareaState {
+    state.set_editor_style(input_style());
+    let (y, x) = layout::TEXTAREA_PAD;
+    state.set_editor_paddings(Edges { top: px(y), bottom: px(y), left: px(x), right: px(x) });
+    state
+}
+
+/// A field: `label`, then `content` in its box.
+pub fn field(label: impl Into<SharedString>, content: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(layout::FIELD_LABEL_GAP))
+        .child(div().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child(label.into()))
+        .child(content)
+}
+
+/// A field's box, 36 px tall, its border blue while `focused`.
+pub fn field_box(focused: bool) -> Div {
+    div()
+        .h(px(layout::FIELD_HEIGHT))
+        .px(px(layout::FIELD_PAD_X))
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .border(px(layout::HAIRLINE))
+        .border_color(if focused { colour::YOU } else { colour::BORDER })
+        .rounded(px(layout::RADIUS))
+        .text_size(px(text::BODY))
+}
+
+/// A multi-line field's box (its padding is the field's own), its border blue while `focused`.
+pub fn textarea_box(focused: bool) -> Div {
+    div()
+        .border(px(layout::HAIRLINE))
+        .border_color(if focused { colour::YOU } else { colour::BORDER })
+        .rounded(px(layout::RADIUS))
+        .text_size(px(text::META))
+        .line_height(relative(layout::TEXTAREA_LINE_HEIGHT))
+}
+
+/// The screen's main action: solid blue, its shortcut after it.
+pub fn solid_button(id: &'static str, label: &'static str, shortcut: Option<&'static str>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .h(px(layout::BUTTON_HEIGHT))
+        .px(px(layout::BUTTON_PAD_X))
+        .flex()
+        .items_center()
+        .gap(px(layout::BUTTON_SHORTCUT_GAP))
+        .rounded(px(layout::RADIUS))
+        .bg(colour::YOU)
+        .text_color(colour::ON_YOU)
+        .text_size(px(text::BODY))
+        .cursor_pointer()
+        .child(label)
+        .when_some(shortcut, |button, shortcut| {
+            button.child(
+                div()
+                    .text_size(px(text::META))
+                    .text_color(Hsla::from(colour::ON_YOU).opacity(layout::BUTTON_SHORTCUT_STRENGTH))
+                    .child(shortcut),
+            )
+        })
+}
+
+/// Another action: blue text.
+pub fn text_button(id: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .h(px(layout::BUTTON_HEIGHT))
+        .px(px(layout::TEXT_BUTTON_PAD_X))
+        .flex()
+        .items_center()
+        .text_color(colour::YOU)
+        .text_size(px(text::BODY))
+        .cursor_pointer()
+        .child(label)
+}
+
+/// A choice among a few options, in a field's box with a `▾`; its list opens under it. With the
+/// keyboard: ↑ and ↓ change the choice, Space or Return opens and closes the list, Escape closes it.
+pub struct Select {
+    id: ElementId,
+    options: Vec<SharedString>,
+    selected: usize,
+    open: bool,
+    focus: FocusHandle,
+}
+
+impl Select {
+    pub fn new(
+        id: impl Into<ElementId>,
+        options: Vec<SharedString>,
+        selected: usize,
+        cx: &mut Context<Self>,
+    ) -> Select {
+        Select {
+            id: id.into(),
+            selected: selected.min(options.len().saturating_sub(1)),
+            options,
+            open: false,
+            focus: cx.focus_handle().tab_stop(true),
+        }
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub fn set_options(&mut self, options: Vec<SharedString>, selected: usize, cx: &mut Context<Self>) {
+        self.selected = selected.min(options.len().saturating_sub(1));
+        self.options = options;
+        cx.notify();
+    }
+
+    pub fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.options.len() {
+            self.selected = index;
+            self.open = false;
+            cx.notify();
+        }
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let last = self.options.len().saturating_sub(1);
+        match event.keystroke.key.as_str() {
+            "up" if event.keystroke.modifiers.number_of_modifiers() == 0 => {
+                self.choose(self.selected.saturating_sub(1), cx);
+            }
+            "down" if event.keystroke.modifiers.number_of_modifiers() == 0 => {
+                self.choose((self.selected + 1).min(last), cx);
+            }
+            "space" | "enter" if event.keystroke.modifiers.number_of_modifiers() == 0 => {
+                self.open = !self.open;
+                cx.notify();
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+}
+
+impl Focusable for Select {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Select {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focus.is_focused(window) || self.open;
+        let current = self.options.get(self.selected).cloned().unwrap_or_default();
+        let list = self.open.then(|| {
+            let items = self.options.iter().enumerate().map(|(index, option)| {
+                div()
+                    .id(index)
+                    .py(px(layout::MENU_ITEM_PAD.0))
+                    .px(px(layout::MENU_ITEM_PAD.1))
+                    .rounded(px(layout::RADIUS))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(colour::HOVER))
+                    .text_color(if index == self.selected { colour::TEXT } else { colour::TEXT_SECONDARY })
+                    .on_click(cx.listener(move |select, _, _, cx| select.choose(index, cx)))
+                    .child(option.clone())
+            });
+            deferred(
+                div()
+                    .id("options")
+                    .absolute()
+                    .top(px(layout::FIELD_HEIGHT + space::S4))
+                    .left_0()
+                    .w_full()
+                    .max_h(px(layout::MENU_MAX_HEIGHT))
+                    .overflow_y_scroll()
+                    .p(px(space::S4))
+                    .bg(colour::SHEET)
+                    .border(px(layout::HAIRLINE))
+                    .border_color(colour::BORDER)
+                    .rounded(px(layout::RADIUS))
+                    .occlude()
+                    .flex()
+                    .flex_col()
+                    .text_size(px(text::BODY))
+                    .line_height(relative(text::LINE_HEIGHT))
+                    .on_mouse_down_out(cx.listener(|select, _, _, cx| {
+                        select.open = false;
+                        cx.notify();
+                    }))
+                    .children(items),
+            )
+            .with_priority(2)
+        });
+        div()
+            .id(self.id.clone())
+            .relative()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
+            // Escape closes the list; with it closed, the form's.
+            .on_action(cx.listener(|select, _: &Cancel, _, cx| {
+                if select.open {
+                    select.open = false;
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|select, _, window, cx| {
+                    window.focus(&select.focus, cx);
+                    select.open = !select.open;
+                    cx.notify();
+                }),
+            )
+            .child(
+                field_box(focused)
+                    .cursor_pointer()
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(current))
+                    .child(div().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child("\u{25BE}")),
+            )
+            .children(list)
+    }
+}

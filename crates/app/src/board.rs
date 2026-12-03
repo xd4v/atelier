@@ -201,7 +201,7 @@ impl Render for BoardView {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(header(index, column, (from.is_some() && from != Some(index)).then_some(group)))
+                .child(header(index, column, (from.is_some() && from != Some(index)).then_some(group), this.clone()))
                 .child(
                     list(state.clone(), move |ix, _, _| {
                         let row_view = &rows.rows[ix];
@@ -259,6 +259,12 @@ pub struct OpenTask(pub TaskId);
 
 impl EventEmitter<OpenTask> for BoardView {}
 
+/// A column's `+` was clicked: a new task in that column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewTaskIn(pub String);
+
+impl EventEmitter<NewTaskIn> for BoardView {}
+
 /// A task being dragged: which, and from which column.
 #[derive(Clone, Debug)]
 pub struct DraggedTask {
@@ -287,7 +293,12 @@ impl Render for DragPreview {
 
 /// A column's name and count over a hairline; the hairline turns blue while a task dragged from
 /// another column is over this one (`drop_group`), where it can land.
-fn header(index: usize, column: &ColumnView, drop_group: Option<SharedString>) -> impl IntoElement {
+fn header(
+    index: usize,
+    column: &ColumnView,
+    drop_group: Option<SharedString>,
+    board: WeakEntity<BoardView>,
+) -> impl IntoElement {
     div()
         .debug_selector(move || format!("column-header-{index}"))
         .when_some(drop_group, |header, group| {
@@ -307,6 +318,22 @@ fn header(index: usize, column: &ColumnView, drop_group: Option<SharedString>) -
                 .child(SharedString::from(column.name.clone()))
                 .child(SharedString::from(column.rows.len().to_string())),
         )
+        .child({
+            let name = column.name.clone();
+            let (vertical, right) = layout::COLUMN_PLUS_MARGIN;
+            crate::chrome::icon_button_sized(
+                ("column-new-task", index).into(),
+                format!("column-new-task-{index}"),
+                "icons/plus.svg",
+                layout::COLUMN_ICON,
+            )
+            .ml_auto()
+            .my(px(vertical))
+            .mr(px(right))
+            .on_click(move |_, _, cx| {
+                let _ = board.update(cx, |_, cx| cx.emit(NewTaskIn(name.clone())));
+            })
+        })
 }
 
 /// A task row in column `column`: it can be hovered (for ⌥← / ⌥→) and dragged; `veiled` while

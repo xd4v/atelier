@@ -46,6 +46,11 @@ pub enum Command {
     Paste,
     ClearPane,
     ClearScreen,
+    NewTask,
+    Confirm,
+    Cancel,
+    NextField,
+    PreviousField,
 }
 
 /// Where a key works, from the outside in: a terminal sits in a space, in the app.
@@ -56,6 +61,8 @@ pub enum Scope {
     Board,
     Space,
     Terminal,
+    /// A form: the new task sheet, the first run.
+    Form,
 }
 
 impl Scope {
@@ -66,6 +73,7 @@ impl Scope {
             Scope::Board => Some("Board"),
             Scope::Space => Some("Space"),
             Scope::Terminal => Some("Terminal"),
+            Scope::Form => Some("Form"),
         }
     }
 }
@@ -125,6 +133,13 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::Paste, "cmd-v", Scope::Terminal),
     bind(Command::ClearPane, "cmd-k", Scope::Terminal),
     bind(Command::ClearScreen, "cmd-shift-k", Scope::Terminal),
+    // tasks
+    bind(Command::NewTask, "cmd-n", Scope::App),
+    // a form's own keys (the new task sheet, the first run), written on its face
+    bind(Command::Confirm, "cmd-enter", Scope::Form),
+    bind(Command::Cancel, "escape", Scope::Form),
+    bind(Command::NextField, "tab", Scope::Form),
+    bind(Command::PreviousField, "shift-tab", Scope::Form),
 ];
 
 /// The command `keystroke` runs, given the scopes around the focus, innermost first.
@@ -230,6 +245,12 @@ mod tests {
             (Paste, "cmd-v", Scope::Terminal),
             (ClearPane, "cmd-k", Scope::Terminal),
             (ClearScreen, "cmd-shift-k", Scope::Terminal),
+            (NewTask, "cmd-n", Scope::App),
+            // A form's own keys, written on its face (`esc`, `⌘↵`), not in the Settings list.
+            (Confirm, "cmd-enter", Scope::Form),
+            (Cancel, "escape", Scope::Form),
+            (NextField, "tab", Scope::Form),
+            (PreviousField, "shift-tab", Scope::Form),
         ];
         for (command, keys_, scope) in expected {
             assert_eq!(keys(command), Some((keys_, scope)), "{command:?}");

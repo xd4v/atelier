@@ -52,6 +52,13 @@ pub mod colour {
     pub const HOVER: Rgba = hex(0x1A1B21);
     /// The current row (the open board in the sidebar).
     pub const SELECTED: Rgba = hex(0x16171C);
+    /// A sheet over the board (`atelier-new-task`): a step above the ground. In that mockup, not
+    /// in §16's list of greys.
+    pub const SHEET: Rgba = hex(0x121318);
+    /// What dims the window behind a sheet (`rgba(10, 11, 14, 0.62)` in the mockup).
+    pub const BACKDROP: Rgba = Rgba { r: 10.0 / 255.0, g: 11.0 / 255.0, b: 14.0 / 255.0, a: 0.62 };
+    /// Text on the blue of a solid button.
+    pub const ON_YOU: Rgba = GROUND;
     /// How strongly panes other than the focused one are drawn, so you see where you are: a veil
     /// of the ground colour over the finished pane, so every pixel mixes toward the ground alike
     /// (per-element opacity let glyphs show through their backgrounds). A feel dial (not in a
@@ -144,6 +151,10 @@ pub mod layout {
     /// A column header: one 18 px line of meta text, then this, then a hairline.
     pub const COLUMN_HEADER_PAD_BOTTOM: f32 = S8;
     pub const COLUMN_HEADER_GAP: f32 = S8;
+    /// A column's `+`: its icon this size, its button pulled in this much (vertical, right) so the
+    /// header stays a line of text tall.
+    pub const COLUMN_ICON: f32 = 14.0;
+    pub const COLUMN_PLUS_MARGIN: (f32, f32) = (-5.0, -6.0);
     /// A task row: padding above and below, between its title and meta lines, and between the dot,
     /// the title and the avatar (10 px in the mockup, off the 4 · 8 scale, kept for the grid).
     pub const ROW_PAD: f32 = 12.0;
@@ -152,6 +163,56 @@ pub mod layout {
     pub const AVATAR: f32 = 18.0;
     /// Rows a list lays out beyond the visible ones, so a fast scroll never shows a gap.
     pub const LIST_OVERDRAW: f32 = 400.0;
+
+    // Forms (`atelier-new-task`, `atelier-first-run`).
+    /// A field: its label over its box, this far apart; the box this tall, padded this much.
+    pub const FIELD_LABEL_GAP: f32 = S8;
+    pub const FIELD_HEIGHT: f32 = 36.0;
+    pub const FIELD_PAD_X: f32 = 12.0;
+    /// A multi-line field's padding: vertical, horizontal.
+    pub const TEXTAREA_PAD: (f32, f32) = (S8, 12.0);
+    /// A multi-line field's line height (`line-height: 1.7`, at the meta size).
+    pub const TEXTAREA_LINE_HEIGHT: f32 = 1.7;
+    /// Rows a multi-line field shows (`rows="4"`).
+    pub const TEXTAREA_ROWS: usize = 4;
+    /// Buttons: as tall, padded across (solid, and text only); a shortcut this far after.
+    pub const BUTTON_HEIGHT: f32 = 32.0;
+    pub const BUTTON_PAD_X: f32 = S16;
+    pub const TEXT_BUTTON_PAD_X: f32 = S4;
+    pub const BUTTON_SHORTCUT_GAP: f32 = 12.0;
+    /// How strongly a button's shortcut is drawn (`opacity: 0.7`).
+    pub const BUTTON_SHORTCUT_STRENGTH: f32 = 0.7;
+    /// A menu's item: padding vertical, horizontal (the mockups' `.mi`).
+    pub const MENU_ITEM_PAD: (f32, f32) = (6.0, 10.0);
+    /// A menu taller than this scrolls.
+    pub const MENU_MAX_HEIGHT: f32 = 280.0;
+
+    // A sheet over the board (`atelier-new-task`).
+    pub const SHEET_WIDTH: f32 = 600.0;
+    pub const SHEET_TOP: f32 = 120.0;
+    /// Kept from the window's edges when it is narrow.
+    pub const SHEET_MARGIN: f32 = S16;
+    pub const SHEET_RADIUS: f32 = S8;
+    pub const SHEET_HEADER_HEIGHT: f32 = 40.0;
+    pub const SHEET_PAD: f32 = S16;
+    pub const SHEET_GAP: f32 = S16;
+    /// The footer's padding: vertical, horizontal.
+    pub const SHEET_FOOTER_PAD: (f32, f32) = (12.0, S16);
+    /// The sheet's shadow (`0 24px 64px rgba(0, 0, 0, 0.5)`): offset down, blur, strength.
+    pub const SHEET_SHADOW: (f32, f32, f32) = (S24, 64.0, 0.5);
+
+    // First run (`atelier-first-run`).
+    /// The page's padding: top, sides, bottom; its widest; between its parts.
+    pub const FIRST_RUN_PAD: (f32, f32, f32) = (120.0, 96.0, S48);
+    pub const FIRST_RUN_MAX_WIDTH: f32 = 760.0;
+    pub const FIRST_RUN_GAP: f32 = S48;
+    /// The intro's widest (`max-width: 60ch`: sixty cells of the meta size).
+    pub const FIRST_RUN_INTRO_WIDTH: f32 = 60.0 * 0.6 * 12.0;
+    /// Between a section's button and what is said beside it.
+    pub const FIRST_RUN_BUTTON_GAP: f32 = S16;
+    /// Within a section; the space above its button.
+    pub const SECTION_GAP: f32 = 12.0;
+    pub const SECTION_BUTTON_TOP: f32 = S8;
 }
 
 /// The terminal pane (§16 Terminal, `mockups/atelier-space.html`).

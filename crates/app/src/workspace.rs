@@ -13,11 +13,13 @@ use atelier_core::task_folder;
 use atelier_core::vault::task_path;
 use atelier_core::windows::{self, Location};
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, Styled, Subscription, Task, Window, actions, div, px,
+    AnchoredPositionMode, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, Styled, Subscription, Task, Window, actions, anchored, deferred, div, point,
+    px,
 };
 
-use crate::board::{BoardView, OpenTask};
+use crate::board::{BoardView, NewTaskIn, OpenTask};
+use crate::new_task::{NewTaskSheet, SheetEvent};
 use crate::space_view::{Rang, SpaceView, Store};
 use crate::theme::layout;
 use crate::vault_model::{VaultChanged, VaultModel};
@@ -25,7 +27,7 @@ use crate::vault_model::{VaultChanged, VaultModel};
 actions!(
     workspace,
     [
-        GoBack, GoForward, OpenBoard1, OpenBoard2, OpenBoard3, OpenBoard4, OpenBoard5, OpenBoard6, OpenBoard7,
+        GoBack, GoForward, NewTask, OpenBoard1, OpenBoard2, OpenBoard3, OpenBoard4, OpenBoard5, OpenBoard6, OpenBoard7,
         OpenBoard8, OpenBoard9
     ]
 );
@@ -75,6 +77,8 @@ pub struct Workspace {
     /// How each started task's folder stands.
     folders: HashMap<TaskId, Folder>,
     history: History,
+    /// The new task sheet, while it is open.
+    sheet: Option<(Entity<NewTaskSheet>, Subscription)>,
     trouble: Option<SharedString>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -109,6 +113,9 @@ impl Workspace {
             cx.subscribe_in(&board, window, |workspace, _, event: &OpenTask, window, cx| {
                 workspace.open_task(&event.0, window, cx)
             }),
+            cx.subscribe_in(&board, window, |workspace, _, event: &NewTaskIn, window, cx| {
+                workspace.new_task(Some(event.0.clone()), window, cx)
+            }),
             cx.subscribe_in(&model, window, |workspace, _, _: &VaultChanged, window, cx| {
                 workspace.leave_if_gone(window, cx)
             }),
@@ -122,6 +129,7 @@ impl Workspace {
             machine,
             folders: HashMap::new(),
             history: History::new(place, behind),
+            sheet: None,
             trouble: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -256,6 +264,50 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The new task sheet, while it is open.
+    #[cfg(test)]
+    pub fn sheet(&self) -> Option<&Entity<NewTaskSheet>> {
+        self.sheet.as_ref().map(|(sheet, _)| sheet)
+    }
+
+    /// Opens the new task sheet for the board shown (behind a space, its board), in `column`
+    /// (its first if `None`).
+    pub fn new_task(&mut self, column: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((sheet, _)) = &self.sheet {
+            window.focus(&sheet.focus_handle(cx), cx);
+            return;
+        }
+        let Some(board) = self.board.read(cx).board().map(String::from) else { return };
+        let model = self.model.clone();
+        let sheet = cx.new(|cx| NewTaskSheet::new(model, board, column, &[], window, cx));
+        let subscription = cx.subscribe_in(&sheet, window, |workspace, _, event: &SheetEvent, window, cx| {
+            workspace.close_sheet(window, cx);
+            if let SheetEvent::Created { task, open: true } = event {
+                workspace.open_task(task, window, cx);
+            }
+        });
+        // This machine's clones join the repos offered once read, off the UI thread.
+        let clones = self.machine.clones.clone();
+        let reading = cx.background_executor().spawn(async move { task_folder::load_clones(&clones) });
+        let weak = sheet.downgrade();
+        cx.spawn(async move |_, cx| {
+            let Ok(clones) = reading.await else { return };
+            let names: Vec<String> = clones.into_keys().collect();
+            let _ = weak.update(cx, |sheet, cx| sheet.add_clones(&names, cx));
+        })
+        .detach();
+        window.focus(&sheet.focus_handle(cx), cx);
+        self.sheet = Some((sheet, subscription));
+        cx.notify();
+    }
+
+    /// Closes the new task sheet; the keyboard goes back to where the window is.
+    fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet.take().is_some() {
+            self.show(window, cx);
+        }
     }
 
     /// What went wrong saving where the window is, for the status bar.
@@ -490,6 +542,7 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .on_action(cx.listener(|w, _: &GoBack, window, cx| w.step(false, window, cx)))
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
+            .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard1, window, cx| w.open_nth(0, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard2, window, cx| w.open_nth(1, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard3, window, cx| w.open_nth(2, window, cx)))
@@ -500,6 +553,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &OpenBoard8, window, cx| w.open_nth(7, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard9, window, cx| w.open_nth(8, window, cx)))
             .child(main)
+            // Over the whole window, the chrome included.
+            .children(self.sheet.as_ref().map(|(sheet, _)| {
+                let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
+                deferred(corner.child(sheet.clone())).with_priority(1)
+            }))
     }
 }
 
@@ -576,6 +634,169 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("the space never started");
+    }
+
+    fn sheet_is_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+        workspace.read_with(cx, |w, _| w.sheet().is_some())
+    }
+
+    fn field_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, field: &str) -> String {
+        workspace.read_with(cx, |w, cx| w.sheet().unwrap().read(cx).field_text(field, cx))
+    }
+
+    #[gpui::test]
+    fn command_n_opens_a_sheet_whose_branch_follows_the_title(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        settle(cx);
+        assert!(sheet_is_open(&workspace, cx));
+        assert_eq!(workspace.read_with(cx, |w, cx| w.sheet().unwrap().read(cx).board().to_string()), "b");
+        cx.simulate_input("Fix the auth");
+        settle(cx);
+        assert_eq!(field_text(&workspace, cx, "branch"), "task/fix-auth");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert!(!sheet_is_open(&workspace, cx), "Escape closes it");
+    }
+
+    #[gpui::test]
+    fn a_branch_you_edit_stops_following_the_title_until_emptied(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_input("Fix");
+        // Title, column, repo, branch.
+        cx.simulate_keystrokes("tab tab tab cmd-a");
+        cx.simulate_input("task/mine");
+        cx.simulate_keystrokes("shift-tab shift-tab shift-tab");
+        cx.simulate_input(" the auth");
+        settle(cx);
+        assert_eq!(field_text(&workspace, cx, "title"), "Fix the auth");
+        assert_eq!(field_text(&workspace, cx, "branch"), "task/mine");
+        cx.simulate_keystrokes("tab tab tab cmd-a backspace shift-tab shift-tab shift-tab");
+        cx.simulate_input("s");
+        settle(cx);
+        assert_eq!(field_text(&workspace, cx, "branch"), "task/fix-auths");
+    }
+
+    #[gpui::test]
+    fn tab_reaches_the_column_and_arrows_change_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        settle(cx);
+        cx.simulate_keystrokes("tab down");
+        settle(cx);
+        assert_eq!(field_text(&workspace, cx, "column"), "in-progress");
+        cx.simulate_keystrokes("shift-tab");
+        cx.simulate_input("T");
+        settle(cx);
+        assert_eq!(field_text(&workspace, cx, "title"), "T", "back in the title");
+    }
+
+    #[gpui::test]
+    fn the_repo_chosen_is_written_in_repos(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[("boards/b/api.md", "---\nstatus: todo\nrepos: [github.com/org/api]\n---\n# Api\n")]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_input("More api");
+        settle(cx);
+        assert_eq!(field_text(&workspace, cx, "repo"), "github.com/org/api", "the board's last");
+        cx.simulate_keystrokes("cmd-enter");
+        let path = vault.0.join("boards/b/more-api.md");
+        for _ in 0..100 {
+            settle(cx);
+            if path.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let file = std::fs::read_to_string(&path).unwrap();
+        assert!(file.contains("repos: [github.com/org/api]"), "{file}");
+    }
+
+    #[gpui::test]
+    fn a_column_s_plus_opens_the_sheet_with_that_column_chosen(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let plus = cx.debug_bounds("column-new-task-1").expect("the second column's +");
+        cx.simulate_click(plus.center(), Modifiers::default());
+        settle(cx);
+        assert!(sheet_is_open(&workspace, cx));
+        assert_eq!(field_text(&workspace, cx, "column"), "in-progress");
+    }
+
+    #[gpui::test]
+    fn create_writes_the_task_and_the_board_shows_it_at_once(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        workspace.update_in(cx, |w, window, cx| w.new_task(Some("in-progress".into()), window, cx));
+        settle(cx);
+        cx.simulate_input("Fix the auth");
+        let sheet = workspace.read_with(cx, |w, _| w.sheet().cloned()).unwrap();
+        sheet.update_in(cx, |sheet, window, cx| {
+            sheet.set_spec("Refresh tokens.", window, cx);
+            sheet.create(false, window, cx);
+        });
+        for _ in 0..100 {
+            settle(cx);
+            if !sheet_is_open(&workspace, cx) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!sheet_is_open(&workspace, cx), "{:?}", sheet.read_with(cx, |s, _| s.error()));
+        let file = std::fs::read_to_string(vault.0.join("boards/b/fix-auth.md")).unwrap();
+        assert!(
+            file.contains("status: in-progress") && file.contains("# Fix the auth") && file.contains("Refresh tokens."),
+            "{file}"
+        );
+        let known = workspace.read_with(cx, |w, cx| w.model().read(cx).vault().find(&task("fix-auth")).is_ok());
+        assert!(known, "on the board before the watcher says so");
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()), "Create stays on the board");
+    }
+
+    #[gpui::test]
+    fn command_enter_creates_and_opens_its_space(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        settle(cx);
+        cx.simulate_input("Ship it");
+        cx.simulate_keystrokes("cmd-enter");
+        let opened = |cx: &mut VisualTestContext| here(&workspace, cx) == Location::Space(task("ship-it"));
+        for _ in 0..100 {
+            settle(cx);
+            if opened(cx) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(opened(cx));
+    }
+
+    #[gpui::test]
+    fn what_cannot_be_made_is_said_and_nothing_is_written(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        settle(cx);
+        let sheet = workspace.read_with(cx, |w, _| w.sheet().cloned()).unwrap();
+        sheet.update_in(cx, |sheet, window, cx| sheet.create(false, window, cx));
+        settle(cx);
+        assert!(sheet.read_with(cx, |s, _| s.error()).is_some_and(|e| e.contains("title")), "no title");
+        cx.simulate_input("Drag cards");
+        sheet.update_in(cx, |sheet, window, cx| {
+            sheet.set_branch("task/drag-cards", window, cx);
+            sheet.create(false, window, cx);
+        });
+        settle(cx);
+        let error = sheet.read_with(cx, |s, _| s.error()).unwrap_or_default();
+        assert!(error.contains("already a task"), "{error}");
+        assert!(sheet_is_open(&workspace, cx));
+        assert_eq!(std::fs::read_dir(vault.0.join("boards/b")).unwrap().count(), 2, "nothing new on disk");
     }
 
     #[gpui::test]

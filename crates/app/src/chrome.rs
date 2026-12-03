@@ -2,7 +2,7 @@
 //! `mockups/atelier-board.html`. Their contents are slots filled by later milestones.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Stateful,
+    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Stateful,
     StatefulInteractiveElement, Styled, Window, actions, div, prelude::FluentBuilder, px, relative, svg,
 };
 
@@ -24,6 +24,9 @@ pub struct Chrome {
     pub padded: bool,
     /// Shown, or hidden with ⌘B.
     pub sidebar_visible: bool,
+    /// Only the title bar (its traffic lights) over the main area: the first run, before any
+    /// vault.
+    pub bare: bool,
 }
 
 actions!(chrome, [ToggleSidebar]);
@@ -39,6 +42,7 @@ impl Default for Chrome {
             actions: None,
             padded: true,
             sidebar_visible: true,
+            bare: false,
         }
     }
 }
@@ -69,9 +73,9 @@ impl Render for Chrome {
             .font_family(text::FAMILY)
             .text_size(px(text::BODY))
             .line_height(relative(text::LINE_HEIGHT))
-            .child(title_bar(breadcrumb, actions))
+            .child(title_bar(breadcrumb, actions, self.bare))
             .child(
-                div().flex_1().min_h_0().flex().when(visible, |row| row.child(sidebar(boards))).child(
+                div().flex_1().min_h_0().flex().when(visible && !self.bare, |row| row.child(sidebar(boards))).child(
                     div()
                         .flex_1()
                         .min_w_0()
@@ -85,7 +89,7 @@ impl Render for Chrome {
                                 .when(self.padded, |main| main.pt(px(MAIN_PAD.0)).px(px(MAIN_PAD.1)).pb(px(MAIN_PAD.2)))
                                 .children(main),
                         )
-                        .child(status_bar(status)),
+                        .when(!self.bare, |column| column.child(status_bar(status))),
                 ),
             )
     }
@@ -97,7 +101,8 @@ pub fn traffic_light_position() -> (f32, f32) {
 }
 
 /// Drags the window like a native title bar; a double click zooms it, as macOS does.
-fn title_bar(breadcrumb: Option<AnyElement>, actions: Option<AnyElement>) -> impl IntoElement {
+/// Bare, only the traffic lights' room.
+fn title_bar(breadcrumb: Option<AnyElement>, actions: Option<AnyElement>, bare: bool) -> impl IntoElement {
     div()
         .id("title-bar")
         .debug_selector(|| "title-bar".into())
@@ -120,27 +125,33 @@ fn title_bar(breadcrumb: Option<AnyElement>, actions: Option<AnyElement>) -> imp
         })
         // The native traffic lights draw over this space.
         .child(div().flex_none().w(px(TRAFFIC_LIGHTS_WIDTH)))
-        .child(div().flex_none().w(px(AFTER_TRAFFIC_LIGHTS)))
-        .child(
-            div()
-                .flex()
-                .gap(px(ICON_GAP))
-                .child(
-                    icon_button("toggle-sidebar", "icons/sidebar.svg")
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
-                )
-                .child(icon_button("new-task", "icons/plus.svg")),
-        )
-        .child(
-            div()
-                .debug_selector(|| "breadcrumb".into())
-                .ml(px(BREADCRUMB_INSET))
-                .flex()
-                .items_center()
-                .gap(px(BREADCRUMB_GAP))
-                .children(breadcrumb),
-        )
-        .child(div().ml_auto().flex().gap(px(ICON_GAP)).children(actions))
+        .when(!bare, |bar| {
+            bar.child(div().flex_none().w(px(AFTER_TRAFFIC_LIGHTS))).child(
+                div()
+                    .flex()
+                    .gap(px(ICON_GAP))
+                    .child(
+                        icon_button("toggle-sidebar", "icons/sidebar.svg")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
+                    )
+                    .child(
+                        icon_button("new-task", "icons/plus.svg")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NewTask), cx)),
+                    ),
+            )
+        })
+        .when(!bare, |bar| {
+            bar.child(
+                div()
+                    .debug_selector(|| "breadcrumb".into())
+                    .ml(px(BREADCRUMB_INSET))
+                    .flex()
+                    .items_center()
+                    .gap(px(BREADCRUMB_GAP))
+                    .children(breadcrumb),
+            )
+            .child(div().ml_auto().flex().gap(px(ICON_GAP)).children(actions))
+        })
 }
 
 fn sidebar(boards: Option<AnyElement>) -> impl IntoElement {
@@ -224,10 +235,15 @@ pub fn toggle_button(id: &'static str, icon: &'static str, on: bool) -> Stateful
 }
 
 fn icon_button(id: &'static str, icon: &'static str) -> Stateful<Div> {
-    let group = format!("{id}-group");
+    icon_button_sized(id.into(), id.into(), icon, ICON)
+}
+
+/// An icon button (the mockups' `.ic`) drawing its icon at `size`, found in tests by `selector`.
+pub fn icon_button_sized(id: ElementId, selector: String, icon: &'static str, size: f32) -> Stateful<Div> {
+    let group = format!("{selector}-group");
     div()
         .id(id)
-        .debug_selector(move || id.into())
+        .debug_selector(move || selector)
         .group(group.clone())
         .flex_none()
         .size(px(ICON_BUTTON))
@@ -241,7 +257,7 @@ fn icon_button(id: &'static str, icon: &'static str) -> Stateful<Div> {
         .child(
             svg()
                 .path(icon)
-                .size(px(ICON))
+                .size(px(size))
                 .text_color(colour::TEXT_SECONDARY)
                 .group_hover(group, |style| style.text_color(colour::TEXT)),
         )
@@ -292,6 +308,19 @@ mod tests {
         assert_eq!((footer.bottom(), status.bottom()), (window.bottom(), window.bottom()));
         assert_eq!((status.origin.x, status.right()), (px(SIDEBAR_WIDTH), window.right()));
         assert_eq!(main.bottom(), status.origin.y);
+    }
+
+    #[gpui::test]
+    fn a_bare_chrome_is_a_title_bar_over_the_main_area(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Chrome { bare: true, ..Chrome::default() });
+        cx.run_until_parked();
+        let (window, title, main) = (bounds(cx, "chrome"), bounds(cx, "title-bar"), bounds(cx, "main"));
+        assert_eq!(title.size.height, px(TITLE_BAR_HEIGHT));
+        assert_eq!((main.origin, main.size.width), (gpui::point(px(0.), px(TITLE_BAR_HEIGHT)), window.size.width));
+        assert_eq!(main.bottom(), window.bottom());
+        for gone in ["sidebar", "status-bar", "toggle-sidebar", "new-task"] {
+            assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+        }
     }
 
     #[gpui::test]

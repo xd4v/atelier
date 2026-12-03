@@ -1,17 +1,18 @@
 //! What a window shows when it opens (decisions.md §6): the workspace (a board, or a task's
 //! space), with the sidebar's boards, the breadcrumb and the status bar around it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use atelier_core::task::TaskId;
 use atelier_core::vault::Vault;
 use atelier_core::windows::{self, Location};
 use gpui::{
-    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::chrome::{Chrome, Slot};
+use crate::first_run::{FirstRun, VaultReady};
 use crate::theme::{colour, layout, text};
 use crate::vault_model::VaultModel;
 use crate::workspace::{Folder, Workspace};
@@ -126,6 +127,33 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         padded: false,
         ..Chrome::default()
     }
+}
+
+/// A window at the first run (no vault yet), offering `suggested` as where the vault goes. Once a
+/// vault is made or cloned, this Mac remembers it in `settings` and the window becomes its board
+/// window.
+pub fn first_run_window(
+    suggested: PathBuf,
+    settings: Option<PathBuf>,
+    home: Option<PathBuf>,
+    note: Option<String>,
+    window: &mut Window,
+    cx: &mut Context<Chrome>,
+) -> Chrome {
+    let first_run = cx.new(|cx| FirstRun::new(&suggested, settings, home, window, cx));
+    window.focus(&first_run.focus_handle(cx), cx);
+    cx.subscribe_in(&first_run, window, move |_, _, ready: &VaultReady, window, cx| {
+        let (root, note) = (ready.root.clone(), [note.clone(), ready.note.clone()]);
+        // After this event is handled: the first run's own window is replaced under it.
+        window.defer(cx, move |window, cx| {
+            let note = note.into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ");
+            let note = (!note.is_empty()).then_some(note);
+            window.replace_root(cx, |window, cx| board_window(&root, note, window, cx));
+        });
+    })
+    .detach();
+    let main: Slot = Box::new(move |_, _| first_run.clone().into_any_element());
+    Chrome { main: Some(main), padded: false, bare: true, ..Chrome::default() }
 }
 
 /// A task's repos not on this Mac, each with what to do (link a folder, clone), and those being
@@ -259,6 +287,154 @@ mod tests {
         assert!(bounds(cx, "crumb-beta").is_some(), "the breadcrumb names it");
         assert!(bounds(cx, "crumb-count-2").is_some(), "with its tasks");
         assert!(bounds(cx, "sidebar-alpha").is_some() && bounds(cx, "sidebar-beta").is_some());
+    }
+
+    /// A window at its first run, offering `vault`; it remembers what it makes in `settings`.
+    fn first_run(cx: &mut TestAppContext, vault: PathBuf, settings: PathBuf) -> &mut VisualTestContext {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let (_, cx) =
+            cx.add_window_view(move |window, cx| first_run_window(vault, Some(settings), None, None, window, cx));
+        redraw(cx);
+        cx
+    }
+
+    /// Redraws until `selector` is on screen, or a few seconds pass.
+    fn wait_for(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+        for _ in 0..300 {
+            redraw(cx);
+            if bounds(cx, selector).is_some() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    }
+
+    #[gpui::test]
+    fn the_first_run_creates_a_vault_and_the_window_becomes_its_board(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        let (vault, settings) = (dir.0.join("Atelier"), dir.0.join("support/settings.json"));
+        let cx = first_run(cx, vault.clone(), settings.clone());
+        assert!(bounds(cx, "first-run").is_some() && bounds(cx, "sidebar").is_none());
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(wait_for(cx, "crumb-tasks"), "{:?}", bounds(cx, "first-run-error"));
+        assert!(atelier_core::vault::is_vault(&vault));
+        let remembered = atelier_core::settings::load(&settings).unwrap().vault;
+        assert_eq!(remembered.as_deref(), Some(vault.as_path()), "this Mac remembers it");
+    }
+
+    #[gpui::test]
+    fn the_first_run_lays_out_at_the_mockup_s_measures(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        let cx = first_run(cx, dir.0.join("Atelier"), dir.0.join("settings.json"));
+        let title = bounds(cx, "first-run-title").unwrap();
+        let (top, side, _) = layout::FIRST_RUN_PAD;
+        assert_eq!(title.origin, gpui::point(gpui::px(side), gpui::px(layout::TITLE_BAR_HEIGHT + top)));
+        let field = bounds(cx, "vault-field").unwrap();
+        assert_eq!((field.origin.x, field.size.width), (gpui::px(96.0), gpui::px(760.0 - 2.0 * 96.0)));
+        assert_eq!(field.size.height, gpui::px(layout::FIELD_HEIGHT));
+    }
+
+    #[gpui::test]
+    fn a_folder_already_in_use_is_refused_and_said(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        dir.write("code/Cargo.toml", "");
+        let cx = first_run(cx, dir.0.join("code"), dir.0.join("settings.json"));
+        let create = bounds(cx, "create-vault").expect("Create");
+        cx.simulate_click(create.center(), Modifiers::default());
+        assert!(wait_for(cx, "first-run-error"));
+        assert!(!dir.0.join("code/boards").exists() && !dir.0.join("settings.json").exists());
+        assert!(bounds(cx, "first-run").is_some(), "still asking");
+    }
+
+    #[gpui::test]
+    fn command_enter_in_the_remote_s_field_clones_rather_than_creates(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        let cx = first_run(cx, dir.0.join("Atelier"), dir.0.join("settings.json"));
+        let remote = bounds(cx, "remote-field").expect("the remote's field");
+        cx.simulate_click(remote.center(), Modifiers::default());
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(wait_for(cx, "first-run-error"), "no remote to clone");
+        assert!(!dir.0.join("Atelier").exists(), "no vault made");
+    }
+
+    #[gpui::test]
+    fn joining_a_team_clones_its_vault_where_the_vault_field_says(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        let team = dir.0.join("team");
+        atelier_core::ops::create_vault(&team, "core").unwrap();
+        for args in [&["add", "."][..], &["commit", "-q", "-m", "first"]] {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&team)
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+        let mine = dir.0.join("mine");
+        let cx = first_run(cx, mine.clone(), dir.0.join("settings.json"));
+        let remote = bounds(cx, "remote-field").expect("the remote's field");
+        cx.simulate_click(remote.center(), Modifiers::default());
+        cx.simulate_input(&team.to_string_lossy());
+        let clone = bounds(cx, "clone-vault").expect("Clone");
+        cx.simulate_click(clone.center(), Modifiers::default());
+        assert!(wait_for(cx, "crumb-core"), "{:?}", bounds(cx, "first-run-error"));
+        assert!(atelier_core::vault::is_vault(&mine));
+    }
+
+    #[gpui::test]
+    fn choose_asks_where_and_fills_the_field(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        let cx = first_run(cx, dir.0.join("Atelier"), dir.0.join("settings.json"));
+        let choose = bounds(cx, "choose-vault").expect("choose…");
+        cx.simulate_click(choose.center(), Modifiers::default());
+        redraw(cx);
+        assert!(cx.did_prompt_for_new_path());
+        let chosen = dir.0.join("elsewhere/Vault");
+        cx.simulate_new_path_selection(|_| Some(chosen.clone()));
+        redraw(cx);
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(wait_for(cx, "crumb-tasks"));
+        assert!(atelier_core::vault::is_vault(&chosen));
+    }
+
+    #[gpui::test]
+    fn the_title_bar_s_plus_opens_the_sheet_over_the_whole_window(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let cx = open(cx, &vault);
+        let row = bounds(cx, "row-one").expect("a task");
+        let plus = bounds(cx, "new-task").expect("the title bar's +");
+        cx.simulate_click(plus.center(), Modifiers::default());
+        redraw(cx);
+        let sheet = bounds(cx, "new-task-sheet").expect("the sheet");
+        let backdrop = bounds(cx, "new-task-backdrop").unwrap();
+        let viewport = cx.update(|window, _| window.viewport_size());
+        assert_eq!(
+            (backdrop.origin, backdrop.size),
+            (gpui::point(gpui::px(0.0), gpui::px(0.0)), viewport),
+            "all of it"
+        );
+        assert_eq!(sheet.top(), gpui::px(layout::SHEET_TOP));
+        assert_eq!(sheet.size.width, gpui::px(layout::SHEET_WIDTH));
+        assert_eq!(sheet.center().x, viewport.width / 2.0, "centred");
+        cx.simulate_click(row.center(), Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "task-file").is_none(), "nothing under the sheet reacts");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(bounds(cx, "new-task-sheet").is_none());
     }
 
     #[gpui::test]

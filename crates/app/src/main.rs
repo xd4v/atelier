@@ -4,8 +4,11 @@ mod assets;
 mod board;
 mod chrome;
 mod dot;
+mod first_run;
+mod form;
 mod gallery;
 mod keymap;
+mod new_task;
 mod pane;
 mod shell;
 mod space_view;
@@ -21,12 +24,11 @@ mod workspace;
 use std::borrow::Cow;
 
 use gpui::{
-    App, AppContext, Bounds, IntoElement, Menu, MenuItem, ParentElement, SharedString, Styled, TitlebarOptions,
-    WindowBounds, WindowOptions, actions, div, point, px, size,
+    App, AppContext, Bounds, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, actions, point, px, size,
 };
 
 use assets::{Assets, FONTS};
-use atelier_core::vault;
+use atelier_core::{settings, vault};
 use chrome::Chrome;
 
 actions!(atelier, [Quit, FullScreen]);
@@ -71,6 +73,11 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         Paste => Box::new(terminal_view::Paste),
         ClearPane => Box::new(terminal_view::ClearPane),
         ClearScreen => Box::new(terminal_view::ClearScreen),
+        NewTask => Box::new(workspace::NewTask),
+        Confirm => Box::new(form::Confirm),
+        Cancel => Box::new(form::Cancel),
+        NextField => Box::new(form::NextField),
+        PreviousField => Box::new(form::PreviousField),
     }
 }
 
@@ -93,7 +100,6 @@ fn main() {
         if let Some(start) = shell_start {
             cx.set_global(start);
         }
-        let shell_note = shell_note.map(SharedString::from);
 
         let show_gallery = std::env::var_os("ATELIER_GALLERY").is_some();
         let (width, height) = theme::layout::WINDOW_SIZE;
@@ -113,23 +119,30 @@ fn main() {
             if show_gallery {
                 return cx.new(|_| Chrome { main: Some(gallery::slot()), ..Chrome::default() });
             }
-            // Atelier never makes a vault behind your back (first run makes one): with none, the
-            // status bar says so.
+            // The vault: ATELIER_VAULT, else the one this Mac remembers, else ~/Atelier. Atelier
+            // never makes one behind your back: with none there, the first run asks.
             let home = std::env::home_dir();
-            let vault = vault::default_root(std::env::var("ATELIER_VAULT").ok().as_deref(), home.as_deref());
-            match vault.filter(|vault| vault::is_vault(vault)) {
-                Some(vault) => {
-                    let note = shell_note.map(String::from);
-                    cx.new(|cx| window::board_window(&vault, note, window, cx))
+            let settings_file = home.as_deref().map(|home| settings::support_dir(home).join("settings.json"));
+            let mut notes: Vec<String> = shell_note.into_iter().collect();
+            let remembered = match settings_file.as_deref().map(settings::load) {
+                Some(Ok(settings)) => settings.vault,
+                Some(Err(e)) => {
+                    notes.push(format!("this Mac's Atelier settings are unreadable: {e}"));
+                    None
                 }
-                None => {
-                    let why: SharedString =
-                        "no vault: set ATELIER_VAULT, or make a board with `atl board new <name>`".into();
-                    let status: chrome::Slot = Box::new(move |_, _| {
-                        div().text_color(theme::colour::FAILED).child(why.clone()).into_any_element()
-                    });
-                    cx.new(|_| Chrome { status: Some(status), ..Chrome::default() })
-                }
+                None => None,
+            };
+            let vault = settings::locate_vault(
+                std::env::var("ATELIER_VAULT").ok().as_deref(),
+                remembered.as_deref(),
+                home.as_deref(),
+            );
+            let note = (!notes.is_empty()).then(|| notes.join(" \u{b7} "));
+            match vault.as_ref().filter(|vault| vault::is_vault(vault)) {
+                Some(vault) => cx.new(|cx| window::board_window(vault, note, window, cx)),
+                None => cx.new(|cx| {
+                    window::first_run_window(vault.unwrap_or_default(), settings_file, home, note, window, cx)
+                }),
             }
         })
         .expect("open the main window");
