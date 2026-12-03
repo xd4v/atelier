@@ -81,6 +81,24 @@ fn a_shell_s_folder_follows_its_cd() {
 }
 
 #[test]
+fn a_pane_s_folder_is_its_foreground_program_s() {
+    let shell_folder = std::env::temp_dir().canonicalize().unwrap();
+    let mut options = options("/bin/sh", &["-i"]);
+    options.working_directory = Some(shell_folder.clone());
+    let session = Session::spawn(options).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains('$')), "a prompt");
+    assert_eq!(session.folder(), Some(shell_folder.clone()), "at the prompt, the shell's");
+    // A foreground job elsewhere: what it prints is relative to its folder, not the shell's.
+    assert!(session.write(b"(cd /usr && exec sleep 10)\r".as_slice()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session.folder() != Some(PathBuf::from("/usr")) && Instant::now() < deadline {
+        sleep(Duration::from_millis(10));
+    }
+    assert_eq!(session.folder(), Some(PathBuf::from("/usr")));
+}
+
+#[test]
 fn shell_integration_marks_become_commands() {
     let script = "printf '\\033]7;file://mac/tmp/my%%20dir\\007\\033]133;C;cmdline_url=make%%20it\\007'; \
                   sleep 0.2; printf 'built\\033]133;D;3\\033\\\\'; sleep 5";

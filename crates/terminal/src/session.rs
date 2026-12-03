@@ -58,6 +58,9 @@ pub struct Session {
     clearing: Arc<Clearing>,
     /// The next frame carries every row: set after an edit alacritty's damage does not see.
     redraw_all: AtomicBool,
+    /// Our own handle on the PTY's controlling side, to ask which program is in the foreground.
+    /// A duplicate, so it stays valid however the event loop's copy ends.
+    controller: std::fs::File,
 }
 
 /// What the reader thread reports, read by the view between frames.
@@ -297,6 +300,7 @@ impl Session {
         };
         let pty = tty::new(&tty_options, window, 0)?;
         let pid = pty.child().id();
+        let controller = pty.file().try_clone()?;
 
         let wakeup = Wakeup::new();
         let state = Arc::new(Mutex::new(State {
@@ -338,6 +342,7 @@ impl Session {
             scrolled: AtomicBool::new(false),
             clearing,
             redraw_all: AtomicBool::new(false),
+            controller,
         })
     }
 
@@ -409,6 +414,24 @@ impl Session {
     /// The commands run at the prompt since the last call, oldest first (shell integration).
     pub fn take_commands(&self) -> Vec<Command> {
         lock(&self.state).commands.drain(..).collect()
+    }
+
+    /// The folder what the pane shows is relative to: the shell's, as shell integration reports it
+    /// (OSC 7), else the foreground program's, as the kernel knows it. A few microseconds.
+    pub fn folder(&self) -> Option<PathBuf> {
+        if let Some(folder) = self.shell_cwd() {
+            return Some(folder);
+        }
+        let pid = self.pid()?;
+        self.foreground().and_then(working_directory).or_else(|| working_directory(pid))
+    }
+
+    /// The process leading the foreground job: the program running, or the shell at its prompt.
+    fn foreground(&self) -> Option<u32> {
+        use std::os::fd::AsRawFd;
+        // SAFETY: a plain query on a descriptor this session owns for its whole life.
+        let group = unsafe { libc::tcgetpgrp(self.controller.as_raw_fd()) };
+        u32::try_from(group).ok().filter(|group| *group > 0)
     }
 
     /// The folder the shell last reported (OSC 7), when it reports one.
