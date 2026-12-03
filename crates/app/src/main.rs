@@ -1,6 +1,7 @@
 //! The Atelier desktop app. Thin GPUI wiring: all logic lives in `atelier-core`.
 
 mod assets;
+mod board;
 mod chrome;
 mod dot;
 mod gallery;
@@ -9,6 +10,8 @@ mod shell;
 mod space_view;
 mod terminal_view;
 mod theme;
+mod vault_model;
+mod window;
 
 use std::borrow::Cow;
 
@@ -30,6 +33,16 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
     match command {
         Quit => Box::new(self::Quit),
         FullScreen => Box::new(self::FullScreen),
+        ToggleSidebar => Box::new(chrome::ToggleSidebar),
+        Board1 => Box::new(board::OpenBoard1),
+        Board2 => Box::new(board::OpenBoard2),
+        Board3 => Box::new(board::OpenBoard3),
+        Board4 => Box::new(board::OpenBoard4),
+        Board5 => Box::new(board::OpenBoard5),
+        Board6 => Box::new(board::OpenBoard6),
+        Board7 => Box::new(board::OpenBoard7),
+        Board8 => Box::new(board::OpenBoard8),
+        Board9 => Box::new(board::OpenBoard9),
         SplitRight => Box::new(space_view::SplitRight),
         SplitDown => Box::new(space_view::SplitDown),
         ClosePane => Box::new(space_view::ClosePane),
@@ -75,6 +88,9 @@ fn main() {
         let shell_note = shell_note.map(SharedString::from);
 
         let show_gallery = std::env::var_os("ATELIER_GALLERY").is_some();
+        // Until a task opens its space (M2.3), the space this milestone's work lives in stays one
+        // switch away, for development.
+        let show_space = std::env::var_os("ATELIER_SPACE").is_some();
         let (width, height) = theme::layout::WINDOW_SIZE;
         let (min_width, min_height) = theme::layout::WINDOW_MIN_SIZE;
         let (light_x, light_y) = chrome::traffic_light_position();
@@ -90,12 +106,28 @@ fn main() {
         };
         cx.open_window(options, |window, cx| {
             if show_gallery {
-                return cx.new(|_| Chrome { main: Some(gallery::slot()), status: None, padded: true });
+                return cx.new(|_| Chrome { main: Some(gallery::slot()), ..Chrome::default() });
             }
-            // The space is saved in the vault; with none yet, it is not, and the status bar says so
-            // rather than Atelier making a vault behind your back (first run makes one).
+            // Atelier never makes a vault behind your back (first run makes one): with none, the
+            // status bar says so.
             let home = std::env::home_dir();
             let vault = vault::default_root(std::env::var("ATELIER_VAULT").ok().as_deref(), home.as_deref());
+            if !show_space {
+                return match vault.filter(|vault| vault::is_vault(vault)) {
+                    Some(vault) => {
+                        let note = shell_note.map(String::from);
+                        cx.new(|cx| window::board_window(&vault, note, window, cx))
+                    }
+                    None => {
+                        let why: SharedString =
+                            "no vault: set ATELIER_VAULT, or make a board with `atl board new <name>`".into();
+                        let status: chrome::Slot = Box::new(move |_, _| {
+                            div().text_color(theme::colour::FAILED).child(why.clone()).into_any_element()
+                        });
+                        cx.new(|_| Chrome { status: Some(status), ..Chrome::default() })
+                    }
+                };
+            }
             let fallback = std::env::current_dir().ok().or(home).unwrap_or_else(|| "/".into());
             let (space, unsaved) = match vault.filter(|vault| vault::is_vault(vault)) {
                 Some(vault) => {
@@ -129,6 +161,7 @@ fn main() {
                 main: Some(Box::new(move |_, _| main.clone().into_any_element())),
                 status: Some(status),
                 padded: false,
+                ..Chrome::default()
             })
         })
         .expect("open the main window");

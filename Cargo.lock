@@ -391,6 +391,7 @@ dependencies = [
  "atelier-terminal",
  "gpui-base",
  "gpui-pre",
+ "gpui-pre-apple",
  "gpui-pre-platform",
 ]
 

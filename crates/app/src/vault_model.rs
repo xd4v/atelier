@@ -1,0 +1,267 @@
+//! The vault as the app holds it: loaded once, then kept up to date file by file as the watcher
+//! reports changes (decisions.md §6 Board). Reading files happens on the background executor; the
+//! UI thread only applies what was read.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for};
+use atelier_core::watch::{Event, Watcher};
+use atelier_terminal::wakeup::Wakeup;
+use gpui::{Context, EventEmitter, SharedString, Task};
+
+/// A board changed (its name), or the whole vault was read again (`None`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultChanged(pub Option<String>);
+
+pub struct VaultModel {
+    root: PathBuf,
+    vault: Vault,
+    trouble: Option<SharedString>,
+    problems: Option<SharedString>,
+    _watcher: Option<Watcher>,
+    _follow: Option<Task<()>>,
+}
+
+/// What the background read of a batch of changes found.
+pub(crate) enum Update {
+    Files { changes: Vec<Change>, unreadable: Vec<String> },
+    Reload(std::io::Result<Vault>),
+}
+
+impl EventEmitter<VaultChanged> for VaultModel {}
+
+impl VaultModel {
+    /// Holds `vault`, loaded from `root`, and follows its files from now on.
+    pub fn new(root: PathBuf, vault: Vault, cx: &mut Context<Self>) -> VaultModel {
+        // Events name real paths: compared against the real root.
+        let root = root.canonicalize().unwrap_or(root);
+        // The watcher's queue drops events here and signals; however many come before the UI
+        // looks, they are read as one batch.
+        let pending = Arc::new(Mutex::new(Vec::new()));
+        let wakeup = Wakeup::new();
+        let watcher = Watcher::new(&root, {
+            let (pending, wakeup) = (pending.clone(), wakeup.clone());
+            move |events| {
+                pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).extend(events);
+                wakeup.signal();
+            }
+        });
+        let (watcher, trouble) = match watcher {
+            Ok(watcher) => (Some(watcher), None),
+            Err(e) => (None, Some(format!("the board does not follow its files: {e}").into())),
+        };
+        let follow = watcher.is_some().then(|| {
+            let root = root.clone();
+            cx.spawn(async move |this, cx| {
+                while wakeup.wait().await {
+                    let events = std::mem::take(&mut *pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+                    let root = root.clone();
+                    let update = cx.background_executor().spawn(async move { read(&root, events) }).await;
+                    if this.update(cx, |model, cx| model.apply(update, cx)).is_err() {
+                        return;
+                    }
+                }
+            })
+        });
+        let problems = problems_note(&vault.problems()).map(SharedString::from);
+        VaultModel { root, vault, trouble, problems, _watcher: watcher, _follow: follow }
+    }
+
+    pub(crate) fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
+        match update {
+            Update::Files { changes, unreadable } => {
+                let mut boards: Vec<String> =
+                    changes.into_iter().filter_map(|change| self.vault.apply(change)).collect();
+                boards.dedup();
+                self.trouble = unreadable.first().map(|why| why.clone().into());
+                for board in boards {
+                    cx.emit(VaultChanged(Some(board)));
+                }
+            }
+            Update::Reload(Ok(vault)) => {
+                self.vault = vault;
+                self.trouble = None;
+                cx.emit(VaultChanged(None));
+            }
+            Update::Reload(Err(e)) => self.trouble = Some(format!("cannot read the vault again: {e}").into()),
+        }
+        self.problems = problems_note(&self.vault.problems()).map(SharedString::from);
+        cx.notify();
+    }
+
+    pub fn vault(&self) -> &Vault {
+        &self.vault
+    }
+
+    pub fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
+    /// What went wrong following the vault, for the status bar.
+    pub fn trouble(&self) -> Option<SharedString> {
+        self.trouble.clone()
+    }
+
+    /// Files in the vault it cannot read, for the status bar; worked out when the vault changes.
+    pub fn problems(&self) -> Option<SharedString> {
+        self.problems.clone()
+    }
+}
+
+/// The status bar's word on files Atelier cannot read (decisions.md §4: reported on the file, never
+/// stopping its board): the first one, and how many there are.
+fn problems_note(problems: &[Problem]) -> Option<String> {
+    let first = problems.first()?;
+    let note = format!("cannot read {}: {}", first.path.display(), first.message);
+    Some(match problems.len() - 1 {
+        0 => note,
+        1 => format!("{note} \u{b7} 1 more file"),
+        more => format!("{note} \u{b7} {more} more files"),
+    })
+}
+
+/// Reads what a batch of watcher events changed: each board file once, or the whole vault when a
+/// board folder moved or the system lost track. Disk work, off the UI thread.
+fn read(root: &Path, events: Vec<Event>) -> Update {
+    let mut files = Vec::new();
+    for event in events {
+        match refresh_for(root, &event.path, event.rescan) {
+            Refresh::Ignore => {}
+            Refresh::Reload => return Update::Reload(Vault::load(root)),
+            Refresh::File(path) => {
+                if !files.contains(&path) {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    let mut changes = Vec::new();
+    let mut unreadable = Vec::new();
+    for path in files {
+        let read = std::fs::File::open(root.join(&path)).and_then(|mut file| {
+            let mut contents = String::new();
+            std::io::Read::read_to_string(&mut file, &mut contents)?;
+            Ok((contents, file.metadata().and_then(|m| m.modified()).ok()))
+        });
+        changes.push(match read {
+            Ok((contents, modified)) => Change::Written { path, contents, modified },
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    unreadable.push(format!("cannot read {}: {e}", path.display()));
+                }
+                Change::Removed { path }
+            }
+        });
+    }
+    Update::Files { changes, unreadable }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use gpui::{AppContext, Entity, TestAppContext};
+    use std::time::Duration;
+
+    pub struct TempVault(pub PathBuf);
+
+    impl TempVault {
+        pub fn new(files: &[(&str, &str)]) -> TempVault {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let name = format!("atelier-vault-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+            let root = std::env::temp_dir().join(name);
+            std::fs::create_dir_all(root.join("boards")).unwrap();
+            let vault = TempVault(root.canonicalize().unwrap());
+            for (path, text) in files {
+                vault.write(path, text);
+            }
+            vault
+        }
+
+        pub fn write(&self, path: &str, text: &str) {
+            let path = self.0.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+    }
+
+    impl Drop for TempVault {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Lets the watcher and the background executor run until `done` holds, for up to five
+    /// seconds.
+    pub fn settle_until(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) -> bool {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if done(cx) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    fn model(cx: &mut TestAppContext, vault: &TempVault) -> Entity<VaultModel> {
+        cx.executor().allow_parking();
+        let loaded = Vault::load(&vault.0).unwrap();
+        let root = vault.0.clone();
+        cx.new(|cx| VaultModel::new(root, loaded, cx))
+    }
+
+    fn titles(model: &Entity<VaultModel>, cx: &mut TestAppContext) -> Vec<String> {
+        model.read_with(cx, |model, _| {
+            model.vault().board("b").map_or(Vec::new(), |board| board.tasks().filter_map(|t| t.title.clone()).collect())
+        })
+    }
+
+    #[test]
+    fn files_that_cannot_be_read_are_said_first_one_first() {
+        let problem = |path: &str, message: &str| Problem { path: path.into(), message: message.into() };
+        assert_eq!(problems_note(&[]), None);
+        assert_eq!(
+            problems_note(&[problem("boards/b/x.md", "line 3: a nested map")]).as_deref(),
+            Some("cannot read boards/b/x.md: line 3: a nested map")
+        );
+        let two = [problem("boards/b/x.md", "line 3: a nested map"), problem("boards/b/board.yml", "line 1: oops")];
+        assert_eq!(
+            problems_note(&two).as_deref(),
+            Some("cannot read boards/b/x.md: line 3: a nested map \u{b7} 1 more file")
+        );
+        let three = [two[0].clone(), two[1].clone(), problem("boards/c/y.md", "z")];
+        assert!(problems_note(&three).unwrap().ends_with("2 more files"));
+    }
+
+    #[gpui::test]
+    fn a_file_changed_elsewhere_reaches_the_board(cx: &mut TestAppContext) {
+        let vault = TempVault::new(&[("boards/b/one.md", "---\nstatus: todo\n---\n# One\n")]);
+        let model = model(cx, &vault);
+        // Making the vault a moment ago may still be reported; listen from a quiet start.
+        std::thread::sleep(Duration::from_millis(200));
+        cx.run_until_parked();
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = heard.clone();
+        cx.update(|cx| {
+            cx.subscribe(&model, move |_, event: &VaultChanged, _| log.borrow_mut().push(event.clone())).detach()
+        });
+
+        vault.write("boards/b/two.md", "---\nstatus: todo\n---\n# Two\n");
+        assert!(settle_until(cx, |cx| titles(&model, cx).len() == 2), "{:?}", titles(&model, cx));
+        assert!(heard.borrow().contains(&VaultChanged(Some("b".into()))));
+
+        vault.write("boards/b/one.md", "---\nstatus: todo\n---\n# One, renamed\n");
+        assert!(settle_until(cx, |cx| titles(&model, cx).contains(&"One, renamed".to_string())));
+
+        std::fs::remove_file(vault.0.join("boards/b/two.md")).unwrap();
+        assert!(settle_until(cx, |cx| titles(&model, cx) == ["One, renamed"]), "{:?}", titles(&model, cx));
+
+        vault.write("boards/new/three.md", "---\nstatus: todo\n---\n# Three\n");
+        let has_new = |cx: &mut TestAppContext| {
+            model.read_with(cx, |m, _| m.vault().board("new").is_some_and(|b| b.tasks().count() == 1))
+        };
+        assert!(settle_until(cx, has_new), "a new board folder");
+    }
+}

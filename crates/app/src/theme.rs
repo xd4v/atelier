@@ -131,6 +131,22 @@ pub mod layout {
     pub const DIVIDER_GRAB: f32 = 7.0;
     pub const RADIUS: f32 = S4;
     pub const DOT: f32 = 6.0;
+
+    // The board (`atelier-board`).
+    /// A sidebar entry's padding: vertical, horizontal.
+    pub const SIDEBAR_ITEM_PAD: (f32, f32) = (6.0, S8);
+    /// Columns share the width, none narrower than this; past that the board scrolls sideways.
+    pub const COLUMN_MIN_WIDTH: f32 = 220.0;
+    pub const COLUMN_GAP: f32 = S32;
+    /// A column header: one 18 px line of meta text, then this, then a hairline.
+    pub const COLUMN_HEADER_PAD_BOTTOM: f32 = S8;
+    pub const COLUMN_HEADER_GAP: f32 = S8;
+    /// A task row: padding above and below, between its title and meta lines, and between the dot,
+    /// the title and the avatar (10 px in the mockup, off the 4 · 8 scale, kept for the grid).
+    pub const ROW_PAD: f32 = 12.0;
+    pub const ROW_GAP: f32 = S4;
+    pub const ROW_COLUMN_GAP: f32 = 10.0;
+    pub const AVATAR: f32 = 18.0;
 }
 
 /// The terminal pane (§16 Terminal, `mockups/atelier-space.html`).

@@ -2,8 +2,8 @@
 //! `mockups/atelier-board.html`. Their contents are slots filled by later milestones.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Styled, Window, div,
-    prelude::FluentBuilder, px, relative, svg,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Stateful,
+    StatefulInteractiveElement, Styled, Window, actions, div, prelude::FluentBuilder, px, relative, svg,
 };
 
 use crate::theme::{colour, layout::*, text};
@@ -14,8 +14,23 @@ pub struct Chrome {
     pub main: Option<Slot>,
     /// What the status bar says.
     pub status: Option<Slot>,
+    /// The sidebar's list: the boards.
+    pub sidebar: Option<Slot>,
+    /// The title bar's breadcrumb: where you are.
+    pub breadcrumb: Option<Slot>,
     /// A board's padding around the main area; a space's panes run edge to edge.
     pub padded: bool,
+    /// Shown, or hidden with ⌘B.
+    pub sidebar_visible: bool,
+}
+
+actions!(chrome, [ToggleSidebar]);
+
+impl Default for Chrome {
+    /// Empty slots around a padded main area, the sidebar shown.
+    fn default() -> Chrome {
+        Chrome { main: None, status: None, sidebar: None, breadcrumb: None, padded: true, sidebar_visible: true }
+    }
 }
 
 /// Draws a slot's contents each frame.
@@ -25,9 +40,16 @@ impl Render for Chrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let main = self.main.as_ref().map(|main| main(window, cx));
         let status = self.status.as_ref().map(|status| status(window, cx));
+        let boards = self.sidebar.as_ref().map(|sidebar| sidebar(window, cx));
+        let breadcrumb = self.breadcrumb.as_ref().map(|breadcrumb| breadcrumb(window, cx));
+        let visible = self.sidebar_visible;
         div()
             .debug_selector(|| "chrome".into())
             .on_action(|_: &crate::FullScreen, window, _| window.toggle_fullscreen())
+            .on_action(cx.listener(|chrome, _: &ToggleSidebar, _, cx| {
+                chrome.sidebar_visible = !chrome.sidebar_visible;
+                cx.notify();
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -36,9 +58,9 @@ impl Render for Chrome {
             .font_family(text::FAMILY)
             .text_size(px(text::BODY))
             .line_height(relative(text::LINE_HEIGHT))
-            .child(title_bar())
+            .child(title_bar(breadcrumb))
             .child(
-                div().flex_1().min_h_0().flex().child(sidebar()).child(
+                div().flex_1().min_h_0().flex().when(visible, |row| row.child(sidebar(boards))).child(
                     div()
                         .flex_1()
                         .min_w_0()
@@ -64,7 +86,7 @@ pub fn traffic_light_position() -> (f32, f32) {
 }
 
 /// Drags the window like a native title bar; a double click zooms it, as macOS does.
-fn title_bar() -> impl IntoElement {
+fn title_bar(breadcrumb: Option<AnyElement>) -> impl IntoElement {
     div()
         .id("title-bar")
         .debug_selector(|| "title-bar".into())
@@ -92,7 +114,10 @@ fn title_bar() -> impl IntoElement {
             div()
                 .flex()
                 .gap(px(ICON_GAP))
-                .child(icon_button("toggle-sidebar", "icons/sidebar.svg"))
+                .child(
+                    icon_button("toggle-sidebar", "icons/sidebar.svg")
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
+                )
                 .child(icon_button("new-task", "icons/plus.svg")),
         )
         .child(
@@ -101,11 +126,12 @@ fn title_bar() -> impl IntoElement {
                 .ml(px(BREADCRUMB_INSET))
                 .flex()
                 .items_center()
-                .gap(px(BREADCRUMB_GAP)),
+                .gap(px(BREADCRUMB_GAP))
+                .children(breadcrumb),
         )
 }
 
-fn sidebar() -> impl IntoElement {
+fn sidebar(boards: Option<AnyElement>) -> impl IntoElement {
     div()
         .debug_selector(|| "sidebar".into())
         .flex_none()
@@ -123,7 +149,8 @@ fn sidebar() -> impl IntoElement {
                 .flex_col()
                 .pt(px(SIDEBAR_PAD.0))
                 .px(px(SIDEBAR_PAD.1))
-                .pb(px(SIDEBAR_PAD.2)),
+                .pb(px(SIDEBAR_PAD.2))
+                .children(boards),
         )
         .child(
             div()
@@ -158,7 +185,7 @@ fn status_bar(said: Option<AnyElement>) -> impl IntoElement {
 
 /// A 28 px icon button: secondary until hovered, then primary on a quiet fill. It keeps its click
 /// from reaching the title bar, so pressing it never drags the window.
-fn icon_button(id: &'static str, icon: &'static str) -> impl IntoElement {
+fn icon_button(id: &'static str, icon: &'static str) -> Stateful<Div> {
     let group = format!("{id}-group");
     div()
         .id(id)
@@ -199,7 +226,7 @@ mod tests {
 
     #[gpui::test]
     fn the_chrome_lays_out_at_the_mockup_s_measures(cx: &mut TestAppContext) {
-        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None, status: None, padded: true });
+        let (_, cx) = cx.add_window_view(|_, _| Chrome::default());
         cx.run_until_parked();
         let window = bounds(cx, "chrome");
 
@@ -232,15 +259,54 @@ mod tests {
     #[gpui::test]
     fn the_status_slot_is_drawn_in_the_status_bar(cx: &mut TestAppContext) {
         let status: Slot = Box::new(|_, _| div().debug_selector(|| "said".into()).child("said").into_any_element());
-        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None, status: Some(status), padded: true });
+        let (_, cx) = cx.add_window_view(|_, _| Chrome { status: Some(status), ..Chrome::default() });
         cx.run_until_parked();
         let (bar, said) = (bounds(cx, "status-bar"), bounds(cx, "said"));
         assert!(bar.contains(&said.origin) && said.size.width > px(0.), "{said:?} in {bar:?}");
     }
 
     #[gpui::test]
+    fn the_sidebar_hides_and_the_main_area_takes_its_place(cx: &mut TestAppContext) {
+        // Keys reach the chrome from what has the focus inside it, as the board does in the app.
+        let focus = cx.update(|cx| cx.focus_handle());
+        let inside = focus.clone();
+        let main: Slot = Box::new(move |_, _| div().size_full().track_focus(&inside).into_any_element());
+        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: Some(main), ..Chrome::default() });
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.run_until_parked();
+        assert_eq!(bounds(cx, "main").origin.x, px(SIDEBAR_WIDTH));
+        let redraw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        cx.dispatch_action(ToggleSidebar);
+        redraw(cx);
+        assert!(cx.debug_bounds("sidebar").is_none());
+        assert_eq!(bounds(cx, "main").origin.x, px(0.));
+        let toggle = bounds(cx, "toggle-sidebar");
+        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        redraw(cx);
+        assert_eq!(bounds(cx, "main").origin.x, px(SIDEBAR_WIDTH), "the title bar's button too");
+    }
+
+    #[gpui::test]
+    fn the_sidebar_and_breadcrumb_slots_are_drawn_in_their_places(cx: &mut TestAppContext) {
+        let slot = |name: &'static str| -> Slot {
+            Box::new(move |_, _| div().debug_selector(move || name.into()).child(name).into_any_element())
+        };
+        let (_, cx) = cx.add_window_view(|_, _| Chrome {
+            sidebar: Some(slot("a-board")),
+            breadcrumb: Some(slot("a-crumb")),
+            ..Chrome::default()
+        });
+        cx.run_until_parked();
+        assert!(bounds(cx, "boards").contains(&bounds(cx, "a-board").origin));
+        assert!(bounds(cx, "breadcrumb").contains(&bounds(cx, "a-crumb").origin));
+    }
+
+    #[gpui::test]
     fn the_title_bar_leaves_room_for_the_traffic_lights_then_the_icons(cx: &mut TestAppContext) {
-        let (_, cx) = cx.add_window_view(|_, _| Chrome { main: None, status: None, padded: true });
+        let (_, cx) = cx.add_window_view(|_, _| Chrome::default());
         cx.run_until_parked();
         // 20 padding, 52 of traffic lights, 16 gap, 4 spacer, 16 gap: the first icon at 108.
         let toggle = bounds(cx, "toggle-sidebar");

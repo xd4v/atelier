@@ -35,6 +35,11 @@ jobs:
         run: cargo test --release --locked -p atelier-terminal --test budget -- --ignored --nocapture --test-threads 1
         env:
           ATELIER_BUDGET_FACTOR: "2"
+      - name: board budget
+        # A 1,000-task board, drawn with the real text system: scrolling and an edited file.
+        run: cargo test --locked -p atelier-app a_thousand -- --ignored --nocapture
+        env:
+          ATELIER_BUDGET_FACTOR: "2"
       - name: vault load budget
         run: cargo test --release --locked -p atelier-core --test vault_budget -- --ignored --nocapture
         env:
