@@ -209,7 +209,8 @@ regression is a number, not a feeling.
   updates its row within a frame of the watcher event; the 1,000-task board scrolls within budget.
 
 ### M2.2 Moving tasks · GO · §6 Board
-- Drag and drop between columns, ⌥← / ⌥→, column `+`; status written surgically (M0.2).
+- Drag and drop between columns, ⌥← / ⌥→; status written surgically (M0.2). The column `+`
+  comes with the new task sheet (M2.5): no control before what it does.
 - **Done when:** a drag is one line in one file; Escape cancels; order inside a column is kept.
 
 ### M2.3 Opening a task · PLAN FIRST · §6 Space, `atelier-space`
@@ -234,7 +235,8 @@ regression is a number, not a feeling.
 - **Plan first because:** it creates branches and worktrees in the user's real repos.
 
 ### M2.5 New task and first run · GO · `atelier-new-task`, `atelier-first-run`
-- ⌘N sheet (title, column, repo, branch, start an agent, spec), Create and Create and open.
+- ⌘N sheet (title, column, repo, branch, start an agent, spec), Create and Create and open. A
+  column's `+` opens it with that column chosen (moved from M2.2).
 - First run: start fresh (choose the vault) or join a team (clone a remote).
 - **Done when:** both match their mockups; Create and open lands in a ready space.
 

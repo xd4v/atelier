@@ -151,6 +151,8 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - The assignee's avatar is their initial in the 18 px circle until there is a picture of anyone.
 - Each column scrolls on its own and lays out only the rows in view, so a 1,000-task board scrolls at about 1 ms a frame; when the columns do not fit at 220 px each, the board scrolls sideways rather than wrapping them.
 - A window reopens on the board it last showed (`.atelier/windows.json`).
+- **Moving a task** rewrites only its `status:` line (its comment kept), off the UI thread; the row moves in the frame you let go, and a write that fails puts it back and says why in the status bar. A drop lands on a column, not a slot: the board sorts by last change, so the moved task tops its new column and the others keep their order. While a row is dragged it is veiled to 65%, a copy follows the pointer, and the header hairline of a column it can land in turns blue; Escape lets go of it where it started.
+- ⌥← / ⌥→ (on a board only; in a terminal they move by word) move the task under the pointer to the next column, and keep moving that task until the pointer moves, so a second press never takes whatever row slid under it.
 
 ### Views (the `▾` in the breadcrumb)
 - Saved filters over the board: **all**, **needs me** (`state:waiting`), **mine** (`assignee:me`), and **New view** (⌘F on a board): type a filter query, see "4 of 9 tasks", **Save view**.
