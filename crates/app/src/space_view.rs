@@ -528,6 +528,29 @@ mod tests {
         );
     }
 
+    /// The text on a pane's screen.
+    fn screen_of(terminal: &Entity<TerminalView>, cx: &mut VisualTestContext) -> String {
+        terminal.read_with(cx, |terminal, _| terminal.screen_text())
+    }
+
+    #[gpui::test]
+    fn keys_typed_into_the_name_never_reach_the_program(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
+        // `cat` holds a line until Return: if one leaks from the name field, `abc` is printed back.
+        cx.simulate_input("abc");
+        settle(cx);
+        cx.simulate_keystrokes("cmd-r");
+        cx.simulate_input("server");
+        cx.simulate_keystrokes("backspace enter");
+        settle(cx);
+        assert_eq!(screen_of(&terminal, cx).matches("abc").count(), 1, "{}", screen_of(&terminal, cx));
+        // Typing in the pane again goes to the program.
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert_eq!(screen_of(&terminal, cx).matches("abc").count(), 2, "{}", screen_of(&terminal, cx));
+    }
+
     #[gpui::test]
     fn measured_bounds_only_hold_what_is_on_screen(cx: &mut TestAppContext) {
         let (space, cx) = space(cx);

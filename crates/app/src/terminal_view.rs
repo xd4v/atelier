@@ -190,7 +190,11 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Keys pressed in a field of the pane, like its name in the header, are not the program's.
+        if !self.focus.is_focused(window) {
+            return;
+        }
         let Some((key, mods)) = terminal_key(&event.keystroke) else { return };
         let Some(bytes) = keys::encode(key, mods, self.modes) else { return };
         self.send(bytes);
@@ -287,6 +291,13 @@ impl TerminalView {
     #[cfg(test)]
     pub fn is_renaming(&self) -> bool {
         self.renaming.is_some()
+    }
+
+    /// The text on screen, row by row.
+    #[cfg(test)]
+    pub fn screen_text(&self) -> String {
+        let row = |row: &Row| row.runs.iter().map(|run| run.text.as_str()).collect::<String>();
+        self.rows.iter().map(row).collect::<Vec<_>>().join("\n")
     }
 
     /// How many grid sizes have reached the program.
