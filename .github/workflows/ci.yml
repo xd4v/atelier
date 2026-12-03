@@ -1,9 +1,9 @@
 name: ci
 
+# Off for now: macOS runners spend the free minutes fast. Run it by hand from the Actions tab
+# (or `gh workflow run ci`); to turn it back on, restore the push and pull_request triggers.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 # A new push to a pull request replaces its older run; every commit on main gets its own result.
 concurrency:
