@@ -53,6 +53,33 @@ pub enum Change {
     },
 }
 
+/// What a change on disk means for the vault, from its path alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refresh {
+    /// Not the vault's: `.atelier/`, `.git/`, a file outside `boards/`.
+    Ignore,
+    /// One file in a board, relative to the vault root: read it again (or drop it if gone).
+    File(PathBuf),
+    /// A board folder came, went or was renamed, or the system lost track: load the vault again.
+    Reload,
+}
+
+/// What the change at `path` (absolute, under `root`) means for the vault; `rescan` when the
+/// system lost track below it.
+pub fn refresh_for(root: &Path, path: &Path, rescan: bool) -> Refresh {
+    let Ok(relative) = path.strip_prefix(root) else { return Refresh::Ignore };
+    let depth = relative.components().count();
+    let in_boards = relative.starts_with("boards");
+    match depth {
+        0 if rescan => Refresh::Reload,
+        _ if !in_boards => Refresh::Ignore,
+        _ if rescan => Refresh::Reload,
+        1 | 2 => Refresh::Reload,
+        3 => Refresh::File(relative.to_path_buf()),
+        _ => Refresh::Ignore,
+    }
+}
+
 /// Why an id names no single task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FindError {
@@ -506,6 +533,24 @@ mod tests {
             ("boards/monom-core/drag-cards.md", drag.as_str()),
             ("boards/website/landing-page.md", landing.as_str()),
         ])
+    }
+
+    #[test]
+    fn a_change_on_disk_means_one_file_a_reload_or_nothing() {
+        let root = Path::new("/v");
+        let refresh = |path: &str| refresh_for(root, Path::new(path), false);
+        assert_eq!(refresh("/v/boards/b/fix-auth.md"), Refresh::File("boards/b/fix-auth.md".into()));
+        assert_eq!(refresh("/v/boards/b/board.yml"), Refresh::File("boards/b/board.yml".into()));
+        assert_eq!(refresh("/v/boards/b"), Refresh::Reload, "a board folder");
+        assert_eq!(refresh("/v/boards"), Refresh::Reload);
+        assert_eq!(refresh("/v/boards/b/notes/deep.md"), Refresh::Ignore, "boards hold files, not folders");
+        assert_eq!(refresh("/v/.atelier/spaces/x.json"), Refresh::Ignore, "our own state");
+        assert_eq!(refresh("/v/.git/index"), Refresh::Ignore);
+        assert_eq!(refresh("/v/README.md"), Refresh::Ignore);
+        assert_eq!(refresh("/elsewhere/boards/b/x.md"), Refresh::Ignore);
+        assert_eq!(refresh("/v"), Refresh::Ignore, "the root itself changing says nothing");
+        assert_eq!(refresh_for(root, Path::new("/v/boards/b/x.md"), true), Refresh::Reload, "lost track");
+        assert_eq!(refresh_for(root, Path::new("/v"), true), Refresh::Reload);
     }
 
     #[test]
