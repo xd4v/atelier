@@ -1,9 +1,12 @@
 //! Where each window was: a board, or a task's space (decisions.md §6 Space, restore on
 //! relaunch). Relaunching reopens them; agents resume only when a space opens. Saved in
-//! `.atelier/windows.json` once the app opens boards (M2.1).
+//! `.atelier/windows.json`.
 
 use crate::json::Json;
-use crate::state::StateFileError;
+use std::io;
+use std::path::Path;
+
+use crate::state::{self, STATE_DIR, StateFileError};
 use crate::task::{TaskId, is_slug};
 
 /// The version this Atelier writes, and the newest it reads.
@@ -44,6 +47,24 @@ pub fn from_json(json: &Json) -> Result<Vec<Location>, StateFileError> {
     };
     Ok(json.get("windows").and_then(Json::as_array).unwrap_or_default().iter().filter_map(entry).collect())
 }
+
+/// The windows saved, front first; none when nothing was saved yet.
+pub fn load(vault: &Path) -> Result<Vec<Location>, StateFileError> {
+    let text = match std::fs::read_to_string(vault.join(STATE_DIR).join(FILE)) {
+        Ok(text) => text,
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(Vec::new()),
+        Err(e) => return Err(StateFileError::Io(e)),
+    };
+    from_json(&Json::parse(&text).map_err(StateFileError::Json)?)
+}
+
+/// Saves every window's location, atomically.
+pub fn save(vault: &Path, windows: &[Location]) -> Result<(), StateFileError> {
+    let path = state::prepare(vault, Path::new(FILE)).map_err(StateFileError::Io)?;
+    crate::fs::write_atomic(&path, format!("{}\n", to_json(windows)).as_bytes()).map_err(StateFileError::Io)
+}
+
+const FILE: &str = "windows.json";
 
 #[cfg(test)]
 mod tests {
