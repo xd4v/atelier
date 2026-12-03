@@ -41,6 +41,7 @@ pub struct Options {
 }
 
 pub struct Session {
+    pid: u32,
     term: Arc<FairMutex<Term<Listener>>>,
     sender: EventLoopSender,
     state: Arc<Mutex<State>>,
@@ -130,6 +131,33 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
     state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The folder process `pid` is working in, as the kernel knows it: a shell's `cd` included, with
+/// no help from the shell. A few microseconds; `None` once the process is gone.
+#[cfg(target_os = "macos")]
+pub fn working_directory(pid: u32) -> Option<PathBuf> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let pid = i32::try_from(pid).ok()?;
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+    // SAFETY: the kernel writes at most `size` bytes into `info`, which holds exactly that many.
+    let written = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, info.as_mut_ptr().cast(), size) };
+    if written != size {
+        return None;
+    }
+    // SAFETY: zeroed, then filled in full by the call above; every field is plain data.
+    let info = unsafe { info.assume_init() };
+    let path: Vec<u8> =
+        info.pvi_cdir.vip_path.as_flattened().iter().map(|c| *c as u8).take_while(|byte| *byte != 0).collect();
+    (!path.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(&path)))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn working_directory(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
 fn window_size(size: GridSize, cell_width: u16, cell_height: u16) -> WindowSize {
     let cells = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
     WindowSize { num_lines: cells(size.lines), num_cols: cells(size.columns), cell_width, cell_height }
@@ -149,6 +177,7 @@ impl Session {
             env,
         };
         let pty = tty::new(&tty_options, window, 0)?;
+        let pid = pty.child().id();
 
         let wakeup = Wakeup::new();
         let state = Arc::new(Mutex::new(State {
@@ -167,6 +196,7 @@ impl Session {
         lock(&state).sender = Some(sender.clone());
         event_loop.spawn();
         Ok(Session {
+            pid,
             term,
             sender,
             state,
@@ -176,6 +206,11 @@ impl Session {
             scrolled: AtomicBool::new(false),
             redraw_all: AtomicBool::new(false),
         })
+    }
+
+    /// The program's process, while it runs: its folder can be asked of it ([`working_directory`]).
+    pub fn pid(&self) -> Option<u32> {
+        self.exit_code().is_none().then_some(self.pid)
     }
 
     /// Bytes for the program, in order. Typing returns the screen to its live end, as in any

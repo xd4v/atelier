@@ -6,7 +6,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use atelier_terminal::screen::{CellPoint, Palette, Run, SelectionKind};
-use atelier_terminal::session::{Options, Session};
+use atelier_terminal::session::{Options, Session, working_directory};
 use atelier_terminal::size::GridSize;
 
 const PALETTE: Palette = Palette {
@@ -61,6 +61,23 @@ fn wait_for(session: &Session, screen: &mut Screen, done: impl Fn(&Screen) -> bo
         sleep(Duration::from_millis(10));
     }
     false
+}
+
+#[test]
+fn a_shell_s_folder_follows_its_cd() {
+    let start = std::env::temp_dir().canonicalize().unwrap();
+    let mut options = options("/bin/sh", &[]);
+    options.working_directory = Some(start.clone());
+    let session = Session::spawn(options).unwrap();
+    let pid = session.pid().expect("a running shell has a process");
+    assert_eq!(working_directory(pid), Some(start));
+    assert!(session.write(b"cd /usr\r".as_slice()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while working_directory(pid) != Some(PathBuf::from("/usr")) && Instant::now() < deadline {
+        sleep(Duration::from_millis(10));
+    }
+    assert_eq!(working_directory(pid), Some(PathBuf::from("/usr")));
+    assert_eq!(working_directory(u32::MAX), None, "no such process");
 }
 
 #[test]
