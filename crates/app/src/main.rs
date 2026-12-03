@@ -13,6 +13,7 @@ mod new_task;
 mod pane;
 mod paths;
 mod reader;
+mod settings_view;
 mod shell;
 mod socket_server;
 mod space_view;
@@ -79,6 +80,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         ClearScreen => Box::new(terminal_view::ClearScreen),
         NewTask => Box::new(workspace::NewTask),
         NextWaiting => Box::new(workspace::NextWaiting),
+        Settings => Box::new(settings_view::OpenSettings),
         Confirm => Box::new(form::Confirm),
         Cancel => Box::new(form::Cancel),
         NextField => Box::new(form::NextField),
@@ -98,7 +100,11 @@ fn main() {
         cx.on_action(|_: &Quit, cx| cx.quit());
         let bindings = keymap::key_bindings(command_action, cx);
         cx.bind_keys(bindings);
-        cx.set_menus([Menu::new("atelier").items([MenuItem::action("Quit", Quit)])]);
+        cx.on_action(|_: &settings_view::OpenSettings, cx| settings_view::open(cx));
+        cx.set_menus([Menu::new("atelier").items([
+            MenuItem::action("Settings\u{2026}", settings_view::OpenSettings),
+            MenuItem::action("Quit", Quit),
+        ])]);
 
         // Before the first pane starts a shell.
         let (shell_start, shell_note) = shell::prepare();

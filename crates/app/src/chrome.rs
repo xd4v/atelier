@@ -3,8 +3,8 @@
 
 use gpui::{
     AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton, NavigationDirection,
-    ParentElement, Render, Stateful, StatefulInteractiveElement, Styled, Window, actions, div, prelude::FluentBuilder,
-    px, relative, svg,
+    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, actions, div,
+    prelude::FluentBuilder, px, relative, svg,
 };
 
 use crate::theme::{colour, layout::*, text};
@@ -26,8 +26,10 @@ pub struct Chrome {
     /// Shown, or hidden with ⌘B.
     pub sidebar_visible: bool,
     /// Only the title bar (its traffic lights) over the main area: the first run, before any
-    /// vault.
+    /// vault; Settings.
     pub bare: bool,
+    /// What a bare window is, said after its traffic lights (`Settings`).
+    pub title: Option<SharedString>,
 }
 
 actions!(chrome, [ToggleSidebar]);
@@ -44,6 +46,7 @@ impl Default for Chrome {
             padded: true,
             sidebar_visible: true,
             bare: false,
+            title: None,
         }
     }
 }
@@ -82,7 +85,7 @@ impl Render for Chrome {
             .font_family(text::FAMILY)
             .text_size(px(text::BODY))
             .line_height(relative(text::LINE_HEIGHT))
-            .child(title_bar(breadcrumb, actions, self.bare))
+            .child(title_bar(breadcrumb, actions, self.bare, self.title.clone()))
             .child(
                 div().flex_1().min_h_0().flex().when(visible && !self.bare, |row| row.child(sidebar(boards))).child(
                     div()
@@ -111,7 +114,12 @@ pub fn traffic_light_position() -> (f32, f32) {
 
 /// Drags the window like a native title bar; a double click zooms it, as macOS does.
 /// Bare, only the traffic lights' room.
-fn title_bar(breadcrumb: Option<AnyElement>, actions: Option<AnyElement>, bare: bool) -> impl IntoElement {
+fn title_bar(
+    breadcrumb: Option<AnyElement>,
+    actions: Option<AnyElement>,
+    bare: bool,
+    title: Option<SharedString>,
+) -> impl IntoElement {
     div()
         .id("title-bar")
         .debug_selector(|| "title-bar".into())
@@ -134,6 +142,14 @@ fn title_bar(breadcrumb: Option<AnyElement>, actions: Option<AnyElement>, bare: 
         })
         // The native traffic lights draw over this space.
         .child(div().flex_none().w(px(TRAFFIC_LIGHTS_WIDTH)))
+        // A bare window says what it is (`Settings`).
+        .children(title.filter(|_| bare).map(|title| {
+            div()
+                .debug_selector(|| "window-title".into())
+                .ml(px(BARE_TITLE_INSET))
+                .text_color(colour::TEXT)
+                .child(title)
+        }))
         .when(!bare, |bar| {
             bar.child(div().flex_none().w(px(AFTER_TRAFFIC_LIGHTS))).child(
                 div()
@@ -330,6 +346,19 @@ mod tests {
         for gone in ["sidebar", "status-bar", "toggle-sidebar", "new-task"] {
             assert!(cx.debug_bounds(gone).is_none(), "{gone}");
         }
+    }
+
+    #[gpui::test]
+    fn a_bare_chrome_can_say_what_window_it_is(cx: &mut TestAppContext) {
+        let (_, cx) =
+            cx.add_window_view(|_, _| Chrome { bare: true, title: Some("Settings".into()), ..Chrome::default() });
+        cx.run_until_parked();
+        let title = bounds(cx, "window-title");
+        assert_eq!(
+            title.origin.x,
+            px(TITLE_BAR_PAD_LEFT + TRAFFIC_LIGHTS_WIDTH + TITLE_BAR_GAP + BARE_TITLE_INSET),
+            "24 px after the lights"
+        );
     }
 
     #[gpui::test]

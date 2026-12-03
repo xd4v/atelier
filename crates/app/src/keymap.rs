@@ -48,6 +48,7 @@ pub enum Command {
     ClearScreen,
     NewTask,
     NextWaiting,
+    Settings,
     Confirm,
     Cancel,
     NextField,
@@ -137,6 +138,8 @@ pub const DEFAULTS: &[Binding] = &[
     // tasks
     bind(Command::NewTask, "cmd-n", Scope::App),
     bind(Command::NextWaiting, "cmd-shift-u", Scope::App),
+    // window
+    bind(Command::Settings, "cmd-,", Scope::App),
     // a form's own keys (the new task sheet, the first run), written on its face
     bind(Command::Confirm, "cmd-enter", Scope::Form),
     bind(Command::Cancel, "escape", Scope::Form),
@@ -279,6 +282,7 @@ mod tests {
             (ClearPane, "cmd-k", Scope::Terminal),
             (ClearScreen, "cmd-shift-k", Scope::Terminal),
             (NewTask, "cmd-n", Scope::App),
+            (Settings, "cmd-,", Scope::App),
             (NextWaiting, "cmd-shift-u", Scope::App),
             // A form's own keys, written on its face (`esc`, `⌘↵`), not in the Settings list.
             (Confirm, "cmd-enter", Scope::Form),

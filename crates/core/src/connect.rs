@@ -59,6 +59,26 @@ fn hooks(harness: Harness) -> &'static [(&'static str, Option<&'static str>, &'s
     }
 }
 
+/// What Atelier's hooks are, as the Agents tab lists them: each event (and the tool it matches),
+/// and the `atl status` word it says.
+pub fn described(harness: Harness) -> Vec<(String, &'static str)> {
+    match harness {
+        Harness::Pi => vec![
+            ("agent_start".into(), "working"),
+            ("agent_settled".into(), "done"),
+            ("tool_execution_start · bash".into(), "running"),
+            ("tool_execution_end · bash".into(), "working"),
+        ],
+        harness => hooks(harness)
+            .iter()
+            .map(|(event, matcher, word)| match matcher {
+                Some(matcher) => (format!("{event} \u{b7} {matcher}"), *word),
+                None => (event.to_string(), *word),
+            })
+            .collect(),
+    }
+}
+
 /// The command a hook runs: Atelier's `atl`, by its full path (an agent's PATH may not have it).
 pub fn hook_command(atl: &Path, word: &str, harness: Harness) -> String {
     format!("{} status {word} --harness {}", shell_word(&atl.to_string_lossy()), harness.name())
@@ -300,6 +320,17 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// Its name beside the agent's when not the default: `personal` for `~/.claude-personal`.
+    pub fn label(&self) -> Option<String> {
+        let default = match self.harness {
+            Harness::Claude => ".claude",
+            Harness::Pi => "agent",
+            Harness::Codex => ".codex",
+        };
+        let name = self.folder.file_name()?.to_string_lossy().into_owned();
+        name.strip_prefix(default)?.strip_prefix('-').map(String::from)
+    }
+
     /// The file Atelier writes in it.
     pub fn file(&self) -> PathBuf {
         match self.harness {
@@ -511,6 +542,19 @@ mod tests {
         assert_eq!(parse_version("codex-cli 0.173.0\n").as_deref(), Some("0.173.0"));
         assert_eq!(parse_version("v2.0").as_deref(), Some("2.0"));
         assert_eq!(parse_version("command not found"), None);
+    }
+
+    #[test]
+    fn the_agents_tab_lists_each_hook_and_names_each_profile() {
+        let claude = described(Harness::Claude);
+        assert_eq!(claude[0], ("UserPromptSubmit".to_string(), "working"));
+        assert!(claude.contains(&("PreToolUse \u{b7} Bash".to_string(), "running")));
+        assert_eq!(described(Harness::Pi)[1], ("agent_settled".to_string(), "done"));
+        let profile = |harness, folder: &str| Profile { harness, folder: PathBuf::from(folder) };
+        assert_eq!(profile(Harness::Claude, "/Users/me/.claude").label(), None);
+        assert_eq!(profile(Harness::Claude, "/Users/me/.claude-personal").label().as_deref(), Some("personal"));
+        assert_eq!(profile(Harness::Pi, "/Users/me/.pi/agent-personal").label().as_deref(), Some("personal"));
+        assert_eq!(profile(Harness::Codex, "/Users/me/.codex").label(), None);
     }
 
     #[test]

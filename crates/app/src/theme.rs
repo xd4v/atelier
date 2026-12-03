@@ -200,6 +200,23 @@ pub mod layout {
     pub const READER_GUTTER_GAP: f32 = S16;
     /// Lines shown above the one the reader opens at, so you see what leads to it. A feel dial.
     pub const READER_CONTEXT_LINES: u32 = 6;
+    /// Settings (`atelier-settings-agents`): its window, its tabs' column, its page's padding
+    /// (vertical, horizontal) and the space between sections.
+    pub const SETTINGS_SIZE: (f32, f32) = (960.0, 660.0);
+    pub const SETTINGS_NAV_WIDTH: f32 = 180.0;
+    pub const SETTINGS_PAD: (f32, f32) = (S24, 40.0);
+    pub const SETTINGS_SECTION_GAP: f32 = S32;
+    /// An agent's row: its padding, the space between its lines, its four columns' shares
+    /// (`span 3 / 4 / 3 / 2` of twelve) and the space between them.
+    pub const AGENT_ROW_PAD: f32 = 12.0;
+    pub const AGENT_ROW_GAP: f32 = 10.0;
+    pub const AGENT_COLUMNS: [f32; 4] = [3.0, 4.0, 3.0, 2.0];
+    pub const AGENT_COLUMN_GAP: f32 = S16;
+    /// A hook's event column (`18ch` at the meta size), and the space between its lines.
+    pub const HOOK_EVENT_WIDTH: f32 = 18.0 * 0.6 * 12.0;
+    pub const HOOK_LINE_GAP: f32 = S4;
+    /// The title after the traffic lights in a bare title bar (`gap: 24px`).
+    pub const BARE_TITLE_INSET: f32 = S8;
     /// A menu taller than this scrolls.
     pub const MENU_MAX_HEIGHT: f32 = 280.0;
 

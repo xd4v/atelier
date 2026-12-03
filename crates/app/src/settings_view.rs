@@ -1,0 +1,535 @@
+//! Settings (decisions.md §6 Settings, `mockups/atelier-settings-agents.html`), with the tabs that
+//! work: Agents. Each agent's profile connects with a click: its hooks merged into its own config,
+//! backed up first, taken out exactly on disconnect (`docs/plans/connecting-agents.md`).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use atelier_core::connect::{self, Found, Harness, Hooked, Profile};
+use gpui::{
+    App, AppContext, Bounds, ClipboardItem, Context, Div, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    point, prelude::FluentBuilder, px, size,
+};
+
+use crate::chrome::Chrome;
+use crate::paths::tilde;
+use crate::theme::{colour, layout, space, text};
+
+gpui::actions!(settings, [OpenSettings]);
+
+/// The Settings window, while it is open: ⌘, brings it forward rather than opening another.
+struct Open(gpui::WindowHandle<Chrome>);
+
+impl gpui::Global for Open {}
+
+/// Opens Settings (⌘,), or brings it forward. Connecting writes hooks that run the `atl` beside
+/// this app.
+pub fn open(cx: &mut App) {
+    if let Some(handle) = cx.try_global::<Open>().map(|open| open.0)
+        && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+    {
+        return;
+    }
+    let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
+    let shell = std::env::var_os("SHELL").map_or_else(|| PathBuf::from("/bin/zsh"), PathBuf::from);
+    let here = std::env::current_exe().ok().and_then(|app| app.parent().map(std::path::Path::to_path_buf));
+    let setup = Setup {
+        atl: here.unwrap_or_default().join("atl"),
+        backups: atelier_core::settings::support_dir(&home).join("backups"),
+        find: Arc::new(move || connect::find_agents(&shell)),
+        home,
+    };
+    let (width, height) = layout::SETTINGS_SIZE;
+    let (light_x, light_y) = crate::chrome::traffic_light_position();
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Settings".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(light_x), px(light_y))),
+        }),
+        ..Default::default()
+    };
+    let opened = cx.open_window(options, |_, cx| {
+        let view = cx.new(|cx| SettingsView::new(setup, cx));
+        cx.new(|_| Chrome {
+            main: Some(Box::new(move |_, _| view.clone().into_any_element())),
+            bare: true,
+            title: Some("Settings".into()),
+            padded: false,
+            ..Chrome::default()
+        })
+    });
+    if let Ok(handle) = opened {
+        cx.set_global(Open(handle));
+    }
+}
+
+/// Where connecting reads and writes: your home folder (its agents' config folders), Atelier's
+/// `atl` (what the hooks run), and where backups are kept.
+#[derive(Clone)]
+pub struct Setup {
+    pub home: PathBuf,
+    pub atl: PathBuf,
+    pub backups: PathBuf,
+    /// Finds the agents on this Mac (`connect::find_agents` with your shell); off the UI thread.
+    pub find: Arc<dyn Fn() -> Vec<Found> + Send + Sync>,
+}
+
+/// One profile's row: how it stands, and whether a connect or disconnect is under way.
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub profile: Profile,
+    pub state: Result<Hooked, String>,
+    pub busy: bool,
+}
+
+pub struct SettingsView {
+    setup: Setup,
+    /// The agents found, once looked for.
+    found: Option<Vec<Found>>,
+    rows: Vec<Row>,
+    /// Whether Atelier's `atl` is there: hooks that would run nothing are never written.
+    atl_found: bool,
+    _loading: Option<Task<()>>,
+}
+
+const HARNESSES: [Harness; 3] = [Harness::Claude, Harness::Pi, Harness::Codex];
+
+impl SettingsView {
+    pub fn new(setup: Setup, cx: &mut Context<Self>) -> SettingsView {
+        let mut view = SettingsView { setup, found: None, rows: Vec::new(), atl_found: true, _loading: None };
+        view.load(cx);
+        view
+    }
+
+    /// The rows, for tests.
+    #[cfg(test)]
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// Finds the agents and their profiles, and how each stands: your shell, the agents and their
+    /// files, all off the UI thread.
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let setup = self.setup.clone();
+        let loading = cx.background_executor().spawn(async move {
+            let found = (setup.find)();
+            let mut profiles = connect::profiles(&setup.home);
+            // An agent found with no config folder yet: its default, made on connect.
+            for agent in found.iter().filter(|agent| agent.program.is_some()) {
+                if !profiles.iter().any(|profile| profile.harness == agent.harness) {
+                    profiles
+                        .push(Profile { harness: agent.harness, folder: default_folder(&setup.home, agent.harness) });
+                }
+            }
+            profiles.sort_by_key(|profile| HARNESSES.iter().position(|harness| *harness == profile.harness));
+            let rows = profiles
+                .into_iter()
+                .map(|profile| Row { state: profile.state(&setup.atl), profile, busy: false })
+                .collect();
+            (found, rows, setup.atl.is_file())
+        });
+        self._loading = Some(cx.spawn(async move |this, cx| {
+            let (found, rows, atl_found) = loading.await;
+            let _ = this.update(cx, |view, cx| {
+                view.found = Some(found);
+                view.rows = rows;
+                view.atl_found = atl_found;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Connects a row's profile, off the UI thread.
+    pub fn connect(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.change(index, true, cx);
+    }
+
+    /// Disconnects a row's profile, off the UI thread.
+    pub fn disconnect(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.change(index, false, cx);
+    }
+
+    fn change(&mut self, index: usize, connect: bool, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get_mut(index).filter(|row| !row.busy) else { return };
+        row.busy = true;
+        cx.notify();
+        let (profile, atl, backups) = (row.profile.clone(), self.setup.atl.clone(), self.setup.backups.clone());
+        let changing = cx.background_executor().spawn(async move {
+            let done = if connect { profile.connect(&atl, &backups) } else { profile.disconnect(&backups) };
+            // What went wrong is the row's state, until it is tried again.
+            done.and_then(|()| profile.state(&atl))
+        });
+        cx.spawn(async move |this, cx| {
+            let state = changing.await;
+            let _ = this.update(cx, |view, cx| {
+                if let Some(row) = view.rows.get_mut(index) {
+                    (row.state, row.busy) = (state, false);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// How the version column says an agent: `claude · 2.1.335`, or not found, or not looked for yet.
+    fn version(&self, harness: Harness) -> String {
+        let Some(found) = &self.found else { return "looking\u{2026}".into() };
+        match found.iter().find(|agent| agent.harness == harness) {
+            Some(Found { version: Some(version), .. }) => format!("{} \u{b7} {version}", harness.name()),
+            Some(Found { program: Some(_), .. }) => harness.name().to_string(),
+            _ => "not found".into(),
+        }
+    }
+
+    fn row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> Div {
+        let harness = row.profile.harness;
+        let (state, state_colour) = match (&row.state, row.busy) {
+            (_, true) => ("\u{2026}", colour::TEXT_SECONDARY),
+            (Ok(Hooked::Yes), _) => ("connected", colour::TEXT),
+            (Ok(Hooked::No), _) => ("not connected", colour::TEXT_SECONDARY),
+            (Ok(Hooked::Stale), _) => ("moved", colour::TEXT_SECONDARY),
+            (Err(_), _) => ("not connected", colour::FAILED),
+        };
+        let (action, action_colour, connect) = match &row.state {
+            Ok(Hooked::Yes) => ("disconnect", colour::TEXT_SECONDARY, false),
+            Ok(Hooked::Stale) => ("reconnect", colour::YOU, true),
+            _ => ("connect", colour::YOU, true),
+        };
+        let button = div()
+            .id(("agent-action", index))
+            .debug_selector(move || format!("agent-action-{index}"))
+            .cursor_pointer()
+            .text_color(action_colour)
+            .on_click(cx.listener(move |view, _, _, cx| match connect {
+                true => view.connect(index, cx),
+                false => view.disconnect(index, cx),
+            }))
+            .child(action);
+        let name = div()
+            .flex()
+            .gap(px(space::S8))
+            .child(harness_title(harness))
+            .children(row.profile.label().map(|label| div().text_color(colour::TEXT_SECONDARY).child(label)));
+        let version = self.version(harness);
+        let version_selector = format!("agent-version-{}-{index}", harness.name());
+        // Connecting needs Atelier's `atl` for the hooks to run; disconnecting does not.
+        let offered = !row.busy && (self.atl_found || !connect);
+        let line = columns([
+            name.into_any_element(),
+            meta(version, colour::TEXT_SECONDARY).debug_selector(move || version_selector).into_any_element(),
+            meta(state.to_string(), state_colour).into_any_element(),
+            div().flex().justify_end().text_size(px(text::META)).children(offered.then_some(button)).into_any_element(),
+        ]);
+        let connected = matches!(row.state, Ok(Hooked::Yes) | Ok(Hooked::Stale));
+        let file = tilde(&row.profile.file(), Some(&self.setup.home));
+        let hooks = connected.then(|| {
+            let lines =
+                connect::described(harness).into_iter().map(|(event, word)| (event, format!("atl status {word}")));
+            let mut notes = vec![format!("in {file}")];
+            if harness == Harness::Codex {
+                notes.push("Codex asks once to trust these hooks, the next time it starts.".into());
+            }
+            details(lines.collect(), notes).debug_selector(move || format!("agent-hooks-{index}"))
+        });
+        let error = row.state.as_ref().err().map(|why| {
+            indented(meta(why.clone(), colour::FAILED).debug_selector(move || format!("agent-error-{index}")))
+        });
+        agent_row().child(line).children(hooks).children(error)
+    }
+
+    /// The "Other" row: the three commands any agent's own hooks can call, to copy.
+    fn other(&self, cx: &mut Context<Self>) -> Div {
+        let atl = self.setup.atl.to_string_lossy().into_owned();
+        let commands: Vec<(String, String)> = ["working", "waiting", "done"]
+            .iter()
+            .map(|word| (word.to_string(), format!("atl status {word}")))
+            .collect();
+        let copied = ["working", "waiting", "done"].map(|word| format!("{atl} status {word}")).join("\n");
+        let copy = div()
+            .id("agent-copy")
+            .debug_selector(|| "agent-copy".into())
+            .cursor_pointer()
+            .text_color(colour::YOU)
+            .on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))))
+            .child("copy");
+        let line = columns([
+            div().child("Other").into_any_element(),
+            meta("any CLI agent".into(), colour::TEXT_SECONDARY).into_any_element(),
+            meta("\u{b7}".into(), colour::TEXT_SECONDARY).into_any_element(),
+            div().flex().justify_end().text_size(px(text::META)).child(copy).into_any_element(),
+        ]);
+        let note = "call these from the agent\u{2019}s own hooks. TASK_ID is already set in every pane.".to_string();
+        agent_row().child(line).child(details(commands, vec![note]))
+    }
+}
+
+/// An agent's own name.
+fn harness_title(harness: Harness) -> &'static str {
+    match harness {
+        Harness::Claude => "Claude Code",
+        Harness::Pi => "pi",
+        Harness::Codex => "Codex",
+    }
+}
+
+/// Where an agent keeps its config when nothing says otherwise.
+fn default_folder(home: &std::path::Path, harness: Harness) -> PathBuf {
+    match harness {
+        Harness::Claude => home.join(".claude"),
+        Harness::Pi => home.join(".pi/agent"),
+        Harness::Codex => home.join(".codex"),
+    }
+}
+
+fn meta(words: String, colour: gpui::Rgba) -> Div {
+    div().text_size(px(text::META)).text_color(colour).child(SharedString::from(words))
+}
+
+fn agent_row() -> Div {
+    div()
+        .py(px(layout::AGENT_ROW_PAD))
+        .border_b(px(layout::HAIRLINE))
+        .border_color(colour::HAIRLINE)
+        .flex()
+        .flex_col()
+        .gap(px(layout::AGENT_ROW_GAP))
+}
+
+/// A row's four columns, shared as the mockup's twelve-column grid shares them.
+fn columns(cells: [gpui::AnyElement; 4]) -> Div {
+    let cells = cells
+        .into_iter()
+        .zip(layout::AGENT_COLUMNS)
+        .map(|(cell, share)| div().flex_basis(px(0.)).flex_grow(share).min_w_0().child(cell));
+    div().flex().items_baseline().gap(px(layout::AGENT_COLUMN_GAP)).children(cells)
+}
+
+/// What sits under a row's name column onwards: from the fourth of twelve columns.
+fn indented(child: Div) -> Div {
+    let [name, ..] = layout::AGENT_COLUMNS;
+    let total: f32 = layout::AGENT_COLUMNS.iter().sum();
+    div()
+        .flex()
+        .gap(px(layout::AGENT_COLUMN_GAP))
+        .child(div().flex_basis(px(0.)).flex_grow(name))
+        .child(div().flex_basis(px(0.)).flex_grow(total - name).min_w_0().child(child))
+}
+
+/// A row's details: each event and what it runs, then its notes.
+fn details(lines: Vec<(String, String)>, notes: Vec<String>) -> Div {
+    let lines = lines.into_iter().map(|(event, command)| {
+        div()
+            .flex()
+            .gap(px(space::S16))
+            .child(div().flex_none().w(px(layout::HOOK_EVENT_WIDTH)).text_color(colour::TEXT_SECONDARY).child(event))
+            .child(command)
+    });
+    let notes = notes.into_iter().map(|note| div().pt(px(space::S4)).text_color(colour::TEXT_SECONDARY).child(note));
+    indented(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(layout::HOOK_LINE_GAP))
+            .text_size(px(text::META))
+            .children(lines)
+            .children(notes),
+    )
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tab = div()
+            .py(px(layout::SIDEBAR_ITEM_PAD.0))
+            .px(px(layout::SIDEBAR_ITEM_PAD.1))
+            .rounded(px(layout::RADIUS))
+            .bg(colour::SELECTED)
+            .child("Agents");
+        let nav = div()
+            .flex_none()
+            .w(px(layout::SETTINGS_NAV_WIDTH))
+            .p(px(space::S16))
+            .border_r(px(layout::HAIRLINE))
+            .border_color(colour::HAIRLINE)
+            .flex()
+            .flex_col()
+            .child(tab);
+        let rows: Vec<Div> = self.rows.iter().enumerate().map(|(index, row)| self.row(index, row, cx)).collect();
+        // An agent not on this Mac, and no config of it either: said, with nothing to do.
+        let missing: Vec<Div> = HARNESSES
+            .iter()
+            .filter(|harness| self.found.is_some() && !self.rows.iter().any(|row| row.profile.harness == **harness))
+            .map(|harness| {
+                agent_row().child(columns([
+                    div().child(harness_title(*harness)).into_any_element(),
+                    meta(self.version(*harness), colour::TEXT_SECONDARY).into_any_element(),
+                    meta("\u{b7}".into(), colour::TEXT_SECONDARY).into_any_element(),
+                    div().into_any_element(),
+                ]))
+            })
+            .collect();
+        let heading = div()
+            .pb(px(layout::FIELD_LABEL_GAP))
+            .border_b(px(layout::HAIRLINE))
+            .border_color(colour::HAIRLINE)
+            .text_size(px(text::META))
+            .text_color(colour::TEXT_SECONDARY)
+            .child("agents");
+        let looking =
+            self.found.is_none().then(|| agent_row().child(meta("looking\u{2026}".into(), colour::TEXT_SECONDARY)));
+        let atl = self.setup.atl.display();
+        let missing_atl = (!self.atl_found).then(|| {
+            let why = format!("atl is not beside Atelier ({atl}): hooks would run nothing. Build it, then connect.");
+            agent_row().child(meta(why, colour::FAILED).debug_selector(|| "atl-missing".into()))
+        });
+        let section = div()
+            .flex()
+            .flex_col()
+            .child(heading)
+            .children(looking)
+            .children(missing_atl)
+            .children(rows)
+            .children(missing)
+            .when(self.found.is_some(), |section| section.child(self.other(cx)));
+        let (pad_y, pad_x) = layout::SETTINGS_PAD;
+        let main = div()
+            .id("settings-main")
+            .flex_1()
+            .min_w_0()
+            .overflow_y_scroll()
+            .py(px(pad_y))
+            .px(px(pad_x))
+            .flex()
+            .flex_col()
+            .gap(px(layout::SETTINGS_SECTION_GAP))
+            .child(section);
+        div()
+            .size_full()
+            .flex()
+            .bg(colour::GROUND)
+            .text_color(colour::TEXT)
+            .text_size(px(text::BODY))
+            .child(nav)
+            .child(main)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+
+    const YOURS: &str = "{\n  \"model\": \"opus\"\n}\n";
+
+    fn setup(home: &TempDir) -> Setup {
+        let atl = home.0.join("Atelier.app/Contents/MacOS/atl");
+        std::fs::create_dir_all(atl.parent().unwrap()).unwrap();
+        std::fs::write(&atl, "").unwrap();
+        let found = |harness, version: Option<&str>| Found {
+            harness,
+            program: version.map(|_| PathBuf::from("/usr/local/bin/agent")),
+            version: version.map(String::from),
+        };
+        let agents = vec![
+            found(Harness::Claude, Some("2.1.335")),
+            found(Harness::Pi, Some("1.7.0")),
+            found(Harness::Codex, None),
+        ];
+        Setup {
+            home: home.0.clone(),
+            atl,
+            backups: home.0.join("support/backups"),
+            find: Arc::new(move || agents.clone()),
+        }
+    }
+
+    fn settle(view: &Entity<SettingsView>, cx: &mut VisualTestContext, done: impl Fn(&SettingsView) -> bool) -> bool {
+        for _ in 0..300 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            if view.read_with(cx, |view, _| done(view)) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[gpui::test]
+    fn each_profile_is_a_row_that_connects_and_disconnects_exactly(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let home = TempDir::new();
+        home.write(".claude/settings.json", YOURS);
+        home.write(".claude-personal/settings.json", YOURS);
+        std::fs::create_dir_all(home.0.join(".pi/agent")).unwrap();
+        let setup = setup(&home);
+        let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        assert!(settle(&view, cx, |view| view.rows().len() == 3), "work and personal Claude, pi");
+        let rows: Vec<(Harness, String)> = view.read_with(cx, |view, _| {
+            view.rows()
+                .iter()
+                .map(|row| {
+                    (row.profile.harness, row.profile.folder.file_name().unwrap().to_string_lossy().into_owned())
+                })
+                .collect()
+        });
+        assert_eq!(
+            rows,
+            [
+                (Harness::Claude, ".claude".into()),
+                (Harness::Claude, ".claude-personal".into()),
+                (Harness::Pi, "agent".into())
+            ]
+        );
+        assert!(cx.debug_bounds("agent-version-claude-0").is_some());
+
+        let connect = cx.debug_bounds("agent-action-1").expect("personal Claude's connect");
+        cx.simulate_click(connect.center(), gpui::Modifiers::default());
+        assert!(settle(&view, cx, |view| matches!(view.rows()[1].state, Ok(Hooked::Yes))));
+        let written = std::fs::read_to_string(home.0.join(".claude-personal/settings.json")).unwrap();
+        assert!(written.contains("status working --harness claude"), "{written}");
+        assert_eq!(std::fs::read_to_string(home.0.join(".claude/settings.json")).unwrap(), YOURS, "only that one");
+        assert!(cx.debug_bounds("agent-hooks-1").is_some(), "a connected row lists what it wrote");
+
+        let disconnect = cx.debug_bounds("agent-action-1").expect("its disconnect");
+        cx.simulate_click(disconnect.center(), gpui::Modifiers::default());
+        assert!(settle(&view, cx, |view| matches!(view.rows()[1].state, Ok(Hooked::No))));
+        assert_eq!(
+            std::fs::read_to_string(home.0.join(".claude-personal/settings.json")).unwrap(),
+            YOURS,
+            "byte for byte"
+        );
+    }
+
+    #[gpui::test]
+    fn without_atl_beside_atelier_nothing_connects_and_it_says_why(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let home = TempDir::new();
+        home.write(".claude/settings.json", YOURS);
+        let mut setup = setup(&home);
+        std::fs::remove_file(&setup.atl).unwrap();
+        setup.atl = home.0.join("nowhere/atl");
+        let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        assert!(settle(&view, cx, |view| !view.rows().is_empty()));
+        assert!(cx.debug_bounds("agent-action-0").is_none(), "no connect to hooks that would run nothing");
+        assert!(cx.debug_bounds("atl-missing").is_some());
+    }
+
+    #[gpui::test]
+    fn a_config_that_cannot_be_read_says_why_and_stays(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let home = TempDir::new();
+        home.write(".claude/settings.json", "{ broken");
+        let setup = setup(&home);
+        let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        assert!(settle(&view, cx, |view| !view.rows().is_empty()));
+        let connect = cx.debug_bounds("agent-action-0").expect("connect");
+        cx.simulate_click(connect.center(), gpui::Modifiers::default());
+        assert!(settle(&view, cx, |view| view.rows()[0].state.is_err()), "said");
+        assert_eq!(std::fs::read_to_string(home.0.join(".claude/settings.json")).unwrap(), "{ broken");
+        assert!(cx.debug_bounds("agent-error-0").is_some());
+    }
+}
