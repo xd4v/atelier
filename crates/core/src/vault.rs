@@ -322,6 +322,35 @@ impl Vault {
         }
     }
 
+    /// Makes one file (`path`, relative to the root) what it is in `from`: its task or its absence,
+    /// a board's columns, its problem. For a reload that must not undo what was read after it
+    /// began. Returns its board.
+    pub fn keep(&mut self, from: &Vault, path: &Path) -> Option<String> {
+        match from.problems.get(path) {
+            Some(message) => self.problems.insert(path.to_path_buf(), message.clone()),
+            None => self.problems.remove(path),
+        };
+        match kind(path) {
+            Kind::Task(board, stem) => {
+                self.forget_task(board, stem);
+                let task = TaskId::parse(stem).ok().and_then(|id| from.boards.get(board)?.tasks.get(&id));
+                if let Some(task) = task {
+                    self.ids.entry(task.id.clone()).or_default().insert(board.to_string());
+                    self.board_mut(board).tasks.insert(task.id.clone(), task.clone());
+                } else if from.problems.contains_key(path) {
+                    self.board_mut(board);
+                }
+                Some(board.to_string())
+            }
+            Kind::Config(board) => {
+                let config = from.boards.get(board).map(|b| b.config.clone()).unwrap_or_default();
+                self.board_mut(board).config = config;
+                Some(board.to_string())
+            }
+            Kind::Board(_) | Kind::Other => None,
+        }
+    }
+
     fn insert(&mut self, parsed: Parsed) -> Option<String> {
         match parsed {
             Parsed::Config { board, config } => {
@@ -577,6 +606,33 @@ mod tests {
         let (_, task) = vault.find(&id("undo-task-moves")).unwrap();
         assert_eq!((task.status.as_deref(), task.modified), (Some("done"), Some(now)));
         assert_eq!(vault.set_status(&id("nowhere"), "done", now), None, "no such task");
+    }
+
+    #[test]
+    fn one_file_is_kept_from_another_vault_and_nothing_else() {
+        // `newer` knows more about some files than `vault`, read from disk a moment earlier.
+        let mut vault = sample();
+        let mut newer = sample();
+        newer.apply(written("boards/monom-core/undo-task-moves.md", &task("Undo", "done")));
+        newer.apply(written("boards/monom-core/drag-cards.md", &task("Drag", "done")));
+        newer.apply(Change::Removed { path: "boards/website/landing-page.md".into() });
+        newer.apply(written("boards/monom-core/board.yml", "columns: [todo, done]\n"));
+        newer.apply(written("boards/new/broken.md", "---\nstatus: [\n"));
+
+        assert_eq!(vault.keep(&newer, Path::new("boards/monom-core/undo-task-moves.md")), Some("monom-core".into()));
+        let status = |vault: &Vault, task: &str| vault.find(&id(task)).ok().and_then(|(_, t)| t.status.clone());
+        assert_eq!(status(&vault, "undo-task-moves").as_deref(), Some("done"));
+        assert_eq!(status(&vault, "drag-cards").as_deref(), Some("in-progress"), "only the file named");
+
+        assert_eq!(vault.keep(&newer, Path::new("boards/website/landing-page.md")), Some("website".into()));
+        assert!(vault.find(&id("landing-page")).is_err(), "gone there, gone here");
+
+        vault.keep(&newer, Path::new("boards/monom-core/board.yml"));
+        assert_eq!(vault.board("monom-core").unwrap().config().columns, ["todo", "done"]);
+
+        vault.keep(&newer, Path::new("boards/new/broken.md"));
+        assert!(problem_paths(&vault).contains(&"boards/new/broken.md".into()), "a problem comes with its file");
+        assert_eq!(vault.keep(&newer, Path::new("notes.txt")), None);
     }
 
     #[test]

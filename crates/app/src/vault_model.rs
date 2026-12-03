@@ -130,7 +130,13 @@ impl VaultModel {
             }
             Update::Reload(Ok(vault), seq) => {
                 self.reloaded = seq;
-                self.vault = vault;
+                let before = std::mem::replace(&mut self.vault, vault);
+                // A file read after the reload began, or a move still being written, is newer
+                // than the reload: kept as the screen had it.
+                self.applied.retain(|_, read| *read > seq);
+                for path in self.applied.keys().chain(self.moves.keys()) {
+                    self.vault.keep(&before, path);
+                }
                 self.trouble = None;
                 cx.emit(VaultChanged(None));
             }
@@ -264,8 +270,9 @@ fn problems_note(problems: &[Problem]) -> Option<String> {
     })
 }
 
-/// A file as read from disk, numbered in the order reads finished: a later read of a file is at
-/// least as new, so an older one arriving after it is dropped.
+/// A file as read from disk, numbered in the order reads began: a read begun later sees the file at
+/// least as new, so one begun earlier and arriving after it is dropped. (Numbered as they finished,
+/// a slow read of the file as it was would outrank a quick one of the file as it is.)
 pub(crate) struct Read {
     pub change: Change,
     pub seq: u64,
@@ -283,10 +290,10 @@ impl Read {
     }
 }
 
-/// Reads finished so far, in this process.
+/// Reads begun so far, in this process.
 static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// The number of a read just finished: higher than every earlier one.
+/// The number of a read about to begin: higher than every earlier one.
 fn next_read() -> u64 {
     READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
 }
@@ -301,8 +308,8 @@ fn read(root: &Path, events: Vec<Event>) -> Update {
         match refresh_for(root, &event.path, event.rescan) {
             Refresh::Ignore => {}
             Refresh::Reload => {
-                let vault = Vault::load(root);
-                return Update::Reload(vault, next_read());
+                let seq = next_read();
+                return Update::Reload(Vault::load(root), seq);
             }
             Refresh::File(path) => {
                 files.insert(path);
@@ -322,17 +329,18 @@ fn read(root: &Path, events: Vec<Event>) -> Update {
 /// One board file as it now is on disk (`path` relative to `root`): its contents and time, or
 /// gone; and why, if it is there but cannot be read.
 fn read_file(root: &Path, path: PathBuf) -> (Read, Option<String>) {
+    let seq = next_read();
     let read = std::fs::File::open(root.join(&path)).and_then(|mut file| {
         let mut contents = String::new();
         std::io::Read::read_to_string(&mut file, &mut contents)?;
         Ok((contents, file.metadata().and_then(|m| m.modified()).ok()))
     });
     match read {
-        Ok((contents, modified)) => (Read::now(Change::Written { path, contents, modified }), None),
+        Ok((contents, modified)) => (Read { change: Change::Written { path, contents, modified }, seq }, None),
         Err(e) => {
             let why =
                 (e.kind() != std::io::ErrorKind::NotFound).then(|| format!("cannot read {}: {e}", path.display()));
-            (Read::now(Change::Removed { path }), why)
+            (Read { change: Change::Removed { path }, seq }, why)
         }
     }
 }
@@ -382,6 +390,25 @@ pub mod tests {
         gather(&mut pending, vec![event(1)], root);
         assert_eq!(pending.len(), 1, "once a reload is due, nothing more is kept");
         assert!(matches!(read(root, pending), Update::Reload(..)));
+    }
+
+    #[test]
+    fn a_read_ranks_from_when_it_began_not_when_it_ended() {
+        // A pipe holds the read open until the test writes to it: a read begun before another
+        // can end after it, and must still rank below it (a watcher's read of a file as it was,
+        // ending after a move's read of the file as it is).
+        let dir = TempDir::new();
+        let status = std::process::Command::new("mkfifo").arg(dir.0.join("one.md")).status().unwrap();
+        assert!(status.success());
+        let root = dir.0.clone();
+        let reading = std::thread::spawn(move || read_file(&root, "one.md".into()).0);
+        // Opening a pipe to write waits for its reader: from here the read has begun.
+        let mut pipe = std::fs::OpenOptions::new().write(true).open(dir.0.join("one.md")).unwrap();
+        let later = next_read();
+        std::io::Write::write_all(&mut pipe, b"---\nstatus: todo\n---\n").unwrap();
+        drop(pipe);
+        let read = reading.join().unwrap();
+        assert!(read.seq < later, "a read begun earlier ranks {} over {later}", read.seq);
     }
 
     #[test]
@@ -438,6 +465,38 @@ pub mod tests {
         let on_disk = std::fs::read_to_string(vault.0.join("boards/b/one.md")).unwrap();
         assert!(on_disk.contains("status: done"), "{on_disk}");
         assert_eq!(status(&model, cx, "one").as_deref(), Some("done"));
+    }
+
+    #[gpui::test]
+    fn a_reload_never_lands_over_a_newer_read(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
+        let model = model(cx, &vault);
+        // A reload begins and reads the file as it was; the file changes and is read again,
+        // and that read is applied first.
+        let seq = next_read();
+        let reloaded = Vault::load(&vault.0);
+        let done = TASK.replace("status: todo", "status: done");
+        let change = Change::Written { path: "boards/b/one.md".into(), contents: done, modified: None };
+        model.update(cx, |model, cx| {
+            model.apply(Update::Files { changes: vec![Read::now(change)], unreadable: Vec::new() }, cx);
+            model.apply(Update::Reload(reloaded, seq), cx);
+        });
+        assert_eq!(status(&model, cx, "one").as_deref(), Some("done"));
+    }
+
+    #[gpui::test]
+    fn a_reload_keeps_a_move_being_written(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
+        let model = model(cx, &vault);
+        let id = TaskId::parse("one").unwrap();
+        model.update(cx, |model, cx| {
+            model.move_task(&id, "done", cx);
+            // Read before the move is written: the file still says todo.
+            model.apply(Update::Reload(Vault::load(&vault.0), next_read()), cx);
+        });
+        assert_eq!(status(&model, cx, "one").as_deref(), Some("done"), "while it is written");
+        cx.run_until_parked();
+        assert_eq!(status(&model, cx, "one").as_deref(), Some("done"), "once written");
     }
 
     #[gpui::test]
