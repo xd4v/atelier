@@ -163,6 +163,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - Focus moves between panes by direction (⌥⌘ + arrow): the nearest pane on that side, then the one overlapping most. ⌃⇧H / J / K / L move the focused pane's nearest divider that way, 5% of its split a press; ⌃⇧⌘= evens out the splits, nested ones included; ⌘R renames the pane in its header (Return or clicking away keeps the name, Escape leaves it), and the name lives with the pane.
 - With more than one pane, the focused one is drawn at full strength and the others at 65%, so where you are reads at a glance (the caret alone does not).
 - Panes meet on a 1 px hairline, grabbed across 7 px; no pane gets smaller than 176 × 120 px (about 20 columns and 2 rows). A pane's new size reaches its program once it has held still for 100 ms, so a drag costs one resize. A pane closes when its program exits, except the last, which shows how it ended.
+- **⇧⌘T reopens the pane you last closed** in this space; pressed again, the one before (the last 10, kept while the app runs). It comes back where it was: beside the same pane at the same ratio while that pane is still there, else split right of the focused one. A shell reopens in its last folder, under its name; an agent pane resumes its session and comes back waiting on you, as on relaunch. Its old output does not come back: its program has ended.
 - **Pane header:** for an agent, its harness and model plus its state on the right (`● Claude Opus 5.5 high · thinking`, `● Claude Haiku 5.5 · needs permission`); for a shell, `zsh`; for the task file, `drag-cards.md` with edit and preview icons.
 - Several agents can work in one space; each pane carries its own state.
 - **A running command says so.** The pane header shows it with its elapsed time (`cargo test · 2m 14s`), and `quiet 1m` in grey once it has printed nothing for 60 seconds: slow keeps printing, stuck goes quiet. The task row's meta line says the same (`task-store · cargo test · 4m`).
@@ -221,6 +222,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | **panes** | |
   | Split right / down | ⌘D / ⇧⌘D |
   | Close pane | ⌘W |
+  | Reopen closed pane | ⇧⌘T |
   | Focus pane left / right / up / down | ⌥⌘← / ⌥⌘→ / ⌥⌘↑ / ⌥⌘↓ |
   | Resize pane | ⌃⇧H / J / K / L |
   | Even out splits | ⌃⇧⌘= |
@@ -534,7 +536,7 @@ Still to draw:
 7. ~~**Away from the window:** the macOS notification and Dock badge when an agent starts waiting.~~ Drawn: `atelier-notifications` (§7).
 8. **Settings → General.**
 9. **Light theme.**
-10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 25, in the same four groups.
+10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 26, in the same four groups.
 11. **Find in a terminal pane** (§6 Open).
 12. **The file reader** (§6 Space, ⌘-click). A brief: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).
 

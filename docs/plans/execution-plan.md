@@ -194,6 +194,15 @@ regression is a number, not a feeling.
 - **Plan first because:** it sits in every user's shell startup; a mistake there breaks their
   terminal.
 
+### M1.7 Reopen a closed pane · GO · §6 Space
+- In `core::space`, pure and tested: a stack of the last 10 closed panes per space (place, ratio,
+  folder, name, agent session id) and where one goes back (beside its old sibling at its old
+  ratio, sibling gone, nested splits, a space down to one pane). ⇧⌘T in the M1.4 keymap.
+- A shell reopens in its last folder; an agent pane needs M3.3's resume, so until then it
+  reopens as a shell in its folder.
+- **Done when:** close three panes, ⇧⌘T three times, and the layout matches the one before the
+  first close, ratios included.
+
 ---
 
 ## Phase 2: Boards
@@ -287,7 +296,8 @@ regression is a number, not a feeling.
   disconnect removes exactly those.
 - Resume per harness: `atl status` forwards the session id from the hook payload into the space
   file; opening the space runs the harness's resume command (`claude --resume <session>`, pi's
-  equivalent) and the pane comes back waiting on you (§6 Space, restore on relaunch).
+  equivalent) and the pane comes back waiting on you (§6 Space, restore on relaunch). ⇧⌘T on a
+  closed agent pane (M1.7) resumes it the same way.
 - **Then revisit shell scrollback** (David, after M1.5): §6 keeps it unsaved (size and secrets).
   With agents resuming, ask whether plain shells coming back blank still feels wrong; if so, plan
   the last ~1000 lines per pane, owner-only, shown above a hairline, as a change to §6.
@@ -367,7 +377,7 @@ Each matches its mockup by screenshot.
 - [ ] **M5.2 Views and the filter query**, New view on ⌘F from a board · PLAN FIRST (the query grammar) · `atelier-board-views-menu`, `atelier-new-view`
 - [ ] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu`
-- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 25 first (§18 item 10); rebinding edits the M1.4 keymap
+- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 26 first (§18 item 10); rebinding edits the M1.4 keymap
 - [ ] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · blocked on M3.2, M2.3 and a signed bundle: `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, diff, General, light theme** · DESIGN FIRST (§18)
 
