@@ -100,6 +100,9 @@ pub struct TerminalView {
     running: Option<(Instant, Instant, Running)>,
     /// Draws the header again when the running command's label next reads differently.
     _running_tick: Option<Task<()>>,
+    /// How many times it has, for tests.
+    #[cfg(test)]
+    running_ticks: usize,
     /// What the header says: the program, or your shell, unless the pane was named.
     title: SharedString,
     name: Option<SharedString>,
@@ -251,6 +254,8 @@ impl TerminalView {
             agent: None,
             running: None,
             _running_tick: None,
+            #[cfg(test)]
+            running_ticks: 0,
             title,
             name: None,
             renaming: None,
@@ -432,6 +437,12 @@ impl TerminalView {
         }
     }
 
+    /// Whether the pane's program has ended.
+    #[cfg(test)]
+    pub fn exited(&self) -> bool {
+        self.exit_code.is_some()
+    }
+
     /// What the header says of the command running, if one is.
     #[cfg(test)]
     pub fn running_label(&self) -> Option<String> {
@@ -462,16 +473,25 @@ impl TerminalView {
         });
         let changed =
             current.as_ref().map(|(_, _, shown, _)| shown) != self.running.as_ref().map(|(_, _, shown)| shown);
-        self._running_tick = current.as_ref().map(|(_, _, shown, last_output)| {
-            let wait = agents::until_label_changes(shown.started, *last_output, now);
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |view, cx| {
-                    view.check_running(cx);
-                    cx.notify();
-                });
-            })
-        });
+        // One timer pending at a time, not one per frame of output: armed when there is none, or
+        // what is shown changed. When it fires it looks again, and arms the next.
+        if changed || self._running_tick.is_none() {
+            self._running_tick = current.as_ref().map(|(_, _, shown, last_output)| {
+                let wait = agents::until_label_changes(shown.started, *last_output, now);
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, |view, cx| {
+                        #[cfg(test)]
+                        {
+                            view.running_ticks += 1;
+                        }
+                        view._running_tick = None;
+                        view.check_running(cx);
+                        cx.notify();
+                    });
+                })
+            });
+        }
         self.running = current.map(|(started, output, shown, _)| (started, output, shown));
         if changed {
             cx.emit(RunningChanged(self.running.as_ref().map(|(_, _, shown)| shown.clone())));
@@ -735,7 +755,7 @@ impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The pane's agent: its dot before the name, what it said at the right (`thinking`).
         let agent_dot = self.agent.map(|report| {
-            let state = if report.waits() { DotState::Waiting } else { DotState::Thinking };
+            let state = DotState::from(report.lit());
             let id = SharedString::from(format!("pane-agent-{}", cx.entity_id()));
             div().debug_selector(|| "pane-agent".into()).child(dot(state, id, cx.reduce_motion()))
         });
@@ -1425,6 +1445,26 @@ mod tests {
         let told = told.borrow();
         assert_eq!(told.len(), 1, "told once, not every frame: {told:?}");
         assert_eq!(told[0].as_ref().and_then(|running| running.line.as_deref()), Some("cargo test"));
+    }
+
+    #[gpui::test]
+    fn a_running_command_s_count_moves_on_with_no_output_to_draw_it(cx: &mut TestAppContext) {
+        let script = "printf 'ready\\033]133;C;cmdline_url=sleep\\007'; sleep 5";
+        let (view, cx) = pane(script, "ready", cx);
+        let label = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.running_label())
+        };
+        assert!(wait_for(&view, cx, |view, cx| label(view, cx).is_some()));
+        // Nothing more comes out: only the header's own timer draws it again, each second.
+        let ticks = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.running_ticks);
+        let before = ticks(cx);
+        // Timers run on the test's clock: moved on as real time is.
+        for _ in 0..22 {
+            std::thread::sleep(Duration::from_millis(100));
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        assert!(ticks(cx) >= before + 2, "drawn again at 1s and 2s: {} ticks", ticks(cx) - before);
     }
 
     #[gpui::test]

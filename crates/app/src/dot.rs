@@ -3,6 +3,8 @@
 
 use gpui::{Animation, AnimationExt, AnyElement, ElementId, IntoElement, Rgba, Styled, div, px};
 
+use atelier_core::agents::Lit;
+
 use crate::theme::colour;
 use crate::theme::motion::BREATH_FLOOR;
 use crate::theme::{layout, motion};
@@ -17,6 +19,16 @@ pub enum DotState {
     Waiting,
     /// You signed. It goes quiet: solid dark grey.
     Signed,
+}
+
+impl From<Lit> for DotState {
+    /// An agent's dot: working breathes lime, waiting on you is blue.
+    fn from(lit: Lit) -> DotState {
+        match lit {
+            Lit::Working => DotState::Thinking,
+            Lit::Waiting => DotState::Waiting,
+        }
+    }
 }
 
 /// How a dot is drawn: a fill or a ring, and whether it breathes.

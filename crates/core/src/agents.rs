@@ -29,6 +29,11 @@ impl Report {
         self != Report::Working
     }
 
+    /// The dot it lights.
+    pub fn lit(self) -> Lit {
+        if self.waits() { Lit::Waiting } else { Lit::Working }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Report::Working => "working",
@@ -237,15 +242,18 @@ impl Agents {
         counted
     }
 
-    /// One dot per agent among the tasks `belongs` takes (a board's), working ones first.
-    pub fn dots(&self, belongs: impl Fn(&TaskId) -> bool) -> Vec<Lit> {
-        let mut dots: Vec<Lit> = self
-            .panes
-            .iter()
-            .filter(|((task, _), _)| belongs(task))
-            .map(|(_, agent)| if agent.report.waits() { Lit::Waiting } else { Lit::Working })
-            .collect();
-        dots.sort();
+    /// One dot per agent, grouped as `group` says (its task's board), working ones first: every
+    /// board's in one pass over the agents.
+    pub fn dots_by<K: Ord>(&self, group: impl Fn(&TaskId) -> Option<K>) -> BTreeMap<K, Vec<Lit>> {
+        let mut dots: BTreeMap<K, Vec<Lit>> = BTreeMap::new();
+        for ((task, _), agent) in &self.panes {
+            if let Some(key) = group(task) {
+                dots.entry(key).or_default().push(agent.report.lit());
+            }
+        }
+        for lits in dots.values_mut() {
+            lits.sort();
+        }
         dots
     }
 
@@ -347,8 +355,13 @@ mod tests {
         agents.report(&task("a"), PaneId(1), Report::Working, at(2));
         agents.report(&task("b"), PaneId(0), Report::NeedsYou, at(3));
         agents.report(&task("c"), PaneId(0), Report::Working, at(4));
-        let on_board = |id: &TaskId| id.as_str() != "c";
-        assert_eq!(agents.dots(on_board), [Lit::Working, Lit::Waiting, Lit::Waiting], "working first");
+        let board_of = |id: &TaskId| if id.as_str() == "c" { Some("other") } else { Some("main") };
+        let dots = agents.dots_by(board_of);
+        assert_eq!(dots["main"], [Lit::Working, Lit::Waiting, Lit::Waiting], "working first");
+        assert_eq!(dots["other"], [Lit::Working]);
+        assert_eq!(agents.dots_by(|_| None::<&str>).len(), 0, "a task on no board shows nowhere");
+        assert_eq!(Report::Done.lit(), Lit::Waiting);
+        assert_eq!(Report::Working.lit(), Lit::Working);
         assert_eq!(agents.counts(), (2, 2), "2 working, 2 waiting on you");
     }
 

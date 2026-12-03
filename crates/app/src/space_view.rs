@@ -478,6 +478,8 @@ impl SpaceView {
         });
         let subscriptions = vec![
             cx.subscribe_in(&terminal, window, move |space, _, _: &Exited, window, cx| {
+                // Its agent ended with its program, even in the last pane, which stays to show how.
+                space.agent_gone(pane, cx);
                 space.close(pane, window, cx);
             }),
             cx.subscribe(&terminal, |_, _, _: &Bell, cx| cx.emit(Rang)),
@@ -498,6 +500,14 @@ impl SpaceView {
         ];
         self.panes.insert(pane, terminal);
         self._subscriptions.insert(pane, subscriptions);
+    }
+
+    /// A pane's program is gone (it ended, or its pane closed): so is its agent.
+    fn agent_gone(&self, pane: PaneId, cx: &mut Context<Self>) {
+        if let (Some(task), Some(agents)) = (&self.task, cx.try_global::<AgentsHandle>()) {
+            let agents = agents.0.clone();
+            agents.update(cx, |agents, cx| agents.closed(task, pane, cx));
+        }
     }
 
     /// Tells each terminal what its pane's agent last said, for its header.
@@ -554,11 +564,8 @@ impl SpaceView {
             // Saved before it goes, unsaved edits included.
             view.update(cx, |view, cx| view.save_in_background(cx)).detach();
         }
-        if self.panes.remove(&pane).is_some()
-            && let (Some(task), Some(agents)) = (&self.task, cx.try_global::<AgentsHandle>())
-        {
-            let agents = agents.0.clone();
-            agents.update(cx, |agents, cx| agents.closed(task, pane, cx));
+        if self.panes.remove(&pane).is_some() {
+            self.agent_gone(pane, cx);
         }
         self.opened_in.remove(&pane);
         self.agents.remove(&pane);
@@ -1088,6 +1095,40 @@ mod tests {
         settle(cx);
         assert_eq!(agents.read_with(cx, |agents, _| agents.agents().counts()), (0, 0), "gone with its pane");
         assert!(report(cx).is_err());
+    }
+
+    #[gpui::test]
+    fn an_agent_whose_program_ends_in_the_last_pane_goes_dark(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        // A space of one pane: when its program ends, the pane stays, saying how.
+        space_file::save(&vault.0, &task(), &SavedSpace { layout: Layout::default(), panes: Default::default() })
+            .unwrap();
+        with_keymap(cx);
+        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
+        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
+        let program = Some(("/bin/sh".to_string(), vec!["-c".into(), "sleep 0.3".into()]));
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let model = model(cx, &vault.0);
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+        });
+        agents.update(cx, |agents, cx| {
+            agents.report(&task(), PaneId(0), atelier_core::agents::Report::Working, SystemTime::now(), cx).unwrap()
+        });
+        let ended = |cx: &mut VisualTestContext| {
+            space.read_with(cx, |space, cx| space.focused_terminal().is_some_and(|t| t.read(cx).exited()))
+        };
+        for _ in 0..300 {
+            settle_quick(cx);
+            if ended(cx) {
+                break;
+            }
+        }
+        assert!(ended(cx), "its program ended");
+        settle_quick(cx);
+        assert_eq!(panes(&space, cx).len(), 1, "the last pane stays");
+        assert_eq!(agents.read_with(cx, |agents, _| agents.agents().counts()), (0, 0), "its agent ended with it");
     }
 
     #[gpui::test]

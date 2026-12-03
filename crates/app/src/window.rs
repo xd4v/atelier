@@ -57,6 +57,11 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         Box::new(move |_, cx| {
             let shown = workspace.read(cx).board().read(cx).board().map(String::from);
             let names: Vec<String> = model.read(cx).vault().boards().map(|b| b.name().to_string()).collect();
+            // Every board's agents, in one pass.
+            let dots = cx.try_global::<AgentsHandle>().map_or_else(Default::default, |agents| {
+                let vault = model.read(cx).vault();
+                agents.0.read(cx).agents().dots_by(|task| vault.board_of(task).map(String::from))
+            });
             let entries = names.into_iter().map(|name| {
                 let selected = shown.as_deref() == Some(name.as_str());
                 let (workspace, open, selector) = (workspace.clone(), name.clone(), format!("sidebar-{name}"));
@@ -74,7 +79,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .items_center()
                     .gap(px(layout::SIDEBAR_ITEM_GAP))
                     .child(SharedString::from(name.clone()))
-                    .child(board_dots(&name, &model, cx))
+                    .child(board_dots(&name, dots.get(&name).map(Vec::as_slice).unwrap_or_default(), cx))
             });
             div().flex().flex_col().text_size(px(text::BODY)).children(entries).into_any_element()
         })
@@ -168,27 +173,13 @@ pub fn first_run_window(
 }
 
 /// A board's agents in the sidebar: a dot each, working ones first (decisions.md §7).
-fn board_dots(board: &str, model: &Entity<VaultModel>, cx: &App) -> gpui::AnyElement {
-    let Some(agents) = cx.try_global::<AgentsHandle>() else { return div().into_any_element() };
-    let vault = model.read(cx).vault();
-    let lit = agents.0.read(cx).agents().dots(|task| vault.board_of(task) == Some(board));
-    let dots = lit.into_iter().take(layout::SIDEBAR_MAX_DOTS).enumerate().map(|(index, lit)| {
+fn board_dots(board: &str, lit: &[Lit], cx: &App) -> gpui::AnyElement {
+    let dots = lit.iter().take(layout::SIDEBAR_MAX_DOTS).enumerate().map(|(index, lit)| {
         let selector = format!("sidebar-dot-{board}-{index}");
-        div().debug_selector(move || selector).child(dot(
-            lit_state(lit),
-            SharedString::from(format!("sidebar-{board}-{index}")),
-            cx.reduce_motion(),
-        ))
+        let id = SharedString::from(format!("sidebar-{board}-{index}"));
+        div().debug_selector(move || selector).child(dot(DotState::from(*lit), id, cx.reduce_motion()))
     });
     div().ml_auto().flex().gap(px(layout::DOT_GAP)).children(dots).into_any_element()
-}
-
-/// How a lit dot draws.
-pub fn lit_state(lit: Lit) -> DotState {
-    match lit {
-        Lit::Working => DotState::Thinking,
-        Lit::Waiting => DotState::Waiting,
-    }
 }
 
 /// What the status bar says of agents, app-wide: how many work, how many wait on you; nothing of
@@ -212,13 +203,8 @@ fn agents_line(cx: &App) -> Option<gpui::AnyElement> {
         return None;
     }
     let reduce_motion = cx.reduce_motion();
-    let part = |text: String, state: DotState| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(layout::STATUS_DOT_GAP))
-            .child(dot(state, "status-dot", reduce_motion))
-            .child(text)
+    let part = |text: String, state: DotState, id: &'static str| {
+        div().flex().items_center().gap(px(layout::STATUS_DOT_GAP)).child(dot(state, id, reduce_motion)).child(text)
     };
     let both = working.is_some() && waiting.is_some();
     Some(
@@ -226,10 +212,12 @@ fn agents_line(cx: &App) -> Option<gpui::AnyElement> {
             .flex()
             .items_center()
             .gap(px(layout::STATUS_BAR_GAP))
-            .children(working.map(|text| part(text, DotState::Thinking).debug_selector(|| "agents-working".into())))
+            .children(working.map(|text| {
+                part(text, DotState::Thinking, "status-dot-working").debug_selector(|| "agents-working".into())
+            }))
             .children(both.then(|| div().text_color(colour::QUIET).child("\u{b7}")))
             .children(waiting.map(|text| {
-                part(text, DotState::Waiting)
+                part(text, DotState::Waiting, "status-dot-waiting")
                     .id("agents-waiting")
                     .debug_selector(|| "agents-waiting".into())
                     .text_color(colour::YOU)
