@@ -201,7 +201,8 @@ impl Workspace {
             let _ = this.update_in(cx, |workspace, window, cx| {
                 workspace.starting.remove(&task);
                 let store = Store { vault: root, task: task.clone() };
-                let space = cx.new(|cx| SpaceView::reopen(None, store, loaded, window, cx));
+                let model = workspace.model.clone();
+                let space = cx.new(|cx| SpaceView::reopen(None, store, model, loaded, window, cx));
                 // The status bar reads the space: it draws again when the space changes.
                 workspace._subscriptions.push(cx.observe(&space, |_, _, cx| cx.notify()));
                 if workspace.current() == &Location::Space(task.clone()) {
@@ -231,8 +232,8 @@ impl Workspace {
 
 /// Gives the keyboard to a space's focused pane.
 fn focus_space(space: &Entity<SpaceView>, window: &mut Window, cx: &mut App) {
-    if let Some(terminal) = space.read(cx).focused_terminal() {
-        window.focus(&terminal.focus_handle(cx), cx);
+    if let Some(handle) = space.read(cx).focused_handle(cx) {
+        window.focus(&handle, cx);
     }
 }
 

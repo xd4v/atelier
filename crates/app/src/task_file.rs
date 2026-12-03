@@ -1,0 +1,714 @@
+//! The task's markdown in a pane (decisions.md §6 Space, `mockups/atelier-space.html`):
+//! gpui-base's editor with our tones, saved on its own, and an agent's edits to the same file
+//! merged in as you type; a clash on the same lines is yours to settle, and the side not kept is
+//! saved, never lost (`docs/plans/opening-a-task.md`).
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime};
+
+use atelier_core::merge::{Edit, merge_edits};
+use atelier_core::state;
+use atelier_core::task::TaskId;
+use atelier_core::vault::task_path;
+use gpui::{
+    App, AppContext, Context, Edges, Entity, FocusHandle, Focusable, HighlightStyle, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    prelude::FluentBuilder, px,
+};
+use gpui_base::input::{
+    Editor, EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputEditorStyle, InputEvent, InputHighlighter,
+    InputHighlighterFactory, Rope,
+};
+
+use crate::pane;
+use crate::theme::{colour, motion, space, terminal, text};
+use crate::vault_model::{VaultChanged, VaultModel};
+
+/// How a stretch of the file is drawn: like any text, or quieter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Primary,
+    Secondary,
+}
+
+/// The file's tones, line by line, as byte ranges covering all of it: the frontmatter and the
+/// `## Decisions` entries are quiet (records), headings and body are text, as the mockup draws
+/// them.
+pub fn tones(text: &str) -> Vec<(Range<usize>, Tone)> {
+    let mut tones: Vec<(Range<usize>, Tone)> = Vec::new();
+    let (mut at, mut frontmatter, mut decisions) = (0, false, false);
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        let bare = line.trim_end();
+        let tone = if index == 0 && bare == "---" {
+            frontmatter = true;
+            Tone::Secondary
+        } else if frontmatter {
+            frontmatter = bare != "---";
+            Tone::Secondary
+        } else if bare.starts_with('#') {
+            decisions = bare.trim_start_matches('#').trim() == "Decisions";
+            Tone::Primary
+        } else if decisions {
+            Tone::Secondary
+        } else {
+            Tone::Primary
+        };
+        let range = at..at + line.len();
+        at = range.end;
+        match tones.last_mut() {
+            Some((last, last_tone)) if *last_tone == tone => last.end = range.end,
+            _ => tones.push((range, tone)),
+        }
+    }
+    tones
+}
+
+/// Where the file stands against the disk: `base` is the file as last loaded or saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sync {
+    pub base: String,
+    /// Theirs, when it clashed with an edit of yours: saving waits until you choose.
+    pub clash: Option<String>,
+}
+
+/// What to do when the file on disk changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OnDisk {
+    /// It is as we left it (our own write coming back): nothing.
+    Nothing,
+    /// Change the open text by these edits (theirs, merged into yours).
+    Apply(Vec<Edit>),
+    /// Both changed the same lines.
+    Clash,
+}
+
+impl Sync {
+    pub fn new(base: String) -> Sync {
+        Sync { base, clash: None }
+    }
+
+    /// The file on disk is now `disk`, and the open text is `ours`.
+    pub fn on_disk(&mut self, disk: &str, ours: &str) -> OnDisk {
+        if disk == self.base {
+            return OnDisk::Nothing;
+        }
+        match merge_edits(&self.base, ours, disk) {
+            Some(edits) => {
+                // Theirs is in the text now; what is left to save is yours.
+                self.base = disk.to_string();
+                self.clash = None;
+                OnDisk::Apply(edits)
+            }
+            None => {
+                self.clash = Some(disk.to_string());
+                OnDisk::Clash
+            }
+        }
+    }
+
+    /// What a save writes now, if anything: `ours` once it differs from the file, and not while a
+    /// clash waits.
+    pub fn to_save(&self, ours: &str) -> Option<String> {
+        (self.clash.is_none() && ours != self.base).then(|| ours.to_string())
+    }
+
+    /// `text` was written.
+    pub fn saved(&mut self, text: String) {
+        self.base = text;
+    }
+}
+
+/// What saving found.
+enum Saved {
+    Written,
+    /// The file changed since it was last read: the watcher brings it, merged, then saved.
+    Changed,
+}
+
+/// Writes `text` over the file if it is still `base`, under the lock Atelier's writers share, so
+/// an agent's edit made since is never written over. Disk work, off the UI thread.
+fn save_file(path: &Path, base: &str, text: &str) -> std::io::Result<Saved> {
+    let _lock = atelier_core::fs::lock(path)?;
+    let disk = std::fs::read_to_string(path)?;
+    if disk != base {
+        return Ok(Saved::Changed);
+    }
+    atelier_core::fs::write_atomic(path, text.as_bytes())?;
+    Ok(Saved::Written)
+}
+
+/// The task file in a pane.
+pub struct TaskFileView {
+    root: PathBuf,
+    path: PathBuf,
+    task: TaskId,
+    model: Entity<VaultModel>,
+    editor: Entity<EditorState>,
+    /// `None` until the file is first read.
+    sync: Option<Sync>,
+    /// When the task's file last changed as the vault said, when it was last read.
+    seen: Option<SystemTime>,
+    /// When the text last changed, and whether a timer is armed to save it once it holds still.
+    changed_at: Instant,
+    armed: bool,
+    saving: bool,
+    trouble: Option<SharedString>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl TaskFileView {
+    pub fn new(model: Entity<VaultModel>, task: TaskId, window: &mut Window, cx: &mut Context<Self>) -> TaskFileView {
+        let root = model.read(cx).root().to_path_buf();
+        let board = model.read(cx).vault().find(&task).ok().map(|(board, _)| board.name().to_string());
+        let path = root.join(task_path(board.as_deref().unwrap_or_default(), &task));
+        let editor = cx.new(|cx| {
+            let mut editor = EditorState::new(window, cx).line_number(false).soft_wrap(true).language("markdown");
+            let factory: InputHighlighterFactory = Rc::new(|language: &str| {
+                (language == "markdown").then(|| Box::new(Tones::default()) as Box<dyn InputHighlighter>)
+            });
+            editor.set_highlighter_factory(factory, cx);
+            editor.set_editor_style(InputEditorStyle {
+                foreground: colour::TEXT.into(),
+                muted_foreground: colour::TEXT_SECONDARY.into(),
+                background: colour::GROUND.into(),
+                border: colour::HAIRLINE.into(),
+                selection: terminal::SELECTION.into(),
+                caret: colour::YOU.into(),
+                ..InputEditorStyle::default()
+            });
+            editor.set_editor_paddings(Edges::all(px(terminal::PADDING)));
+            editor
+        });
+        let subscriptions = vec![
+            cx.subscribe(&editor, |view, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.edited(cx);
+                }
+            }),
+            cx.subscribe_in(&model, window, |view, model, _: &VaultChanged, window, cx| {
+                // Read again only if this task's file changed, not for its neighbours.
+                let modified = model.read(cx).vault().find(&view.task).ok().and_then(|(_, task)| task.modified);
+                if modified != view.seen {
+                    view.read_disk(window, cx);
+                }
+            }),
+            cx.on_app_quit(|view, cx| {
+                view.save_now(cx);
+                async {}
+            }),
+        ];
+        let mut view = TaskFileView {
+            root,
+            path,
+            task,
+            model,
+            editor,
+            sync: None,
+            seen: None,
+            changed_at: Instant::now(),
+            armed: false,
+            saving: false,
+            trouble: board.is_none().then(|| "this task is gone".into()),
+            _subscriptions: subscriptions,
+        };
+        view.read_disk(window, cx);
+        view
+    }
+
+    /// The editor, for tests.
+    #[cfg(test)]
+    pub fn editor(&self) -> &Entity<EditorState> {
+        &self.editor
+    }
+
+    /// The file name, for the header.
+    pub fn title(&self) -> SharedString {
+        format!("{}.md", self.task).into()
+    }
+
+    /// What went wrong saving, for the status bar.
+    pub fn trouble(&self) -> Option<SharedString> {
+        self.trouble.clone()
+    }
+
+    /// Whether your edit and an agent's clash, waiting for you to choose.
+    pub fn clashing(&self) -> bool {
+        self.sync.as_ref().is_some_and(|sync| sync.clash.is_some())
+    }
+
+    /// Reads the file off the UI thread: the first time to show it, then to follow it.
+    fn read_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let read = cx.background_executor().spawn(async move { std::fs::read_to_string(&path) });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |view, window, cx| view.on_read(read, window, cx));
+        })
+        .detach();
+    }
+
+    fn on_read(&mut self, read: std::io::Result<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.seen = self.model.read(cx).vault().find(&self.task).ok().and_then(|(_, task)| task.modified);
+        let disk = match read {
+            Ok(disk) => disk,
+            Err(e) => {
+                self.trouble = Some(format!("cannot read {}: {e}", self.title()).into());
+                cx.notify();
+                return;
+            }
+        };
+        let Some(sync) = &mut self.sync else {
+            self.editor.update(cx, |editor, cx| editor.set_value(disk.clone(), window, cx));
+            self.sync = Some(Sync::new(disk));
+            cx.notify();
+            return;
+        };
+        let ours = self.editor.read(cx).value().to_string();
+        match sync.on_disk(&disk, &ours) {
+            OnDisk::Nothing => {}
+            OnDisk::Apply(edits) => self.editor.update(cx, |editor, cx| apply_to_editor(editor, &edits, window, cx)),
+            OnDisk::Clash => {}
+        }
+        cx.notify();
+    }
+
+    /// The text changed: saved once it holds still for `SAVE_SETTLE`.
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        self.changed_at = cx.background_executor().now();
+        if !self.armed {
+            self.armed = true;
+            self.save_when_settled(motion::SAVE_SETTLE, cx);
+        }
+    }
+
+    fn save_when_settled(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |view, cx| {
+                let still = cx.background_executor().now().saturating_duration_since(view.changed_at);
+                if still < motion::SAVE_SETTLE {
+                    view.save_when_settled(motion::SAVE_SETTLE - still, cx);
+                    return;
+                }
+                view.armed = false;
+                view.save(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Writes your text off the UI thread if there is anything to write; a file changed meanwhile
+    /// is merged first.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if self.saving {
+            // One write at a time: this one's text is saved by the next round.
+            self.edited(cx);
+            return;
+        }
+        let ours = self.editor.read(cx).value().to_string();
+        let Some(sync) = &self.sync else { return };
+        let Some(text) = sync.to_save(&ours) else { return };
+        self.saving = true;
+        let (path, base) = (self.path.clone(), sync.base.clone());
+        let job = cx.background_executor().spawn({
+            let text = text.clone();
+            async move { save_file(&path, &base, &text) }
+        });
+        cx.spawn(async move |this, cx| {
+            let saved = job.await;
+            let _ = this.update(cx, |view, cx| {
+                view.saving = false;
+                match saved {
+                    Ok(Saved::Written) => {
+                        view.trouble = None;
+                        if let Some(sync) = &mut view.sync {
+                            sync.saved(text);
+                        }
+                    }
+                    // Nothing written: the watcher reports the change, it is merged into the text,
+                    // and that edit saves again. No retry here, so nothing spins.
+                    Ok(Saved::Changed) => {}
+                    Err(e) => view.trouble = Some(format!("could not save {}: {e}", view.title()).into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Saves now, on this thread: on quitting and closing, when there is no later.
+    pub fn save_now(&mut self, cx: &mut App) {
+        let ours = self.editor.read(cx).value().to_string();
+        let Some(sync) = &mut self.sync else { return };
+        let Some(text) = sync.to_save(&ours) else { return };
+        match save_file(&self.path, &sync.base, &text) {
+            Ok(Saved::Written) => sync.saved(text),
+            Ok(Saved::Changed) | Err(_) => {
+                // Not written over theirs and not lost: kept as a draft.
+                self.keep_draft(text, cx);
+            }
+        }
+    }
+
+    /// Keeps your text and writes it over theirs; theirs is kept as a draft.
+    fn keep_mine(&mut self, cx: &mut Context<Self>) {
+        let Some(sync) = &mut self.sync else { return };
+        let Some(theirs) = sync.clash.take() else { return };
+        sync.base = theirs.clone();
+        self.keep_draft(theirs, cx);
+        self.save(cx);
+        cx.notify();
+    }
+
+    /// Takes theirs into the pane; yours is kept as a draft.
+    fn take_theirs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sync) = &mut self.sync else { return };
+        let Some(theirs) = sync.clash.take() else { return };
+        sync.base = theirs.clone();
+        let ours = self.editor.read(cx).value().to_string();
+        self.keep_draft(ours.clone(), cx);
+        let edits = merge_edits(&ours, &ours, &theirs).unwrap_or_default();
+        self.editor.update(cx, |editor, cx| apply_to_editor(editor, &edits, window, cx));
+        cx.notify();
+    }
+
+    /// Saves `text` under `.atelier/drafts/`, so the side not kept is never lost.
+    fn keep_draft(&mut self, text: String, cx: &mut App) {
+        let seconds = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let draft = PathBuf::from("drafts").join(format!("{}-{seconds}.md", self.task));
+        let written =
+            state::prepare(&self.root, &draft).and_then(|path| atelier_core::fs::write_atomic(&path, text.as_bytes()));
+        if let Err(e) = written {
+            self.trouble = Some(format!("could not keep a draft of {}: {e}", self.title()).into());
+        }
+        let _ = cx;
+    }
+}
+
+/// Applies `edits` (byte ranges of the text as it is, in order) to the editor, keeping its
+/// selection where it was in the text around them.
+fn apply_to_editor(editor: &mut EditorState, edits: &[Edit], window: &mut Window, cx: &mut Context<EditorState>) {
+    if edits.is_empty() {
+        return;
+    }
+    let (selection, reversed) = (editor.selected_range(), editor.is_selection_reversed());
+    for edit in edits.iter().rev() {
+        editor.set_selected_range(edit.range.clone(), cx);
+        editor.replace(edit.text.clone(), window, cx);
+    }
+    editor.set_selected_range_with_direction(shift(selection, edits), reversed, cx);
+}
+
+/// Where a selection is after `edits` (in order, none inside it in a clean merge): moved by what
+/// changed before it.
+fn shift(selection: Range<usize>, edits: &[Edit]) -> Range<usize> {
+    let mut delta: isize = 0;
+    for edit in edits {
+        if edit.range.end <= selection.start {
+            delta += edit.text.len() as isize - edit.range.len() as isize;
+        }
+    }
+    let move_by = |at: usize| (at as isize + delta).max(0) as usize;
+    move_by(selection.start)..move_by(selection.end)
+}
+
+/// The highlighter: the editor asks it for styled runs; it answers from `tones`.
+#[derive(Default)]
+struct Tones {
+    tones: Vec<(Range<usize>, Tone)>,
+}
+
+impl InputHighlighter for Tones {
+    fn language(&self) -> SharedString {
+        "markdown".into()
+    }
+
+    fn update(&mut self, _: Option<InputEdit>, text: &Rope, _: bool, _: &mut Window, _: &mut Context<EditorState>) {
+        // The whole file again: a task file is short, and a line's tone depends on lines above.
+        self.tones = tones(&text.to_string());
+    }
+
+    fn styles(&self, range: &Range<usize>, _: &dyn HighlightStyleResolver) -> Vec<(Range<usize>, HighlightStyle)> {
+        let mut runs = Vec::new();
+        let mut at = range.start;
+        for (tone_range, tone) in &self.tones {
+            let (start, end) = (tone_range.start.max(at), tone_range.end.min(range.end));
+            if start >= end {
+                continue;
+            }
+            let style = match tone {
+                Tone::Primary => HighlightStyle::default(),
+                Tone::Secondary => {
+                    HighlightStyle { color: Some(colour::TEXT_SECONDARY.into()), ..HighlightStyle::default() }
+                }
+            };
+            runs.push((start..end, style));
+            at = end;
+        }
+        if at < range.end {
+            runs.push((at..range.end, HighlightStyle::default()));
+        }
+        runs
+    }
+
+    fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
+        Vec::new()
+    }
+}
+
+impl Focusable for TaskFileView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.editor.read(cx).focus_handle(cx)
+    }
+}
+
+impl Render for TaskFileView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let header = pane::header().child(self.title()).when(self.clashing(), |header| {
+            header.child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .gap(px(space::S16))
+                    .child(div().text_color(colour::FAILED).child("changed on disk"))
+                    .child(
+                        div()
+                            .id("keep-mine")
+                            .cursor_pointer()
+                            .text_color(colour::YOU)
+                            .on_click(cx.listener(|view, _, _, cx| view.keep_mine(cx)))
+                            .child("keep mine"),
+                    )
+                    .child(
+                        div()
+                            .id("take-theirs")
+                            .cursor_pointer()
+                            .text_color(colour::YOU)
+                            .on_click(cx.listener(|view, _, window, cx| view.take_theirs(window, cx)))
+                            .child("take theirs"),
+                    ),
+            )
+        });
+        div().size_full().flex().flex_col().bg(colour::GROUND).child(header).child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .font_family(text::FAMILY)
+                .text_size(px(terminal::TEXT_SIZE))
+                .line_height(px(terminal::ROW_HEIGHT))
+                .text_color(colour::TEXT)
+                .child(Editor::new(&self.editor)),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atelier_core::merge::apply_edits;
+
+    const FILE: &str = "---\nstatus: todo\n---\n\n# Fix auth\n\n## Spec\nRefresh tokens.\n\n## Decisions\n- 12-01: on drop\n\n## Notes\nmore\n";
+
+    fn tone_of(text: &str, needle: &str) -> Tone {
+        let at = text.find(needle).unwrap();
+        tones(text).into_iter().find(|(range, _)| range.contains(&at)).unwrap().1
+    }
+
+    #[test]
+    fn records_are_quiet_and_the_rest_is_text() {
+        assert_eq!(tone_of(FILE, "status: todo"), Tone::Secondary, "frontmatter");
+        assert_eq!(tone_of(FILE, "---\n\n#"), Tone::Secondary, "its closing line");
+        assert_eq!(tone_of(FILE, "# Fix auth"), Tone::Primary);
+        assert_eq!(tone_of(FILE, "## Decisions"), Tone::Primary, "the heading itself");
+        assert_eq!(tone_of(FILE, "- 12-01"), Tone::Secondary, "a decision");
+        assert_eq!(tone_of(FILE, "more"), Tone::Primary, "past the next heading");
+        let covered: usize = tones(FILE).iter().map(|(range, _)| range.len()).sum();
+        assert_eq!(covered, FILE.len(), "every byte has a tone");
+        assert_eq!(tones("no frontmatter\n---\n"), [(0..19, Tone::Primary)], "--- only opens frontmatter on line one");
+    }
+
+    mod in_a_window {
+        use super::super::*;
+        use crate::test_support::TempDir;
+        use atelier_core::vault::Vault;
+        use gpui::{TestAppContext, VisualTestContext};
+
+        const TASK: &str = "---\nstatus: todo\n---\n\n# Fix auth\n\n## Spec\nRefresh tokens.\n";
+
+        fn pane<'a>(cx: &'a mut TestAppContext, vault: &TempDir) -> (Entity<TaskFileView>, &'a mut VisualTestContext) {
+            cx.executor().allow_parking();
+            cx.update(gpui_base::init);
+            let root = vault.0.clone();
+            let model = cx.new(|cx| VaultModel::new(root.clone(), Vault::load(&root).unwrap(), cx));
+            let id = TaskId::parse("fix-auth").unwrap();
+            let (view, cx) = cx.add_window_view(|window, cx| TaskFileView::new(model, id, window, cx));
+            assert!(until(cx, |cx| text(&view, cx) == TASK), "the file is shown: {:?}", text(&view, cx));
+            (view, cx)
+        }
+
+        fn text(view: &Entity<TaskFileView>, cx: &mut VisualTestContext) -> String {
+            view.read_with(cx, |view, cx| view.editor.read(cx).value().to_string())
+        }
+
+        /// Types `typed` at the end of the text.
+        fn type_at_end(view: &Entity<TaskFileView>, cx: &mut VisualTestContext, typed: &str) {
+            let editor = view.read_with(cx, |view, _| view.editor.clone());
+            editor.update_in(cx, |editor, window, cx| {
+                let end = editor.value().len();
+                editor.set_selected_range(end..end, cx);
+                editor.insert(typed.to_string(), window, cx);
+            });
+        }
+
+        /// Lets saves fall due (their clock is the test's) and the watcher report (its clock is
+        /// real), until `done` holds; five seconds at most.
+        fn until(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) -> bool {
+            for _ in 0..250 {
+                cx.run_until_parked();
+                cx.executor().advance_clock(motion::SAVE_SETTLE);
+                cx.run_until_parked();
+                if done(cx) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            false
+        }
+
+        fn disk(vault: &TempDir) -> String {
+            std::fs::read_to_string(vault.0.join("boards/b/fix-auth.md")).unwrap()
+        }
+
+        fn drafts(vault: &TempDir) -> Vec<String> {
+            let dir = vault.0.join(".atelier/drafts");
+            std::fs::read_dir(dir).map_or(Vec::new(), |entries| {
+                entries.map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect()
+            })
+        }
+
+        #[gpui::test]
+        fn what_you_type_is_saved_once_you_pause(cx: &mut TestAppContext) {
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+            let (view, cx) = pane(cx, &vault);
+            type_at_end(&view, cx, "Log them.\n");
+            assert!(until(cx, |_| disk(&vault).ends_with("Log them.\n")));
+            // Our own write comes back through the watcher: the text is left as it is.
+            std::thread::sleep(Duration::from_millis(200));
+            until(cx, |_| true);
+            assert_eq!(text(&view, cx), format!("{TASK}Log them.\n"));
+        }
+
+        #[gpui::test]
+        fn an_agent_s_edit_is_followed_or_merged_with_yours(cx: &mut TestAppContext) {
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+            let (view, cx) = pane(cx, &vault);
+            std::thread::sleep(Duration::from_millis(200));
+            vault.write("boards/b/fix-auth.md", &TASK.replace("todo", "in-progress"));
+            assert!(until(cx, |cx| text(&view, cx).contains("in-progress")), "followed while nothing is unsaved");
+
+            type_at_end(&view, cx, "Mine.\n");
+            vault.write("boards/b/fix-auth.md", &TASK.replace("todo", "review"));
+            let both = |cx: &mut VisualTestContext| {
+                let disk = disk(&vault);
+                disk.contains("status: review") && disk.ends_with("Mine.\n") && text(&view, cx) == disk
+            };
+            assert!(until(cx, both), "merged and saved: {:?}", disk(&vault));
+        }
+
+        #[gpui::test]
+        fn a_clash_keeps_mine_or_takes_theirs_and_never_loses_the_other(cx: &mut TestAppContext) {
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+            let (view, cx) = pane(cx, &vault);
+            let editor = view.read_with(cx, |view, _| view.editor.clone());
+            editor.update_in(cx, |editor, window, cx| editor.set_value(TASK.replace("Refresh", "Rotate"), window, cx));
+            view.update(cx, |view, cx| view.edited(cx));
+            vault.write("boards/b/fix-auth.md", &TASK.replace("Refresh", "Revoke"));
+            assert!(until(cx, |cx| view.read_with(cx, |v, _| v.clashing())), "the clash is said");
+            assert!(disk(&vault).contains("Revoke"), "theirs not written over");
+
+            view.update(cx, |view, cx| view.keep_mine(cx));
+            assert!(until(cx, |_| disk(&vault).contains("Rotate")), "mine written");
+            assert!(drafts(&vault).iter().any(|draft| draft.contains("Revoke")), "theirs kept as a draft");
+
+            vault.write("boards/b/fix-auth.md", &TASK.replace("Refresh", "Renew"));
+            editor.update_in(cx, |editor, window, cx| editor.set_value(TASK.replace("Refresh", "Reuse"), window, cx));
+            view.update(cx, |view, cx| view.edited(cx));
+            assert!(until(cx, |cx| view.read_with(cx, |v, _| v.clashing())));
+            view.update_in(cx, |view, window, cx| view.take_theirs(window, cx));
+            assert!(until(cx, |cx| text(&view, cx).contains("Renew")));
+            assert!(drafts(&vault).iter().any(|draft| draft.contains("Reuse")), "mine kept as a draft");
+        }
+
+        #[gpui::test]
+        fn typing_while_an_agent_keeps_moving_the_task_loses_nothing(cx: &mut TestAppContext) {
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+            let (view, cx) = pane(cx, &vault);
+            let path = vault.0.join("boards/b/fix-auth.md");
+            let agent = std::thread::spawn(move || {
+                for i in 0..20 {
+                    let status = ["todo", "in-progress", "review"][i % 3];
+                    atelier_core::task::Task::edit_file(&path, |task| task.set_status(status)).unwrap();
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                atelier_core::task::Task::edit_file(&path, |task| task.set_status("done")).unwrap();
+            });
+            for line in 0..20 {
+                type_at_end(&view, cx, &format!("line {line}\n"));
+                cx.run_until_parked();
+                cx.executor().advance_clock(motion::SAVE_SETTLE);
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            agent.join().unwrap();
+            let done = |cx: &mut VisualTestContext| {
+                let disk = disk(&vault);
+                disk.contains("status: done")
+                    && (0..20).all(|l| disk.contains(&format!("line {l}\n")))
+                    && text(&view, cx) == disk
+            };
+            assert!(until(cx, done), "{}", disk(&vault));
+            assert!(!view.read_with(cx, |v, _| v.clashing()), "different lines: never a clash");
+        }
+    }
+
+    #[test]
+    fn our_own_write_coming_back_changes_nothing() {
+        let mut sync = Sync::new(FILE.into());
+        assert_eq!(sync.on_disk(FILE, FILE), OnDisk::Nothing);
+    }
+
+    #[test]
+    fn with_nothing_unsaved_the_text_follows_the_file() {
+        let mut sync = Sync::new(FILE.into());
+        let theirs = FILE.replace("status: todo", "status: review");
+        let OnDisk::Apply(edits) = sync.on_disk(&theirs, FILE) else { panic!("applied") };
+        assert_eq!(apply_edits(FILE, &edits), theirs);
+        assert_eq!(sync.base, theirs);
+        assert_eq!(sync.to_save(&theirs), None, "nothing to save: it is the file");
+    }
+
+    #[test]
+    fn an_agent_s_edit_merges_into_yours_and_both_are_saved() {
+        let mut sync = Sync::new(FILE.into());
+        let ours = FILE.replace("Refresh tokens.", "Refresh tokens.\nLog them.");
+        let theirs = FILE.replace("status: todo", "status: review");
+        let OnDisk::Apply(edits) = sync.on_disk(&theirs, &ours) else { panic!("merged") };
+        let merged = apply_edits(&ours, &edits);
+        assert!(merged.contains("status: review") && merged.contains("Log them."));
+        assert_eq!(sync.to_save(&merged).as_deref(), Some(merged.as_str()), "yours still to write");
+        sync.saved(merged.clone());
+        assert_eq!(sync.on_disk(&merged, &merged), OnDisk::Nothing);
+    }
+
+    #[test]
+    fn a_clash_waits_for_you_and_saving_waits_with_it() {
+        let mut sync = Sync::new(FILE.into());
+        let ours = FILE.replace("Refresh", "Rotate");
+        let theirs = FILE.replace("Refresh", "Revoke");
+        assert_eq!(sync.on_disk(&theirs, &ours), OnDisk::Clash);
+        assert_eq!(sync.clash.as_deref(), Some(theirs.as_str()));
+        assert_eq!(sync.to_save(&ours), None, "never over theirs without asking");
+    }
+}

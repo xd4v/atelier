@@ -6,8 +6,10 @@ mod chrome;
 mod dot;
 mod gallery;
 mod keymap;
+mod pane;
 mod shell;
 mod space_view;
+mod task_file;
 mod terminal_view;
 #[cfg(test)]
 mod test_support;

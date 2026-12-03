@@ -26,7 +26,7 @@ use gpui_base::input::{Input, InputEvent, InputState};
 
 use crate::shell::ShellStart;
 use crate::theme::motion::RESIZE_SETTLE;
-use crate::theme::{colour, hex, layout, space, terminal, text};
+use crate::theme::{colour, hex, layout, terminal, text};
 
 actions!(terminal, [Copy, Paste, ClearPane, ClearScreen]);
 
@@ -499,18 +499,7 @@ impl Focusable for TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(space::S8))
-            .py(px(layout::PANE_HEADER_PAD.0))
-            .px(px(layout::PANE_HEADER_PAD.1))
-            .border_b(px(layout::HAIRLINE))
-            .border_color(colour::HAIRLINE)
-            .text_size(px(text::META))
-            .line_height(relative(text::LINE_HEIGHT))
-            .text_color(colour::TEXT_SECONDARY)
+        let header = crate::pane::header()
             .on_mouse_down(MouseButton::Left, cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)));
         let header = match &self.renaming {
             Some((input, _)) => header.child(

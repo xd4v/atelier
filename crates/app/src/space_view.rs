@@ -19,8 +19,10 @@ use gpui::{
     Window, actions, canvas, deferred, div, prelude::FluentBuilder, px,
 };
 
+use crate::task_file::TaskFileView;
 use crate::terminal_view::{Exited, Renamed, TerminalView};
 use crate::theme::{colour, layout, motion};
+use crate::vault_model::VaultModel;
 
 actions!(
     space,
@@ -72,6 +74,11 @@ pub struct SpaceView {
     saving: Option<Saving>,
     /// What went wrong saving or restoring, for the status bar.
     trouble: Option<SharedString>,
+    /// The vault, for the task file's pane; `None` for a space of no task (tests).
+    model: Option<Entity<VaultModel>>,
+    task: Option<TaskId>,
+    /// The task file's pane, while it is open: at most one.
+    task_file: Option<(PaneId, Entity<TaskFileView>)>,
     _subscriptions: HashMap<PaneId, Vec<Subscription>>,
     _on_quit: Option<Subscription>,
 }
@@ -101,11 +108,15 @@ impl SpaceView {
     pub fn reopen(
         program: Program,
         store: Store,
+        model: Entity<VaultModel>,
         loaded: Result<SavedSpace, StateFileError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> SpaceView {
+        let task = store.task.clone();
         let mut space = SpaceView::empty(program, cx);
+        space.model = Some(model);
+        space.task = Some(task);
         match loaded {
             Ok(saved) => {
                 space.layout = saved.layout;
@@ -115,7 +126,11 @@ impl SpaceView {
                     if let Some(agent) = saved.agent {
                         space.agents.insert(pane, agent);
                     }
-                    space.open(pane, saved.cwd, window, cx);
+                    if saved.task_file && space.task_file.is_none() {
+                        space.open_task_file(pane, window, cx);
+                    } else {
+                        space.open(pane, saved.cwd, window, cx);
+                    }
                 }
                 space.saving = Some(Saving {
                     store,
@@ -140,9 +155,48 @@ impl SpaceView {
         space
     }
 
-    /// What went wrong saving or restoring the space, for the status bar.
-    pub fn trouble(&self) -> Option<SharedString> {
-        self.trouble.clone()
+    /// The task file's pane, while it is open.
+    pub fn task_file(&self) -> Option<&Entity<TaskFileView>> {
+        self.task_file.as_ref().map(|(_, view)| view)
+    }
+
+    /// Closes the task file's pane, or opens it beside the focused pane (the title bar's toggle).
+    pub fn toggle_task_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((pane, _)) = &self.task_file {
+            let pane = *pane;
+            self.close(pane, window, cx);
+            return;
+        }
+        if self.model.is_none() {
+            return;
+        }
+        let pane = self.layout.split(Axis::Row);
+        self.open_task_file(pane, window, cx);
+        self.focus_pane(window, cx);
+        cx.notify();
+    }
+
+    /// Opens the task's markdown in a pane of the tree.
+    fn open_task_file(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(model), Some(task)) = (self.model.clone(), self.task.clone()) else { return };
+        let view = cx.new(|cx| TaskFileView::new(model, task, window, cx));
+        // The status bar reads its trouble; the space draws again when it changes.
+        self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify())]);
+        self.task_file = Some((pane, view));
+    }
+
+    /// What has the keyboard in the focused pane: its terminal, or the task file's editor.
+    pub fn focused_handle(&self, cx: &App) -> Option<FocusHandle> {
+        let focused = self.layout.focused();
+        match &self.task_file {
+            Some((pane, view)) if *pane == focused => Some(view.focus_handle(cx)),
+            _ => self.panes.get(&focused).map(|terminal| terminal.focus_handle(cx)),
+        }
+    }
+
+    /// What went wrong saving or restoring the space, or its task file, for the status bar.
+    pub fn trouble(&self, cx: &App) -> Option<SharedString> {
+        self.trouble.clone().or_else(|| self.task_file.as_ref().and_then(|(_, view)| view.read(cx).trouble()))
     }
 
     /// A fresh space of one pane, not saved: for tests.
@@ -166,6 +220,9 @@ impl SpaceView {
             agents: BTreeMap::new(),
             saving: None,
             trouble: None,
+            model: None,
+            task: None,
+            task_file: None,
             _subscriptions: HashMap::new(),
             _on_quit: None,
         }
@@ -228,6 +285,7 @@ impl SpaceView {
             })
             .collect();
         let agents = self.agents.clone();
+        let task_file = self.task_file.as_ref().map(|(pane, _)| *pane);
         Some(move || {
             let mut written = last_write.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if *written > number {
@@ -237,7 +295,7 @@ impl SpaceView {
                 .into_iter()
                 .map(|(pane, pid, opened_in)| {
                     let cwd = pid.and_then(working_directory).or(opened_in);
-                    (pane, SavedPane { cwd, agent: agents.get(&pane).cloned() })
+                    (pane, SavedPane { cwd, agent: agents.get(&pane).cloned(), task_file: task_file == Some(pane) })
                 })
                 .collect();
             let saved = SavedSpace { layout, panes };
@@ -293,9 +351,10 @@ impl SpaceView {
         self._subscriptions.insert(pane, subscriptions);
     }
 
-    fn focus_terminal(&self, window: &mut Window, cx: &mut App) {
-        if let Some(terminal) = self.focused_terminal() {
-            window.focus(&terminal.focus_handle(cx), cx);
+    /// Gives the keyboard to the focused pane.
+    fn focus_pane(&self, window: &mut Window, cx: &mut App) {
+        if let Some(handle) = self.focused_handle(cx) {
+            window.focus(&handle, cx);
         }
     }
 
@@ -310,7 +369,7 @@ impl SpaceView {
         }
         let pane = self.layout.split(axis);
         self.open(pane, None, window, cx);
-        self.focus_terminal(window, cx);
+        self.focus_pane(window, cx);
         cx.notify();
     }
 
@@ -319,11 +378,15 @@ impl SpaceView {
         if !self.layout.close(pane) {
             return;
         }
+        if let Some((_, view)) = self.task_file.take_if(|(file, _)| *file == pane) {
+            // Saved before it goes, unsaved edits included.
+            view.update(cx, |view, cx| view.save_now(cx));
+        }
         self.panes.remove(&pane);
         self.opened_in.remove(&pane);
         self.agents.remove(&pane);
         self._subscriptions.remove(&pane);
-        self.focus_terminal(window, cx);
+        self.focus_pane(window, cx);
         cx.notify();
     }
 
@@ -341,7 +404,7 @@ impl SpaceView {
 
     fn focus_toward(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
         if self.layout.focus_toward(direction) {
-            self.focus_terminal(window, cx);
+            self.focus_pane(window, cx);
             cx.notify();
         }
     }
@@ -408,15 +471,20 @@ impl SpaceView {
             Node::Pane(pane) => {
                 let measured = self.measured.clone();
                 let pane = *pane;
-                let strength = pane_strength(pane == self.layout.focused(), self.panes.len());
+                let count = self.panes.len() + usize::from(self.task_file.is_some());
+                let strength = pane_strength(pane == self.layout.focused(), count);
                 // A veil over the finished pane, not opacity on each glyph: it catches no clicks.
                 let veil = (strength < 1.0).then(|| {
                     div().absolute().top_0().left_0().size_full().bg(Hsla::from(colour::GROUND).opacity(1.0 - strength))
                 });
                 div()
+                    .debug_selector(move || format!("pane-{}", pane.0))
                     .relative()
                     .size_full()
-                    .children(self.panes.get(&pane).cloned())
+                    .children(self.panes.get(&pane).cloned().map(|terminal| terminal.into_any_element()))
+                    .children(self.task_file.as_ref().filter(|(file, _)| *file == pane).map(|(_, view)| {
+                        div().debug_selector(|| "task-file".into()).size_full().child(view.clone()).into_any_element()
+                    }))
                     .children(veil)
                     .child(record(move |bounds| {
                         measured.borrow_mut().panes.insert(pane, bounds);
@@ -490,8 +558,11 @@ impl Render for SpaceView {
         // The focused pane is wherever the focus is, a click or a field in it included: asked on
         // every render, which every focus change brings, so it cannot drift.
         let holding = self.panes.iter().find(|(_, terminal)| terminal.focus_handle(cx).contains_focused(window, cx));
-        if let Some((pane, _)) = holding {
-            let pane = *pane;
+        let holding = holding.map(|(pane, _)| *pane).or_else(|| {
+            let (pane, view) = self.task_file.as_ref()?;
+            view.focus_handle(cx).contains_focused(window, cx).then_some(*pane)
+        });
+        if let Some(pane) = holding {
             self.layout.focus(pane);
         }
         self.note_changes(cx);
@@ -755,11 +826,77 @@ mod tests {
         let program = with_keymap(cx);
         let store = Store { vault: vault.to_path_buf(), task: task() };
         let loaded = space_file::load_to_reopen(vault, &task(), fallback);
-        let (space, cx) = cx.add_window_view(move |window, cx| SpaceView::reopen(program, store, loaded, window, cx));
+        let model = model(cx, vault);
+        let (space, cx) =
+            cx.add_window_view(move |window, cx| SpaceView::reopen(program, store, model, loaded, window, cx));
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("a pane");
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
         settle(cx);
         (space, cx)
+    }
+
+    /// The vault at `vault` as the app holds it; an empty one if it cannot be read.
+    fn model(cx: &mut TestAppContext, vault: &Path) -> Entity<VaultModel> {
+        let loaded = atelier_core::vault::Vault::load(vault).unwrap_or_default();
+        let root = vault.to_path_buf();
+        cx.new(|cx| VaultModel::new(root, loaded, cx))
+    }
+
+    const TASK: &str = "---\nstatus: todo\n---\n\n# Fix auth\n";
+
+    #[gpui::test]
+    fn a_task_s_first_space_is_a_shell_and_its_file(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        assert_eq!(panes(&space, cx).len(), 2);
+        let file = space.read_with(cx, |space, _| space.task_file().cloned()).expect("the task file");
+        assert!(until_text(&file, cx, TASK), "showing the task");
+        let right = cx.debug_bounds("pane-1").expect("the right pane");
+        let file_bounds = cx.debug_bounds("task-file").expect("the task file pane");
+        assert_eq!(file_bounds.origin.x, right.origin.x, "on the right");
+    }
+
+    #[gpui::test]
+    fn the_toggle_closes_the_task_file_and_brings_it_back(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        space.update_in(cx, |space, window, cx| space.toggle_task_file(window, cx));
+        settle(cx);
+        assert!(space.read_with(cx, |space, _| space.task_file().is_none()));
+        assert_eq!(panes(&space, cx).len(), 1);
+        space.update_in(cx, |space, window, cx| space.toggle_task_file(window, cx));
+        settle(cx);
+        assert!(space.read_with(cx, |space, _| space.task_file().is_some()));
+        assert_eq!(panes(&space, cx).len(), 2, "beside the focused pane");
+    }
+
+    #[gpui::test]
+    fn closing_the_task_file_saves_it_first(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let file = space.read_with(cx, |space, _| space.task_file().cloned()).expect("the task file");
+        assert!(until_text(&file, cx, TASK));
+        let editor = file.read_with(cx, |file, _| file.editor().clone());
+        editor.update_in(cx, |editor, window, cx| {
+            let end = editor.value().len();
+            editor.set_selected_range(end..end, cx);
+            editor.insert("Typed, then closed.\n", window, cx);
+        });
+        space.update_in(cx, |space, window, cx| space.toggle_task_file(window, cx));
+        let on_disk = std::fs::read_to_string(vault.0.join("boards/b/fix-auth.md")).unwrap();
+        assert!(on_disk.ends_with("Typed, then closed.\n"), "saved before the pane went: {on_disk}");
+    }
+
+    /// Waits for the task file pane to show `expected`.
+    fn until_text(file: &Entity<TaskFileView>, cx: &mut VisualTestContext, expected: &str) -> bool {
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if file.read_with(cx, |file, cx| file.editor().read(cx).value().to_string()) == expected {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
     }
 
     /// Moves the clock on by `ms`, runs what fell due and draws.
@@ -783,8 +920,8 @@ mod tests {
         layout.rename(right, "server");
         layout.focus(PaneId(0));
         let mut panes = BTreeMap::new();
-        panes.insert(PaneId(0), SavedPane { cwd: Some("/gone/away".into()), agent: None });
-        panes.insert(right, SavedPane { cwd: Some(api.clone()), agent: None });
+        panes.insert(PaneId(0), SavedPane { cwd: Some("/gone/away".into()), agent: None, task_file: false });
+        panes.insert(right, SavedPane { cwd: Some(api.clone()), agent: None, task_file: false });
         let saved = SavedSpace { layout: layout.clone(), panes };
         space_file::save(&vault.0, &task(), &saved).unwrap();
 
@@ -798,7 +935,7 @@ mod tests {
         assert_eq!(folder(&right_view, cx), Some(api));
         assert_eq!(folder(&left_view, cx), Some(vault.0.clone()), "a folder that is gone falls back");
         assert_eq!(right_view.read_with(cx, |view, _| view.name().map(String::from)), Some("server".into()));
-        assert_eq!(space.read_with(cx, |space, _| space.trouble()), None);
+        assert_eq!(space.read_with(cx, |space, cx| space.trouble(cx)), None);
     }
 
     #[gpui::test]
@@ -829,7 +966,7 @@ mod tests {
         after(0, cx);
         space.update(cx, |space, cx| space.save_now(cx));
         let saved = space_file::load(&vault.0, &task()).unwrap().expect("saved on quit, not 500 ms later");
-        assert_eq!(saved.layout.panes().len(), 2);
+        assert_eq!(saved.layout.panes().len(), 3, "a shell and the task file, then a split");
     }
 
     #[gpui::test]
@@ -840,7 +977,7 @@ mod tests {
         std::fs::write(&file, "{\"schema\":1,").unwrap();
         let (space, cx) = saved_space(cx, &vault.0, &vault.0);
         assert_eq!(panes(&space, cx).len(), 1, "a fresh space");
-        let trouble = space.read_with(cx, |space, _| space.trouble()).expect("said");
+        let trouble = space.read_with(cx, |space, cx| space.trouble(cx)).expect("said");
         assert!(trouble.starts_with("layout not restored: "), "{trouble}");
         cx.dispatch_action(SplitRight);
         after(2_000, cx);
@@ -855,7 +992,7 @@ mod tests {
         let (space, cx) = saved_space(cx, &vault, &dir.0);
         cx.dispatch_action(SplitRight);
         after(2_000, cx);
-        let trouble = space.read_with(cx, |space, _| space.trouble()).expect("said");
+        let trouble = space.read_with(cx, |space, cx| space.trouble(cx)).expect("said");
         assert!(trouble.starts_with("layout not saved: "), "{trouble}");
     }
 
