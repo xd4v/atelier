@@ -155,6 +155,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 ### Space (opening a task)
 - **A terminal pane by default**; panes split right (⌘D) and down (⇧⌘D).
 - Focus moves between panes by direction (⌥⌘ + arrow): the nearest pane on that side, then the one overlapping most. ⌃⇧H / J / K / L move the focused pane's nearest divider that way, 5% of its split a press; ⌃⇧⌘= evens out the splits, nested ones included; ⌘R renames the pane in its header (Return or clicking away keeps the name, Escape leaves it), and the name lives with the pane.
+- With more than one pane, the focused one is drawn at full strength and the others at 65%, so where you are reads at a glance (the caret alone does not).
 - Panes meet on a 1 px hairline, grabbed across 7 px; no pane gets smaller than 176 × 120 px (about 20 columns and 2 rows). A pane's new size reaches its program once it has held still for 100 ms, so a drag costs one resize. A pane closes when its program exits, except the last, which shows how it ended.
 - **Pane header:** for an agent, its harness and model plus its state on the right (`● Claude Opus 5.5 high · thinking`, `● Claude Haiku 5.5 · needs permission`); for a shell, `zsh`; for the task file, `drag-cards.md` with edit and preview icons.
 - Several agents can work in one space; each pane carries its own state.

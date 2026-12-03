@@ -221,9 +221,11 @@ impl SpaceView {
             Node::Pane(pane) => {
                 let measured = self.measured.clone();
                 let pane = *pane;
+                let opacity = pane_opacity(pane == self.layout.focused(), self.panes.len());
                 div()
                     .relative()
                     .size_full()
+                    .opacity(opacity)
                     .children(self.panes.get(&pane).cloned())
                     .child(record(move |bounds| {
                         measured.borrow_mut().panes.insert(pane, bounds);
@@ -338,6 +340,12 @@ fn drag_ratio(pointer: f32, origin: f32, extent: f32, divider: f32, min: f32) ->
         return 0.5;
     }
     (pointer - origin).clamp(min, share - min) / share
+}
+
+/// How strongly a pane is drawn: the focused one, or the only one, at full strength; the others
+/// dimmed.
+fn pane_opacity(focused: bool, panes: usize) -> f32 {
+    if focused || panes < 2 { 1.0 } else { colour::UNFOCUSED_PANE_OPACITY }
 }
 
 /// Whether a pane `extent` long can split along that length and keep two panes of at least `min`.
@@ -596,6 +604,14 @@ mod tests {
         assert_eq!(drag_ratio(10.0, 0.0, 1001.0, 1.0, 100.0), 0.1, "the first side keeps its minimum");
         assert_eq!(drag_ratio(990.0, 0.0, 1001.0, 1.0, 100.0), 0.9, "and so does the second");
         assert_eq!(drag_ratio(50.0, 0.0, 151.0, 1.0, 100.0), 0.5, "too small for two: stays even");
+    }
+
+    #[test]
+    fn only_the_focused_pane_is_at_full_strength() {
+        use crate::theme::colour::UNFOCUSED_PANE_OPACITY;
+        assert_eq!(pane_opacity(true, 3), 1.0);
+        assert_eq!(pane_opacity(false, 3), UNFOCUSED_PANE_OPACITY);
+        assert_eq!(pane_opacity(false, 1), 1.0, "a pane alone is never dimmed");
     }
 
     #[test]
