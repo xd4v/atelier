@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use atelier_terminal::keys::{self, Key, Modes, Mods, MouseAction, MouseButton as TermButton, MouseEvent, MouseMode};
-use atelier_terminal::screen::{CellPoint, Cursor, CursorShape, Frame, Run, SelectionKind};
+use atelier_terminal::links::{self, Opens};
+use atelier_terminal::screen::{CellPoint, Cursor, CursorShape, Frame, Run, SelectionKind, Spans};
 use atelier_terminal::session::{Options, Session};
 use atelier_terminal::size::{self, GridSize};
 use gpui::{
@@ -20,7 +21,8 @@ use gpui::{
     InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, Keystroke, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, ShapedLine,
     SharedString, StrikethroughStyle, Style, Styled, Subscription, Task, TextAlign, TextRun, UTF16Selection,
-    UnderlineStyle, Window, actions, div, fill, font, outline, point, px, relative, size as gpui_size,
+    UnderlineStyle, Window, actions, div, fill, font, outline, point, prelude::FluentBuilder, px, relative,
+    size as gpui_size,
 };
 
 use gpui_base::input::{Input, InputEvent, InputState};
@@ -71,6 +73,8 @@ pub struct TerminalView {
     scroll_lines: ScrollLines,
     /// The cell the pointer was last over: a move within one cell reports and repaints nothing.
     pointer: CellTracker,
+    /// ⌘-click: the link under the pointer while ⌘ is held.
+    link: LinkHover,
     /// What the header says: the program, or your shell, unless the pane was named.
     title: SharedString,
     name: Option<SharedString>,
@@ -89,6 +93,28 @@ pub struct TerminalView {
     _wakeups: Option<Task<()>>,
     _blink: Task<()>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// ⌘-click (decisions.md §6 Space): what the pointer is over while ⌘ is held. The line's text is
+/// read here, bounded; which name exists is asked of the disk off the UI thread, each question
+/// numbered so a late answer never paints over a newer one.
+#[derive(Default)]
+struct LinkHover {
+    command: bool,
+    /// The cell under the pointer, while it is over the grid.
+    at: Option<CellPoint>,
+    asked: u64,
+    /// The link found: where it is drawn, and what it opens.
+    found: Option<(Spans, Opens)>,
+    _finding: Option<Task<()>>,
+}
+
+impl LinkHover {
+    /// Whether the found link covers a cell.
+    fn covers(&self, at: CellPoint) -> bool {
+        let line = at.line as i32;
+        self.found.as_ref().is_some_and(|(spans, _)| spans.iter().any(|(l, r)| *l == line && r.contains(&at.column)))
+    }
 }
 
 #[derive(Default)]
@@ -192,6 +218,7 @@ impl TerminalView {
             pressed: None,
             scroll_lines: ScrollLines::default(),
             pointer: CellTracker::default(),
+            link: LinkHover::default(),
             title,
             name: None,
             renaming: None,
@@ -236,7 +263,9 @@ impl TerminalView {
     }
 
     /// Takes in what changed since the last frame.
-    fn apply(&mut self, frame: Frame) {
+    /// Takes a frame's changes; whether any row changed.
+    fn apply(&mut self, frame: Frame) -> bool {
+        let changed = frame.full || !frame.rows.is_empty();
         if frame.full || self.rows.len() != frame.lines {
             self.rows.clear();
             self.rows.resize_with(frame.lines, Row::default);
@@ -250,6 +279,7 @@ impl TerminalView {
         self.modes = frame.modes;
         self.selection = frame.selection;
         self.scrolled = frame.scrolled;
+        changed
     }
 
     /// The window's terminal text size: cells are measured again, rows reshaped, and the program
@@ -344,6 +374,12 @@ impl TerminalView {
         self.rows.iter().map(row).collect::<Vec<_>>().join("\n")
     }
 
+    /// The stretches of screen underlined as a link while ⌘ is held.
+    #[cfg(test)]
+    pub fn link_spans(&self) -> Spans {
+        self.link.found.as_ref().map(|(spans, _)| spans.clone()).unwrap_or_default()
+    }
+
     /// How many grid sizes have reached the program.
     pub fn resizes(&self) -> usize {
         self.resizes
@@ -385,9 +421,76 @@ impl TerminalView {
         Some(cell_at(x, y, cell_width, self.row_height, self.grid.columns, self.grid.lines))
     }
 
+    /// ⌘ pressed or let go: the link under the pointer is looked for, or no longer shown.
+    fn modifiers_changed(&mut self, modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
+        let held = modifiers.platform;
+        if held == self.link.command {
+            return;
+        }
+        self.link.command = held;
+        if held {
+            self.look_for_link(false, cx);
+        } else if self.link.found.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Asks what the pointer is over, unless the link shown already covers it (or `again`, when
+    /// the screen changed under it). The answer replaces the link shown when it comes.
+    fn look_for_link(&mut self, again: bool, cx: &mut Context<Self>) {
+        let (Some(at), Ok(session)) = (self.link.at, &self.session) else { return };
+        if !self.link.command || (!again && self.link.covers(at)) {
+            return;
+        }
+        let text = session.text_line(at.line);
+        let Some(index) = text.index_at(at.line as i32, at.column) else {
+            if self.link.found.take().is_some() {
+                cx.notify();
+            }
+            return;
+        };
+        let (folder, home) = (session.folder(), std::env::home_dir());
+        self.link.asked += 1;
+        let asked = self.link.asked;
+        let finding = cx.background_executor().spawn(async move {
+            let link = links::find(&text, index, folder.as_deref(), home.as_deref(), links::kind_on_disk)?;
+            // A file opens in the file reader, which waits for its design (§18 item 12): until
+            // then a file is not a link.
+            (!matches!(link.opens, Opens::File { .. })).then(|| (text.spans(link.chars), link.opens))
+        });
+        self.link._finding = Some(cx.spawn(async move |this, cx| {
+            let found = finding.await;
+            let _ = this.update(cx, |view, cx| {
+                if view.link.asked == asked && view.link.command && view.link.found != found {
+                    view.link.found = found;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Opens what a link names: a folder in Finder, a URL in the browser.
+    fn open_link(&self, opens: &Opens, cx: &mut Context<Self>) {
+        match opens {
+            Opens::Folder(path) => cx.open_with_system(path),
+            Opens::Url(url) => cx.open_url(url),
+            Opens::File { .. } => {}
+        }
+    }
+
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.button == MouseButton::Left {
             window.focus(&self.focus, cx);
+        }
+        // ⌘-click on a link opens it, and is nothing else: no selection, nothing told the program.
+        if event.button == MouseButton::Left
+            && event.modifiers.platform
+            && let Some(at) = self.cell(event.position)
+            && self.link.covers(at)
+            && let Some((_, opens)) = &self.link.found
+        {
+            self.open_link(opens, cx);
+            return;
         }
         let (Some(at), Some(button)) = (self.cell(event.position), term_button(event.button)) else { return };
         let Ok(session) = &self.session else { return };
@@ -407,10 +510,15 @@ impl TerminalView {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let (Some(at), Ok(session)) = (self.cell(event.position), &self.session) else { return };
+        // A move carries the modifiers too: ⌘ pressed while another app had the keyboard counts.
+        self.modifiers_changed(event.modifiers, cx);
+        let Some(at) = self.cell(event.position) else { return };
         if !self.pointer.moved_to(at) {
             return;
         }
+        self.link.at = Some(at);
+        self.look_for_link(false, cx);
+        let Ok(session) = &self.session else { return };
         let mods = mods_of(event.modifiers);
         let report = |action| keys::mouse(MouseEvent { action, line: at.line, column: at.column, mods }, self.modes);
         match self.pressed {
@@ -542,6 +650,7 @@ impl Render for TerminalView {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
+            .when(self.link.found.is_some(), |body| body.cursor_pointer())
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
@@ -570,6 +679,11 @@ impl Render for TerminalView {
             .track_focus(&self.focus)
             .key_context("Terminal")
             .on_key_down(cx.listener(Self::key_down))
+            // Modifier changes travel the focus path: heard here, at the pane's root. A pane
+            // without the keyboard hears ⌘ with the pointer's next move.
+            .on_modifiers_changed(cx.listener(|view, event: &gpui::ModifiersChangedEvent, _, cx| {
+                view.modifiers_changed(event.modifiers, cx)
+            }))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::clear_pane))
@@ -628,7 +742,10 @@ impl Element for Grid {
             view.fit(grid, cx);
             let Ok(session) = &mut view.session else { return };
             let frame = session.frame();
-            view.apply(frame);
+            // What is on screen moved under a link being shown: it is looked for again.
+            if view.apply(frame) && view.link.command {
+                view.look_for_link(true, cx);
+            }
             for row in &mut view.rows {
                 if row.shaped.is_none() {
                     let text_size = view.text_size;
@@ -699,6 +816,21 @@ impl Grid {
                 let origin = point(bounds.origin.x + *x, bounds.origin.y + row_height * line as f32);
                 // A glyph the font cannot draw leaves its cell empty; nothing to report per frame.
                 let _ = shaped.paint(origin, row_height, TextAlign::Left, None, window, cx);
+            }
+        }
+
+        // ⌘ held over a link: a blue hairline at the foot of its text, on each line it covers.
+        let link = self.view.read(cx).link.found.as_ref().map(|(spans, _)| spans.clone()).unwrap_or_default();
+        let foot = (row_height + cursor_height) / 2. - px(layout::HAIRLINE);
+        for (line, columns) in link {
+            let Ok(line) = usize::try_from(line) else { continue };
+            if line < rows.len() {
+                let under = cell(line, columns.start, columns.len());
+                let hairline = Bounds::new(
+                    point(under.origin.x, under.origin.y + foot),
+                    gpui_size(under.size.width, px(layout::HAIRLINE)),
+                );
+                window.paint_quad(fill(hairline, colour::YOU));
             }
         }
 
@@ -1168,6 +1300,51 @@ mod tests {
                 bounds.origin.y + px(terminal::ROW_HEIGHT * (line as f32 + 0.5)),
             )
         })
+    }
+
+    fn link_spans(view: &Entity<TerminalView>, cx: &mut VisualTestContext) -> Spans {
+        view.read_with(cx, |view, _| view.link_spans())
+    }
+
+    #[gpui::test]
+    fn holding_command_underlines_a_folder_that_exists_and_only_that(cx: &mut TestAppContext) {
+        // `cat` runs in /usr: names on screen are relative to its folder.
+        let (view, cx) = pane("cd /usr; printf 'see bin nothing-here /etc/hosts'; exec cat", "hosts", cx);
+        let over_bin = cell_position(&view, cx, 0, 5);
+        cx.simulate_mouse_move(over_bin, None, Modifiers::default());
+        cx.simulate_modifiers_change(Modifiers::command());
+        assert!(wait_for(&view, cx, |view, cx| link_spans(view, cx) == [(0, 4..7)]), "{:?}", link_spans(&view, cx));
+        cx.simulate_modifiers_change(Modifiers::default());
+        assert!(wait_for(&view, cx, |view, cx| link_spans(view, cx).is_empty()), "gone with the key");
+
+        let over_nothing = cell_position(&view, cx, 0, 10);
+        cx.simulate_modifiers_change(Modifiers::command());
+        cx.simulate_mouse_move(over_nothing, None, Modifiers::command());
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(link_spans(&view, cx).is_empty(), "a name that is not there never lights up");
+        // A file opens in the file reader, which is not built yet: until then, not a link.
+        let over_hosts = cell_position(&view, cx, 0, 24);
+        cx.simulate_mouse_move(over_hosts, None, Modifiers::command());
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(link_spans(&view, cx).is_empty(), "/etc/hosts waits for the reader");
+    }
+
+    #[gpui::test]
+    fn command_click_opens_a_url_and_selects_nothing(cx: &mut TestAppContext) {
+        let (view, cx) = pane("printf 'go https://example.com/x now'; exec cat", "now", cx);
+        let over = cell_position(&view, cx, 0, 8);
+        cx.simulate_modifiers_change(Modifiers::command());
+        cx.simulate_mouse_move(over, None, Modifiers::command());
+        assert!(wait_for(&view, cx, |view, cx| !link_spans(view, cx).is_empty()));
+        cx.simulate_click(over, Modifiers::command());
+        assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/x"));
+        assert_eq!(view.read_with(cx, |view, _| view.session.as_ref().ok().and_then(Session::selected_text)), None);
     }
 
     #[gpui::test]

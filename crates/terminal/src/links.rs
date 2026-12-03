@@ -103,7 +103,7 @@ pub struct Link {
 pub fn find(
     line: &TextLine,
     index: usize,
-    folder: &Path,
+    folder: Option<&Path>,
     home: Option<&Path>,
     kind_of: impl Fn(&Path) -> Option<Kind>,
 ) -> Option<Link> {
@@ -148,12 +148,14 @@ pub fn file_url(url: &str) -> Option<PathBuf> {
     crate::marks::file_url_path(url.as_bytes())
 }
 
-/// The file a path names: `~` is `home`, a relative path is under `folder`.
-pub fn resolve(path: &str, folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
+/// The file a path names: `~` is `home`, a relative path is under `folder` (none without one,
+/// never the app's own folder).
+pub fn resolve(path: &str, folder: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
     match path.strip_prefix('~') {
         Some("") => home.map(Path::to_path_buf),
         Some(rest) if rest.starts_with('/') => home.map(|home| home.join(&rest[1..])),
-        _ => Some(folder.join(path)),
+        _ if path.starts_with('/') => Some(PathBuf::from(path)),
+        _ => folder.map(|folder| folder.join(path)),
     }
 }
 
@@ -380,7 +382,7 @@ mod tests {
 
     #[test]
     fn the_first_candidate_that_exists_is_the_link() {
-        let (folder, home) = (Path::new("/w"), Some(Path::new("/Users/me")));
+        let (folder, home) = (Some(Path::new("/w")), Some(Path::new("/Users/me")));
         let ls = line("drwxr-xr-x  3 me  staff   96 Dec  3 17:41 crates", &[]);
         let crates = find(&ls, 44, folder, home, disk(&["/w/crates"], &[]));
         assert_eq!(crates, Some(Link { opens: Opens::Folder("/w/crates".into()), chars: 42..48 }));
@@ -397,7 +399,7 @@ mod tests {
 
     #[test]
     fn a_url_needs_no_disk_and_a_program_s_link_comes_first() {
-        let (folder, home) = (Path::new("/w"), None);
+        let (folder, home) = (Some(Path::new("/w")), None);
         let url = line("see https://e.com/a now", &[]);
         let opens = find(&url, 6, folder, home, disk(&[], &[])).map(|link| link.opens);
         assert_eq!(opens, Some(Opens::Url("https://e.com/a".into())));
@@ -422,12 +424,14 @@ mod tests {
 
     #[test]
     fn a_path_resolves_against_the_pane_s_folder_and_home() {
-        let (folder, home) = (Path::new("/w/task"), Some(Path::new("/Users/me")));
+        let (folder, home) = (Some(Path::new("/w/task")), Some(Path::new("/Users/me")));
         assert_eq!(resolve("src/a.rs", folder, home), Some("/w/task/src/a.rs".into()));
         assert_eq!(resolve("/etc/hosts", folder, home), Some("/etc/hosts".into()));
         assert_eq!(resolve("~/notes", folder, home), Some("/Users/me/notes".into()));
         assert_eq!(resolve("~", folder, home), Some("/Users/me".into()));
         assert_eq!(resolve("~/x", folder, None), None);
         assert_eq!(resolve("~bob/x", folder, home), Some("/w/task/~bob/x".into()), "another's home is not followed");
+        assert_eq!(resolve("src/a.rs", None, home), None, "no folder, no relative path");
+        assert_eq!(resolve("/etc/hosts", None, home), Some("/etc/hosts".into()));
     }
 }

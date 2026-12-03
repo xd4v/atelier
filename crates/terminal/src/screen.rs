@@ -360,6 +360,9 @@ pub fn row<L: EventListener>(term: &Term<L>, line: usize, palette: &Palette) -> 
     runs
 }
 
+/// The stretches of screen a run of text covers, one per line: `(screen line, columns)`.
+pub type Spans = Vec<(i32, Range<usize>)>;
+
 /// Lines a wrapped line joins at most, so a runaway line costs a bounded read.
 pub const MAX_WRAPPED_LINES: usize = 32;
 
@@ -392,8 +395,8 @@ impl TextLine {
     }
 
     /// The stretches of screen a run of characters covers, one per line: what to underline.
-    pub fn spans(&self, chars: Range<usize>) -> Vec<(i32, Range<usize>)> {
-        let mut spans: Vec<(i32, Range<usize>)> = Vec::new();
+    pub fn spans(&self, chars: Range<usize>) -> Spans {
+        let mut spans = Spans::new();
         for cell in self.cells.get(chars).unwrap_or_default() {
             let end = cell.column + cell.width;
             match spans.last_mut() {
