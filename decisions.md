@@ -402,7 +402,7 @@ Rules:
     core/       # boards, tasks, frontmatter, git, logs, socket protocol, no UI deps
     terminal/   # the terminal session: PTY, emulation (alacritty_terminal), key encoding, rows to draw; no UI deps
     cli/    # `atl` binary, its own small argument parser, depends on core
-    mcp/    # MCP server (rmcp) as a library, served by `atl mcp`; depends on core
+    mcp/    # MCP server (our own JSON-RPC) as a library, served by `atl mcp`; depends on core
     app/    # GPUI desktop app, depends on core
   ```
 
