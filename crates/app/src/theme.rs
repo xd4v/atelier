@@ -52,11 +52,13 @@ pub mod colour {
     pub const HOVER: Rgba = hex(0x1A1B21);
     /// The current row (the open board in the sidebar).
     pub const SELECTED: Rgba = hex(0x16171C);
-    /// How strongly panes other than the focused one are drawn, so you see where you are. A feel
-    /// dial (not in a mockup).
-    pub const UNFOCUSED_PANE_OPACITY: f32 = 0.65;
+    /// How strongly panes other than the focused one are drawn, so you see where you are: a veil
+    /// of the ground colour over the finished pane, so every pixel mixes toward the ground alike
+    /// (per-element opacity let glyphs show through their backgrounds). A feel dial (not in a
+    /// mockup).
+    pub const UNFOCUSED_PANE_STRENGTH: f32 = 0.65;
     // Dimmed, still readable: a tweak outside this does not build.
-    const _: () = assert!(UNFOCUSED_PANE_OPACITY > 0.3 && UNFOCUSED_PANE_OPACITY < 1.0);
+    const _: () = assert!(UNFOCUSED_PANE_STRENGTH > 0.3 && UNFOCUSED_PANE_STRENGTH < 1.0);
 }
 
 pub mod text {

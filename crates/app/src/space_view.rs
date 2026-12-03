@@ -7,9 +7,9 @@ use std::rc::Rc;
 
 use atelier_core::space::{Axis, Direction, Layout, Node, PaneId, SplitId};
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    MouseButton, MouseMoveEvent, ParentElement, Pixels, Render, Styled, Subscription, Window, actions, canvas,
-    deferred, div, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement,
+    IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Render, Styled, Subscription, Window, actions,
+    canvas, deferred, div, prelude::FluentBuilder, px,
 };
 
 use crate::terminal_view::{Exited, Renamed, TerminalView};
@@ -91,10 +91,6 @@ impl SpaceView {
             terminal
         });
         let subscriptions = vec![
-            cx.on_focus(&terminal.focus_handle(cx), window, move |space, _, cx| {
-                space.layout.focus(pane);
-                cx.notify();
-            }),
             cx.subscribe_in(&terminal, window, move |space, _, _: &Exited, window, cx| {
                 space.close(pane, window, cx);
             }),
@@ -221,12 +217,16 @@ impl SpaceView {
             Node::Pane(pane) => {
                 let measured = self.measured.clone();
                 let pane = *pane;
-                let opacity = pane_opacity(pane == self.layout.focused(), self.panes.len());
+                let strength = pane_strength(pane == self.layout.focused(), self.panes.len());
+                // A veil over the finished pane, not opacity on each glyph: it catches no clicks.
+                let veil = (strength < 1.0).then(|| {
+                    div().absolute().top_0().left_0().size_full().bg(Hsla::from(colour::GROUND).opacity(1.0 - strength))
+                });
                 div()
                     .relative()
                     .size_full()
-                    .opacity(opacity)
                     .children(self.panes.get(&pane).cloned())
+                    .children(veil)
                     .child(record(move |bounds| {
                         measured.borrow_mut().panes.insert(pane, bounds);
                     }))
@@ -282,9 +282,10 @@ impl SpaceView {
     }
 }
 
-/// An invisible layer over its parent that reports the parent's bounds each frame.
+/// An invisible layer over its parent that reports the parent's bounds each frame. Anchored at the
+/// top left: unanchored, an absolute element sits after its siblings.
 fn record(on_bounds: impl FnOnce(Bounds<Pixels>) + 'static) -> impl IntoElement {
-    canvas(move |bounds, _, _| on_bounds(bounds), |_, _, _, _| {}).absolute().size_full()
+    canvas(move |bounds, _, _| on_bounds(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
 }
 
 impl Focusable for SpaceView {
@@ -294,7 +295,14 @@ impl Focusable for SpaceView {
 }
 
 impl Render for SpaceView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The focused pane is wherever the focus is, a click or a field in it included: asked on
+        // every render, which every focus change brings, so it cannot drift.
+        let holding = self.panes.iter().find(|(_, terminal)| terminal.focus_handle(cx).contains_focused(window, cx));
+        if let Some((pane, _)) = holding {
+            let pane = *pane;
+            self.layout.focus(pane);
+        }
         // Painting records the bounds of what is on screen now; nothing of closed panes stays.
         *self.measured.borrow_mut() = Measured::default();
         let dragging = self.dragging.map(|(_, axis)| axis);
@@ -344,8 +352,8 @@ fn drag_ratio(pointer: f32, origin: f32, extent: f32, divider: f32, min: f32) ->
 
 /// How strongly a pane is drawn: the focused one, or the only one, at full strength; the others
 /// dimmed.
-fn pane_opacity(focused: bool, panes: usize) -> f32 {
-    if focused || panes < 2 { 1.0 } else { colour::UNFOCUSED_PANE_OPACITY }
+fn pane_strength(focused: bool, panes: usize) -> f32 {
+    if focused || panes < 2 { 1.0 } else { colour::UNFOCUSED_PANE_STRENGTH }
 }
 
 /// Whether a pane `extent` long can split along that length and keep two panes of at least `min`.
@@ -560,6 +568,21 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_click_reaches_a_dimmed_pane_through_its_veil(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-d");
+        settle(cx);
+        let [left, right] = panes(&space, cx)[..] else { panic!("two panes") };
+        assert_eq!(focused(&space, cx), right);
+        let bounds = space.read_with(cx, |space, _| space.measured.borrow().panes[&PaneId(left)]);
+        let window = cx.update(|window, _| window.bounds().size);
+        assert!(bounds.bottom() <= window.height, "the pane's bounds are where it is drawn: {bounds:?}");
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        settle(cx);
+        assert_eq!(focused(&space, cx), left);
+    }
+
+    #[gpui::test]
     fn measured_bounds_only_hold_what_is_on_screen(cx: &mut TestAppContext) {
         let (space, cx) = space(cx);
         for _ in 0..20 {
@@ -608,10 +631,10 @@ mod tests {
 
     #[test]
     fn only_the_focused_pane_is_at_full_strength() {
-        use crate::theme::colour::UNFOCUSED_PANE_OPACITY;
-        assert_eq!(pane_opacity(true, 3), 1.0);
-        assert_eq!(pane_opacity(false, 3), UNFOCUSED_PANE_OPACITY);
-        assert_eq!(pane_opacity(false, 1), 1.0, "a pane alone is never dimmed");
+        use crate::theme::colour::UNFOCUSED_PANE_STRENGTH;
+        assert_eq!(pane_strength(true, 3), 1.0);
+        assert_eq!(pane_strength(false, 3), UNFOCUSED_PANE_STRENGTH);
+        assert_eq!(pane_strength(false, 1), 1.0, "a pane alone is never dimmed");
     }
 
     #[test]
