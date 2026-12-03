@@ -128,3 +128,87 @@ fn edit_task_applies_every_edit_or_none() {
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), before);
 }
+
+#[test]
+fn a_new_task_can_name_its_repo() {
+    let dir = vault_with_a_task();
+    let repos = ["github.com/org/api"];
+    let new = NewTask { repos: &repos, ..new_task("core", "Fix auth") };
+    let (_, path) = ops::create_task(&dir.0, &Vault::load(&dir.0).unwrap(), &new).unwrap();
+    let task = Task::load(&path).unwrap();
+    assert_eq!(task.repos(), ["github.com/org/api"]);
+    assert_eq!(task.title(), Some("Fix auth"));
+}
+
+#[test]
+fn the_id_a_title_will_get_is_known_before_the_task_is_made() {
+    let dir = vault_with_a_task();
+    let vault = Vault::load(&dir.0).unwrap();
+    assert_eq!(ops::suggest_id(&dir.0, &vault, "core", "Fix the auth").as_str(), "fix-auth");
+    assert_eq!(ops::suggest_id(&dir.0, &vault, "core", "Undo for task moves").as_str(), "undo-task-moves-2", "taken");
+}
+
+#[test]
+fn a_vault_is_made_only_where_nothing_else_is() {
+    let dir = TempDir::new();
+    let root = dir.0.join("Atelier");
+    ops::create_vault(&root, "tasks").unwrap();
+    let vault = Vault::load(&root).unwrap();
+    assert_eq!(vault.board("tasks").unwrap().config().columns, ["todo", "in-progress", "review", "done"]);
+    assert!(root.join(".git").is_dir(), "versioned with git");
+    ops::create_vault(&root, "tasks").expect("a vault already there is fine");
+
+    let code = dir.0.join("code");
+    fs::create_dir_all(code.join("src")).unwrap();
+    fs::write(code.join("Cargo.toml"), "").unwrap();
+    let why = invalid(ops::create_vault(&code, "tasks"));
+    assert!(why.contains("not empty"), "{why}");
+    assert!(!code.join("boards").exists(), "nothing added to it");
+
+    let empty = dir.0.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    ops::create_vault(&empty, "tasks").unwrap();
+}
+
+#[test]
+fn a_team_s_vault_is_cloned_and_must_be_a_vault() {
+    let dir = TempDir::new();
+    let team = dir.0.join("team");
+    ops::create_vault(&team, "tasks").unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&team)
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "first"]);
+    let mine = dir.0.join("mine");
+    ops::clone_vault(&team.to_string_lossy(), &mine).unwrap();
+    assert!(Vault::load(&mine).unwrap().board("tasks").is_some());
+    let why = invalid(ops::clone_vault(&team.to_string_lossy(), &mine));
+    assert!(why.contains("not empty"), "{why}");
+
+    let not_a_vault = dir.0.join("plain");
+    fs::create_dir_all(&not_a_vault).unwrap();
+    std::process::Command::new("git").arg("-C").arg(&not_a_vault).args(["init", "-q"]).status().unwrap();
+    fs::write(not_a_vault.join("README"), "x").unwrap();
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(&not_a_vault)
+        .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "add", "."])
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(&not_a_vault)
+        .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x"])
+        .status()
+        .unwrap();
+    let why = invalid(ops::clone_vault(&not_a_vault.to_string_lossy(), &dir.0.join("other")));
+    assert!(why.contains("not a vault"), "{why}");
+}

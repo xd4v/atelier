@@ -47,7 +47,7 @@ impl Machine {
         // With no home folder, the vault's own state folder: never a path relative to wherever
         // the app was started.
         let clones = match home {
-            Some(home) => home.join("Library/Application Support/Atelier/repos.json"),
+            Some(home) => atelier_core::settings::support_dir(&home).join("repos.json"),
             None => vault.join(atelier_core::state::STATE_DIR).join("repos.json"),
         };
         Machine { work, clones }

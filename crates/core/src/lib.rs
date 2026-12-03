@@ -10,6 +10,7 @@ pub mod history;
 pub mod json;
 pub mod merge;
 pub mod ops;
+pub mod settings;
 pub mod space;
 pub mod space_file;
 pub mod state;

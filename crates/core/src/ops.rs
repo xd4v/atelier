@@ -42,6 +42,8 @@ pub struct NewTask<'a> {
     pub spec: &'a str,
     /// `YYYY-MM-DD`.
     pub created: &'a str,
+    /// The repos it works in (`repos:`), none if empty.
+    pub repos: &'a [&'a str],
 }
 
 /// One change to a task.
@@ -101,7 +103,13 @@ pub fn create_task(root: &Path, vault: &Vault, new: &NewTask<'_>) -> Result<(Tas
             vault.is_taken(id) || TaskId::parse(id).is_ok_and(|id| task_path(root, board.name(), &id).exists())
         }),
     };
-    let contents = Task::template(new.title, status, new.created, new.spec).map_err(edit_refused)?;
+    let mut contents = Task::template(new.title, status, new.created, new.spec).map_err(edit_refused)?;
+    if !new.repos.is_empty() {
+        let mut task = Task::from_raw(&contents).map_err(|e| OpError::Invalid(e.to_string()))?;
+        let repos = new.repos.iter().map(|repo| repo.to_string()).collect();
+        task.set_field("repos", Value::List(repos)).map_err(edit_refused)?;
+        contents = task.to_raw().to_string();
+    }
     let path = task_path(root, board.name(), &id);
     write_new(&path, contents.as_bytes()).map_err(|e| match e.kind() {
         io::ErrorKind::AlreadyExists => {
@@ -110,6 +118,58 @@ pub fn create_task(root: &Path, vault: &Vault, new: &NewTask<'_>) -> Result<(Tas
         _ => OpError::Io(e),
     })?;
     Ok((id, path))
+}
+
+/// The id a new task titled `title` would get in `board` (§3), for showing before it is made.
+pub fn suggest_id(root: &Path, vault: &Vault, board: &str, title: &str) -> TaskId {
+    TaskId::suggest(title, |id| {
+        vault.is_taken(id) || TaskId::parse(id).is_ok_and(|id| task_path(root, board, &id).exists())
+    })
+}
+
+/// Makes a new vault at `root` (decisions.md §6 First run): its `boards/` with a first board of
+/// the default columns, and a git repository. Only in a folder that is missing or empty: any other
+/// folder is refused (on a case-insensitive disk `~/Atelier` can be a code repo), and a vault
+/// already there is left as it is.
+pub fn create_vault(root: &Path, first_board: &str) -> Result<(), OpError> {
+    if crate::vault::is_vault(root) {
+        return Ok(());
+    }
+    refuse_unless_empty(root)?;
+    create_board(root, &Vault::default(), first_board, None)?;
+    crate::git::run(root, &["init", "--quiet"])
+        .map_err(|why| OpError::Invalid(format!("the vault is made, but git: {why}")))?;
+    Ok(())
+}
+
+/// Refuses a folder that holds anything: a new vault never mixes with other files.
+fn refuse_unless_empty(root: &Path) -> Result<(), OpError> {
+    match std::fs::read_dir(root) {
+        Ok(entries) => match entries.into_iter().next() {
+            Some(_) => {
+                Err(OpError::Invalid(format!("{} is not empty: a vault needs a folder of its own", root.display())))
+            }
+            None => Ok(()),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(OpError::Io(e)),
+    }
+}
+
+/// Clones the vault at `remote` into `root` (join a team), which must be missing or empty; what
+/// is cloned must be a vault.
+pub fn clone_vault(remote: &str, root: &Path) -> Result<(), OpError> {
+    refuse_unless_empty(root)?;
+    let parent = root.parent().unwrap_or(Path::new("/"));
+    std::fs::create_dir_all(parent).map_err(OpError::Io)?;
+    let target = root.to_string_lossy().into_owned();
+    // `--`: the remote is a URL, never an option.
+    crate::git::run_waiting(parent, &["clone", "--quiet", "--", remote, &target], crate::task_folder::CLONE_TIMEOUT)
+        .map_err(|why| OpError::Invalid(format!("could not clone {remote}: {why}")))?;
+    if !crate::vault::is_vault(root) {
+        return Err(OpError::Invalid(format!("{remote} is not a vault: it has no boards/ folder")));
+    }
+    Ok(())
 }
 
 /// Moves a task to another column of its board.

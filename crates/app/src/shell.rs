@@ -41,7 +41,7 @@ pub fn prepare() -> (Option<ShellStart>, Option<String>) {
         return (None, Some("shell integration off: USER, HOME or SHELL is not set".into()));
     };
     let home = Path::new(&home);
-    let folder = home.join("Library/Application Support/Atelier/shell");
+    let folder = atelier_core::settings::support_dir(home).join("shell");
     let (folder, note) = match install(&folder) {
         Ok(()) => (Some(folder), None),
         Err(e) => (None, Some(format!("shell integration off: its scripts could not be written ({e})"))),

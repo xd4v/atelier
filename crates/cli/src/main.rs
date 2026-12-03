@@ -11,8 +11,9 @@ use std::process::ExitCode;
 use args::{Cli, Command, EditArg};
 use atelier_core::date::today;
 use atelier_core::ops::{self, Edit, NewTask};
+use atelier_core::settings;
 use atelier_core::task::{Task, Value};
-use atelier_core::vault::{Vault, default_root};
+use atelier_core::vault::Vault;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -43,7 +44,12 @@ fn main() -> ExitCode {
 fn vault_root(flag: Option<&str>) -> Result<PathBuf, String> {
     let env = std::env::var("ATELIER_VAULT").ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    default_root(flag.or(env.as_deref()), home.as_deref())
+    // The vault chosen at the app's first run, so `atl` and the app agree.
+    let remembered = home
+        .as_deref()
+        .and_then(|home| settings::load(&settings::support_dir(home).join("settings.json")).ok())
+        .and_then(|settings| settings.vault);
+    settings::locate_vault(flag.or(env.as_deref()), remembered.as_deref(), home.as_deref())
         .ok_or_else(|| "cannot find your home folder: pass --vault <path>".to_string())
 }
 
@@ -86,6 +92,7 @@ fn run(root: &Path, cli: Cli) -> Result<String, String> {
                 id: id.as_deref(),
                 spec: spec.as_deref().unwrap_or_default(),
                 created: &created,
+                repos: &[],
             };
             let (id, path) = ops::create_task(root, &vault, &new).map_err(|e| e.to_string())?;
             let task = Task::load(&path).map_err(|e| e.to_string())?;
