@@ -1,10 +1,11 @@
-//! What `atl` prints: aligned text for people, JSON for scripts and agents (`--json`).
+//! What `atl` and the MCP server say of a vault: aligned text for people, JSON for scripts and
+//! agents (`atl --json`, every MCP tool).
 
 use std::path::Path;
 
-use atelier_core::json::Json;
-use atelier_core::task::{Section, Task, TaskId};
-use atelier_core::vault::{Board, TaskSummary, Vault};
+use crate::json::Json;
+use crate::task::{Section, Task, TaskId};
+use crate::vault::{Board, TaskSummary, Vault};
 
 pub fn boards(vault: &Vault, json: bool) -> String {
     if json {

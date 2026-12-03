@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+pub use atelier_core::actions::{Action, Change};
+
 pub const HELP: &str = "atl: boards and tasks in your Atelier vault
 
 usage: atl [--vault <path>] [--json] <command>
@@ -30,22 +32,7 @@ pub struct Cli {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Help,
-    BoardList,
-    BoardNew { name: String, columns: Option<Vec<String>> },
-    TaskList { board: Option<String>, status: Option<String> },
-    TaskNew { title: String, board: String, status: Option<String>, id: Option<String>, spec: Option<String> },
-    TaskShow { task: String },
-    TaskMove { task: String, status: String },
-    TaskEdit { task: String, edits: Vec<EditArg> },
-}
-
-/// One `task edit` flag, in the order given.
-#[derive(Debug, PartialEq, Eq)]
-pub enum EditArg {
-    Title(String),
-    /// `--set key=value`; the value is read by `Value::parse_inline`.
-    Set(String, String),
-    Decision(String),
+    Act(Action),
 }
 
 /// A command line `atl` cannot run, and why.
@@ -96,7 +83,7 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
         ["board"] => return usage("`board` needs a subcommand: board list, board new <name>"),
         ["board", "list"] => {
             options(&flags, "board list", &[])?;
-            Command::BoardList
+            Command::Act(Action::BoardList)
         }
         ["board", "new"] => return usage("`board new` needs a name"),
         ["board", "new", name] => {
@@ -107,7 +94,7 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
                         Some(value.split(',').map(str::trim).filter(|c| !c.is_empty()).map(String::from).collect());
                 }
             }
-            Command::BoardNew { name: name.to_string(), columns }
+            Command::Act(Action::BoardNew { name: name.to_string(), columns })
         }
         ["task"] => return usage("`task` needs a subcommand: list, new, show, move, edit"),
         ["task", "list"] => {
@@ -118,7 +105,7 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
                     _ => status = Some(value),
                 }
             }
-            Command::TaskList { board, status }
+            Command::Act(Action::TaskList { board, status })
         }
         ["task", "new", title @ ..] => {
             let title = title.join(" ");
@@ -135,25 +122,25 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
                 }
             }
             let Some(board) = board else { return usage("`task new` needs --board <board>") };
-            Command::TaskNew { title, board, status, id, spec }
+            Command::Act(Action::TaskNew { title, board, status, id, spec })
         }
         ["task", "show", task] => {
             options(&flags, "task show", &[])?;
-            Command::TaskShow { task: task.to_string() }
+            Command::Act(Action::TaskShow { task: task.to_string() })
         }
         ["task", "move", _] => return usage("`task move` needs a status: task move <task> <status>"),
         ["task", "move", task, status] => {
             options(&flags, "task move", &[])?;
-            Command::TaskMove { task: task.to_string(), status: status.to_string() }
+            Command::Act(Action::TaskMove { task: task.to_string(), status: status.to_string() })
         }
         ["task", "edit", task] => {
             let mut edits = Vec::new();
             for (flag, value) in options(&flags, "task edit", &["--title", "--set", "--decision"])? {
                 edits.push(match flag.as_str() {
-                    "--title" => EditArg::Title(value),
-                    "--decision" => EditArg::Decision(value),
+                    "--title" => Change::Title(value),
+                    "--decision" => Change::Decision(value),
                     _ => match value.split_once('=') {
-                        Some((key, value)) => EditArg::Set(key.to_string(), value.to_string()),
+                        Some((key, value)) => Change::Set(key.to_string(), value.to_string()),
                         None => return usage("`--set` takes key=value"),
                     },
                 });
@@ -161,7 +148,7 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
             if edits.is_empty() {
                 return usage("nothing to edit: use --title, --set key=value or --decision");
             }
-            Command::TaskEdit { task: task.to_string(), edits }
+            Command::Act(Action::TaskEdit { task: task.to_string(), edits })
         }
         ["board" | "task", sub, ..] if !matches!(*sub, "list" | "new" | "show" | "move" | "edit") => {
             return Err(Usage(format!("unknown command `{} {sub}`", words[0])));
@@ -214,14 +201,14 @@ mod tests {
 
     #[test]
     fn board_commands() {
-        assert_eq!(command("board list"), Command::BoardList);
-        assert_eq!(command("board new core"), Command::BoardNew { name: "core".into(), columns: None });
+        assert_eq!(command("board list"), Command::Act(Action::BoardList));
+        assert_eq!(command("board new core"), Command::Act(Action::BoardNew { name: "core".into(), columns: None }));
         assert_eq!(
             command("board new core --columns todo,doing,,done"),
-            Command::BoardNew {
+            Command::Act(Action::BoardNew {
                 name: "core".into(),
                 columns: Some(vec!["todo".into(), "doing".into(), "done".into()])
-            }
+            })
         );
     }
 
@@ -229,32 +216,38 @@ mod tests {
     fn task_new_joins_the_title_words() {
         assert_eq!(
             command("task new Undo for task moves --board core --id undo --status todo --spec=Moves"),
-            Command::TaskNew {
+            Command::Act(Action::TaskNew {
                 title: "Undo for task moves".into(),
                 board: "core".into(),
                 status: Some("todo".into()),
                 id: Some("undo".into()),
                 spec: Some("Moves".into()),
-            }
+            })
         );
     }
 
     #[test]
     fn task_commands() {
-        assert_eq!(command("task list --board core"), Command::TaskList { board: Some("core".into()), status: None });
-        assert_eq!(command("task show core/undo"), Command::TaskShow { task: "core/undo".into() });
-        assert_eq!(command("task move undo done"), Command::TaskMove { task: "undo".into(), status: "done".into() });
+        assert_eq!(
+            command("task list --board core"),
+            Command::Act(Action::TaskList { board: Some("core".into()), status: None })
+        );
+        assert_eq!(command("task show core/undo"), Command::Act(Action::TaskShow { task: "core/undo".into() }));
+        assert_eq!(
+            command("task move undo done"),
+            Command::Act(Action::TaskMove { task: "undo".into(), status: "done".into() })
+        );
         assert_eq!(
             command("task edit undo --set assignee=david --title New --decision kept --set tags=[a]"),
-            Command::TaskEdit {
+            Command::Act(Action::TaskEdit {
                 task: "undo".into(),
                 edits: vec![
-                    EditArg::Set("assignee".into(), "david".into()),
-                    EditArg::Title("New".into()),
-                    EditArg::Decision("kept".into()),
-                    EditArg::Set("tags".into(), "[a]".into()),
+                    Change::Set("assignee".into(), "david".into()),
+                    Change::Title("New".into()),
+                    Change::Decision("kept".into()),
+                    Change::Set("tags".into(), "[a]".into()),
                 ],
-            }
+            })
         );
     }
 
