@@ -1,6 +1,7 @@
 # Opening a task (M2.3): plan
 
-- **Status:** agreed with David; building, the editor spike first.
+- **Status:** built (M2.3); the spike passed (10,000 lines open in 1.4 ms, typing under 1 ms a
+  frame). The preview waits for its design.
 - **Spec:** decisions.md §6 Space and Board (breadcrumb, back and forward), §16 Terminal (`bell`),
   `mockups/atelier-space.html`; execution plan M2.3.
 
