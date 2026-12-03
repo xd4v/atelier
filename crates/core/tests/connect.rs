@@ -174,4 +174,3 @@ fn every_profile_folder_in_the_home_folder_is_found() {
         "folders only, defaults first"
     );
 }
-
