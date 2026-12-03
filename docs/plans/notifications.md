@@ -53,5 +53,4 @@ and its badge counts what waits on you, and can be turned off.
 - **The app icon**: the mockup draws one (a grid of nine lenses, one lit blue). §2 says an icon
   comes later, drawn separately: is this the one?
 - **The soft sound**: which one.
-- **The terminal bell (BEL)**: by the rule "only waiting notifies", a program's bell never
-  notifies. What it looks like inside the app is still undecided (M1.3).
+- **The terminal bell (BEL)**: decided, never notifies (§16 Terminal).

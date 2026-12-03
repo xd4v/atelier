@@ -145,8 +145,9 @@ regression is a number, not a feeling.
   and the reference list of programs from M1.2 still passes.
 - *Done:* each item is tested (pure encoders, emulator-level selection and scrolling, real-PTY
   paste, bell and scroll tests, headless view tests for drag-copy, paste, wheel and IME). `vttest`
-  was not run: it is not installed, and installing it changes the dev machine. Open: what the bell
-  looks like (no mockup); the plumbing is in, nothing is drawn yet.
+  was not run: it is not installed, and installing it changes the dev machine. The bell is decided
+  (§16 Terminal): nothing in the pane you look at, `bell` on its task row otherwise; the session
+  reports it, and the row shows it from M2.1.
 
 ### M1.4 Panes · GO · §6 Space
 - A pure pane tree (split right ⌘D, down ⇧⌘D, close ⌘W, next ⌘], resize by ratio) with tests,
@@ -181,6 +182,7 @@ regression is a number, not a feeling.
 - Read-only board from the vault: columns, counts, task rows (dot, title, avatar, meta line), signed
   tasks grey; sidebar of boards.
 - File watcher feeding `Vault::apply`; our own writes don't bounce.
+- A task whose pane rang the bell while out of view says `bell` in its meta line (§16 Terminal).
 - **Done when:** matches `atelier-board` by screenshot; editing a task file in another editor
   updates its row within a frame of the watcher event; the 1,000-task board scrolls within budget.
 
