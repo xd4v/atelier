@@ -11,7 +11,11 @@ pub const MAX_MARK: usize = 16 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mark {
-    PromptStart,
+    /// A prompt starts; `ours` when Atelier's own integration drew it, so the shell answers
+    /// `CLEAR_KEY`.
+    PromptStart {
+        ours: bool,
+    },
     PromptEnd,
     /// A command starts, with the line as typed when the shell says it.
     CommandStart {
@@ -152,7 +156,7 @@ fn parse(payload: &[u8], cut: bool) -> Option<Mark> {
     let mut fields = payload.strip_prefix(b"133;")?.split(|b| *b == b';');
     let kind = fields.next()?;
     match kind {
-        b"A" if !cut => Some(Mark::PromptStart),
+        b"A" if !cut => Some(Mark::PromptStart { ours: fields.any(|field| field == b"atelier") }),
         b"B" if !cut => Some(Mark::PromptEnd),
         b"C" => {
             let line = fields
@@ -190,6 +194,30 @@ fn percent_decode(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+/// What Atelier sends a shell at one of its prompts to have it clear its screen and redraw the
+/// prompt whole (⌘K): a key no keyboard sends, bound to clear-screen by the integration scripts in
+/// every keymap, vi modes included (where Ctrl-L is not always bound).
+pub const CLEAR_KEY: &[u8] = b"\x1b[9999~";
+
+/// Watches output for a screen clear (`ESC [2J`), split across reads or not.
+#[derive(Default)]
+pub struct ClearWatch {
+    /// The last bytes seen, at most three: a clear split across reads.
+    tail: Vec<u8>,
+}
+
+impl ClearWatch {
+    pub fn sees_clear(&mut self, bytes: &[u8]) -> bool {
+        const CLEAR: &[u8] = b"\x1b[2J";
+        let mut edge = std::mem::take(&mut self.tail);
+        edge.extend_from_slice(&bytes[..bytes.len().min(CLEAR.len() - 1)]);
+        let seen = edge.windows(CLEAR.len()).any(|w| w == CLEAR) || bytes.windows(CLEAR.len()).any(|w| w == CLEAR);
+        edge.extend_from_slice(&bytes[bytes.len().min(CLEAR.len() - 1)..]);
+        self.tail = edge.split_off(edge.len().saturating_sub(CLEAR.len() - 1));
+        seen
+    }
+}
+
 /// A command run at the prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Command {
@@ -208,6 +236,8 @@ pub struct Command {
 pub struct Tracker {
     cwd: Option<PathBuf>,
     running: Option<Command>,
+    /// At a prompt, and whether it is ours.
+    prompt: Option<bool>,
 }
 
 impl Tracker {
@@ -218,6 +248,11 @@ impl Tracker {
             command.duration = at.saturating_duration_since(command.started);
             command
         };
+        match mark {
+            Mark::PromptStart { ours } => self.prompt = Some(ours),
+            Mark::CommandStart { .. } | Mark::CommandEnd { .. } => self.prompt = None,
+            Mark::PromptEnd | Mark::Cwd(_) => {}
+        }
         match mark {
             Mark::Cwd(path) => {
                 self.cwd = Some(path);
@@ -230,9 +265,15 @@ impl Tracker {
                 None
             }
             Mark::CommandEnd { exit } => self.running.take().map(|command| finish(command, exit)),
-            Mark::PromptStart => self.running.take().map(|command| finish(command, None)),
+            Mark::PromptStart { .. } => self.running.take().map(|command| finish(command, None)),
             Mark::PromptEnd => None,
         }
+    }
+
+    /// Whether the shell is at a prompt Atelier's integration drew: one began, and no command
+    /// since. Only there does the shell answer `CLEAR_KEY`.
+    pub fn at_our_prompt(&self) -> bool {
+        self.prompt == Some(true)
     }
 
     /// The folder the shell last reported.
@@ -261,7 +302,7 @@ mod tests {
     fn session_marks() -> Vec<Mark> {
         vec![
             Mark::Cwd("/Users/me/my dir".into()),
-            Mark::PromptStart,
+            Mark::PromptStart { ours: false },
             Mark::PromptEnd,
             Mark::CommandStart { line: Some("ls -la \u{2713}".into()), truncated: false },
             Mark::CommandEnd { exit: Some(2) },
@@ -291,7 +332,7 @@ mod tests {
                 Mark::CommandStart { line: None, truncated: false },
                 Mark::CommandEnd { exit: None },
                 Mark::CommandEnd { exit: None },
-                Mark::PromptStart,
+                Mark::PromptStart { ours: false },
             ]
         );
     }
@@ -305,7 +346,7 @@ mod tests {
             scanner.scan(chunk, &mut |mark| found.push(mark));
         }
         scanner.scan(b"\x1b]0;title\x07\x1b]1337;x\x07\x1b]133;A\x07", &mut |mark| found.push(mark));
-        assert_eq!(found, [Mark::PromptStart]);
+        assert_eq!(found, [Mark::PromptStart { ours: false }]);
         assert!(scanner.held.capacity() <= 64, "a clipboard OSC is not buffered: {}", scanner.held.capacity());
     }
 
@@ -322,13 +363,51 @@ mod tests {
         let found = marks(&[bytes.as_bytes()]);
         let Mark::CommandStart { line: Some(kept), truncated: true } = &found[0] else { panic!("{found:?}") };
         assert!(kept.len() < MAX_MARK && kept.len() > MAX_MARK / 2);
-        assert_eq!(found[1], Mark::PromptStart);
+        assert_eq!(found[1], Mark::PromptStart { ours: false });
     }
 
     #[test]
     fn a_cut_or_bad_percent_escape_stays_as_written() {
         let found = marks(&[b"\x1b]133;C;cmdline_url=100%25%zz%E2\x07"]);
         assert_eq!(found, [Mark::CommandStart { line: Some("100%%zz\u{FFFD}".into()), truncated: false }]);
+    }
+
+    #[test]
+    fn our_prompt_says_it_is_ours() {
+        assert_eq!(
+            marks(&[b"\x1b]133;A;atelier\x07\x1b]133;A;aid=1\x07"]),
+            [Mark::PromptStart { ours: true }, Mark::PromptStart { ours: false }]
+        );
+    }
+
+    #[test]
+    fn the_shell_is_at_our_prompt_from_our_prompt_mark_to_a_command() {
+        let (mut tracker, now) = (Tracker::default(), Instant::now());
+        assert!(!tracker.at_our_prompt(), "no shell said so");
+        tracker.mark(Mark::PromptStart { ours: true }, now);
+        assert!(tracker.at_our_prompt());
+        tracker.mark(Mark::PromptEnd, now);
+        assert!(tracker.at_our_prompt(), "the end of the prompt changes nothing");
+        tracker.mark(Mark::CommandStart { line: None, truncated: false }, now);
+        assert!(!tracker.at_our_prompt(), "a command runs");
+        tracker.mark(Mark::CommandEnd { exit: Some(0) }, now);
+        assert!(!tracker.at_our_prompt(), "done, the prompt not yet back");
+        tracker.mark(Mark::PromptStart { ours: false }, now);
+        assert!(!tracker.at_our_prompt(), "a prompt someone else drew, over ssh say");
+    }
+
+    #[test]
+    fn a_screen_clear_is_seen_however_it_is_split() {
+        let output = b"old\x1b[H\x1b[2Jprompt";
+        for cut in 0..=output.len() {
+            let mut watch = ClearWatch::default();
+            let (head, tail) = output.split_at(cut);
+            let seen = [watch.sees_clear(head), watch.sees_clear(tail)];
+            assert!(seen.contains(&true), "cut at {cut}");
+        }
+        let mut watch = ClearWatch::default();
+        assert!(!watch.sees_clear(b"\x1b[2K\x1b[J text 2J"));
+        assert!(!watch.sees_clear(b"\x1b[2"), "not yet");
     }
 
     #[test]
@@ -355,7 +434,7 @@ mod tests {
         );
         assert_eq!(tracker.cwd(), Some(std::path::Path::new("/b")));
         tracker.mark(start("sleep 9"), at(20));
-        let cut_short = tracker.mark(Mark::PromptStart, at(25)).expect("the prompt is back");
+        let cut_short = tracker.mark(Mark::PromptStart { ours: false }, at(25)).expect("the prompt is back");
         assert_eq!((cut_short.cwd, cut_short.exit), (Some("/b".into()), None));
         assert_eq!(tracker.mark(Mark::CommandEnd { exit: Some(1) }, at(26)), None, "already finished");
     }

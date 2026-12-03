@@ -88,6 +88,11 @@ fn run(session: &Session, line: &str) -> Command {
 
 /// Waits up to five seconds for the screen to show `text`; the screen as last seen.
 fn shows(session: &Session, text: &str) -> Result<(), String> {
+    screen_where(session, |screen| screen.contains(text))
+}
+
+/// Waits up to five seconds for the screen, its trailing blank rows dropped, to pass `done`.
+fn screen_where(session: &Session, done: impl Fn(&str) -> bool) -> Result<(), String> {
     // A frame carries the rows that changed since the last one: kept here, row by row.
     let mut rows = BTreeMap::new();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -99,8 +104,8 @@ fn shows(session: &Session, text: &str) -> Result<(), String> {
         for (line, runs) in frame.rows {
             rows.insert(line, runs.iter().map(|run| run.text.as_str()).collect::<String>());
         }
-        let screen = rows.values().cloned().collect::<Vec<_>>().join("\n");
-        if screen.contains(text) {
+        let screen = rows.values().cloned().collect::<Vec<_>>().join("\n").trim_end().to_string();
+        if done(&screen) {
             return Ok(());
         }
         if Instant::now() > deadline {
@@ -134,7 +139,21 @@ fn reports_commands(shell: &str, rc: (&str, &str), failing: &str) -> Session {
     if let Err(screen) = shows(&session, "hook=ran") {
         panic!("the user's own prompt hook still runs:\n{screen}");
     }
+    clears_to_the_prompt(&session);
     session
+}
+
+/// ⌘K: the prompt alone on the screen, and no scrollback left behind it.
+fn clears_to_the_prompt(session: &Session) {
+    session.clear();
+    if let Err(screen) = screen_where(session, |screen| screen == "$") {
+        panic!("only the prompt is left:\n{screen}");
+    }
+    session.scroll(20);
+    if let Err(screen) = screen_where(session, |screen| screen == "$") {
+        panic!("and no scrollback:\n{screen}");
+    }
+    session.scroll(-20);
 }
 
 #[test]
@@ -156,6 +175,9 @@ fn bash_3_reports_its_commands() {
     assert!(session.write(b"(exit 4)\r".as_slice()));
     let next = run(&session, "true");
     assert_eq!((next.line.as_deref(), next.exit), (Some("true"), Some(0)));
+    // In vi mode, where Ctrl-L is not bound, ⌘K still keeps the prompt.
+    run(&session, "set -o vi");
+    clears_to_the_prompt(&session);
 }
 
 #[test]

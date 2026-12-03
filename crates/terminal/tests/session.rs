@@ -106,6 +106,49 @@ fn shell_integration_marks_become_commands() {
     );
 }
 
+/// Output, then a two-line prompt (marked `ours` or not) that clears the screen and redraws itself
+/// on the clear key, as a line editor with the integration's binding does.
+fn prompt(mark: &str) -> String {
+    format!(
+        "for i in 1 2 3 4 5 6 7 8; do echo out $i; done; \
+         printf '\\033]133;{mark}\\007two-line\\r\\nprompt$ '; stty raw -echo; \
+         key=$(dd bs=1 count=7 2>/dev/null | od -An -tx1 | tr -d ' \\n'); \
+         [ \"$key\" = 1b5b393939397e ] && printf '\\033[H\\033[2Jtwo-line\\r\\nprompt$ '; sleep 5"
+    )
+}
+
+#[test]
+fn clearing_at_a_prompt_keeps_the_whole_prompt() {
+    let session = Session::spawn(options("/bin/sh", &["-c", &prompt("A;atelier")])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("prompt$")), "{}", screen.text());
+    // The same screen throughout: a row that is not cleared stays in it.
+    session.clear();
+    let cleared = |s: &Screen| s.text().trim_end() == "two-line\nprompt$";
+    assert!(wait_for(&session, &mut screen, cleared), "{:?}", screen.text());
+    session.scroll(10);
+    assert!(wait_for(&session, &mut screen, cleared), "no scrollback left: {:?}", screen.text());
+}
+
+#[test]
+fn clearing_at_a_prompt_that_is_not_ours_keeps_the_cursor_s_line() {
+    let session = Session::spawn(options("/bin/sh", &["-c", &prompt("A")])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("prompt$")), "{}", screen.text());
+    session.clear();
+    assert!(wait_for(&session, &mut screen, |s| s.text().trim_end() == "prompt$"), "{:?}", screen.text());
+}
+
+#[test]
+fn clearing_elsewhere_keeps_the_cursor_s_line() {
+    let script = "for i in 1 2 3 4 5 6 7 8; do echo out $i; done; printf 'working'; sleep 5";
+    let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("working")), "{}", screen.text());
+    session.clear();
+    assert!(wait_for(&session, &mut screen, |s| s.text().trim_end() == "working"), "{:?}", screen.text());
+}
+
 #[test]
 fn output_reaches_the_grid_with_its_style() {
     let session = Session::spawn(options("/bin/sh", &["-c", "printf '\\033[1mhi\\033[0m there'; sleep 5"])).unwrap();

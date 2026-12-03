@@ -173,6 +173,28 @@ pub fn clear_keep_scrollback<L: EventListener>(term: &mut Term<L>) -> bool {
     true
 }
 
+/// Clears the screen and the scrollback but for the cursor's line, which moves to the top (⌘K
+/// when the shell is not at a prompt). A full-screen program's screen is left alone. Returns
+/// whether anything changed.
+pub fn clear_all_but_cursor_line<L: EventListener>(term: &mut Term<L>) -> bool {
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return false;
+    }
+    let moved = clear_keep_scrollback(term);
+    clear_history(term) || moved
+}
+
+/// Clears the scrollback (⌘K at a prompt: the shell then clears its screen and redraws its prompt
+/// whole). A full-screen program's screen is left alone. Returns whether anything changed.
+pub fn clear_history<L: EventListener>(term: &mut Term<L>) -> bool {
+    if term.mode().contains(TermMode::ALT_SCREEN) || term.grid().history_size() == 0 {
+        return false;
+    }
+    scroll_to_bottom(term);
+    term.grid_mut().clear_history();
+    true
+}
+
 /// Back to the live screen.
 pub fn scroll_to_bottom<L: EventListener>(term: &mut Term<L>) {
     term.scroll_display(Scroll::Bottom);
@@ -654,6 +676,34 @@ pub(crate) mod tests {
         let mut term = term("\x1b[?1049hvim\r\nhere");
         assert!(!clear_keep_scrollback(&mut term));
         assert!(!clear_keep_scrollback(&mut super::tests::term("prompt at the top")), "nothing above the cursor");
+    }
+
+    #[test]
+    fn clearing_all_keeps_only_the_cursor_s_line() {
+        let mut term = term("one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n$ ls");
+        assert!(term.grid().history_size() > 0);
+        assert!(clear_all_but_cursor_line(&mut term));
+        assert_eq!(term.grid().history_size(), 0);
+        let f = frame_all(&mut term, &PALETTE);
+        assert_eq!(f.rows[0].1[0].text, "$ ls");
+        assert!(f.rows[1..].iter().all(|(_, runs)| runs.is_empty()));
+        assert_eq!(f.cursor.map(|c| (c.line, c.column)), Some((0, 4)));
+    }
+
+    #[test]
+    fn clearing_the_history_keeps_the_screen() {
+        let mut term = term("one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n$ ls");
+        assert!(clear_history(&mut term));
+        assert_eq!(term.grid().history_size(), 0);
+        assert_eq!(frame_all(&mut term, &PALETTE).rows[3].1[0].text, "$ ls");
+        assert!(!clear_history(&mut term), "nothing left to clear");
+    }
+
+    #[test]
+    fn clearing_all_leaves_a_full_screen_program_alone() {
+        let mut term = term("one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n\x1b[?1049hvim");
+        assert!(!clear_all_but_cursor_line(&mut term));
+        assert!(!clear_history(&mut term));
     }
 
     #[test]

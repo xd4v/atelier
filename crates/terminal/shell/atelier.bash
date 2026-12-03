@@ -85,7 +85,7 @@ if [[ ${ATELIER_SHELL_INTEGRATION-1} != 0 && -z ${_atelier_hooked-} ]]; then
     _atelier_prompt_end() {
         builtin local ret=$?
         _atelier_urlencode "$PWD"
-        builtin printf '\e]7;file://%s%s\a\e]133;A\a' "${HOSTNAME-}" "$_atelier_url"
+        builtin printf '\e]7;file://%s%s\a\e]133;A;atelier\a' "${HOSTNAME-}" "$_atelier_url"
         if [[ -n ${_atelier_ps0-} ]]; then
             _atelier_expected=$HISTCMD
         else
@@ -96,6 +96,14 @@ if [[ ${ATELIER_SHELL_INTEGRATION-1} != 0 && -z ${_atelier_hooked-} ]]; then
         fi
         return $ret
     }
+
+    # The key Atelier sends for ⌘K (no keyboard sends it): clear the screen, redraw the prompt.
+    # Bound in every keymap: in vi-insert, Ctrl-L is not. The prompt mark says `atelier` so
+    # Atelier knows this shell has it.
+    for _atelier_keymap in emacs vi-insert vi-command; do
+        builtin bind -m "$_atelier_keymap" '"\e[9999~": clear-screen'
+    done
+    builtin unset _atelier_keymap
 
     if [[ "$(builtin declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
         PROMPT_COMMAND=(_atelier_prompt_start "${PROMPT_COMMAND[@]}" _atelier_prompt_end)

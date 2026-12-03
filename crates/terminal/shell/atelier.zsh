@@ -2,7 +2,8 @@
 # for the terminal to read. Nothing is printed but those escapes, and $? is never changed.
 #
 # The hooks go in on the first prompt, after your .zshrc: precmd first, to read the status of
-# what ran before anything changes it, preexec last.
+# what ran before anything changes it, preexec last. The prompt mark says `atelier`: this shell
+# has the clear key bound.
 
 # Sets _atelier_url to $1 percent-encoded, byte by byte.
 _atelier_urlencode() {
@@ -25,7 +26,7 @@ _atelier_precmd() {
     builtin local -i ret=$?
     builtin emulate -L zsh
     _atelier_urlencode $PWD
-    builtin printf '\e]133;D;%d\a\e]7;file://%s%s\a\e]133;A\a' $ret $HOST $_atelier_url
+    builtin printf '\e]133;D;%d\a\e]7;file://%s%s\a\e]133;A;atelier\a' $ret $HOST $_atelier_url
     return ret
 }
 
@@ -41,6 +42,11 @@ _atelier_preexec() {
 
 _atelier_first_prompt() {
     builtin local -i ret=$?
+    # The key Atelier sends for ⌘K (no keyboard sends it): clear the screen, redraw the prompt.
+    builtin local keymap
+    for keymap in emacs viins vicmd; do
+        builtin bindkey -M $keymap '\e[9999~' clear-screen
+    done
     precmd_functions=(_atelier_precmd ${precmd_functions:#(_atelier_first_prompt|_atelier_precmd)})
     preexec_functions=(${preexec_functions:#_atelier_preexec} _atelier_preexec)
     _atelier_precmd

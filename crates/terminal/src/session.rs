@@ -9,19 +9,20 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::Term;
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::tty::{self, ChildEvent, EventedPty, EventedReadWrite, Shell};
 use alacritty_terminal::vte::ansi::Rgb;
 use polling::{Event as PollEvent, PollMode, Poller};
 
 use crate::keys;
-use crate::marks::{Command, Mark, Scanner, Tracker};
+use crate::marks::{CLEAR_KEY, ClearWatch, Command, Mark, Scanner, Tracker};
 use crate::screen::{self, CellPoint, Frame, Palette, SelectionKind};
 use crate::size::GridSize;
 use crate::wakeup::Wakeup;
@@ -54,6 +55,7 @@ pub struct Session {
     /// Whether history may be scrolled into view: typing then returns to the live screen. Most
     /// keystrokes find it false and leave the emulator unlocked.
     scrolled: AtomicBool,
+    clearing: Arc<Clearing>,
     /// The next frame carries every row: set after an edit alacritty's damage does not see.
     redraw_all: AtomicBool,
 }
@@ -70,23 +72,38 @@ struct State {
     /// Commands run at the prompt, not yet taken; the oldest dropped past `MAX_COMMANDS`.
     commands: VecDeque<Command>,
     shell_cwd: Option<PathBuf>,
+    /// The shell is at one of our prompts, as its marks say.
+    at_prompt: bool,
+    /// When the clear key was sent (⌘K).
+    clear_asked_at: Option<Instant>,
 }
 
 /// Commands kept for a reader that has not come for them.
 const MAX_COMMANDS: usize = 256;
 
 /// The PTY as alacritty's event loop drives it, every byte read passing the mark scanner on its
-/// way to the emulator, unchanged. Marks are rare: the state is locked only when one arrives.
+/// way to the emulator, unchanged. Marks are a few per prompt: the state is locked only for one.
 struct Tapped {
     pty: tty::Pty,
     scanner: Scanner,
     tracker: Tracker,
     state: Arc<Mutex<State>>,
+    clearing: Arc<Clearing>,
+    watch: ClearWatch,
 }
 
 impl io::Read for Tapped {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let read = self.pty.reader().read(buf)?;
+        if self.clearing.asked.load(Ordering::Relaxed) {
+            let answered = self.watch.sees_clear(&buf[..read]);
+            let late = lock(&self.state).clear_asked_at.is_none_or(|at| at.elapsed() > CLEAR_ANSWER);
+            if answered || late {
+                self.clearing.asked.store(false, Ordering::Relaxed);
+                self.clearing.seen.store(answered && !late, Ordering::Relaxed);
+                self.watch = ClearWatch::default();
+            }
+        }
         let Tapped { scanner, tracker, state, .. } = self;
         let now = Instant::now();
         scanner.scan(&buf[..read], &mut |mark| {
@@ -95,10 +112,8 @@ impl io::Read for Tapped {
                 _ => None,
             };
             let finished = tracker.mark(mark, now);
-            if cwd.is_none() && finished.is_none() {
-                return;
-            }
             let mut state = lock(state);
+            state.at_prompt = tracker.at_our_prompt();
             if let Some(cwd) = cwd {
                 state.shell_cwd = Some(cwd);
             }
@@ -157,12 +172,31 @@ impl OnResize for Tapped {
 struct Listener {
     wakeup: Wakeup,
     state: Arc<Mutex<State>>,
+    clearing: Arc<Clearing>,
 }
+
+/// ⌘K at one of our prompts, from the key sent to the history emptied. The shell's screen clear
+/// pushes the old screen into history as it is parsed, so the history is emptied after that: the
+/// reader sees the clear go by, alacritty's wakeup (sent only once a batch is parsed) makes it due,
+/// and the next frame empties the history.
+#[derive(Default)]
+struct Clearing {
+    asked: AtomicBool,
+    seen: AtomicBool,
+    due: AtomicBool,
+}
+
+/// How long a shell has to answer the clear key; past it, a later screen clear (`clear` typed by
+/// hand) keeps the history it pushes.
+const CLEAR_ANSWER: Duration = Duration::from_secs(1);
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
-        // The hottest path, once per batch of output during a flood: no state to touch.
+        // The hottest path, once per batch of output during a flood: one atomic load, no lock.
         if matches!(event, Event::Wakeup) {
+            if self.clearing.seen.load(Ordering::Relaxed) && self.clearing.seen.swap(false, Ordering::Relaxed) {
+                self.clearing.due.store(true, Ordering::Relaxed);
+            }
             self.wakeup.signal();
             return;
         }
@@ -274,11 +308,21 @@ impl Session {
             window,
             commands: VecDeque::new(),
             shell_cwd: None,
+            at_prompt: false,
+            clear_asked_at: None,
         }));
-        let listener = Listener { wakeup: wakeup.clone(), state: state.clone() };
+        let clearing = Arc::new(Clearing::default());
+        let listener = Listener { wakeup: wakeup.clone(), state: state.clone(), clearing: clearing.clone() };
         let term = screen::new_term(options.size.columns, options.size.lines, options.scrollback, listener.clone());
         let term = Arc::new(FairMutex::new(term));
-        let pty = Tapped { pty, scanner: Scanner::default(), tracker: Tracker::default(), state: state.clone() };
+        let pty = Tapped {
+            pty,
+            scanner: Scanner::default(),
+            tracker: Tracker::default(),
+            state: state.clone(),
+            clearing: clearing.clone(),
+            watch: ClearWatch::default(),
+        };
         let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let sender = event_loop.channel();
         lock(&state).sender = Some(sender.clone());
@@ -292,6 +336,7 @@ impl Session {
             size: options.size,
             palette: options.palette,
             scrolled: AtomicBool::new(false),
+            clearing,
             redraw_all: AtomicBool::new(false),
         })
     }
@@ -332,6 +377,10 @@ impl Session {
     /// What changed since the last frame.
     pub fn frame(&self) -> Frame {
         let mut term = self.term.lock();
+        if self.clearing.due.swap(false, Ordering::Relaxed) {
+            screen::clear_history(&mut term);
+            self.redraw_all.store(true, Ordering::Relaxed);
+        }
         match self.redraw_all.swap(false, Ordering::Relaxed) {
             true => screen::frame_all(&mut term, &self.palette),
             false => screen::frame(&mut term, &self.palette),
@@ -397,6 +446,30 @@ impl Session {
 
     pub fn selected_text(&self) -> Option<String> {
         screen::selected_text(&self.term.lock())
+    }
+
+    /// Clears the pane, screen and scrollback, keeping the prompt being typed on (⌘K). At one of
+    /// our prompts the shell is sent `CLEAR_KEY` and redraws the prompt whole, however many lines
+    /// it has (`Clearing` empties the history after); elsewhere the cursor's line is kept. A
+    /// full-screen program is left alone.
+    pub fn clear(&self) {
+        let at_prompt = lock(&self.state).at_prompt;
+        let mut term = self.term.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        if at_prompt {
+            // The shell clears and redraws; the history it pushes is emptied once parsed.
+            drop(term);
+            lock(&self.state).clear_asked_at = Some(Instant::now());
+            self.clearing.asked.store(true, Ordering::Relaxed);
+            self.write(CLEAR_KEY);
+        } else if screen::clear_all_but_cursor_line(&mut term) {
+            drop(term);
+            self.redraw_all.store(true, Ordering::Relaxed);
+            self.scrolled.store(false, Ordering::Relaxed);
+            self.wakeup.signal();
+        }
     }
 
     /// Scrolls through history: positive is up, into older lines.
