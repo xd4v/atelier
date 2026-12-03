@@ -460,6 +460,13 @@ impl TerminalView {
         });
     }
 
+    /// Types `text` into the program, as if from the keyboard (a resume command into a shell).
+    pub fn type_into(&self, text: &str) {
+        if let Ok(session) = &self.session {
+            session.write(text.as_bytes().to_vec());
+        }
+    }
+
     /// What the header says: its name, and what it says at the right.
     #[cfg(test)]
     pub fn header_words(&self) -> (String, Option<String>) {

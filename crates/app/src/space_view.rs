@@ -25,6 +25,7 @@ use crate::task_file::TaskFileView;
 use crate::terminal_view::{Bell, Exited, OpenFile, Renamed, RunningChanged, TerminalView};
 use crate::theme::{colour, layout, motion};
 use crate::vault_model::VaultModel;
+use atelier_core::agents::{Detail, Report};
 
 actions!(
     space,
@@ -108,8 +109,9 @@ impl FilePane {
 
 struct Saving {
     store: Store,
-    /// The layout last saved, or about to be.
+    /// The layout last saved, or about to be, and its panes' agent sessions.
     written: Layout,
+    written_agents: BTreeMap<PaneId, AgentSession>,
     /// When the layout last changed, and whether a timer is armed to save it once it holds still.
     changed_at: Instant,
     armed: bool,
@@ -159,20 +161,22 @@ impl SpaceView {
                 let mut panes = saved.panes;
                 for pane in space.layout.panes() {
                     let saved = panes.remove(&pane).unwrap_or_default();
-                    if let Some(agent) = saved.agent {
-                        space.agents.insert(pane, agent);
-                    }
                     if saved.task_file && space.task_file().is_none() {
                         space.open_task_file(pane, window, cx);
                     } else if let Some(file) = saved.file.filter(|_| space.reader().is_none()) {
                         space.open_reader(pane, file, None, None, None, window, cx);
                     } else {
                         space.open(pane, saved.cwd, window, cx);
+                        if let Some(agent) = saved.agent {
+                            space.resume(pane, &agent, cx);
+                            space.agents.insert(pane, agent);
+                        }
                     }
                 }
                 space.saving = Some(Saving {
                     store,
                     written: space.layout.clone(),
+                    written_agents: space.agents.clone(),
                     changed_at: cx.background_executor().now(),
                     armed: false,
                     jobs: 0,
@@ -354,10 +358,11 @@ impl SpaceView {
     /// holds still for `SAVE_SETTLE`.
     fn note_changes(&mut self, cx: &mut Context<Self>) {
         let Some(saving) = &mut self.saving else { return };
-        if saving.written == self.layout {
+        if saving.written == self.layout && saving.written_agents == self.agents {
             return;
         }
         saving.written = self.layout.clone();
+        saving.written_agents = self.agents.clone();
         saving.changed_at = cx.background_executor().now();
         if !saving.armed {
             saving.armed = true;
@@ -517,10 +522,42 @@ impl SpaceView {
         let shown: Vec<_> = self
             .panes
             .iter()
-            .map(|(pane, terminal)| (terminal.clone(), agents.of_pane(task, *pane).cloned()))
+            .map(|(pane, terminal)| (*pane, terminal.clone(), agents.of_pane(task, *pane).cloned()))
             .collect();
-        for (terminal, report) in shown {
-            terminal.update(cx, |terminal, cx| terminal.set_agent(report, cx));
+        for (pane, terminal, agent) in shown {
+            // A session to resume after a relaunch, saved with the space.
+            if let Some(agent) = &agent
+                && let (Some(harness), Some(session)) = (&agent.harness, &agent.session)
+            {
+                let session =
+                    AgentSession { harness: harness.clone(), session: session.clone(), profile: agent.profile.clone() };
+                self.agents.insert(pane, session);
+            }
+            terminal.update(cx, |terminal, cx| terminal.set_agent(agent, cx));
+        }
+        self.note_changes(cx);
+    }
+
+    /// Brings an agent's session back in its pane: its resume command typed into the pane's shell
+    /// (so the shell's own setup applies, and it stays a shell when the agent exits), and the agent
+    /// waiting on you, blue: its interrupted turn does not continue (decisions.md §6 Space).
+    fn resume(&mut self, pane: PaneId, agent: &AgentSession, cx: &mut Context<Self>) {
+        let Some(command) = agent.resume_command() else { return };
+        if let Some(terminal) = self.panes.get(&pane) {
+            terminal.update(cx, |terminal, _| terminal.type_into(&format!("{command}\r")));
+        }
+        if let (Some(task), Some(agents)) = (self.task.clone(), cx.try_global::<AgentsHandle>()) {
+            let agents = agents.0.clone();
+            let detail = Detail {
+                harness: Some(agent.harness.clone()),
+                session: Some(agent.session.clone()),
+                profile: agent.profile.clone(),
+                ..Detail::default()
+            };
+            agents.update(cx, |agents, cx| {
+                // The pane is open: noted.
+                let _ = agents.report_with(&task, pane, Report::Done, detail, std::time::SystemTime::now(), cx);
+            });
         }
     }
 
@@ -1105,6 +1142,12 @@ mod tests {
         assert!(right.as_deref().is_some_and(|right| right.starts_with("running cargo test \u{b7} ")), "{right:?}");
         let asks = Detail { message: Some("Claude needs your permission to use Bash".into()), ..Detail::default() };
         assert_eq!(said(cx, Report::NeedsYou, asks), ("Claude Code".into(), Some("needs permission".into())));
+        // Its session, said by a hook, is saved with the space, to resume it after a relaunch.
+        said(cx, Report::Done, Detail { session: Some("s9".into()), ..Detail::default() });
+        space.update(cx, |space, cx| space.save_now(cx));
+        let saved = space_file::load(&vault.0, &task()).unwrap().unwrap();
+        let agent = saved.panes[&PaneId(0)].agent.clone().expect("saved");
+        assert_eq!((agent.harness.as_str(), agent.session.as_str()), ("claude", "s9"));
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
         cx.dispatch_action(ClosePane);
         settle(cx);
@@ -1144,6 +1187,41 @@ mod tests {
         settle_quick(cx);
         assert_eq!(panes(&space, cx).len(), 1, "the last pane stays");
         assert_eq!(agents.read_with(cx, |agents, _| agents.agents().counts()), (0, 0), "its agent ended with it");
+    }
+
+    #[gpui::test]
+    fn an_agent_comes_back_by_its_own_resume_command_waiting_on_you(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let agent = AgentSession {
+            harness: "claude".into(),
+            session: "abc123".into(),
+            profile: Some("/Users/me/.claude-personal".into()),
+        };
+        let pane = SavedPane { agent: Some(agent), ..SavedPane::default() };
+        let saved = SavedSpace { layout: Layout::default(), panes: [(PaneId(0), pane)].into() };
+        space_file::save(&vault.0, &task(), &saved).unwrap();
+        let program = with_keymap(cx);
+        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
+        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let model = model(cx, &vault.0);
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+        });
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
+        let typed = "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume abc123";
+        for _ in 0..300 {
+            settle_quick(cx);
+            if terminal.read_with(cx, |terminal, _| terminal.screen_text().contains(typed)) {
+                break;
+            }
+        }
+        // `cat` shows what was typed into it, as a shell would run it.
+        assert!(terminal.read_with(cx, |terminal, _| terminal.screen_text().contains(typed)));
+        let agent = agents.read_with(cx, |agents, _| agents.agents().of_pane(&task(), PaneId(0)).cloned()).unwrap();
+        assert_eq!(agent.report, atelier_core::agents::Report::Done, "back blue: your move");
+        assert_eq!(agent.session.as_deref(), Some("abc123"));
     }
 
     #[gpui::test]

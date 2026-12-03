@@ -20,6 +20,35 @@ pub struct AgentSession {
     /// `claude`, `pi`, ...
     pub harness: String,
     pub session: String,
+    /// Its config folder when not the default, to resume it there (`CLAUDE_CONFIG_DIR`, ...).
+    pub profile: Option<String>,
+}
+
+impl AgentSession {
+    /// What to type into the pane's shell to bring the session back: the harness's own resume
+    /// command, its profile in front when not the default. `None` for a harness Atelier does not
+    /// know how to resume.
+    pub fn resume_command(&self) -> Option<String> {
+        let session = shell_word(&self.session);
+        let resume = match self.harness.as_str() {
+            "claude" => format!("claude --resume {session}"),
+            "pi" => format!("pi --session {session}"),
+            "codex" => format!("codex resume {session}"),
+            _ => return None,
+        };
+        let profile = self.profile.as_deref().zip(crate::agents::profile_var(&self.harness));
+        Some(match profile {
+            Some((profile, var)) => format!("{var}={} {resume}", shell_word(profile)),
+            None => resume,
+        })
+    }
+}
+
+/// A word as a shell reads it back unchanged: as it is when it holds nothing a shell would act
+/// on, else in single quotes.
+fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:@+=,%".contains(c));
+    if plain { word.to_string() } else { format!("'{}'", word.replace('\'', "'\\''")) }
 }
 
 /// What a pane keeps between launches; scrollback is never saved (size and secrets).
@@ -52,9 +81,11 @@ impl SavedSpace {
                 fields.push(("cwd".into(), Json::str(cwd.to_string_lossy())));
             }
             if let Some(agent) = &saved.agent {
-                let agent =
-                    Json::object([("harness", Json::str(&agent.harness)), ("session", Json::str(&agent.session))]);
-                fields.push(("agent".into(), agent));
+                let mut said = vec![("harness", Json::str(&agent.harness)), ("session", Json::str(&agent.session))];
+                if let Some(profile) = &agent.profile {
+                    said.push(("profile", Json::str(profile)));
+                }
+                fields.push(("agent".into(), Json::object(said)));
             }
             if saved.task_file {
                 fields.push(("task_file".into(), Json::Bool(true)));
@@ -92,6 +123,7 @@ impl SavedSpace {
                 Some(AgentSession {
                     harness: agent.get("harness")?.as_str()?.to_string(),
                     session: agent.get("session")?.as_str()?.to_string(),
+                    profile: agent.get("profile").and_then(Json::as_str).map(String::from),
                 })
             });
             let cwd = entry.get("cwd").and_then(Json::as_str).map(PathBuf::from);
@@ -220,7 +252,11 @@ mod tests {
             below,
             SavedPane {
                 cwd: Some("/work/web".into()),
-                agent: Some(AgentSession { harness: "claude".into(), session: "abc123".into() }),
+                agent: Some(AgentSession {
+                    harness: "claude".into(),
+                    session: "abc123".into(),
+                    profile: Some("/Users/me/.claude-personal".into()),
+                }),
                 task_file: false,
                 file: None,
             },
@@ -291,6 +327,32 @@ mod tests {
         space.panes.entry(pane).or_default().task_file = true;
         let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
         assert!(back.panes[&pane].task_file);
+    }
+
+    #[test]
+    fn a_session_resumes_by_its_harness_s_own_command_in_its_profile() {
+        let session = |harness: &str, profile: Option<&str>| AgentSession {
+            harness: harness.into(),
+            session: "5f1c-a2".into(),
+            profile: profile.map(String::from),
+        };
+        assert_eq!(session("claude", None).resume_command().as_deref(), Some("claude --resume 5f1c-a2"));
+        assert_eq!(session("pi", None).resume_command().as_deref(), Some("pi --session 5f1c-a2"));
+        assert_eq!(session("codex", None).resume_command().as_deref(), Some("codex resume 5f1c-a2"));
+        assert_eq!(
+            session("claude", Some("/Users/me/.claude-personal")).resume_command().as_deref(),
+            Some("CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume 5f1c-a2")
+        );
+        assert_eq!(
+            session("pi", Some("/Users/me/my agents")).resume_command().as_deref(),
+            Some("PI_CODING_AGENT_DIR='/Users/me/my agents' pi --session 5f1c-a2"),
+            "quoted for the shell"
+        );
+        let odd = AgentSession { harness: "claude".into(), session: "x; rm -rf ~".into(), profile: None };
+        assert_eq!(odd.resume_command().as_deref(), Some("claude --resume 'x; rm -rf ~'"), "never run as code");
+        let quote = AgentSession { harness: "codex".into(), session: "it's".into(), profile: None };
+        assert_eq!(quote.resume_command().as_deref(), Some("codex resume 'it'\\''s'"));
+        assert_eq!(session("aider", None).resume_command(), None);
     }
 
     #[test]
