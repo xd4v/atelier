@@ -34,14 +34,13 @@ Checked on this Mac (Claude Code 2.1.336, pi 1.7.0, Codex 0.173), read-only.
 - **Profiles connected before this** read "out of date" (their entries are not all there), and
   connecting again adds the server.
 
-## Your call
+## Decided (David)
 
-1. **Approval for Atelier's tools.** Codex asks before each MCP tool call, and Claude Code asks
-   unless a permission allows it, so every `update_task` would stop the agent for a yes. Atelier's
-   tools only change task files in the vault, which git keeps. Recommended: connect also trusts
-   them (Codex: `default_tools_approval_mode = "approve"` in its block; Claude: `mcp__atelier` in
-   `permissions.allow` of the `settings.json` Atelier already merges into). The alternative is to
-   leave each agent asking.
+1. **Connect trusts Atelier's tools.** Codex asks before each MCP tool call, and Claude Code asks
+   unless a permission allows it, so every `update_task` would stop the agent for a yes; Atelier's
+   tools only change task files in the vault, which git keeps. Codex: `default_tools_approval_mode
+   = "approve"` in its block; Claude: `mcp__atelier` in `permissions.allow` of the `settings.json`
+   Atelier already merges into; both taken out on disconnect.
 
 ## How it is built and checked
 
