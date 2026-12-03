@@ -86,6 +86,12 @@ pub fn default_root(override_root: Option<&str>, home: Option<&Path>) -> Option<
     }
 }
 
+/// Whether `root` holds a vault: a `boards` folder, not just any folder by that name (on a
+/// case-insensitive disk, `~/Atelier` is also a code repo called `~/atelier`).
+pub fn is_vault(root: &Path) -> bool {
+    root.join("boards").is_dir()
+}
+
 /// What a path in the vault is.
 enum Kind<'a> {
     Board(&'a str),

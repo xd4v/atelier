@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 
-use atelier_core::vault::Vault;
+use atelier_core::vault::{Vault, is_vault};
 use common::TempDir;
 
 const TASK: &str = "---\nstatus: todo\n---\n\n# A task\n";
@@ -53,6 +53,16 @@ fn an_unreadable_file_is_a_problem_not_a_failure() {
     let problems = vault.problems();
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0].path.to_string_lossy(), "boards/b/binary.md");
+}
+
+#[test]
+fn a_vault_is_a_folder_with_boards() {
+    let dir = TempDir::new();
+    dir.file("Cargo.toml", "");
+    assert!(!is_vault(&dir.0), "a code repo is not a vault");
+    assert!(!is_vault(&dir.0.join("missing")));
+    fs::create_dir(dir.0.join("boards")).unwrap();
+    assert!(is_vault(&dir.0));
 }
 
 #[test]

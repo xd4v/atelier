@@ -88,13 +88,13 @@ fn main() {
             let home = std::env::home_dir();
             let vault = vault::default_root(std::env::var("ATELIER_VAULT").ok().as_deref(), home.as_deref());
             let fallback = std::env::current_dir().ok().or(home).unwrap_or_else(|| "/".into());
-            let (space, unsaved) = match vault.filter(|vault| vault.is_dir()) {
+            let (space, unsaved) = match vault.filter(|vault| vault::is_vault(vault)) {
                 Some(vault) => {
                     let store = Store { vault, task: None };
                     (cx.new(|cx| SpaceView::open_saved(None, store, fallback, window, cx)), None)
                 }
                 None => {
-                    let why = "layout not saved: no vault (set ATELIER_VAULT, or make ~/Atelier)";
+                    let why = "layout not saved: no vault (set ATELIER_VAULT, or `atl board new <name>`)";
                     (cx.new(|cx| SpaceView::new(None, window, cx)), Some(SharedString::from(why)))
                 }
             };
