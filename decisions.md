@@ -210,7 +210,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | **navigate** | |
   | Go to task or board | ⌘P |
   | Commands | ⇧⌘P |
-  | Back / forward | ⌘[ / ⌘] |
+  | Back / forward | ⌘[ / ⌘] (and a mouse's back and forward buttons, anywhere in the window; not ⌘← / ⌘→, which move to the start and end of a line in text and in the terminal) |
   | Next task waiting on you | ⇧⌘U |
   | Board 1 to 9 | ⌘1 to ⌘9 |
   | Toggle sidebar | ⌘B |

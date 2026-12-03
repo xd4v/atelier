@@ -438,6 +438,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_mouse_s_back_and_forward_buttons_go_back_and_forward_anywhere_in_the_window(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let cx = open(cx, &vault);
+        let row = bounds(cx, "row-one").expect("a task");
+        cx.simulate_click(row.center(), Modifiers::default());
+        assert!(wait_for(cx, "task-file"), "in its space");
+        let sidebar = bounds(cx, "sidebar").unwrap().center();
+        let press = |cx: &mut VisualTestContext, direction| {
+            cx.simulate_mouse_down(sidebar, gpui::MouseButton::Navigate(direction), Modifiers::default());
+            cx.simulate_mouse_up(sidebar, gpui::MouseButton::Navigate(direction), Modifiers::default());
+            redraw(cx);
+        };
+        press(cx, gpui::NavigationDirection::Back);
+        assert!(bounds(cx, "task-file").is_none() && bounds(cx, "row-one").is_some(), "back on the board");
+        press(cx, gpui::NavigationDirection::Forward);
+        assert!(bounds(cx, "task-file").is_some(), "forward in the space");
+    }
+
+    #[gpui::test]
     fn in_a_space_the_title_bar_toggles_its_task_file(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let cx = open(cx, &vault);

@@ -2,8 +2,9 @@
 //! `mockups/atelier-board.html`. Their contents are slots filled by later milestones.
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Stateful,
-    StatefulInteractiveElement, Styled, Window, actions, div, prelude::FluentBuilder, px, relative, svg,
+    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton, NavigationDirection,
+    ParentElement, Render, Stateful, StatefulInteractiveElement, Styled, Window, actions, div, prelude::FluentBuilder,
+    px, relative, svg,
 };
 
 use crate::theme::{colour, layout::*, text};
@@ -61,6 +62,14 @@ impl Render for Chrome {
         div()
             .debug_selector(|| "chrome".into())
             .on_action(|_: &crate::FullScreen, window, _| window.toggle_fullscreen())
+            // A mouse's back and forward buttons (and three-finger swipes, when macOS sends them
+            // as such) go back and forward from anywhere in the window, like ⌘[ and ⌘].
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), |_, window, cx| {
+                window.dispatch_action(Box::new(crate::workspace::GoBack), cx)
+            })
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), |_, window, cx| {
+                window.dispatch_action(Box::new(crate::workspace::GoForward), cx)
+            })
             .on_action(cx.listener(|chrome, _: &ToggleSidebar, _, cx| {
                 chrome.sidebar_visible = !chrome.sidebar_visible;
                 cx.notify();
