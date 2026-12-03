@@ -21,6 +21,9 @@ pub struct VaultModel {
     root: PathBuf,
     vault: Vault,
     trouble: Option<SharedString>,
+    /// The last move that could not be written; the next one written clears it. Kept apart, so
+    /// reading the vault again never hides it.
+    move_trouble: Option<SharedString>,
     problems: Option<SharedString>,
     /// Moves being written, by file: the status each should end at.
     moves: HashMap<PathBuf, String>,
@@ -83,6 +86,7 @@ impl VaultModel {
             root,
             vault,
             trouble,
+            move_trouble: None,
             problems,
             moves: HashMap::new(),
             read_after_move: HashSet::new(),
@@ -203,10 +207,8 @@ impl VaultModel {
                         if model.read_after_move.remove(&path) {
                             model.read_again(path.clone(), cx);
                         }
-                        if let Some(why) = failed {
-                            model.trouble = Some(format!("could not move {id}: {why}").into());
-                            cx.notify();
-                        }
+                        model.move_trouble = failed.map(|why| format!("could not move {id}: {why}").into());
+                        cx.notify();
                     }
                 }
             });
@@ -216,7 +218,7 @@ impl VaultModel {
 
     /// What went wrong following the vault, for the status bar.
     pub fn trouble(&self) -> Option<SharedString> {
-        self.trouble.clone()
+        self.move_trouble.clone().or_else(|| self.trouble.clone())
     }
 
     /// Files in the vault it cannot read, for the status bar; worked out when the vault changes.
