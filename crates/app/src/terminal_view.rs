@@ -45,6 +45,17 @@ pub struct RunningChanged(pub Option<Running>);
 
 impl EventEmitter<RunningChanged> for TerminalView {}
 
+/// A command the shell ran in the pane ended, with its exit code when the shell said one (shell
+/// integration). Told whether or not the pane is drawn: a run kept out of view ends all the same.
+pub struct CommandEnded(pub Option<i32>);
+
+impl EventEmitter<CommandEnded> for TerminalView {}
+
+/// You pressed Ctrl-C in the pane.
+pub struct Interrupted;
+
+impl EventEmitter<Interrupted> for TerminalView {}
+
 /// Enter, while the pane's agent asks a permission: you answered it.
 pub struct Answered;
 
@@ -102,6 +113,10 @@ pub struct TerminalView {
     agent: Option<Agent>,
     /// Draws the header again when the agent's own command's label next reads differently.
     _agent_tick: Option<Task<()>>,
+    /// The command an agent runs in this pane (MCP `run`), shown in its header.
+    run: Option<atelier_core::runs::Run>,
+    /// Draws a running run's time again each second, while it runs.
+    _run_tick: Option<Task<()>>,
     /// The command running, as shown and told: its start and last output as the session clocks
     /// them (to tell a change), and as shown.
     running: Option<(Instant, Instant, Running)>,
@@ -200,6 +215,11 @@ impl TerminalView {
                         if view.session.as_ref().is_ok_and(Session::take_bell) {
                             cx.emit(Bell);
                         }
+                        // Read as output comes, drawn or not: a run kept out of view ends too.
+                        let ended = view.session.as_ref().map(Session::take_commands).unwrap_or_default();
+                        for command in ended {
+                            cx.emit(CommandEnded(command.exit));
+                        }
                         cx.notify();
                     });
                     if woken.is_err() {
@@ -260,6 +280,8 @@ impl TerminalView {
             link: LinkHover::default(),
             agent: None,
             _agent_tick: None,
+            run: None,
+            _run_tick: None,
             running: None,
             _running_tick: None,
             #[cfg(test)]
@@ -297,6 +319,10 @@ impl TerminalView {
         let Some(bytes) = keys::encode(key, mods, self.modes) else { return };
         self.send(bytes);
         cx.stop_propagation();
+        let ctrl = gpui::Modifiers { control: true, ..gpui::Modifiers::default() };
+        if event.keystroke.key == "c" && event.keystroke.modifiers == ctrl {
+            cx.emit(Interrupted);
+        }
         // Only Enter answers, as only sending a message starts a turn: typing is not an answer.
         let enter = event.keystroke.key == "enter" && event.keystroke.modifiers == gpui::Modifiers::default();
         if enter
@@ -475,6 +501,46 @@ impl TerminalView {
         });
     }
 
+    /// Shows the run in this pane (`None`: none): its header names the command and says how it
+    /// goes.
+    pub fn set_run(&mut self, run: Option<atelier_core::runs::Run>, cx: &mut Context<Self>) {
+        if run == self.run {
+            return;
+        }
+        self.run = run;
+        self.tick_run(cx);
+        cx.notify();
+    }
+
+    /// One timer while the run runs, drawing its time again a second later.
+    fn tick_run(&mut self, cx: &mut Context<Self>) {
+        let running = self.run.as_ref().is_some_and(|run| run.ended.is_none());
+        self._run_tick = running.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let _ = this.update(cx, |view, cx| {
+                    view.tick_run(cx);
+                    cx.notify();
+                });
+            })
+        });
+    }
+
+    /// What the run in this pane says at the right of its header, and how.
+    fn run_words(&self) -> Option<(String, atelier_core::runs::Tone)> {
+        let run = self.run.as_ref()?;
+        // Quiet since its last output, once a minute has gone by without any.
+        let quiet =
+            self.running.as_ref().filter(|(_, _, shown)| shown.quiet_since.is_some()).map(|(_, output, _)| *output);
+        Some(run.header(Instant::now(), quiet))
+    }
+
+    /// Whether the header says something failed, in coral.
+    #[cfg(test)]
+    pub fn header_failed(&self) -> bool {
+        self.run_words().is_some_and(|(_, tone)| tone == atelier_core::runs::Tone::Failed)
+    }
+
     /// Types `text` into the program, as if from the keyboard (a resume command into a shell).
     pub fn type_into(&self, text: &str) {
         if let Ok(session) = &self.session {
@@ -482,8 +548,22 @@ impl TerminalView {
         }
     }
 
+    /// Whether a command runs at its prompt, as shell integration says.
+    pub fn is_running(&self) -> bool {
+        self.session.as_ref().is_ok_and(|session| session.running().is_some())
+    }
+
+    /// Its last `lines` lines, scrollback included, as text (MCP `read_pane`).
+    pub fn tail_text(&self, lines: usize) -> String {
+        self.session.as_ref().map(|session| session.tail_text(lines)).unwrap_or_default()
+    }
+
+    /// Stops what runs in its foreground at once (a second Ctrl-C insisting); never its shell.
+    pub fn stop_foreground(&self) -> bool {
+        self.session.as_ref().is_ok_and(Session::stop_foreground)
+    }
+
     /// What the header says: its name, and what it says at the right.
-    #[cfg(test)]
     pub fn header_words(&self) -> (String, Option<String>) {
         (self.header_name().to_string(), self.header_right().map(|(words, _)| words))
     }
@@ -491,7 +571,8 @@ impl TerminalView {
     /// The header's name: one you gave the pane, else the agent in it, else its program.
     fn header_name(&self) -> SharedString {
         let harness = self.agent.as_ref().and_then(|agent| agent.harness.as_deref());
-        self.name.clone().unwrap_or_else(|| {
+        let run = self.run.as_ref().map(|run| SharedString::from(run.command.clone()));
+        self.name.clone().or(run).unwrap_or_else(|| {
             // An agent Atelier does not know by name is called what it calls itself.
             harness.map_or_else(
                 || self.title.clone(),
@@ -507,6 +588,9 @@ impl TerminalView {
     /// command (`running cargo test · 1m 04s`), else what it said (`needs permission`), else the
     /// command running at the prompt (`cargo test · 4m`).
     fn header_right(&self) -> Option<(String, bool)> {
+        if let Some((words, _)) = self.run_words() {
+            return Some((words, self.run.as_ref().is_some_and(|run| run.ended.is_none())));
+        }
         let now = SystemTime::now();
         match (&self.agent, &self.running) {
             (Some(agent), _) => Some(match agent.command.clone() {
@@ -844,8 +928,9 @@ impl Render for TerminalView {
             div().debug_selector(|| "pane-agent".into()).child(dot(state, id, cx.reduce_motion()))
         });
         // At the right: what its agent is doing, else the command running at the prompt.
+        let failed = self.run_words().is_some_and(|(_, tone)| tone == atelier_core::runs::Tone::Failed);
         let agent_words = self.header_right().map(|(words, running)| {
-            let right = div().ml_auto().child(words);
+            let right = div().ml_auto().when(failed, |right| right.text_color(colour::FAILED)).child(words);
             if running { right.debug_selector(|| "pane-running".into()) } else { right }
         });
         let header = crate::pane::header()
@@ -1559,6 +1644,45 @@ mod tests {
     }
 
     /// A pane running `sh -c script`, focused, drawn once the screen shows `ready`.
+    #[gpui::test]
+    fn a_command_s_end_and_your_ctrl_c_are_told_even_unseen(cx: &mut TestAppContext) {
+        let (view, cx) = pane(crate::test_support::MARKING_SHELL, "ready", cx);
+        let ended = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let interrupted = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (heard, ctrl_c) = (ended.clone(), interrupted.clone());
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, ended: &CommandEnded, _| heard.borrow_mut().push(ended.0)).detach();
+            cx.subscribe(&view, move |_, _: &Interrupted, _| ctrl_c.set(ctrl_c.get() + 1)).detach();
+        });
+        view.update(cx, |view, _| view.type_into("exit 3\r"));
+        // Never drawn meanwhile: a run kept out of view ends all the same.
+        for _ in 0..300 {
+            cx.run_until_parked();
+            if !ended.borrow().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*ended.borrow(), [Some(3)]);
+        cx.simulate_keystrokes("x ctrl-c");
+        assert_eq!(interrupted.get(), 1, "only Ctrl-C");
+    }
+
+    #[gpui::test]
+    fn a_run_s_pane_is_named_for_its_command_and_says_how_it_went(cx: &mut TestAppContext) {
+        let (view, cx) = pane("printf ready; sleep 5", "ready", cx);
+        let start = std::time::Instant::now();
+        let mut run = atelier_core::runs::Run::new("cargo test --workspace", None, start);
+        view.update(cx, |view, cx| view.set_run(Some(run.clone()), cx));
+        let (name, right) = view.read_with(cx, |view, _| view.header_words());
+        assert_eq!(name, "cargo test --workspace");
+        assert!(right.as_deref().is_some_and(|right| right.ends_with('s')), "its time: {right:?}");
+        run.end(Some(101), start + Duration::from_millis(6_200));
+        view.update(cx, |view, cx| view.set_run(Some(run.clone()), cx));
+        assert_eq!(view.read_with(cx, |view, _| view.header_words()).1.as_deref(), Some("failed \u{b7} exit 101"));
+        assert!(view.read_with(cx, |view, _| view.header_failed()), "in coral");
+    }
+
     fn pane<'a>(
         script: &str,
         ready: &str,

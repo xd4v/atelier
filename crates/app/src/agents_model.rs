@@ -8,9 +8,10 @@ use atelier_core::agents::{Agents, Detail, Report, Running};
 use atelier_core::protocol::{Code, Refusal, Reply, Request, Response};
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
-use gpui::{App, Context, Entity, Global};
+use gpui::{App, AppContext, Context, Entity, Global};
 
 use crate::socket_server::AppSocket;
+use crate::workspace::Live;
 
 #[derive(Default)]
 pub struct AgentsModel {
@@ -98,7 +99,7 @@ impl AgentsModel {
                 self.report_with(task, *pane, *report, detail.clone(), SystemTime::now(), cx)
             }
             Request::Ping => Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }),
-            _ => Err(Refusal::new(Code::Unknown, "this Atelier does not run agents' commands yet: update Atelier")),
+            _ => Err(Refusal::new(Code::Unknown, "not a request of agents' states")),
         }
     }
 }
@@ -110,13 +111,30 @@ pub fn serve(socket: &AppSocket, agents: Entity<AgentsModel>, cx: &mut App) {
     let inbox = socket.inbox();
     cx.spawn(async move |cx| {
         while wakeup.wait().await {
-            let asked = inbox.take();
-            agents.update(cx, |agents, cx| {
-                for asked in asked {
-                    let response = agents.answer(asked.request(), cx);
-                    asked.answer(response);
+            for asked in inbox.take() {
+                match asked.request() {
+                    Request::Status { .. } | Request::Ping => agents.update(cx, |agents, cx| {
+                        let response = agents.answer(asked.request(), cx);
+                        asked.answer(response);
+                    }),
+                    // What runs in a task's space: the window's.
+                    _ => {
+                        let (request, answer) = asked.into_parts();
+                        let live =
+                            cx.update(|cx| cx.try_global::<Live>().map(|live| (live.window, live.workspace.clone())));
+                        let no_window = || Err(Refusal::new(Code::Failed, "Atelier has no window open for it"));
+                        let Some((window, workspace)) = live else {
+                            answer(no_window());
+                            continue;
+                        };
+                        // The answer goes with the request: if the window is gone, it is dropped and the
+                        // connection hears Atelier did not get to it.
+                        let _ = cx.update_window(window, |_, window, cx| {
+                            workspace.update(cx, |workspace, cx| workspace.live(request, answer, window, cx))
+                        });
+                    }
                 }
-            });
+            }
         }
     })
     .detach();

@@ -84,7 +84,7 @@ impl Run {
         let Some((ended, took)) = self.ended else {
             return match quiet_since {
                 Some(quiet) => (format!("quiet {}", date::short(now.saturating_duration_since(quiet))), Tone::Quiet),
-                None => (date::clock(now.saturating_duration_since(self.started)), Tone::Quiet),
+                None => (ticking(now.saturating_duration_since(self.started)), Tone::Quiet),
             };
         };
         let took = date::clock(took);
@@ -120,6 +120,14 @@ impl Run {
     }
 }
 
+/// A running time as a header ticking once a second says it: whole seconds, then `date::clock`.
+fn ticking(elapsed: Duration) -> String {
+    match elapsed.as_secs() {
+        seconds @ 0..10 => format!("{seconds}s"),
+        _ => date::clock(elapsed),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +154,8 @@ mod tests {
         let start = Instant::now();
         let mut run = Run::new("cargo test", None, start);
         assert_eq!(run.header(start + secs(134.0), None), ("2m 14s".into(), Tone::Quiet));
+        // Running, it ticks once a second: whole seconds, never tenths that would stand still.
+        assert_eq!(run.header(start + secs(6.5), None), ("6s".into(), Tone::Quiet));
         assert_eq!(run.header(start + secs(200.0), Some(start + secs(120.0))), ("quiet 1m".into(), Tone::Quiet));
         run.end(Some(0), start + secs(130.0));
         assert_eq!(

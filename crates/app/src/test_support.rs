@@ -65,3 +65,8 @@ impl Drop for SocketDir {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// A stand-in for a shell with Atelier's integration: each line typed runs, between the marks the
+/// integration prints (`133;C` a command runs, `133;D;<code>` it is done). Ctrl-C stops what runs,
+/// not the stand-in, as with a shell's job control.
+pub const MARKING_SHELL: &str = r#"trap : INT; printf 'ready\n'; while IFS= read -r line; do printf '\033]133;C\007'; sh -c "$line"; printf '\033]133;D;%s\007' $?; done"#;

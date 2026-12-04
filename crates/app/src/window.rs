@@ -39,6 +39,8 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     let model = cx.new(|cx| VaultModel::new(root.to_path_buf(), vault, cx));
     let machine = crate::workspace::Machine::here(root);
     let workspace = cx.new(|cx| Workspace::new(model.clone(), machine, start, window, cx));
+    // What agents ask of their tasks' spaces over the socket comes to this window.
+    Workspace::answer_live(window.window_handle(), workspace.downgrade(), cx);
     // The slots read the workspace, its board and the vault: the chrome draws again when they change.
     let board = workspace.read(cx).board().clone();
     cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
@@ -449,6 +451,45 @@ mod tests {
         cx.simulate_keystrokes("cmd-[");
         redraw(cx);
         assert!(bounds(cx, "row-dot-two-working").is_some(), "the task's row");
+    }
+
+    #[gpui::test]
+    fn an_agent_runs_a_command_over_the_socket_and_waits_a_bounded_time(cx: &mut TestAppContext) {
+        use atelier_core::protocol::{Reply, Request, Response};
+        use atelier_core::space::PaneId;
+        let vault = TempDir::vault(FILES);
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let agents = with_agents(cx);
+        let dir = crate::test_support::SocketDir::new();
+        let socket = crate::socket_server::AppSocket::start(&dir.socket()).unwrap();
+        cx.update(|cx| crate::agents_model::serve(&socket, agents.clone(), cx));
+        let cx = open(cx, &vault);
+        let path = dir.socket();
+        // Each request on a thread, as `atl mcp` makes it, the app's clock moving meanwhile.
+        let ask = |request: Request| -> Response {
+            let path = path.clone();
+            let call = std::thread::spawn(move || {
+                atelier_core::socket::call(&path, &request, std::time::Duration::from_secs(70)).unwrap()
+            });
+            while !call.is_finished() {
+                cx.executor().advance_clock(std::time::Duration::from_millis(100));
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            call.join().unwrap()
+        };
+        let two = || TaskId::parse("two").unwrap();
+        let opened = ask(Request::OpenSpace { task: two() });
+        assert!(matches!(&opened, Ok(Reply::Said { text }) if text.contains("pane 0")), "{opened:?}");
+        let ran = ask(Request::Run { task: two(), caller: Some(PaneId(0)), pane: None, command: "sleep 30".into() });
+        let Ok(Reply::Pane { pane }) = ran else { panic!("{ran:?}") };
+        // Waited a second, and answered by the app at its deadline: the agent's turn comes back.
+        let waited = ask(Request::WaitForExit { task: two(), pane, seconds: 1 });
+        assert!(matches!(&waited, Ok(Reply::Said { text }) if text.starts_with("still running")), "{waited:?}");
     }
 
     #[gpui::test]

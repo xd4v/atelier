@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use atelier_core::runs::{self, Run};
 use atelier_core::space::{Axis, Direction, Layout, Node, PaneId, SplitId};
 use atelier_core::space_file::{self, AgentSession, SavedPane, SavedSpace};
 use atelier_core::state::StateFileError;
@@ -22,10 +23,13 @@ use gpui::{
 use crate::agents_model::AgentsHandle;
 use crate::reader::ReaderView;
 use crate::task_file::TaskFileView;
-use crate::terminal_view::{Answered, Bell, Exited, OpenFile, Renamed, RunningChanged, TerminalView};
+use crate::terminal_view::{
+    Answered, Bell, CommandEnded, Exited, Interrupted, OpenFile, Renamed, RunningChanged, TerminalView,
+};
 use crate::theme::{colour, layout, motion};
 use crate::vault_model::VaultModel;
 use atelier_core::agents::{Detail, Report};
+use atelier_core::protocol::{Code, Refusal, Reply, Response};
 
 actions!(
     space,
@@ -91,6 +95,27 @@ pub struct SpaceView {
     _on_quit: Option<Subscription>,
     /// The agents' states, shown in the panes' headers.
     _agents: Option<Subscription>,
+    /// What agents run in the space's panes (MCP `run`), by pane.
+    runs: HashMap<PaneId, AgentRun>,
+    /// Agents waiting for a run to end (`wait_for_exit`), each answered once.
+    waiters: Vec<Waiter>,
+    next_waiter: u64,
+    /// Each pane's agent's last report: a turn ends when one turns to done.
+    reported: HashMap<PaneId, Report>,
+}
+
+/// A run, and whether its pane was made for it (it closes when it folds away) or is a pane it
+/// was typed into (only its run is let go).
+struct AgentRun {
+    run: Run,
+    made: bool,
+}
+
+/// An agent waiting for the run in `pane` to end.
+struct Waiter {
+    id: u64,
+    pane: PaneId,
+    answer: Answer,
 }
 
 /// A pane showing a file.
@@ -123,6 +148,17 @@ struct Saving {
 
 pub use atelier_core::socket::PANE_ENV;
 
+fn failed(why: String) -> Refusal {
+    Refusal::new(Code::Failed, why)
+}
+
+fn no_pane(pane: PaneId) -> Refusal {
+    failed(format!("there is no pane {} in this space", pane.0))
+}
+
+/// Where the answer to an agent's request goes (the socket's connection), once there is one.
+pub type Answer = Box<dyn FnOnce(Response)>;
+
 /// A program in one of the space's panes rang the bell.
 pub struct Rang;
 
@@ -150,7 +186,7 @@ impl SpaceView {
         let task = store.task.clone();
         let mut space = SpaceView::empty(program, cx);
         if let Some(agents) = cx.try_global::<AgentsHandle>().map(|handle| handle.0.clone()) {
-            space._agents = Some(cx.observe(&agents, |space, _, cx| space.show_agents(cx)));
+            space._agents = Some(cx.observe_in(&agents, window, |space, _, window, cx| space.show_agents(window, cx)));
         }
         space.model = Some(model);
         space.env = env;
@@ -351,6 +387,10 @@ impl SpaceView {
             _subscriptions: HashMap::new(),
             _on_quit: None,
             _agents: None,
+            runs: HashMap::new(),
+            waiters: Vec::new(),
+            next_waiter: 0,
+            reported: HashMap::new(),
         }
     }
 
@@ -454,6 +494,230 @@ impl SpaceView {
         self.trouble = result.err().map(|e| format!("layout not saved: {e}").into());
     }
 
+    /// Runs `command` for an agent (MCP `run`): in `pane` if given, else in a new pane beside its
+    /// own (`caller`), out of view for its first 10 seconds.
+    pub fn run(
+        &mut self,
+        caller: Option<PaneId>,
+        pane: Option<PaneId>,
+        command: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        let caller = caller.filter(|caller| self.panes.contains_key(caller));
+        let now = Instant::now();
+        if let Some(pane) = pane {
+            // Typed into a pane of the space: one with nothing running.
+            let terminal = self.panes.get(&pane).cloned().ok_or_else(|| no_pane(pane))?;
+            let busy =
+                terminal.read(cx).is_running() || self.runs.get(&pane).is_some_and(|entry| entry.run.ended.is_none());
+            if busy {
+                return Err(failed(format!("pane {} is running something: wait for it, or run in a new pane", pane.0)));
+            }
+            let mut run = Run::new(command.clone(), caller, now);
+            run.shown = self.layout.panes().contains(&pane);
+            terminal.update(cx, |terminal, cx| {
+                terminal.type_into(&format!("{command}\r"));
+                terminal.set_run(Some(run.clone()), cx);
+            });
+            self.runs.insert(pane, AgentRun { run, made: false });
+            return Ok(Reply::Pane { pane });
+        }
+        // A pane of its own, out of view for now, in the folder its agent works in.
+        let pane = self.layout.reserve();
+        let cwd = caller.and_then(|caller| self.folder_of(caller, cx));
+        self.open(pane, cwd, window, cx);
+        let run = Run::new(command.clone(), caller, now);
+        if let Some(terminal) = self.panes.get(&pane) {
+            terminal.update(cx, |terminal, cx| {
+                terminal.type_into(&format!("{command}\r"));
+                terminal.set_run(Some(run.clone()), cx);
+            });
+        }
+        self.runs.insert(pane, AgentRun { run, made: true });
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(runs::SHOW_AFTER).await;
+            let _ = this.update(cx, |space, cx| space.show_run(pane, cx));
+        })
+        .detach();
+        Ok(Reply::Pane { pane })
+    }
+
+    /// Ten seconds on and still running: the run's pane is put beside its agent's, focus left
+    /// where it is.
+    fn show_run(&mut self, pane: PaneId, cx: &mut Context<Self>) {
+        let Some(entry) = self.runs.get_mut(&pane) else { return };
+        // Its timer is the clock: ten seconds have gone by.
+        if !entry.run.due(Instant::now().max(entry.run.started + runs::SHOW_AFTER)) {
+            return;
+        }
+        let beside = entry.run.caller.filter(|caller| self.layout.panes().contains(caller));
+        let beside = beside.unwrap_or_else(|| self.layout.focused());
+        if !self.layout.place_beside(beside, pane, Axis::Row) {
+            return;
+        }
+        entry.run.shown = true;
+        let run = entry.run.clone();
+        if let Some(terminal) = self.panes.get(&pane) {
+            terminal.update(cx, |terminal, cx| terminal.set_run(Some(run), cx));
+        }
+        self.note_changes(cx);
+        cx.notify();
+    }
+
+    /// The folder a pane works in now, else the one it opened in.
+    fn folder_of(&self, pane: PaneId, cx: &App) -> Option<PathBuf> {
+        let now = self.panes.get(&pane).and_then(|terminal| terminal.read(cx).folder());
+        now.or_else(|| self.opened_in.get(&pane).cloned())
+    }
+
+    /// Answers when what runs in `pane` ends, or after `seconds` (at most a minute) that it goes on.
+    pub fn wait_for_exit(&mut self, pane: PaneId, seconds: u64, answer: Answer, cx: &mut Context<Self>) {
+        let Some(entry) = self.runs.get(&pane) else {
+            let why = match self.panes.contains_key(&pane) {
+                true => failed(format!("nothing was run in pane {} with run", pane.0)),
+                false => no_pane(pane),
+            };
+            return answer(Err(why));
+        };
+        if entry.run.ended.is_some() {
+            return answer(Ok(Reply::Said { text: entry.run.answer(Instant::now(), None) }));
+        }
+        let id = self.next_waiter;
+        self.next_waiter += 1;
+        self.waiters.push(Waiter { id, pane, answer });
+        let wait = std::time::Duration::from_secs(seconds).min(runs::MAX_WAIT);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |space, cx| space.still_running(id, cx));
+        })
+        .detach();
+    }
+
+    /// A pane's last `lines` lines, as text (MCP `read_pane`).
+    pub fn read_pane(&self, pane: PaneId, lines: u64, cx: &App) -> Response {
+        let terminal = self.panes.get(&pane).ok_or_else(|| no_pane(pane))?;
+        let text = terminal.read(cx).tail_text(usize::try_from(lines).unwrap_or(usize::MAX));
+        Ok(Reply::Said {
+            text: if text.is_empty() { format!("pane {} has printed nothing yet", pane.0) } else { text },
+        })
+    }
+
+    /// A shell pane beside the agent's (MCP `open_pane`), right or down, focus left where it is.
+    pub fn open_pane_beside(
+        &mut self,
+        caller: Option<PaneId>,
+        down: bool,
+        cwd: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        let caller = caller.filter(|caller| self.layout.panes().contains(caller));
+        let beside = caller.unwrap_or_else(|| self.layout.focused());
+        let axis = if down { Axis::Column } else { Axis::Row };
+        if let Some(bounds) = self.measured.borrow().panes.get(&beside) {
+            let fits = match axis {
+                Axis::Row => can_split(f32::from(bounds.size.width), layout::HAIRLINE, layout::PANE_MIN.0),
+                Axis::Column => can_split(f32::from(bounds.size.height), layout::HAIRLINE, layout::PANE_MIN.1),
+            };
+            if !fits {
+                return Err(failed(format!("no room beside pane {}: close a pane first", beside.0)));
+            }
+        }
+        let pane = self.layout.reserve();
+        self.layout.place_beside(beside, pane, axis);
+        let cwd = cwd.or_else(|| caller.and_then(|caller| self.folder_of(caller, cx)));
+        self.open(pane, cwd, window, cx);
+        self.note_changes(cx);
+        cx.notify();
+        Ok(Reply::Pane { pane })
+    }
+
+    /// Closes a pane for an agent (MCP `close_pane`): never its own.
+    pub fn close_pane_for(
+        &mut self,
+        caller: Option<PaneId>,
+        pane: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        if caller == Some(pane) {
+            return Err(failed(format!("pane {} is your own: an agent never closes its own pane", pane.0)));
+        }
+        if !self.panes.contains_key(&pane) && !self.files.contains_key(&pane) {
+            return Err(no_pane(pane));
+        }
+        if self.layout.panes() == [pane] {
+            return Err(failed(format!("pane {} is the last in its space: it stays", pane.0)));
+        }
+        self.close(pane, window, cx);
+        Ok(Reply::Said { text: format!("closed pane {}", pane.0) })
+    }
+
+    /// The space's panes, a line each, as an agent reads them (MCP `open_space`).
+    pub fn describe(&self, cx: &App) -> String {
+        let out_of_view = self.runs.keys().filter(|pane| !self.layout.panes().contains(pane)).copied();
+        let mut panes: Vec<PaneId> = self.layout.panes();
+        panes.extend(out_of_view);
+        let lines: Vec<String> = panes
+            .into_iter()
+            .map(|pane| {
+                let said = match (self.panes.get(&pane), self.files.get(&pane)) {
+                    (Some(terminal), _) => {
+                        let (name, right) = terminal.read(cx).header_words();
+                        right.map_or(name.clone(), |right| format!("{name} \u{b7} {right}"))
+                    }
+                    (None, Some(FilePane::Task(_))) => "the task's file".to_string(),
+                    (None, Some(FilePane::Reader(_))) => "a file, read only".to_string(),
+                    (None, None) => "empty".to_string(),
+                };
+                let seen = if self.layout.panes().contains(&pane) { "" } else { " \u{b7} out of view" };
+                format!("pane {} \u{b7} {said}{seen}", pane.0)
+            })
+            .collect();
+        lines.join("\n")
+    }
+
+    /// A wait's time is up, its run still going: the agent hears so, with its last line.
+    fn still_running(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(at) = self.waiters.iter().position(|waiter| waiter.id == id) else { return };
+        let waiter = self.waiters.remove(at);
+        let last = self.panes.get(&waiter.pane).map(|terminal| terminal.read(cx).tail_text(1));
+        let said = self.runs.get(&waiter.pane).map(|entry| entry.run.answer(Instant::now(), last.as_deref()));
+        (waiter.answer)(said.map(|text| Reply::Said { text }).ok_or_else(|| no_pane(waiter.pane)));
+    }
+
+    /// A command ended in `pane` (the shell said): its run, if one goes on there, ends with it.
+    fn command_ended(&mut self, pane: PaneId, exit: Option<i32>, cx: &mut Context<Self>) {
+        let Some(entry) = self.runs.get_mut(&pane).filter(|entry| entry.run.ended.is_none()) else { return };
+        entry.run.end(exit, Instant::now());
+        self.run_ended(pane, cx);
+    }
+
+    /// Tells the run's pane, and everyone waiting for it, how it ended.
+    fn run_ended(&mut self, pane: PaneId, cx: &mut Context<Self>) {
+        let Some(run) = self.runs.get(&pane).map(|entry| entry.run.clone()) else { return };
+        if let Some(terminal) = self.panes.get(&pane) {
+            terminal.update(cx, |terminal, cx| terminal.set_run(Some(run.clone()), cx));
+        }
+        let (ended, waiting): (Vec<Waiter>, Vec<Waiter>) =
+            std::mem::take(&mut self.waiters).into_iter().partition(|waiter| waiter.pane == pane);
+        self.waiters = waiting;
+        for waiter in ended {
+            (waiter.answer)(Ok(Reply::Said { text: run.answer(Instant::now(), None) }));
+        }
+    }
+
+    /// You pressed Ctrl-C in `pane`: a run there is stopped by you; pressed again, it insists.
+    fn interrupted(&mut self, pane: PaneId, cx: &mut Context<Self>) {
+        let Some(entry) = self.runs.get_mut(&pane).filter(|entry| entry.run.ended.is_none()) else { return };
+        if !entry.run.interrupted {
+            entry.run.interrupted = true;
+        } else if let Some(terminal) = self.panes.get(&pane) {
+            terminal.read(cx).stop_foreground();
+        }
+    }
+
     /// The focused pane's terminal, which takes the keyboard.
     pub fn focused_terminal(&self) -> Option<&Entity<TerminalView>> {
         self.panes.get(&self.layout.focused())
@@ -488,6 +752,8 @@ impl SpaceView {
                 space.close(pane, window, cx);
             }),
             cx.subscribe(&terminal, |_, _, _: &Bell, cx| cx.emit(Rang)),
+            cx.subscribe(&terminal, move |space, _, ended: &CommandEnded, cx| space.command_ended(pane, ended.0, cx)),
+            cx.subscribe(&terminal, move |space, _, _: &Interrupted, cx| space.interrupted(pane, cx)),
             cx.subscribe(&terminal, move |space, _, changed: &RunningChanged, cx| {
                 if let (Some(task), Some(agents)) = (space.task.clone(), cx.try_global::<AgentsHandle>()) {
                     let agents = agents.0.clone();
@@ -522,7 +788,7 @@ impl SpaceView {
     }
 
     /// Tells each terminal what its pane's agent last said, for its header.
-    fn show_agents(&mut self, cx: &mut Context<Self>) {
+    fn show_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(task), Some(agents)) = (&self.task, cx.try_global::<AgentsHandle>()) else { return };
         let agents = agents.0.read(cx).agents();
         let shown: Vec<_> = self
@@ -539,9 +805,41 @@ impl SpaceView {
                     AgentSession { harness: harness.clone(), session: session.clone(), profile: agent.profile.clone() };
                 self.agents.insert(pane, session);
             }
+            // Its turn is over: what it ran folds away.
+            let report = agent.as_ref().map(|agent| agent.report);
+            let before = match report {
+                Some(report) => self.reported.insert(pane, report),
+                None => self.reported.remove(&pane),
+            };
+            if report == Some(Report::Done) && before != Some(Report::Done) {
+                self.fold_runs(pane, window, cx);
+            }
             terminal.update(cx, |terminal, cx| terminal.set_agent(agent, cx));
         }
         self.note_changes(cx);
+    }
+
+    /// The end of `caller`'s turn: its ok runs close, a quick one never shown is let go, and a
+    /// pane it typed into keeps its shell; a failed or stopped run stays until you close it.
+    fn fold_runs(&mut self, caller: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        let ended: Vec<(PaneId, bool, bool)> = self
+            .runs
+            .iter()
+            .filter(|(_, entry)| entry.run.caller == Some(caller) && entry.run.ended.is_some())
+            .map(|(pane, entry)| (*pane, entry.made, entry.run.folds() || !entry.run.shown))
+            .collect();
+        for (pane, made, folds) in ended {
+            match (made, folds) {
+                (true, true) => self.close(pane, window, cx),
+                (false, _) => {
+                    self.runs.remove(&pane);
+                    if let Some(terminal) = self.panes.get(&pane) {
+                        terminal.update(cx, |terminal, cx| terminal.set_run(None, cx));
+                    }
+                }
+                (true, false) => {}
+            }
+        }
     }
 
     /// Brings an agent's session back in its pane: its resume command typed into the pane's shell
@@ -598,11 +896,21 @@ impl SpaceView {
         cx.notify();
     }
 
-    /// Closes a pane; the last one stays, showing how its program ended.
+    /// Closes a pane; the last one stays, showing how its program ended. A run's pane out of view
+    /// closes too; a run still going is stopped by you.
     fn close(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.layout.close(pane) {
+        let in_view = self.layout.panes().contains(&pane);
+        if (in_view && !self.layout.close(pane)) || (!in_view && !self.panes.contains_key(&pane)) {
             return;
         }
+        if let Some(entry) = self.runs.get_mut(&pane)
+            && entry.run.ended.is_none()
+        {
+            entry.run.closed(Instant::now());
+            self.run_ended(pane, cx);
+        }
+        self.runs.remove(&pane);
+        self.reported.remove(&pane);
         if let Some(FilePane::Task(view)) = self.files.remove(&pane) {
             // Saved before it goes, unsaved edits included.
             view.update(cx, |view, cx| view.save_in_background(cx)).detach();
@@ -1662,6 +1970,164 @@ mod tests {
             }
         }
         assert_eq!(panes(&space, cx).len(), 1);
+    }
+
+    /// A space for `fix-auth` whose panes run the marking stand-in shell, with agents heard.
+    fn marking_space<'a>(
+        vault: &TempDir,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<SpaceView>, Entity<crate::agents_model::AgentsModel>, &'a mut VisualTestContext) {
+        cx.executor().allow_parking();
+        with_keymap(cx);
+        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
+        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
+        let program = Some(("/bin/sh".to_string(), vec!["-c".into(), crate::test_support::MARKING_SHELL.into()]));
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let model = model(cx, &vault.0);
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+        });
+        (space, agents, cx)
+    }
+
+    /// Runs `command` from pane 0's agent: its new pane.
+    fn run_from_agent(space: &Entity<SpaceView>, command: &str, cx: &mut VisualTestContext) -> PaneId {
+        let ran = space.update_in(cx, |space, window, cx| space.run(Some(PaneId(0)), None, command.into(), window, cx));
+        match ran {
+            Ok(Reply::Pane { pane }) => pane,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Asks to wait for `pane`: where the answer lands.
+    fn wait(
+        space: &Entity<SpaceView>,
+        pane: PaneId,
+        cx: &mut VisualTestContext,
+    ) -> std::rc::Rc<RefCell<Option<Response>>> {
+        let answer = std::rc::Rc::new(RefCell::new(None));
+        let landed = answer.clone();
+        space.update(cx, |space, cx| {
+            space.wait_for_exit(pane, 60, Box::new(move |response| *landed.borrow_mut() = Some(response)), cx)
+        });
+        answer
+    }
+
+    fn said(answer: &RefCell<Option<Response>>, cx: &mut VisualTestContext) -> String {
+        for _ in 0..500 {
+            if answer.borrow().is_some() {
+                break;
+            }
+            settle_quick(cx);
+        }
+        match answer.borrow().clone() {
+            Some(Ok(Reply::Said { text })) => text,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn turn_ends(agents: &Entity<crate::agents_model::AgentsModel>, cx: &mut VisualTestContext) {
+        for report in [Report::Working, Report::Done] {
+            agents
+                .update(cx, |agents, cx| agents.report(&task(), PaneId(0), report, std::time::SystemTime::now(), cx))
+                .unwrap();
+            settle_quick(cx);
+        }
+    }
+
+    #[gpui::test]
+    fn an_agent_s_run_shows_beside_it_after_ten_seconds_and_its_end_is_heard(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, agents, cx) = marking_space(&vault, cx);
+        let gate = vault.0.join("gate");
+        let pane =
+            run_from_agent(&space, &format!("while [ ! -e '{}' ]; do sleep 0.05; done; exit 3", gate.display()), cx);
+        let in_view = |cx: &mut VisualTestContext| space.read_with(cx, |space, _| space.layout.panes().contains(&pane));
+        assert!(!in_view(cx), "out of view at first");
+        let answer = wait(&space, pane, cx);
+        settle_quick(cx);
+        assert!(answer.borrow().is_none(), "it waits");
+        cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
+        settle_quick(cx);
+        assert!(in_view(cx), "shown after ten seconds");
+        assert_eq!(space.read_with(cx, |space, _| space.layout.focused()), PaneId(0), "without taking focus");
+        std::fs::write(&gate, "").unwrap();
+        assert!(said(&answer, cx).starts_with("failed \u{b7} exit 3"));
+        let terminal = space.read_with(cx, |space, _| space.panes[&pane].clone());
+        assert!(terminal.read_with(cx, |terminal, _| terminal.header_failed()), "its header says so, in coral");
+        turn_ends(&agents, cx);
+        assert!(in_view(cx), "a failed run stays until you close it");
+
+        // A quick one never flashes a pane, and is let go at the end of the turn.
+        let quick = run_from_agent(&space, "true", cx);
+        assert!(said(&wait(&space, quick, cx), cx).starts_with("ok \u{b7} exit 0"));
+        assert!(!space.read_with(cx, |space, _| space.layout.panes().contains(&quick)));
+        turn_ends(&agents, cx);
+        assert!(!space.read_with(cx, |space, _| space.panes.contains_key(&quick)), "let go");
+
+        // An ok run that was shown folds away when the turn ends.
+        std::fs::remove_file(&gate).unwrap();
+        let ok = run_from_agent(&space, &format!("while [ ! -e '{}' ]; do sleep 0.05; done", gate.display()), cx);
+        cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
+        settle_quick(cx);
+        assert!(space.read_with(cx, |space, _| space.layout.panes().contains(&ok)));
+        std::fs::write(&gate, "").unwrap();
+        assert!(said(&wait(&space, ok, cx), cx).starts_with("ok"));
+        turn_ends(&agents, cx);
+        assert!(!space.read_with(cx, |space, _| space.layout.panes().contains(&ok)), "folded away");
+    }
+
+    #[gpui::test]
+    fn a_run_you_stop_is_said_as_yours_and_an_agent_never_closes_its_own_pane(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, _agents, cx) = marking_space(&vault, cx);
+        // Closed while it runs: stopped by you.
+        let pane = run_from_agent(&space, "sleep 30", cx);
+        let answer = wait(&space, pane, cx);
+        let closed = space.update_in(cx, |space, window, cx| space.close_pane_for(Some(PaneId(0)), pane, window, cx));
+        assert!(matches!(closed, Ok(Reply::Said { .. })), "{closed:?}");
+        assert!(said(&answer, cx).starts_with("stopped by the user after"));
+        assert!(!space.read_with(cx, |space, _| space.panes.contains_key(&pane)));
+        let own = space.update_in(cx, |space, window, cx| space.close_pane_for(Some(PaneId(0)), PaneId(0), window, cx));
+        assert!(own.is_err_and(|refusal| refusal.message.contains("your own")));
+
+        // Ctrl-C in its pane, once shown.
+        let pane = run_from_agent(&space, "sleep 30", cx);
+        cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
+        settle_quick(cx);
+        let answer = wait(&space, pane, cx);
+        space.update_in(cx, |space, window, cx| space.focus_pane_at(pane, window, cx));
+        // The stand-in reads its line, then runs it: give it a moment to start.
+        std::thread::sleep(Duration::from_millis(300));
+        cx.simulate_keystrokes("ctrl-c");
+        assert!(said(&answer, cx).starts_with("stopped by the user after"));
+        let terminal = space.read_with(cx, |space, _| space.panes[&pane].clone());
+        let header = terminal.read_with(cx, |terminal, _| terminal.header_words()).1.unwrap_or_default();
+        assert!(header.starts_with("stopped by you"), "{header}");
+    }
+
+    #[gpui::test]
+    fn an_agent_opens_and_reads_panes_and_the_space_says_what_runs(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, _agents, cx) = marking_space(&vault, cx);
+        let opened =
+            space.update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), true, None, window, cx));
+        let Ok(Reply::Pane { pane }) = opened else { panic!("{opened:?}") };
+        let (panes, focused) = space.read_with(cx, |space, _| (space.layout.panes(), space.layout.focused()));
+        assert!(panes.contains(&pane) && focused == PaneId(0), "beside it, focus where it was");
+        let ran = space
+            .update_in(cx, |space, window, cx| space.run(None, Some(pane), "echo one; echo two".into(), window, cx));
+        assert_eq!(ran, Ok(Reply::Pane { pane }), "typed into it");
+        assert!(said(&wait(&space, pane, cx), cx).starts_with("ok"));
+        let read = space.read_with(cx, |space, cx| space.read_pane(pane, 2, cx));
+        let Ok(Reply::Said { text }) = read else { panic!("{read:?}") };
+        assert_eq!(text, "one\ntwo");
+        let described = space.read_with(cx, |space, cx| space.describe(cx));
+        assert!(described.contains("pane 0") && described.contains(&format!("pane {}", pane.0)), "{described}");
+        assert!(described.contains("echo one; echo two"), "a run's pane by its command: {described}");
+        let missing = space.read_with(cx, |space, cx| space.read_pane(PaneId(99), 5, cx));
+        assert!(missing.is_err_and(|refusal| refusal.message.contains("no pane 99")));
     }
 
     fn settle_quick(cx: &mut VisualTestContext) {

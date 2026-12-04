@@ -84,6 +84,8 @@ pub struct Workspace {
     spaces: HashMap<TaskId, Entity<SpaceView>>,
     /// Spaces being read from disk, not yet started.
     starting: HashSet<TaskId>,
+    /// Agents waiting for a space started for them (`open_space`), answered once it is up.
+    opening: HashMap<TaskId, Vec<crate::space_view::Answer>>,
     /// Tasks whose pane rang the bell while their space was out of view.
     rang: BTreeSet<TaskId>,
     machine: Machine,
@@ -140,6 +142,7 @@ impl Workspace {
             board,
             spaces: HashMap::new(),
             starting: HashSet::new(),
+            opening: HashMap::new(),
             rang: BTreeSet::new(),
             machine,
             folders: HashMap::new(),
@@ -352,6 +355,63 @@ impl Workspace {
         }
     }
 
+    /// Where the app's socket brings what agents ask of their task's space: this window.
+    pub fn answer_live(window: gpui::AnyWindowHandle, workspace: gpui::WeakEntity<Workspace>, cx: &mut App) {
+        cx.set_global(Live { window, workspace });
+    }
+
+    /// Answers what an agent asked of its task's space over the socket (decisions.md §10): the
+    /// space found by its task, started off screen for `open_space` if it is not running.
+    pub fn live(
+        &mut self,
+        request: atelier_core::protocol::Request,
+        answer: crate::space_view::Answer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use atelier_core::protocol::{Code, Refusal, Reply, Request};
+        let failed = |why: String| Err(Refusal::new(Code::Failed, why));
+        let task = match &request {
+            Request::Run { task, .. }
+            | Request::WaitForExit { task, .. }
+            | Request::ReadPane { task, .. }
+            | Request::OpenPane { task, .. }
+            | Request::ClosePane { task, .. }
+            | Request::OpenSpace { task } => task.clone(),
+            Request::Ping | Request::Status { .. } => {
+                return answer(Err(Refusal::new(Code::Unknown, "not a request of a task's space")));
+            }
+        };
+        let space = self.spaces.get(&task).cloned();
+        if let Request::OpenSpace { .. } = request {
+            match space {
+                Some(space) => answer(Ok(Reply::Said { text: space.read(cx).describe(cx) })),
+                None if self.model.read(cx).vault().find(&task).is_err() => {
+                    answer(failed(format!("there is no task `{task}` in this vault")))
+                }
+                // Started off screen; answered once its panes are there.
+                None => {
+                    self.opening.entry(task.clone()).or_default().push(answer);
+                    self.start_space(task, window, cx);
+                }
+            }
+            return;
+        }
+        let Some(space) = space else {
+            return answer(failed(format!("the space of `{task}` is not open in Atelier: call open_space first")));
+        };
+        space.update(cx, |space, cx| match request {
+            Request::Run { caller, pane, command, .. } => answer(space.run(caller, pane, command, window, cx)),
+            Request::WaitForExit { pane, seconds, .. } => space.wait_for_exit(pane, seconds, answer, cx),
+            Request::ReadPane { pane, lines, .. } => answer(space.read_pane(pane, lines, cx)),
+            Request::OpenPane { caller, down, cwd, .. } => {
+                answer(space.open_pane_beside(caller, down, cwd.map(PathBuf::from), window, cx))
+            }
+            Request::ClosePane { caller, pane, .. } => answer(space.close_pane_for(caller, pane, window, cx)),
+            Request::OpenSpace { .. } | Request::Ping | Request::Status { .. } => unreachable!("answered above"),
+        });
+    }
+
     /// Opens a task's space.
     pub fn open_task(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
         self.go(Location::Space(task.clone()), window, cx);
@@ -476,6 +536,11 @@ impl Workspace {
                         None => focus_space(&space, window, cx),
                     }
                 }
+                // An agent asked for it: it hears its panes.
+                let described = space.read(cx).describe(cx);
+                for answer in workspace.opening.remove(&task).unwrap_or_default() {
+                    answer(Ok(atelier_core::protocol::Reply::Said { text: described.clone() }));
+                }
                 workspace.spaces.insert(task, space);
                 cx.notify();
             });
@@ -497,6 +562,14 @@ impl Workspace {
         .detach();
     }
 }
+
+/// The window agents' live requests reach, and its workspace (one window for now).
+pub struct Live {
+    pub window: gpui::AnyWindowHandle,
+    pub workspace: gpui::WeakEntity<Workspace>,
+}
+
+impl gpui::Global for Live {}
 
 /// Makes a task's folder and worktrees (git: off the UI thread), and reads its space's layout,
 /// its panes falling back to where the task's work is: the task's environment, and how its folder
@@ -952,6 +1025,46 @@ mod tests {
 
     fn task(id: &str) -> TaskId {
         TaskId::parse(id).unwrap()
+    }
+
+    /// Asks the workspace what an agent asked over the socket: where its answer lands.
+    fn ask_live(
+        workspace: &Entity<Workspace>,
+        request: atelier_core::protocol::Request,
+        cx: &mut VisualTestContext,
+    ) -> std::rc::Rc<std::cell::RefCell<Option<atelier_core::protocol::Response>>> {
+        let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let landed = answer.clone();
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.live(request, Box::new(move |response| *landed.borrow_mut() = Some(response)), window, cx)
+        });
+        answer
+    }
+
+    #[gpui::test]
+    fn an_agent_s_live_requests_reach_its_task_s_space_without_moving_you(cx: &mut TestAppContext) {
+        use atelier_core::protocol::{Reply, Request};
+        use atelier_core::space::PaneId;
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let not_open =
+            ask_live(&workspace, Request::ReadPane { task: task("drag-cards"), pane: PaneId(0), lines: 5 }, cx);
+        let refused = not_open.borrow().clone().unwrap().unwrap_err();
+        assert!(refused.message.contains("open_space"), "{}", refused.message);
+        // Started for the agent, off screen: you stay on the board, and the agent hears its panes.
+        let opened = ask_live(&workspace, Request::OpenSpace { task: task("drag-cards") }, cx);
+        until_started(&workspace, cx, "drag-cards");
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()), "you stay where you are");
+        let said = opened.borrow().clone();
+        assert!(matches!(&said, Some(Ok(Reply::Said { text })) if text.contains("pane 0")), "{said:?}");
+        let ran = ask_live(
+            &workspace,
+            Request::Run { task: task("drag-cards"), caller: Some(PaneId(0)), pane: None, command: "true".into() },
+            cx,
+        );
+        assert!(matches!(ran.borrow().clone(), Some(Ok(Reply::Pane { .. }))), "{:?}", ran.borrow());
+        let missing = ask_live(&workspace, Request::OpenSpace { task: task("nope") }, cx);
+        assert!(missing.borrow().clone().unwrap().is_err());
     }
 
     #[gpui::test]

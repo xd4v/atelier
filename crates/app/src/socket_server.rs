@@ -103,6 +103,13 @@ impl Asked {
         // The connection may have given up waiting; nobody left to tell.
         let _ = self.reply.send(response);
     }
+
+    /// What was asked, and where its answer goes, for an answer given later (`wait_for_exit`).
+    pub fn into_parts(self) -> (Request, Box<dyn FnOnce(Response) + Send>) {
+        let reply = self.reply;
+        // The connection may have given up waiting; nobody left to tell.
+        (self.request, Box::new(move |response| drop(reply.send(response))))
+    }
 }
 
 /// Accepts connections for as long as the app runs, each answered on a thread of its own.
@@ -155,16 +162,30 @@ impl Drop for Counted {
     }
 }
 
+/// How long a request asks the app to wait before it answers (`wait_for_exit`), at most a minute.
+fn waits(request: &Request) -> Duration {
+    match request {
+        Request::WaitForExit { seconds, .. } => Duration::from_secs(*seconds).min(atelier_core::runs::MAX_WAIT),
+        _ => Duration::ZERO,
+    }
+}
+
+/// How long a connection waits for the UI's answer: what the request waits for, then `UI_WAIT`.
+fn wait_for(waits: &Duration) -> Duration {
+    *waits + UI_WAIT
+}
+
 /// The answer to a request: here if it needs nothing of the app, else from the UI, waited for on
 /// this connection's thread.
 fn answer(request: Request, inbox: &Inbox) -> Response {
     match request {
         Request::Ping => Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }),
         request => {
+            let request_waits = waits(&request);
             let (reply, answered) = mpsc::sync_channel(1);
             inbox.asked.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(Asked { request, reply });
             inbox.wakeup.signal();
-            answered.recv_timeout(UI_WAIT).unwrap_or_else(|_| {
+            answered.recv_timeout(wait_for(&request_waits)).unwrap_or_else(|_| {
                 Err(Refusal::new(Code::Failed, "Atelier did not get to it: its window is busy or stuck"))
             })
         }
