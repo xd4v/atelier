@@ -1,8 +1,10 @@
 # From a branch to its task, and the task's PRs (M4.6): plan
 
-- **Status:** PLAN FIRST, and DESIGN FIRST for where a PR shows (decisions.md §18 item 15). Asked
-  by David, 4 December 2026. Nothing blocks it: worktrees (M2.4), hooks (M3.7), sign-off (M3.8)
-  and code state (M4.4) are built.
+- **Status:** built, cut down (David, 4 December 2026): PRs are a sign-off hook, so Atelier does not
+  open, record or track them (decisions.md §5, §11 "The loop is Atelier's; the rest is hooks"). Of
+  this plan only "From a branch to its spec" was built: `task/<id>` names its task, and `atl task
+  show` alone shows the pane's or the branch's task. The rest below is kept as the record of what
+  was weighed, not as work to do; its calls are answered by the cut.
 - **Spec:** decisions.md §5 (branches, "one PR per repo", the `Task-Id:` trailer) and its Open
   items for this feature.
 

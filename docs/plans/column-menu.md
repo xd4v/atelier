@@ -1,9 +1,9 @@
 # The column menu (M5.4): plan
 
-- **Status:** part built. The menu, **Rename…** and **Delete column** are built (decisions.md §6
-  Board, "As built (M5.4)"). **Sort by**, **Collapse**, **Hide** and **When a task lands here**
-  wait on David's calls below, and Collapse and Hide on a drawing (§18): until then the menu does
-  not show them, as the board draws no control that does nothing.
+- **Status:** part built. The menu, **Rename…**, **Edit board.yml…** (in place of When a task lands
+  here) and **Delete column** are built (decisions.md §6 Board, "As built (M5.4)"). **Sort by**,
+  **Collapse** and **Hide** wait on David's calls below, and Collapse and Hide on a drawing (§18):
+  until then the menu does not show them, as the board draws no control that does nothing.
 - Drawn: `mockups/atelier-board-column-menu.html` (the menu, 240 wide, on the column's `···`).
 
 ## Built: what follows patterns already decided
@@ -34,7 +34,6 @@
    strip with its name, count and its tasks' dots, so a waiting task still shows. Needs a drawing.
 3. **Hide.** Recommendation: fold into views (M5.2), where a view names its columns and the
    `all ▾` menu brings a hidden one back; a column hidden with no way back is a trap.
-4. **When a task lands here (2 hooks).** Recommendation: a submenu listing the column's hooks as
-   the commands they run, read only, then **Edit board.yml**, which opens the file (it is the
-   truth, and hooks are commands better edited as text); "no hooks" when there are none. Needs a
-   drawing of the submenu.
+4. ~~**When a task lands here (2 hooks).**~~ Decided (David, 4 December 2026): no submenu. The item
+   is **Edit board.yml…** with the column's hook count, opening the file in the app you edit it
+   with; hooks are the file's (decisions.md §11). Built.

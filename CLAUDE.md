@@ -34,6 +34,8 @@ is the line that matters most on screen. Everything else earns its place by deep
    the sign-off more trustworthy, or whether it is terminal or kanban surface that someone else
    already ships. A feature that does not deepen the loop needs a reason beyond "it would be
    useful". `decisions.md` already says no to plugins, an embedded browser and a git panel.
+   Anything a team does its own way (PRs, deploys, cleanup, chat) is a column's hook, not a
+   feature (§11 "The loop is Atelier's; the rest is hooks").
 2. **Fewer, better.** A feature that is merely present is worse than one that is absent: it costs
    surface, upkeep, and the impression of care the whole product trades on. Cut scope before
    cutting quality; never ship a thin version of something just to have it on the list.

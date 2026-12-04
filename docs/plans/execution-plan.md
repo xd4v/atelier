@@ -501,17 +501,12 @@ regression is a number, not a feeling.
   in another vault turns the switcher's dot blue within a frame of `atl status waiting`; a schema 1
   `settings.json` reopens as before; adding and switching to a vault never reloads the first.
 
-### M4.6 From a branch to its task, and its PRs · PLAN FIRST, DESIGN FIRST (§18 item 15) · §5 · [plan](task-prs.md)
-- Every task already works on `task/<id>` in its own worktrees (M2.4). This makes the link usable
-  both ways: `atl task show task/<id>`, or `atl task show` alone in a worktree, and ⌘P, find the
-  spec from a branch; `atl pr` opens one PR per repo through `gh`, its body the task's spec, a link
-  to the task file and `Task-Id: <id>`; the task file records each PR (one line per repo); the
-  space and sign-off show them, as the design will draw.
-- **Plan first because:** five calls (`task-prs.md`): who opens the PR, where links live, when
-  `gh` is asked, the code-commit trailer, and whether a merge does anything.
-- **Done when:** `atl task show` in a worktree prints its task; `atl pr` opens PRs whose body has
-  the spec and a working link to the task file, and the task file gains one line per PR; the PRs
-  show where the design says, by screenshot.
+### M4.6 From a branch to its task · built · §5 · [plan](task-prs.md)
+- `task/<id>` names its task wherever a task is named (`atl`, its MCP tools, ⌘P); `atl task show`
+  alone shows the pane's task, else the branch's.
+- *Shifted* (David, 4 December 2026): PRs are a sign-off hook, a line of the `done` column in
+  `board.yml`, so `atl pr`, a task's recorded PRs, their state from `gh` and their design are cut
+  (decisions.md §11 "The loop is Atelier's; the rest is hooks").
 
 ---
 
@@ -528,9 +523,9 @@ Each matches its mockup by screenshot.
 - [x] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`. *Built:*
   as decisions.md §6 says under "As built": a phrase, letters in any case, not fuzzy; unfinished
   tasks first; your log's commands as `log`.
-- [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu` · *Part built:* the menu, Rename and
-  Delete column. Sort by, Collapse, Hide and When a task lands here wait on David's calls, Collapse
-  and Hide on a drawing: [plan](column-menu.md).
+- [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu` · *Part built:* the menu, Rename,
+  Edit board.yml… (for When a task lands here) and Delete column. Sort by, Collapse and Hide wait
+  on David's calls, Collapse and Hide on a drawing: [plan](column-menu.md).
 - [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 42 first (§18 item 10); rebinding edits the M1.4 keymap
 - [x] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · needs an app bundle: the development one (`cargo xtask bundle`, [plan](dev-bundle.md)), once it
   is checked to get banners; else M6.1's signing: `docs/plans/notifications.md`

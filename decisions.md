@@ -135,18 +135,11 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 | Several repos | one per repo, side by side | the task folder |
 
 - **Why one task can span repos** (rather than one task per repo): most multi-repo work is one change (an endpoint in `api` used in `web`), and the agent needs both at once to keep them consistent.
-- **One PR per repo**, linked to each other. The task is done when all are merged.
-- Commits in every repo carry the `Task-Id: <id>` trailer, so code links back to tasks.
+- **PRs are a sign-off hook** (David, 4 December 2026): the last column's hooks run once per repo, in its worktree on `task/<id>`, so a board that wants one PR per repo says so in `board.yml` (`git push -u origin HEAD`, then `gh pr create --title "$TASK_ID" --body-file "$TASK_FILE"`, or `glab`, or a draft, or none). Atelier neither opens, tracks nor waits on PRs, and a merge never moves a card (§7).
+- The branch `task/<id>` links code to its task. A `Task-Id:` trailer on code commits is the team's to add, in a hook or its own git config; Atelier writes nothing into your repositories' config.
 - Lifecycle hooks (§11) run **once per repo**.
 - **Remote URL → local clone:** a small per-machine config. If a repo isn't known, Atelier asks once or offers to clone it.
-- **A branch leads back to its spec, and a task to its PRs** (David, 4 December 2026; plan `docs/plans/task-prs.md`, M4.6): `task/<id>` is read as the task wherever a task is named (`atl`, ⌘P), a PR carries its task's spec and a link to its file, and the task file records its PRs.
-
-### Open
-- [ ] Who opens the PR: `atl pr` as the `done` hook, so its body carries the spec (recommended), or `gh pr create --fill` as today.
-- [ ] Where a task's PRs are recorded: `prs:` in its frontmatter, synced with the vault (recommended).
-- [ ] Asking GitHub (through `gh`) for PRs opened elsewhere and their state: when a space or sign-off opens and on window focus, at most once in 30 s (recommended).
-- [ ] The `Task-Id:` trailer on code commits needs a `commit-msg` hook in the user's repos. Recommended: the PR body carries it instead, and this section says so.
-- [ ] "Done when all are merged": a merged PR is shown, never moves the card (recommended, §7).
+- **A branch leads back to its spec** (M4.6, `docs/plans/task-prs.md`): `task/<id>` is read as the task wherever a task is named (`atl`, its MCP tools, ⌘P), unless a board is named `task`; `atl task show` with no task shows its pane's (`TASK_ID`), else the one whose branch is checked out where it runs.
 
 ---
 
@@ -164,7 +157,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 ### Board
 - Columns come from `board.yml` (`todo`, `in-progress`, `review`, `done`). Each column header: name, count, `···` menu, `+` to add a task there.
 - **Column menu:** Rename, Sort by (updated ▸), Collapse, Hide, **When a task lands here** (its hooks, e.g. "2 hooks"), Delete column.
-- As built (M5.4, `docs/plans/column-menu.md`): the `···` opens it under itself, its right edge on the column's. **Rename** makes the name a field in the header, as for a tab or a vault (Return or clicking away keeps it, Escape leaves it); the new name shows at once, and is written off the UI thread where the name is: the `status:` line of each task in the column, then `board.yml`'s `columns:` and its key under `hooks.on_status`, each one line, surgically (a board on the defaults gets its `columns:` written). A task file that cannot be written stops it and the ones done are put back exactly, so a column is never half renamed; the name comes back and the status bar says why. A name the board has, or none, is refused. **Delete column** is for an empty column (one with tasks says how many, dimmed) and never the last, where tasks are done; its hooks go with it (git keeps them). The status bar says what was done (`renamed in-progress to doing, with its 2 tasks`, `deleted column qa and its hook`). Sort by, Collapse, Hide and When a task lands here are not shown yet: they wait on calls, and Collapse and Hide on a drawing (the plan).
+- As built (M5.4, `docs/plans/column-menu.md`): the `···` opens it under itself, its right edge on the column's. **Rename** makes the name a field in the header, as for a tab or a vault (Return or clicking away keeps it, Escape leaves it); the new name shows at once, and is written off the UI thread where the name is: the `status:` line of each task in the column, then `board.yml`'s `columns:` and its key under `hooks.on_status`, each one line, surgically (a board on the defaults gets its `columns:` written). A task file that cannot be written stops it and the ones done are put back exactly, so a column is never half renamed; the name comes back and the status bar says why. A name the board has, or none, is refused. **Delete column** is for an empty column (one with tasks says how many, dimmed) and never the last, where tasks are done; its hooks go with it (git keeps them). The status bar says what was done (`renamed in-progress to doing, with its 2 tasks`, `deleted column qa and its hook`). Where the mockup has **When a task lands here** (`2 hooks`), the menu says **Edit board.yml…** with the column's hook count, and opens the board's file in the app you edit it with (a board on the defaults gets its columns written first): hooks are the file's, edited by hand (§11). Sort by, Collapse and Hide are not shown yet: they wait on calls, Collapse and Hide on a drawing (the plan).
 - **A task row:** state dot, title, assignee avatar on the right, then one grey meta line: `<id> · <latest activity> · <age>`. Examples: `shortcuts · by pi · 2m ago`, `drag-cards · 2 agents, 1 needs permission · 12m`, `task-store · cargo test · 4m`, `pane-layout · +184 −22 · done 6m ago`, `pty-resize · signed 2d ago`.
 - A task in review shows a blue **"review and sign off ↵"** link. As built (M3.8): the link and ↵ on the task selected open its sign-off; a click elsewhere on its row still opens its space.
 - Signed tasks go quiet: grey title.
@@ -411,6 +404,7 @@ Rules:
 - As built (M3.7, `docs/plans/lifecycle-hooks.md`): a task entering a column runs that column's hooks, whoever moved it, in your login shell with the task's environment and `REPO`, once per repo in its worktree (made first, as opening the task makes it), hook by hook, stopping at the first failure, each stopped with all it started past 10 minutes (a hook is a command that finishes: a server belongs in a pane). Only the last 40 lines of a hook's output are kept. A failure is said in the status bar; passing hooks say nothing. The last column's hooks are sign-off's (§9): a move alone never runs them. A board that says nothing for a column uses the app's `hooks.yml` (Atelier's folder, by hand); `[]` says none. Not yet: hooks on opening or closing a task.
 
 - **No plugin system in v1.** The extension surface is **MCP + CLI (`atl`) + hooks**. Revisit a plugin API only after seeing what users build.
+- **The loop is Atelier's; the rest is hooks** (David, 4 December 2026). Atelier builds what the loop needs (agents working visibly, their dots, sign-off) and what a hook cannot do: a task's worktrees made before its panes open, the vault's commits and sync, the command log read from the terminal, the agents' states. Anything a team does its own way (opening PRs, a commit trailer, removing worktrees, posting to a chat, deploying) is a column's hook, one line of `board.yml`, never a feature. A hook runs to completion, so what lives on (a dev server) belongs in a pane. Every proposal asks first: the loop, or a hook?
 
 ---
 
@@ -607,7 +601,7 @@ Still to draw:
 12. **The file reader** (§6 Space, ⌘-click). Drawn and built (M2.6): `atelier-file-reader`; editable since tabs (M1.8, `atelier-tabs`). The brief as it was: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).
 13. **The task menu** (§6 Board, right-click), and the confirmation when deleting a task with live agents. The column menu is the pattern. Drawn: `atelier-task-menu`, `atelier-task-delete`, `atelier-task-delete-failed`; built (M2.7, `docs/plans/task-menu.md`), with a selected task on the board.
 14. **Tabs in a pane** (§6 Space): the strip with two or more tabs, each with its dot, name and close; the focused tab; a tab being dragged and where it would land. With one tab it stays the pane header of `atelier-space`.
-15. **A task's PRs** (§5, `docs/plans/task-prs.md`): where they show, in the space's status bar beside the branch, at sign-off, perhaps on the card; open, merged or closed.
+15. ~~**A task's PRs**~~: not needed (David, 4 December 2026): PRs are a sign-off hook, never shown by Atelier (§5, §11).
 
 ---
 
