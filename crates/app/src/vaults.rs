@@ -61,6 +61,11 @@ impl Vaults {
         self.open.get_mut(index)
     }
 
+    /// Where the vault settings name `path` is among this Mac's vaults.
+    fn known_at(&self, path: &Path) -> Option<usize> {
+        self.known.iter().position(|vault| vault.path == path)
+    }
+
     /// The vault the window shows.
     pub fn shown(&self) -> Option<&Open> {
         self.shown.and_then(|shown| self.open.get(shown))
@@ -137,7 +142,7 @@ pub fn added(root: &Path, name: &str, window: &mut Window, cx: &mut App) {
 /// are; shown, the window shows the next vault first. The last vault stays.
 pub fn remove(path: &Path, window: &mut Window, cx: &mut App) {
     let Some(vaults) = cx.try_global::<Vaults>() else { return };
-    let Some(at) = vaults.known.iter().position(|vault| vault.path == path) else { return };
+    let Some(at) = vaults.known_at(path) else { return };
     let Some(next) = next_after(vaults.known.len(), at).map(|next| vaults.known[next].path.clone()) else { return };
     let real = vaults.real[at].clone();
     if vaults.shown().is_some_and(|shown| shown.root == real) {
@@ -198,7 +203,7 @@ pub struct Removing {
 /// What removing the vault at `path` (as settings name it) needs.
 pub fn removing(path: &Path, cx: &App) -> Option<Removing> {
     let vaults = cx.try_global::<Vaults>()?;
-    let at = vaults.known.iter().position(|vault| vault.path == path)?;
+    let at = vaults.known_at(path)?;
     let real = vaults.real[at].clone();
     let open = vaults.find(&real).and_then(|open| vaults.get(open));
     let agents = open.map(|open| open.model.read(cx).agents().clone());
@@ -208,7 +213,7 @@ pub fn removing(path: &Path, cx: &App) -> Option<Removing> {
 /// A known vault's real path, from its path as settings name it.
 pub fn real_of(path: &Path, cx: &App) -> Option<PathBuf> {
     let vaults = cx.try_global::<Vaults>()?;
-    vaults.known.iter().position(|vault| vault.path == path).and_then(|at| vaults.real.get(at)).cloned()
+    vaults.known_at(path).and_then(|at| vaults.real.get(at)).cloned()
 }
 
 /// Says what went wrong with the vaults (remembering the one shown, showing one in Finder).
@@ -263,7 +268,28 @@ pub fn switch_to_nth(nth: usize, window: &mut Window, cx: &mut App) {
 /// The window shows the vault at `path`: its workspace as it was if it showed before, its spaces
 /// having run behind; nothing reloaded. Remembered, off the UI thread, for the next launch.
 pub fn switch(path: &Path, window: &mut Window, cx: &mut App) {
-    let index = open(path, cx);
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if let Some(index) = cx.default_global::<Vaults>().find(&real) {
+        return show(index, path, window, cx);
+    }
+    // Not open yet (switched to before it opened behind): its files read off the UI thread first.
+    let (handle, path) = (window.window_handle(), path.to_path_buf());
+    let reading = cx.background_executor().spawn({
+        let real = real.clone();
+        async move { Vault::load(&real) }
+    });
+    cx.spawn(async move |cx| {
+        let loaded = reading.await;
+        cx.update(|cx| {
+            let index = opened(real, loaded, cx);
+            let _ = cx.update_window(handle, |_, window, cx| show(index, &path, window, cx));
+        });
+    })
+    .detach();
+}
+
+/// The window shows the open vault at `index`, known to settings as `path`.
+fn show(index: usize, path: &Path, window: &mut Window, cx: &mut App) {
     let vaults = cx.global::<Vaults>();
     if vaults.shown == Some(index) {
         return;

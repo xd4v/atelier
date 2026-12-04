@@ -168,10 +168,12 @@ impl Render for Switcher {
                     reduce_motion,
                 ))
             }));
-        // The menu's rows, read once for the menu and a row's own menu.
-        let home = std::env::home_dir();
+        // The menu's rows, read once for the menu and a row's own menu, and only while open.
         let current_path = current.map(|vault| vault.path.clone());
-        let all_rows = vaults::menu_rows(&known, &said, current_path.as_deref(), home.as_deref());
+        let all_rows = match self.open {
+            true => vaults::menu_rows(&known, &said, current_path.as_deref(), std::env::home_dir().as_deref()),
+            false => Vec::new(),
+        };
         let menu = self.open.then(|| {
             let rows = all_rows.clone();
             let row_count = rows.len();
