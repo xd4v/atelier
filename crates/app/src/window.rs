@@ -19,6 +19,7 @@ use crate::theme::{colour, layout, text};
 use crate::vault_model::VaultModel;
 use crate::workspace::{Folder, Note, Workspace};
 use atelier_core::agents::Lit;
+use atelier_core::sync::{self, Said};
 
 /// A window on the vault at `root`, where it last was (a board or a space) or on the first board;
 /// `note` (why something is off at launch, like the shell integration) joins the status bar. The
@@ -41,6 +42,14 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     // which says what could not be.
     let committer = cx.new(|cx| crate::vault_git::Committer::new(model.clone(), cx));
     cx.observe(&committer, |_, _, cx| cx.notify()).detach();
+    // The window to the front: the vault syncs (at most once in a while).
+    let focused = committer.clone();
+    cx.observe_window_activation(window, move |_, window, cx| {
+        if window.is_window_active() {
+            focused.update(cx, |committer, cx| committer.focused(cx));
+        }
+    })
+    .detach();
     let machine = crate::workspace::Machine::here(root);
     let workspace = cx.new(|cx| Workspace::new(model.clone(), machine, start, window, cx));
     // What agents ask of their tasks' spaces over the socket comes to this window.
@@ -122,6 +131,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             .chain(folder_errors);
         let repos = folder.map(|(task, folder)| repo_lines(&workspace, &task, &folder)).unwrap_or_default();
         let noted = workspace.read(cx).note().cloned().map(|note| note_element(note, &workspace));
+        let synced = committer.read(cx).said().map(|said| sync_element(said, &workspace));
         div()
             .flex_1()
             .flex()
@@ -138,6 +148,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .children(said)
                     .children(notes.clone()),
             )
+            .children(synced)
             .children(noted)
             .into_any_element()
     });
@@ -213,6 +224,42 @@ fn note_element(note: Note, workspace: &Entity<Workspace>) -> gpui::AnyElement {
                 .into_any_element()
         }
     }
+}
+
+/// What the status bar says of the vault's sync, at its right (`atelier-sync-states`): in grey, a
+/// conflict in blue (your move), a failure in coral; the tasks a pull assigned to you, a link to
+/// the first.
+fn sync_element(said: Said, workspace: &Entity<Workspace>) -> gpui::AnyElement {
+    let tone = match &said {
+        Said::Conflict { .. } => colour::YOU,
+        Said::Failed { .. } => colour::FAILED,
+        Said::Syncing(_) | Said::Offline { .. } | Said::Pulled { .. } => colour::TEXT_SECONDARY,
+    };
+    let right = div()
+        .debug_selector(|| "sync-said".into())
+        .ml_auto()
+        .flex()
+        .items_center()
+        .gap(px(layout::STATUS_BAR_GAP))
+        .child(div().text_color(tone).child(said.words()));
+    let Said::Pulled { assigned, .. } = said else { return right.into_any_element() };
+    let Some(first) = assigned.first().and_then(|id| TaskId::parse(id).ok()) else {
+        return right.into_any_element();
+    };
+    let workspace = workspace.clone();
+    right
+        .child(div().text_color(colour::QUIET).child("\u{b7}"))
+        .child(
+            div()
+                .id("sync-assigned")
+                .debug_selector(|| "sync-assigned".into())
+                .cursor_pointer()
+                .text_color(colour::YOU)
+                .hover(|link| link.text_color(colour::YOU_HOVER))
+                .on_click(move |_, window, cx| workspace.update(cx, |w, cx| w.open_task(&first, window, cx)))
+                .child(sync::assigned_words(assigned.len())),
+        )
+        .into_any_element()
 }
 
 /// A board's agents in the sidebar: a dot each, working ones first (decisions.md §7).
@@ -458,6 +505,56 @@ mod tests {
         assert!(done, "said in grey once done");
         assert!(bounds(cx, "row-one").is_none(), "its row gone");
         assert_eq!(*sent.lock().unwrap(), [vault.0.join("boards/alpha/one.md")]);
+    }
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[gpui::test]
+    fn a_task_a_pull_assigned_to_you_is_said_and_its_link_opens_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (remote, sam) = (TempDir::new(), TempDir::new());
+        git(&remote.0, &["init", "-q", "--bare"]);
+        for dir in [&vault, &sam] {
+            if dir.0 == vault.0 {
+                git(&dir.0, &["init", "-q"]);
+            } else {
+                git(&dir.0, &["clone", "-q", remote.0.to_str().unwrap(), "."]);
+            }
+            let name = if dir.0 == vault.0 { "David" } else { "Sam" };
+            for (key, value) in [("user.name", name), ("user.email", "x@example.com"), ("commit.gpgsign", "false")] {
+                git(&dir.0, &["config", key, value]);
+            }
+            if dir.0 == vault.0 {
+                git(&dir.0, &["add", "boards"]);
+                git(&dir.0, &["commit", "-q", "-m", "first"]);
+                git(&dir.0, &["remote", "add", "origin", remote.0.to_str().unwrap()]);
+                git(&dir.0, &["push", "-q", "-u", "origin", "HEAD"]);
+            }
+        }
+        git(&sam.0, &["pull", "-q"]);
+        std::fs::write(sam.0.join("boards/alpha/one.md"), "---\nstatus: todo\nassignee: david\n---\n# One\n").unwrap();
+        git(&sam.0, &["commit", "-q", "-am", "for david"]);
+        git(&sam.0, &["push", "-q"]);
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let cx = open(cx, &vault);
+        let said = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            redraw(cx);
+            bounds(cx, "sync-assigned").is_some()
+        });
+        assert!(said, "pulled at launch, the task assigned to you said");
+        assert!(bounds(cx, "sync-said").is_some());
+        let link = bounds(cx, "sync-assigned").unwrap().center();
+        cx.simulate_click(link, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "crumb-title-one").is_some(), "its space open");
     }
 
     #[gpui::test]

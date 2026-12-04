@@ -1,12 +1,16 @@
-//! The vault's auto-commit, in the app (decisions.md §12, `docs/plans/auto-commit.md`): every
-//! change to the boards, whoever made it, is committed once the vault holds still, off the UI
-//! thread; an agent's edits under its name. What cannot be committed is said in the status bar,
-//! and waits for the next try.
+//! The vault's git, in the app (decisions.md §12): every change to the boards, whoever made it, is
+//! committed once the vault holds still, an agent's edits under its name
+//! (`docs/plans/auto-commit.md`); then the vault syncs with its remote, as it does at launch, on
+//! window focus and every few minutes (`docs/plans/sync.md`). One git job at a time, off the UI
+//! thread. What goes wrong is said in the status bar, and waits for the next try.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use atelier_core::autocommit;
+use atelier_core::sync::{self, Phase, Said};
+use atelier_terminal::wakeup::Wakeup;
 use gpui::{Context, Entity, SharedString, Subscription, Task};
 
 use crate::agents_model::AgentsHandle;
@@ -16,11 +20,20 @@ pub struct Committer {
     root: PathBuf,
     /// The first and last change of the burst waiting to be committed, if one waits.
     burst: Option<(Instant, Instant)>,
-    /// A commit being made: one at a time; a change meanwhile makes another after it.
-    committing: bool,
+    /// A job running (a commit, then a sync): one at a time; a change meanwhile makes another
+    /// after it (`again`), as does a sync asked for meanwhile (`sync_again`).
+    busy: bool,
     again: bool,
+    sync_again: bool,
     trouble: Option<SharedString>,
+    /// What the last sync left to say, and what the running one is doing once it takes long.
+    synced: Option<Said>,
+    phase: Option<Arc<Mutex<Option<Phase>>>>,
+    phase_shown: bool,
+    last_focus_sync: Option<Instant>,
     _timer: Option<Task<()>>,
+    _fade: Option<Task<()>>,
+    _interval: Task<()>,
     _changes: Subscription,
 }
 
@@ -45,22 +58,65 @@ impl Committer {
             })
         })
         .detach();
+        // A remote cannot be watched: the one timer.
+        let interval = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(sync::SYNC_INTERVAL).await;
+                if this.update(cx, |committer, cx| committer.sync(cx)).is_err() {
+                    return;
+                }
+            }
+        });
         let mut committer = Committer {
             root,
             burst: None,
-            committing: false,
+            busy: false,
             again: false,
+            sync_again: false,
             trouble: None,
+            synced: None,
+            phase: None,
+            phase_shown: false,
+            last_focus_sync: None,
             _timer: None,
+            _fade: None,
+            _interval: interval,
             _changes: changes,
         };
-        committer.changed(cx);
+        // At launch: what waited from before is committed, and the vault syncs.
+        committer.run(cx);
         committer
     }
 
     /// Why the last try did not commit, for the status bar.
     pub fn trouble(&self) -> Option<SharedString> {
         self.trouble.clone()
+    }
+
+    /// What the status bar says of the vault's sync, if anything (`atelier-sync-states`).
+    pub fn said(&self) -> Option<Said> {
+        let running = self.phase.as_ref().filter(|_| self.phase_shown);
+        let phase = running.and_then(|phase| *phase.lock().unwrap_or_else(|e| e.into_inner()));
+        phase.map(Said::Syncing).or_else(|| self.synced.clone())
+    }
+
+    /// The window came to the front: the vault syncs, at most once per `SYNC_FOCUS_GAP`.
+    pub fn focused(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if self.last_focus_sync.is_some_and(|last| now.saturating_duration_since(last) < sync::SYNC_FOCUS_GAP) {
+            return;
+        }
+        self.last_focus_sync = Some(now);
+        self.sync(cx);
+    }
+
+    /// Syncs now, or once the job running is done.
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            self.sync_again = true;
+        } else {
+            self.run(cx);
+        }
     }
 
     /// The vault changed: its commit waits until it holds still.
@@ -89,48 +145,104 @@ impl Committer {
         {
             return self.arm(cx);
         }
-        self.commit(cx);
+        self.run(cx);
     }
 
-    /// Commits what changed, off the UI thread: the agents' writes under their names.
-    fn commit(&mut self, cx: &mut Context<Self>) {
-        if self.committing {
+    /// The one job, off the UI thread: commits what changed (the agents' writes under their names),
+    /// then syncs, so a merge never meets an uncommitted card. Its phase is said once it takes
+    /// long, woken by the git thread, never polled.
+    fn run(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
             self.again = true;
             return;
         }
         self.burst = None;
-        self.committing = true;
+        self.busy = true;
         let writes =
             cx.try_global::<AgentsHandle>().map(|agents| agents.0.read(cx).writes().clone()).unwrap_or_default();
         let root = self.root.clone();
-        let committing = cx.background_executor().spawn(async move {
-            let changes = autocommit::pending(&root)?;
-            let paths: Vec<String> = changes.iter().map(|(changed, _)| changed.path.clone()).collect();
-            if !changes.is_empty() {
-                autocommit::commit_all(&root, &changes, &writes)?;
-            }
-            Ok::<_, String>(paths)
-        });
-        cx.spawn(async move |this, cx| {
-            let committed = committing.await;
-            let _ = this.update(cx, |committer, cx| {
-                committer.committing = false;
-                match committed {
-                    Ok(paths) => {
-                        committer.trouble = None;
-                        if let Some(agents) = cx.try_global::<AgentsHandle>().map(|agents| agents.0.clone()) {
-                            agents.update(cx, |agents, _| agents.committed(&paths));
-                        }
+        let phase = Arc::new(Mutex::new(None));
+        let woken = Wakeup::new();
+        self.phase = Some(phase.clone());
+        let job = cx.background_executor().spawn({
+            let woken = woken.clone();
+            async move {
+                let committed = (|| {
+                    let changes = autocommit::pending(&root)?;
+                    let paths: Vec<String> = changes.iter().map(|(changed, _)| changed.path.clone()).collect();
+                    if !changes.is_empty() {
+                        autocommit::commit_all(&root, &changes, &writes)?;
                     }
-                    Err(why) => committer.trouble = Some(format!("vault changes not committed: {why}").into()),
-                }
-                if std::mem::take(&mut committer.again) {
-                    committer.changed(cx);
-                }
+                    Ok::<_, String>(paths)
+                })();
+                let synced = sync::run(&root, &|now| {
+                    *phase.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+                    woken.signal();
+                });
+                woken.close();
+                (committed, synced)
+            }
+        });
+        // Said once it has run `SYNCING_AFTER`; then each phase as it comes.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(sync::SYNCING_AFTER).await;
+            let _ = this.update(cx, |committer, cx| {
+                committer.phase_shown = committer.busy;
                 cx.notify();
             });
+            while woken.wait().await {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
         })
         .detach();
+        cx.spawn(async move |this, cx| {
+            let (committed, synced) = job.await;
+            let _ = this.update(cx, |committer, cx| committer.done(committed, synced, cx));
+        })
+        .detach();
+    }
+
+    /// What the job came to: said, and what was asked meanwhile run next.
+    fn done(&mut self, committed: Result<Vec<String>, String>, synced: sync::Outcome, cx: &mut Context<Self>) {
+        (self.busy, self.phase, self.phase_shown) = (false, None, false);
+        match committed {
+            Ok(paths) => {
+                self.trouble = None;
+                if let Some(agents) = cx.try_global::<AgentsHandle>().map(|agents| agents.0.clone()) {
+                    agents.update(cx, |agents, _| agents.committed(&paths));
+                }
+            }
+            Err(why) => self.trouble = Some(format!("vault changes not committed: {why}").into()),
+        }
+        match Said::after(&synced) {
+            // A pull is said for its while, then goes.
+            pulled @ Some(Said::Pulled { .. }) => {
+                self.synced = pulled;
+                self._fade = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(sync::PULLED_FADE).await;
+                    let _ = this.update(cx, |committer, cx| {
+                        committer.synced = None;
+                        committer._fade = None;
+                        cx.notify();
+                    });
+                }));
+            }
+            // In sync again (the job a pull's own writes wake): a pull being said stays its while.
+            None if self._fade.is_some() => {}
+            said => {
+                self.synced = said;
+                self._fade = None;
+            }
+        }
+        if std::mem::take(&mut self.again) {
+            self.changed(cx);
+        }
+        if std::mem::take(&mut self.sync_again) {
+            self.sync(cx);
+        }
+        cx.notify();
     }
 }
 
@@ -170,11 +282,96 @@ mod tests {
         let root = vault.0.clone();
         let model = cx.new(|cx| VaultModel::new(root.clone(), Vault::load(&root).unwrap(), cx));
         let committer = cx.new(|cx| Committer::new(model.clone(), cx));
+        // Its launch job (a commit of what waited, a sync) done before the test changes anything.
+        assert!(until(cx, |cx| committer.read_with(cx, |committer, _| !committer.busy)));
         (vault, model, committer)
     }
 
     fn commits(vault: &TempDir) -> usize {
         git(&vault.0, &["rev-list", "--count", "HEAD"]).trim().parse().unwrap()
+    }
+
+    /// A bare remote the vault pushes to, and a teammate's clone of it.
+    fn with_remote(vault: &TempDir) -> (TempDir, TempDir) {
+        let (remote, sam) = (TempDir::new(), TempDir::new());
+        git(&remote.0, &["init", "-q", "--bare"]);
+        git(&vault.0, &["remote", "add", "origin", remote.0.to_str().unwrap()]);
+        git(&vault.0, &["push", "-q", "-u", "origin", "HEAD"]);
+        let out = Command::new("git").arg("clone").arg("-q").arg(&remote.0).arg(&sam.0).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        for (key, value) in [("user.name", "Sam"), ("user.email", "sam@example.com"), ("commit.gpgsign", "false")] {
+            git(&sam.0, &["config", key, value]);
+        }
+        (remote, sam)
+    }
+
+    /// The teammate commits `text` at `path` and pushes it.
+    fn pushed_by(sam: &TempDir, path: &str, text: &str) {
+        git(&sam.0, &["pull", "-q", "--no-rebase"]);
+        std::fs::write(sam.0.join(path), text).unwrap();
+        git(&sam.0, &["add", path]);
+        git(&sam.0, &["commit", "-q", "-m", path]);
+        git(&sam.0, &["push", "-q"]);
+    }
+
+    /// Lets real time pass, the test clock still, until `done` (git runs on real threads).
+    fn until(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) -> bool {
+        (0..500).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            cx.run_until_parked();
+            done(cx)
+        })
+    }
+
+    fn said(committer: &Entity<Committer>, cx: &mut TestAppContext) -> Option<Said> {
+        committer.read_with(cx, |committer, _| committer.said())
+    }
+
+    #[gpui::test]
+    fn a_commit_is_pushed_and_what_a_teammate_pushed_arrives_on_focus_and_is_said(cx: &mut TestAppContext) {
+        let (vault, _model, committer) = committed_vault(cx, true);
+        let (remote, sam) = with_remote(&vault);
+        std::fs::write(vault.0.join("boards/b/old.md"), "---\nstatus: doing\n---\n# Old\n").unwrap();
+        pass(cx, SETTLE.as_secs() + 2);
+        let pushed = |_: &mut TestAppContext| git(&remote.0, &["rev-list", "--count", "HEAD"]).trim() == "2";
+        assert!(until(cx, pushed), "pushed once committed");
+        pushed_by(&sam, "boards/b/sam.md", "---\nstatus: todo\n---\n# Sam\n");
+        committer.update(cx, |committer, cx| committer.focused(cx));
+        assert!(until(cx, |_| vault.0.join("boards/b/sam.md").exists()), "pulled on focus");
+        assert!(until(cx, |cx| said(&committer, cx).is_some()));
+        let pulled = Some(Said::Pulled { changes: 1, assigned: vec![] });
+        assert_eq!(said(&committer, cx), pulled);
+        // What the pull wrote wakes a job of its own, which finds nothing new: the note stays.
+        pass(cx, SETTLE.as_secs() + 1);
+        assert!(until(cx, |cx| committer.read_with(cx, |committer, _| !committer.busy)));
+        assert_eq!(said(&committer, cx), pulled, "said for its while, not until the next sync");
+        cx.executor().advance_clock(atelier_core::sync::PULLED_FADE);
+        cx.run_until_parked();
+        assert_eq!(said(&committer, cx), None, "it fades");
+    }
+
+    #[gpui::test]
+    fn focus_syncs_at_most_once_in_a_while_and_the_interval_on_its_own(cx: &mut TestAppContext) {
+        let (vault, _model, committer) = committed_vault(cx, true);
+        let (_remote, sam) = with_remote(&vault);
+        committer.update(cx, |committer, cx| committer.focused(cx));
+        assert!(until(cx, |cx| committer.read_with(cx, |committer, _| !committer.busy)));
+        pushed_by(&sam, "boards/b/one.md", "---\nstatus: todo\n---\n");
+        committer.update(cx, |committer, cx| committer.focused(cx));
+        assert!(!until(cx, |_| vault.0.join("boards/b/one.md").exists()), "focus again at once: no sync");
+        cx.executor().advance_clock(atelier_core::sync::SYNC_INTERVAL);
+        assert!(until(cx, |_| vault.0.join("boards/b/one.md").exists()), "the interval syncs");
+    }
+
+    #[gpui::test]
+    fn the_same_change_made_both_sides_is_said_a_conflict(cx: &mut TestAppContext) {
+        let (vault, _model, committer) = committed_vault(cx, true);
+        let (_remote, sam) = with_remote(&vault);
+        pushed_by(&sam, "boards/b/old.md", "---\nstatus: done\n---\n# Old\n");
+        std::fs::write(vault.0.join("boards/b/old.md"), "---\nstatus: doing\n---\n# Old\n").unwrap();
+        pass(cx, SETTLE.as_secs() + 2);
+        assert!(until(cx, |cx| said(&committer, cx).is_some()));
+        assert_eq!(said(&committer, cx), Some(Said::Conflict { file: "boards/b/old.md".into() }));
     }
 
     /// Lets real time and the test clock run, `seconds` of the clock, in small steps.
