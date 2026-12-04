@@ -51,8 +51,8 @@ enum Phase {
     Ready,
     /// A hook runs: which, since when.
     Running(usize, Instant),
-    /// A hook stopped the sign-off: which.
-    Stopped(usize),
+    /// A hook stopped the sign-off: which, and when.
+    Stopped(usize, SystemTime),
     Writing,
 }
 
@@ -157,7 +157,7 @@ impl SignOffView {
     fn main_action(&mut self, cx: &mut Context<Self>) {
         match self.phase {
             Phase::Ready => self.run_hooks(0, cx),
-            Phase::Stopped(_) => cx.emit(SignOffEvent::SendBack),
+            Phase::Stopped(..) => cx.emit(SignOffEvent::SendBack),
             Phase::Running(..) | Phase::Writing => {}
         }
     }
@@ -237,8 +237,10 @@ impl SignOffView {
         match signoff::stopped_at(&self.hooks) {
             Some(at) => {
                 self.tail = ran.get(at - from).map(|ran| ran.tail.clone()).or(self.tail.take());
-                self.phase = Phase::Stopped(at);
+                self.phase = Phase::Stopped(at, SystemTime::now());
                 cx.notify();
+                // Said away from the window, if you went elsewhere while its hooks ran.
+                crate::notifications::soon(cx);
             }
             None => self.sign(cx),
         }
@@ -279,6 +281,24 @@ impl SignOffView {
         cx.notify();
     }
 
+    /// The hook that stopped the sign-off, as its row names it, and how it went.
+    fn stop(&self, loaded: &Loaded, at: usize) -> (String, Outcome) {
+        let label = signoff::hook_label(&loaded.steps[at], several_repos(&loaded.steps));
+        let outcome = match &self.hooks[at] {
+            HookState::Ran(outcome, _) => outcome.clone(),
+            _ => Outcome::Failed(None),
+        };
+        (label, outcome)
+    }
+
+    /// Whether a hook stopped the sign-off: what stopped it (`cargo test failed`), and when. Said
+    /// away from the window (§7).
+    pub fn stopped(&self) -> Option<(String, SystemTime)> {
+        let (Phase::Stopped(at, since), Some(loaded)) = (&self.phase, &self.loaded) else { return None };
+        let (label, outcome) = self.stop(loaded, *at);
+        Some((signoff::stopped_words(&label, &outcome), *since))
+    }
+
     fn file_name(&self) -> String {
         self.file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
     }
@@ -287,12 +307,8 @@ impl SignOffView {
         let row = div().flex().items_center().gap(px(layout::SIGN_OFF_HEADER_GAP));
         let quiet = |words: String| div().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child(words);
         match (&self.phase, &self.loaded) {
-            (Phase::Stopped(at), Some(loaded)) => {
-                let label = signoff::hook_label(&loaded.steps[*at], several_repos(&loaded.steps));
-                let outcome = match &self.hooks[*at] {
-                    HookState::Ran(outcome, _) => outcome.clone(),
-                    _ => Outcome::Failed(None),
-                };
+            (Phase::Stopped(at, _), Some(loaded)) => {
+                let (label, outcome) = self.stop(loaded, *at);
                 // `Sign-off stopped: cargo test failed`, how it failed in coral.
                 let said = format!("Sign-off stopped: {}", signoff::stopped_words(&label, &outcome));
                 let how = "Sign-off stopped: ".len() + label.len()..said.len();
@@ -372,7 +388,7 @@ impl SignOffView {
         });
         let several = several_repos(&loaded.steps);
         let stopped = match self.phase {
-            Phase::Stopped(at) => Some(at),
+            Phase::Stopped(at, _) => Some(at),
             _ => None,
         };
         let running = match self.phase {
@@ -435,7 +451,7 @@ impl SignOffView {
                             .on_click(cx.listener(|view, _, _, cx| view.sign(cx))),
                     )
                 }),
-            Phase::Stopped(at) => row
+            Phase::Stopped(at, _) => row
                 .child(
                     form::solid_button("send-back", "Send back", Some(main))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(SignOffEvent::SendBack))),
@@ -715,7 +731,7 @@ mod tests {
         );
         let said = signed(cx, &view);
         cx.simulate_keystrokes("cmd-enter");
-        assert!(until(&view, cx, |view| matches!(view.phase, Phase::Stopped(_))));
+        assert!(until(&view, cx, |view| matches!(view.phase, Phase::Stopped(..))));
         let rows = view.read_with(cx, |view, _| view.hook_rows());
         assert!(rows[0].1.starts_with("ok \u{b7} "), "{rows:?}");
         assert!(rows[1].1.starts_with("failed \u{b7} exit 101 \u{b7} "), "{rows:?}");
@@ -736,7 +752,7 @@ mod tests {
         let (view, cx) = screen(cx, &dir, &["echo pushed >> ran", "test -f fixed || exit 3", "echo after >> ran"]);
         let said = signed(cx, &view);
         cx.simulate_keystrokes("cmd-enter");
-        assert!(until(&view, cx, |view| matches!(view.phase, Phase::Stopped(1))));
+        assert!(until(&view, cx, |view| matches!(view.phase, Phase::Stopped(1, _))));
         std::fs::write(dir.0.join("fixed"), "").unwrap();
         let retry = cx.debug_bounds("retry-hooks").unwrap().center();
         cx.simulate_click(retry, gpui::Modifiers::default());
@@ -777,7 +793,7 @@ mod tests {
         let (view, cx) = screen(cx, &dir, &["exit 1", "echo never > never"]);
         let said = signed(cx, &view);
         cx.simulate_keystrokes("cmd-enter");
-        assert!(until(&view, cx, |view| matches!(view.phase, Phase::Stopped(0))));
+        assert!(until(&view, cx, |view| matches!(view.phase, Phase::Stopped(0, _))));
         let without = cx.debug_bounds("sign-off-without-hooks").unwrap().center();
         cx.simulate_click(without, gpui::Modifiers::default());
         assert!(until(&view, cx, |_| !said.borrow().is_empty()));

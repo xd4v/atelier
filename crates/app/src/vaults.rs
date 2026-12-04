@@ -256,6 +256,8 @@ pub fn showing(index: usize, cx: &mut App) {
         let agents = left.read(cx).agents().clone();
         agents.update(cx, |agents, cx| agents.look(None, cx));
     }
+    // Banners and the badge are the shown vault's (§4 Several vaults).
+    crate::notifications::follow(cx);
 }
 
 /// What went wrong remembering the vault shown.

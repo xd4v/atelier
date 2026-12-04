@@ -439,6 +439,8 @@ impl Workspace {
             _ => None,
         };
         agents.update(cx, |agents, cx| agents.look(looking, cx));
+        // What you look at takes its banner down.
+        crate::notifications::soon(cx);
     }
 
     /// Where the window is.
@@ -812,7 +814,7 @@ impl Workspace {
     }
 
     /// Opens a task's space with `pane` focused, now or once the space has started.
-    fn open_task_at(&mut self, task: TaskId, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_task_at(&mut self, task: TaskId, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         self.open_task(&task, window, cx);
         match self.spaces.get(&task).cloned() {
             Some(space) => space.update(cx, |space, cx| space.focus_pane_at(pane, window, cx)),
@@ -968,6 +970,15 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The sign-offs a hook stopped, what stopped each and when: said away from the window (§7).
+    pub fn stopped_sign_offs(&self, cx: &App) -> Vec<atelier_core::notify::Stopped> {
+        let stopped = self.sign_offs.iter().filter_map(|(task, (view, _))| {
+            let (said, since) = view.read(cx).stopped()?;
+            Some(atelier_core::notify::Stopped { task: task.clone(), said, since })
+        });
+        stopped.collect()
     }
 
     /// The board shown, as it is now: what a column's rename or delete works from.

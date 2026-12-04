@@ -760,6 +760,77 @@ mod tests {
 
     /// Two vaults this Mac knows, `personal` shown and `work` open behind, and where they are
     /// remembered.
+    /// The window's workspace, of the vault it shows.
+    fn shown_workspace(cx: &mut VisualTestContext) -> Entity<crate::workspace::Workspace> {
+        cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().shown().unwrap().workspace.clone().unwrap().1)
+    }
+
+    /// An agent says it waits on you, in its own words.
+    fn waits(agents: &Entity<crate::agents_model::AgentsModel>, cx: &mut VisualTestContext, task: &str, said: &str) {
+        let task = TaskId::parse(task).unwrap();
+        let pane = atelier_core::space::PaneId(1);
+        let detail = atelier_core::agents::Detail {
+            harness: Some("claude".into()),
+            message: Some(said.into()),
+            ..Default::default()
+        };
+        agents.update(cx, |agents, cx| {
+            agents.opened(&task, pane);
+            let waiting = atelier_core::agents::Report::NeedsYou;
+            agents.report_with(&task, pane, waiting, detail, std::time::SystemTime::now(), cx).unwrap();
+        });
+        redraw(cx);
+    }
+
+    #[gpui::test]
+    fn an_agent_waiting_on_you_is_a_banner_and_the_badge_and_its_click_opens_where_it_waits(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_app_identity("local.atelier.dev", "Atelier"));
+        let vault = TempDir::vault(FILES);
+        let cx = open(cx, &vault);
+        cx.update(|window, _| window.activate_window());
+        redraw(cx);
+        let agents = vault_agents(cx);
+        waits(&agents, cx, "one", "Claude needs your permission to use Bash");
+        let shown = cx.shown_system_notifications();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!((shown[0].tag.as_ref(), shown[0].title.as_ref()), ("one", "Claude Code needs permission"));
+        assert_eq!(shown[0].body.as_ref(), "alpha \u{b7} one\nClaude needs your permission to use Bash");
+        assert_eq!(shown[0].actions.iter().map(|action| action.label.as_ref()).collect::<Vec<_>>(), ["Open task"]);
+        assert_eq!(cx.update(|_, cx| crate::notifications::badge(cx)), 1, "the status bar's blue count");
+        cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
+            tag: "one".into(),
+            action_id: Some("open-task".into()),
+        });
+        redraw(cx);
+        let here = shown_workspace(cx).read_with(cx, |w, _| w.current().clone());
+        assert_eq!(here, atelier_core::windows::Location::Space(TaskId::parse("one").unwrap()), "where it waits");
+        assert!(
+            (0..300).any(|_| {
+                redraw(cx);
+                cx.dismissed_system_notifications().iter().any(|tag| tag == "one")
+            }),
+            "looked at: taken down"
+        );
+        assert_eq!(cx.shown_system_notifications().len(), 1, "and not told again");
+    }
+
+    #[gpui::test]
+    fn a_vault_not_shown_posts_nothing(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_app_identity("local.atelier.dev", "Atelier"));
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        let work = cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[1].model.read(cx).agents().clone());
+        waits(&work, cx, "x", "Which one?");
+        assert!(cx.shown_system_notifications().is_empty(), "banners come from the vault shown only");
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        let shown = cx.shown_system_notifications();
+        assert_eq!(
+            shown.iter().map(|shown| shown.title.as_ref()).collect::<Vec<_>>(),
+            ["Claude Code has a question"],
+            "shown: it tells"
+        );
+    }
+
     fn two_vaults(cx: &mut TestAppContext) -> (TempDir, TempDir, PathBuf, &mut VisualTestContext) {
         use atelier_core::settings::KnownVault;
         let personal = TempDir::vault(FILES);

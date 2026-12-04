@@ -15,6 +15,7 @@ mod gallery;
 mod keymap;
 mod menu;
 mod new_task;
+mod notifications;
 mod own_thread;
 mod palette;
 mod pane;
