@@ -1,6 +1,7 @@
 # Pull, push, sync states (M4.2): plan
 
-- **Status:** building (GO; the calls below are mine, for David to change).
+- **Status:** built (M4.2), as decisions.md §12 says under "As built". The calls below are mine,
+  for David to change.
 - **Spec:** decisions.md §12 (background pull/push on an interval and on window focus, never by
   hand; the status bar speaks only when something is off), `mockups/atelier-sync-states.html`,
   execution plan M4.2.

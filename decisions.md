@@ -426,6 +426,7 @@ Rules:
 | code, in a space | `task/drag-cards · 2 ahead · 1 behind main` | The task's worktree, read from git. |
 
 - "Sync now" in the ⇧⌘P command palette for the rare time you want it at once.
+- As built (M4.2, `docs/plans/sync.md`): the vault syncs at launch, on window focus (at most once in 30 s), every 5 minutes and after each auto-commit; one git job at a time, commit first, so a merge never meets an uncommitted card. It fetches, merges (a fast-forward, else a merge commit `sync: merged N changes from origin`, never a rebase) and pushes, never prompting; a push refused because the remote moved pulls again once. A vault with no remote says nothing. "Changes" are commits. Offline is git's words naming the network (no such host, unreachable, timed out, refused), with nothing said when nothing waits; anything else is `sync failed: <git's first line>` in coral. `pulled 2 changes` stays 10 s, even through the follow-up job its own writes wake; `1 task assigned to you` (a task whose `assignee:` the pull made you: your git name, or your email's name) is a link to it. **Until M4.3, a conflict aborts the merge**: the vault stays as yours was, every card readable, and `conflict in drag-cards.md` stays, in blue, without "· resolve", until the remote or the file changes. "Sync now" waits for the palette (M5.1); quitting commits but does not push (the next launch does).
 
 ### Team sync
 - **Free:** the board vault is a shared git repo; tasks with `assignee: <me>` surface with a badge after a pull.
