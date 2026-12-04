@@ -448,4 +448,4 @@ review (§9); quitting the app ends every agent, no daemon (§6 Space); MCP serv
 
 | Question | Blocks |
 |---|---|
-| Distillation rules: which commands "mattered" (last passing run per command, anything touching migrations or deploys, ...) | M3.8 |
+| Distillation rules: which commands "mattered" (last passing run per command, anything touching migrations or deploys, ...): proposed in `docs/plans/sign-off.md` | M3.8 |
