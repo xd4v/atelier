@@ -80,6 +80,18 @@ pub fn bash_major(path: &str) -> Option<u32> {
     std::str::from_utf8(&output.stdout).ok()?.trim().parse().ok()
 }
 
+/// `PATH` for a pane: the folder holding Atelier's own `atl` first, so you can type `atl` in any of
+/// its terminals, then what it was handed; once, however often it is asked.
+pub fn path_with(bin: &Path, inherited: Option<&str>) -> String {
+    let bin = bin.to_string_lossy();
+    // A Mac's own, as a GUI app is handed when nothing says more.
+    let inherited = inherited.filter(|path| !path.is_empty()).unwrap_or("/usr/bin:/bin:/usr/sbin:/sbin");
+    match inherited.split(':').any(|dir| dir == bin) {
+        true => inherited.to_string(),
+        false => format!("{bin}:{inherited}"),
+    }
+}
+
 /// `launch` started the way macOS terminals start a shell: through `login`, so it is a tty session
 /// (and says "Last login"); `-q` when your home has a `.hushlogin`.
 pub fn login_command(launch: &Launch, user: &str, hushlogin: bool) -> (String, Vec<String>) {
@@ -93,6 +105,19 @@ pub fn login_command(launch: &Launch, user: &str, hushlogin: bool) -> (String, V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_s_path_has_atelier_s_atl_first() {
+        let bin = Path::new("/Applications/Atelier.app/Contents/MacOS");
+        assert_eq!(path_with(bin, Some("/usr/bin:/bin")), "/Applications/Atelier.app/Contents/MacOS:/usr/bin:/bin");
+        assert_eq!(
+            path_with(bin, None),
+            "/Applications/Atelier.app/Contents/MacOS:/usr/bin:/bin:/usr/sbin:/sbin",
+            "a Mac's own when none"
+        );
+        let already = "/Applications/Atelier.app/Contents/MacOS:/usr/bin";
+        assert_eq!(path_with(bin, Some(already)), already, "once");
+    }
 
     fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |name| vars.iter().find(|(key, _)| *key == name).map(|(_, value)| value.to_string())

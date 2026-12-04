@@ -49,7 +49,13 @@ pub fn prepare() -> (Option<ShellStart>, Option<String>) {
     let bash_major = shell.ends_with("/bash").then(|| integration::bash_major(&shell)).flatten();
     let launch = integration::plan(&shell, bash_major, folder.as_deref(), var);
     let program = integration::login_command(&launch, &user, home.join(".hushlogin").exists());
-    (Some(ShellStart { program, env: launch.env }), note.or_else(|| version_note(&shell, bash_major)))
+    let mut env = launch.env;
+    // `atl` within reach in every pane: the one beside this app (`login -p` keeps the environment,
+    // and macOS's login setup keeps an entry it is handed).
+    if let Some(bin) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+        env.insert("PATH".into(), integration::path_with(&bin, var("PATH").as_deref()));
+    }
+    (Some(ShellStart { program, env }), note.or_else(|| version_note(&shell, bash_major)))
 }
 
 /// Why the integration is off for a shell that was asked its version and did not answer.
