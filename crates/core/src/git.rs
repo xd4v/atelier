@@ -67,6 +67,46 @@ pub fn run_untrimmed(dir: &Path, args: &[&str]) -> Result<String, String> {
     output(dir, args, TIMEOUT)
 }
 
+/// The contents of many `revision:path`s in one `git cat-file --batch`: each's text, or `None`
+/// for one that is not there (a file new since `HEAD`, a repository with no commit yet).
+pub fn show_many(dir: &Path, specs: &[String]) -> Result<Vec<Option<String>>, String> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut git = Command::new("git");
+    git.arg("-C").arg(dir).args(["cat-file", "--batch"]).env("GIT_TERMINAL_PROMPT", "0");
+    let input: String = specs.iter().map(|spec| format!("{spec}\n")).collect();
+    match crate::process::output_given(git, Some(input.into_bytes()), TIMEOUT) {
+        Ok(Some(out)) if out.status.success() => parse_batch(&out.stdout, specs.len()),
+        Ok(Some(out)) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        Ok(None) => Err(format!("git cat-file took longer than {} s and was stopped", TIMEOUT.as_secs())),
+        Err(e) => Err(format!("cannot run git: {e}")),
+    }
+}
+
+/// `git cat-file --batch`'s output for `count` objects asked: each `<sha> <type> <size>\n`, its
+/// bytes and a newline, or `<spec> missing\n`.
+fn parse_batch(bytes: &[u8], count: usize) -> Result<Vec<Option<String>>, String> {
+    let short = || "git cat-file answered short".to_string();
+    let mut read = Vec::with_capacity(count);
+    let mut at = 0;
+    while read.len() < count {
+        let end = at + bytes[at..].iter().position(|byte| *byte == b'\n').ok_or_else(short)?;
+        let header = String::from_utf8_lossy(&bytes[at..end]);
+        at = end + 1;
+        if header.ends_with(" missing") {
+            read.push(None);
+            continue;
+        }
+        let size: usize = header.rsplit(' ').next().and_then(|size| size.parse().ok()).ok_or_else(short)?;
+        let object = bytes.get(at..at + size).ok_or_else(short)?;
+        read.push(Some(String::from_utf8_lossy(object).into_owned()));
+        // Its bytes, then a newline.
+        at += size + 1;
+    }
+    Ok(read)
+}
+
 /// `run`, stopped after `timeout` instead: for what takes long by nature, a clone.
 pub fn run_waiting(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
     output(dir, args, timeout).map(|out| out.trim().to_string())
@@ -85,5 +125,20 @@ fn output(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String
         Ok(Some(out)) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
         Ok(None) => Err(format!("git {} took longer than {} s and was stopped", args.join(" "), timeout.as_secs())),
         Err(e) => Err(format!("cannot run git: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_s_objects_and_misses_are_read_in_order() {
+        let mut out = b"5a1b blob 7\nline 1\n\nHEAD:boards/b/new.md missing\n9c2d blob 0\n\n".to_vec();
+        out.extend(b"7e3f blob 3\nx\ny\n");
+        let read = parse_batch(&out, 4).unwrap();
+        assert_eq!(read, [Some("line 1".to_string() + "\n"), None, Some(String::new()), Some("x\ny".into())]);
+        assert!(parse_batch(b"5a1b blob 60\nshort\n", 1).is_err(), "cut short: said");
+        assert!(parse_batch(b"", 1).is_err(), "fewer than asked: said");
     }
 }

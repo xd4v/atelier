@@ -190,11 +190,15 @@ pub fn pending(vault: &Path) -> Result<Vec<(Changed, Line)>, String> {
         return Err("the vault is not a git repository: its changes are not versioned".into());
     }
     let status = git::run_untrimmed(vault, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", BOARDS])?;
-    let committed = |path: &str| git::run_untrimmed(vault, &["show", &format!("HEAD:{path}")]).ok();
-    Ok(parse_status(&status)
+    let changed = parse_status(&status);
+    // Each file as last committed, all in one git process however many changed.
+    let specs: Vec<String> =
+        changed.iter().map(|changed| format!("HEAD:{}", changed.from.as_deref().unwrap_or(&changed.path))).collect();
+    let committed = git::show_many(vault, &specs)?;
+    Ok(changed
         .into_iter()
-        .map(|changed| {
-            let before = committed(changed.from.as_deref().unwrap_or(&changed.path));
+        .zip(committed)
+        .map(|(changed, before)| {
             let after = std::fs::read_to_string(vault.join(&changed.path)).ok();
             let line = describe(&changed.path, changed.from.as_deref(), before.as_deref(), after.as_deref());
             (changed, line)
