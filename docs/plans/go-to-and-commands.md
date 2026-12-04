@@ -1,6 +1,7 @@
 # Go to (⌘P) and commands (⇧⌘P) (M5.1): plan
 
-- **Status:** building (GO; the calls below are mine, for David to change).
+- **Status:** built (M5.1), as decisions.md §6 says under "As built". The calls below are mine,
+  for David to change.
 - **Spec:** decisions.md §6 (Go to, Commands; ⌘P and ⇧⌘P), `mockups/atelier-go-to.html`,
   `mockups/atelier-commands.html`, execution plan M5.1. Vaults are separate (§4): both act on the
   current vault only.

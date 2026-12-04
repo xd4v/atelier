@@ -214,12 +214,14 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ### Go to (⌘P)
 - One field over everything: **recent** tasks (with board · column), **boards** (with task counts), **views**.
+- As built (M5.1, `docs/plans/go-to-and-commands.md`): with nothing typed, `recent` is the tasks you opened, latest first, at most 5 (kept per machine in `.atelier/recent.json`; a task gone is skipped), filled with the vault's latest changed, each with its row's dot; then `boards` with their counts. `views` waits for M5.2. Typing finds tasks by title or id (`task/<id>`, a branch, reads as its task) and boards, ranked by our own fuzzy match (letters in order; runs, word starts and a prefix higher), at most 8 tasks and 4 boards; nothing matching says `nothing matches`. ↑ / ↓ move across sections, ↵ or a click goes, esc (or a click outside) closes and gives the keyboard back. A sheet holding the window keeps it closed.
 
 ### Search the vault (⇧⌘F)
 - Matches across all boards in **titles · bodies · commands**, each hit with its board · column and the line it matched (`body :8`, `cmd :41`). Footer: "7 matches in 4 tasks · 2 boards".
 
 ### Commands (⇧⌘P)
 - A command palette: Split pane right (⌘D), Split pane down (⇧⌘D), Close tab (⌘W), Move pane to a new window, Rename tab, Sync now, …
+- As built (M5.1): the same panel as go to. Every named command that works where the keyboard was (a space's in a space, a board's on a board, the app's everywhere), each with its key from the keymap, filtered by the same match; the names live in the keymap with the keys. Running one gives the keyboard back first, then runs it there, as its key would. Sync now and Show task file have no key yet. ⌘P and ⇧⌘P switch the open palette; the same key again closes it. "Move pane to a new window" waits for windows. The mockup's "Close pane" and "Rename pane" are "Close tab" and "Rename tab" since tabs (M1.8).
 
 ### App menu
 - Settings (⌘,), Shortcuts (⌘/), Theme (dark), Agents (claude · pi), Check for updates, Quit (⌘Q).
