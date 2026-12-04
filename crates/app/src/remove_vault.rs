@@ -35,11 +35,7 @@ pub fn agents_words(working: usize, waiting: usize) -> Option<String> {
 
 /// `2 changes`; nothing when all is pushed.
 pub fn unpushed_words(count: usize) -> Option<String> {
-    match count {
-        0 => None,
-        1 => Some("1 change".into()),
-        n => Some(format!("{n} changes")),
-    }
+    (count > 0).then(|| atelier_core::words::count(count, "change"))
 }
 
 /// What the sheet asks of its window.

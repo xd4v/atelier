@@ -30,7 +30,7 @@ pub fn boards(vault: &Vault, json: bool) -> String {
             let count = board.tasks().count();
             let columns: Vec<String> =
                 column_counts(board).into_iter().map(|(name, count)| format!("{name} {count}")).collect();
-            (board.name().to_string(), plural(count, "task"), columns.join(" · "))
+            (board.name().to_string(), crate::words::count(count, "task"), columns.join(" · "))
         })
         .collect();
     let name_width = rows.iter().map(|r| r.0.len()).max().unwrap_or(0);
@@ -151,7 +151,7 @@ pub fn problems(vault: &Vault) -> Option<String> {
         return None;
     }
     let verb = if problems.len() == 1 { "needs" } else { "need" };
-    let mut out = format!("atl: {} {verb} attention:\n", plural(problems.len(), "file"));
+    let mut out = format!("atl: {} {verb} attention:\n", crate::words::count(problems.len(), "file"));
     for problem in problems {
         out.push_str(&format!("  {}: {}\n", problem.path.display(), problem.message));
     }
@@ -186,10 +186,6 @@ fn column_counts(board: &Board) -> Vec<(&str, usize)> {
         .iter()
         .map(|column| (column.as_str(), board.tasks().filter(|t| board.column_of(t) == column).count()))
         .collect()
-}
-
-fn plural(count: usize, noun: &str) -> String {
-    if count == 1 { format!("1 {noun}") } else { format!("{count} {noun}s") }
 }
 
 #[cfg(test)]

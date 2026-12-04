@@ -304,11 +304,7 @@ impl BoardView {
         let name = column.name.clone();
         let last = index + 1 == self.columns.len();
         let count = column.rows.len();
-        let tasks = match count {
-            0 => String::new(),
-            1 => "1 task".into(),
-            count => format!("{count} tasks"),
-        };
+        let tasks = if count == 0 { String::new() } else { atelier_core::words::count(count, "task") };
         let delete = (!last).then(|| {
             let item = menu::item("column-menu-Delete column".into(), "Delete column", tasks, count == 0, false);
             match count {

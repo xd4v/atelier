@@ -46,6 +46,7 @@ pub mod vault;
 #[cfg(feature = "watch")]
 pub mod watch;
 pub mod windows;
+pub mod words;
 
 mod text;
 mod yaml;

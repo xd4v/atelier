@@ -150,16 +150,15 @@ pub fn section(lines: &[Line]) -> String {
 
 /// What the whole log says, under the commands: `48 commands · 2 agents · 1h 12m`.
 pub fn counts(entries: &[Entry]) -> String {
-    let plural = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
     let Some(first) = entries.iter().map(|entry| entry.at.checked_sub(entry.duration).unwrap_or(entry.at)).min() else {
         return "no commands".into();
     };
     let last = entries.iter().map(|entry| entry.at).max().unwrap_or(first);
     let agents: HashSet<_> =
         entries.iter().filter(|entry| entry.source == Source::Agent).map(|entry| entry.pane).collect();
-    let mut said = vec![plural(entries.len(), "command")];
+    let mut said = vec![crate::words::count(entries.len(), "command")];
     if !agents.is_empty() {
-        said.push(plural(agents.len(), "agent"));
+        said.push(crate::words::count(agents.len(), "agent"));
     }
     said.push(span(last.duration_since(first).unwrap_or_default()));
     said.join(" \u{b7} ")

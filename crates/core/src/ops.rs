@@ -116,7 +116,7 @@ pub fn delete_column(root: &Path, board: &Board, name: &str) -> Result<(), OpErr
     let (path, raw) = board_file(root, board)?;
     let count = board.tasks().filter(|task| board.column_of(task) == name).count();
     if count > 0 {
-        let tasks = if count == 1 { "1 task".to_string() } else { format!("{count} tasks") };
+        let tasks = crate::words::count(count, "task");
         return Err(OpError::Invalid(format!("`{name}` has {tasks}: move them first")));
     }
     let deleted = crate::board::delete_column(&raw, name).map_err(edit_error)?;

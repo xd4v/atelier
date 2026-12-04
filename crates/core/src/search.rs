@@ -241,7 +241,7 @@ pub fn search(docs: &[Doc], query: &str) -> Results {
 
 /// The footer's count: `7 matches in 4 tasks · 2 boards`.
 pub fn counted(results: &Results) -> String {
-    let some = |count: usize, one: &str| if count == 1 { format!("1 {one}") } else { format!("{count} {one}s") };
+    let some = crate::words::count;
     match results.matches {
         0 => "no matches".into(),
         1 => format!("1 match in {} \u{b7} {}", some(results.tasks, "task"), some(results.boards, "board")),

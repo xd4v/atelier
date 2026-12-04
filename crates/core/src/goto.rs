@@ -62,7 +62,7 @@ pub fn sections(vault: &Vault, agents: &Agents, recent: &[TaskId], query: &str) 
         .boards()
         .map(|board| {
             let count = board.tasks().count();
-            let detail = if count == 1 { "1 task".to_string() } else { format!("{count} tasks") };
+            let detail = crate::words::count(count, "task");
             Row { place: Place::Board(board.name().to_string()), name: board.name().to_string(), detail, dot: None }
         })
         .collect();

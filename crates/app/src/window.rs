@@ -413,7 +413,7 @@ fn breadcrumb(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> gpui::AnyEle
     match here {
         Location::Board(_) => {
             let count = board_view.task_count();
-            let tasks = if count == 1 { "1 task".to_string() } else { format!("{count} tasks") };
+            let tasks = atelier_core::words::count(count, "task");
             let (name_selector, count_selector) = (format!("crumb-{board}"), format!("crumb-count-{count}"));
             div()
                 .flex()

@@ -131,12 +131,12 @@ impl Said {
 
 /// `1 change`, `2 changes`.
 fn changes(count: usize) -> String {
-    if count == 1 { "1 change".to_string() } else { format!("{count} changes") }
+    crate::words::count(count, "change")
 }
 
 /// `1 task assigned to you`, `2 tasks assigned to you`.
 pub fn assigned_words(count: usize) -> String {
-    if count == 1 { "1 task assigned to you".to_string() } else { format!("{count} tasks assigned to you") }
+    format!("{} assigned to you", crate::words::count(count, "task"))
 }
 
 /// What git and ssh say when the remote cannot be reached: no network, no such host, nobody

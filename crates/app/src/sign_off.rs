@@ -346,8 +346,7 @@ impl SignOffView {
             let named = repo.as_ref().map(|repo| format!(" \u{b7} {repo}")).unwrap_or_default();
             match changes {
                 Ok(changes) => {
-                    let commits =
-                        if changes.commits == 1 { "1 commit".into() } else { format!("{} commits", changes.commits) };
+                    let commits = atelier_core::words::count(changes.commits, "commit");
                     let label = format!("changes{named} \u{b7} {} \u{b7} {commits}", changes.branch);
                     let files = changes
                         .files
