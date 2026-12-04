@@ -170,6 +170,8 @@ fn title_bar(
                 div()
                     .debug_selector(|| "breadcrumb".into())
                     .ml(px(BREADCRUMB_INSET))
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(px(BREADCRUMB_GAP))

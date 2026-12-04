@@ -29,6 +29,7 @@ mod space_view;
 mod switcher;
 mod tab_menu;
 mod task_file;
+mod task_title;
 mod terminal_view;
 #[cfg(test)]
 mod test_support;

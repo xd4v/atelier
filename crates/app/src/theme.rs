@@ -128,6 +128,9 @@ pub mod layout {
     pub const ICON_GAP: f32 = S4;
     pub const BREADCRUMB_INSET: f32 = S4;
     pub const BREADCRUMB_GAP: f32 = 12.0;
+    /// A press on a task's title that moves this far drags the window; less, and it is a click,
+    /// which renames the task. A feel dial (not in a mockup).
+    pub const TITLE_DRAG_SLOP: f32 = S4;
     pub const SIDEBAR_WIDTH: f32 = 200.0;
     /// Padding of the sidebar: top (above the vault switcher, `atelier-board`), sides, bottom.
     pub const SIDEBAR_PAD: (f32, f32, f32) = (12.0, S16, 20.0);

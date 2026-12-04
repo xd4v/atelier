@@ -119,9 +119,11 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             div().flex().flex_col().text_size(px(text::BODY)).child(switcher.clone()).child(boards).into_any_element()
         })
     };
+    // The task's title in it, renamed where it is said.
+    let title = cx.new(|cx| crate::task_title::TaskTitle::new(workspace.clone(), cx));
     let breadcrumb: Slot = {
         let workspace = workspace.clone();
-        Box::new(move |_, cx| breadcrumb(&workspace, cx))
+        Box::new(move |_, cx| breadcrumb(&workspace, &title, cx))
     };
     let actions: Slot = {
         let workspace = workspace.clone();
@@ -405,9 +407,13 @@ fn repo_lines(workspace: &Entity<Workspace>, task: &TaskId, folder: &Folder) -> 
     lines
 }
 
-/// Where you are: on a board, its name and how many tasks; in a space, `board / task title`, and
-/// on its file `board / board.yml`, the board a way back to it.
-fn breadcrumb(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> gpui::AnyElement {
+/// Where you are: on a board, its name and how many tasks; in a space, `board / task title` (the
+/// title renamed with a click), and on its file `board / board.yml`, the board a way back to it.
+fn breadcrumb(
+    workspace: &Entity<Workspace>,
+    title: &Entity<crate::task_title::TaskTitle>,
+    cx: &mut gpui::App,
+) -> gpui::AnyElement {
     let here = workspace.read(cx).current().clone();
     let board_view = workspace.read(cx).board().read(cx);
     let Some(board) = board_view.board().map(String::from) else { return div().into_any_element() };
@@ -430,17 +436,15 @@ fn breadcrumb(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> gpui::AnyEle
         }
         Location::Space(_) | Location::SignOff(_) | Location::BoardFile(_) => {
             // A task's title, or the board's file.
-            let (title, title_selector) = match here.task() {
-                Some(task) => {
-                    let vault = workspace.read(cx).model().read(cx).vault();
-                    let title = vault.find(task).ok().and_then(|(_, t)| t.title.clone());
-                    (title.unwrap_or_else(|| task.to_string()), format!("crumb-title-{task}"))
-                }
-                None => ("board.yml".to_string(), "crumb-board-file".to_string()),
+            let title = match here.task() {
+                Some(_) => title.clone().into_any_element(),
+                None => div().debug_selector(|| "crumb-board-file".into()).child("board.yml").into_any_element(),
             };
             let board_selector = format!("crumb-{board}");
             let (workspace, open) = (workspace.clone(), board.clone());
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .gap(px(layout::BREADCRUMB_GAP))
                 .child(
@@ -453,7 +457,7 @@ fn breadcrumb(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> gpui::AnyEle
                         .child(SharedString::from(board)),
                 )
                 .child(div().text_color(colour::QUIET).child("/"))
-                .child(div().debug_selector(move || title_selector).child(SharedString::from(title)))
+                .child(title)
                 .into_any_element()
         }
     }
@@ -855,6 +859,55 @@ mod tests {
         });
         assert!(shown, "alpha / board.yml");
         assert!(bounds(cx, "crumb-alpha").is_some(), "its board, a way back");
+    }
+
+    #[gpui::test]
+    fn a_task_s_title_is_renamed_where_the_title_bar_says_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        cx.update(gpui_base::init);
+        let cx = open(cx, &vault);
+        let workspace = shown_workspace(cx);
+        let one = TaskId::parse("one").unwrap();
+        workspace.update_in(cx, |w, window, cx| w.open_task(&one, window, cx));
+        redraw(cx);
+        let click_title = |cx: &mut VisualTestContext| {
+            let title = bounds(cx, "crumb-title-one").expect("the task's title");
+            cx.simulate_click(title.center(), Modifiers::default());
+            redraw(cx);
+        };
+        let file = vault.0.join("boards/alpha/one.md");
+        let on_disk = || std::fs::read_to_string(&file).unwrap();
+
+        let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+        let pane = focused(cx);
+        assert!(pane.is_some(), "its pane has the keyboard");
+        click_title(cx);
+        assert!(bounds(cx, "crumb-title-field").is_some(), "a click: its title a field, in place");
+        assert_ne!(focused(cx), pane, "the field has the keyboard");
+        cx.simulate_input("Two");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-title-field").is_none(), "escape leaves it");
+        assert_eq!(on_disk(), FILES[0].1);
+        assert_eq!(focused(cx), pane, "the keyboard back in its pane");
+
+        click_title(cx);
+        cx.simulate_input("One, renamed");
+        cx.simulate_keystrokes("enter");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-title-field").is_none());
+        assert_eq!(focused(cx), pane);
+        let shown = |cx: &mut VisualTestContext| {
+            let vault = workspace.read_with(cx, |w, cx| w.model().read(cx).vault().clone());
+            vault.find(&one).ok().and_then(|(_, task)| task.title.clone())
+        };
+        assert_eq!(shown(cx).as_deref(), Some("One, renamed"), "said at once");
+        let written = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            on_disk() == "---\nstatus: todo\n---\n# One, renamed\n"
+        });
+        assert!(written, "{}", on_disk());
     }
 
     #[gpui::test]

@@ -23,8 +23,8 @@ pub struct VaultModel {
     root: PathBuf,
     vault: Vault,
     trouble: Option<SharedString>,
-    /// The last move that could not be written; the next one written clears it. Kept apart, so
-    /// reading the vault again never hides it.
+    /// The last move or rename that could not be written; the next one written clears it. Kept
+    /// apart, so reading the vault again never hides it.
     move_trouble: Option<SharedString>,
     problems: Option<SharedString>,
     /// Moves being written, by file: the status each should end at.
@@ -324,6 +324,38 @@ impl VaultModel {
                         cx.notify();
                     }
                 }
+            });
+        })
+        .detach();
+    }
+
+    /// Renames a task (its title typed in the title bar): on screen at once, then its heading
+    /// rewritten off the UI thread. If the write fails, the task goes back to what its file says
+    /// and the status bar says why.
+    pub fn retitle(&mut self, id: &TaskId, title: &str, cx: &mut Context<Self>) {
+        let Ok((board, _)) = self.vault.find(id) else { return };
+        let path = task_path(board.name(), id);
+        if let Some(board) = self.vault.set_title(id, title) {
+            cx.emit(VaultChanged(Some(board)));
+            cx.notify();
+        }
+        let root = self.root.clone();
+        let write = cx.background_executor().spawn({
+            let title = title.to_string();
+            async move {
+                let written = TaskFile::edit_file(&root.join(&path), |task| task.set_title(&title));
+                // Whatever happened, the file as it now is: the new title, or the one before it.
+                (written.err().map(|e| e.to_string()), read_file(&root, path))
+            }
+        });
+        let id = id.clone();
+        cx.spawn(async move |this, cx| {
+            let (failed, (change, unreadable)) = write.await;
+            let _ = this.update(cx, |model, cx| {
+                let unreadable = unreadable.into_iter().collect();
+                model.apply(Update::Files { changes: vec![change], unreadable }, cx);
+                model.move_trouble = failed.map(|why| format!("could not rename {id}: {why}").into());
+                cx.notify();
             });
         })
         .detach();
@@ -663,6 +695,39 @@ pub mod tests {
         assert!(back, "the task goes back to what its file says");
         let trouble = model.read_with(cx, |model, _| model.trouble()).expect("said");
         assert!(trouble.starts_with("could not move one: "), "{trouble}");
+        assert_eq!(std::fs::read_to_string(vault.0.join("boards/b/one.md")).unwrap(), TASK);
+    }
+
+    #[gpui::test]
+    fn a_retitle_shows_at_once_and_changes_one_line_on_disk(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
+        let model = model(cx, &vault);
+        let id = TaskId::parse("one").unwrap();
+        model.update(cx, |model, cx| model.retitle(&id, "One, renamed", cx));
+        assert_eq!(titles(&model, cx), ["One, renamed"], "before anything is written");
+        let file = vault.0.join("boards/b/one.md");
+        let written = || std::fs::read_to_string(&file).unwrap();
+        assert!(settle_until(cx, |_| written() != TASK), "written");
+        assert_eq!(written(), TASK.replace("# One\n", "# One, renamed\n"));
+        cx.run_until_parked();
+        assert_eq!(titles(&model, cx), ["One, renamed"], "once written");
+        assert_eq!(model.read_with(cx, |model, _| model.trouble()), None);
+    }
+
+    #[gpui::test]
+    fn a_retitle_that_cannot_be_written_goes_back_and_says_why(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt;
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
+        let model = model(cx, &vault);
+        let folder = vault.0.join("boards/b");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let id = TaskId::parse("one").unwrap();
+        model.update(cx, |model, cx| model.retitle(&id, "One, renamed", cx));
+        let back = settle_until(cx, |cx| titles(&model, cx) == ["One"]);
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(back, "the task goes back to what its file says");
+        let trouble = model.read_with(cx, |model, _| model.trouble()).expect("said");
+        assert!(trouble.starts_with("could not rename one: "), "{trouble}");
         assert_eq!(std::fs::read_to_string(vault.0.join("boards/b/one.md")).unwrap(), TASK);
     }
 
