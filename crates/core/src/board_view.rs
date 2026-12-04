@@ -65,12 +65,7 @@ pub fn columns(
         let index = names.iter().position(|name| name == column).unwrap_or(0);
         // Its agents first: they are live. Without, the column says.
         let working = agents.of_task(&task.id);
-        let state = match working.lit() {
-            Some(Lit::Working) => RowState::Working,
-            Some(Lit::Waiting) => RowState::Waiting,
-            None if index == last => RowState::Signed,
-            None => RowState::Idle,
-        };
+        let state = state(working.lit(), index == last);
         // What it is doing, most yours first: an agent waiting on you, else a command running
         // (`cargo test · 4m`), else its agents; then when that last changed, else its file.
         let since = working.since.or(task.modified);
@@ -99,6 +94,17 @@ pub fn columns(
         });
     }
     columns
+}
+
+/// A task's dot, wherever it shows (its row, go to): its agents' while any shows, else quiet,
+/// signed in the last column.
+pub fn state(lit: Option<Lit>, in_last_column: bool) -> RowState {
+    match lit {
+        Some(Lit::Working) => RowState::Working,
+        Some(Lit::Waiting) => RowState::Waiting,
+        None if in_last_column => RowState::Signed,
+        None => RowState::Idle,
+    }
 }
 
 /// Which way a task moves across columns (⌥← / ⌥→).
