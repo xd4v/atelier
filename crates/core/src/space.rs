@@ -339,6 +339,7 @@ impl Layout {
         if !self.root.contains(tab) || !self.root.contains(target) {
             return false;
         }
+        let Some(target) = self.staying(tab, target) else { return false };
         self.take_out(tab);
         let Some(pane) = self.root.pane_mut(target) else { return false };
         pane.insert(index, tab);
@@ -362,10 +363,20 @@ impl Layout {
         if alone_beside_itself || !self.root.contains(target) {
             return false;
         }
+        let Some(target) = self.staying(tab, target) else { return false };
         self.take_out(tab);
         self.place_at(target, tab, side);
         self.focused = tab;
         true
+    }
+
+    /// `target`'s pane, named by a tab that stays in it when `tab` leaves: `target`, or, if that is
+    /// `tab` itself (dropped on its own pane), one of its mates. `None` if `tab` is alone.
+    fn staying(&self, tab: PaneId, target: PaneId) -> Option<PaneId> {
+        if target != tab {
+            return Some(target);
+        }
+        self.root.pane_ref(tab)?.tabs.iter().copied().find(|mate| *mate != tab)
     }
 
     /// Takes `tab` out of its pane, which closes if it was its last (unless it is the only one):
@@ -791,6 +802,25 @@ mod tests {
         let b = layout.new_tab();
         let c = layout.split(Axis::Row);
         (layout, a, b, c)
+    }
+
+    #[test]
+    fn a_tab_moved_onto_itself_stays_in_the_layout() {
+        // [a, b] | [c]: b is shown, and dragged onto its own pane.
+        let (mut layout, a, b, c) = tabbed();
+        assert!(layout.move_tab(b, b, usize::MAX), "to the end of its own strip");
+        assert_eq!(layout.pane_of(b).map(Tabs::tabs), Some(&[a, b][..]));
+        assert!(layout.move_tab(b, b, 0));
+        assert_eq!(layout.pane_of(b).map(Tabs::tabs), Some(&[b, a][..]));
+        assert!(layout.move_out(b, b, Direction::Down), "out below its own pane");
+        assert_eq!(
+            (layout.pane_of(a).map(Tabs::tabs), layout.pane_of(b).map(Tabs::tabs)),
+            (Some(&[a][..]), Some(&[b][..]))
+        );
+        assert_eq!(layout.tabs().len(), 3);
+        // Alone, onto itself: nothing moves.
+        assert!(!layout.move_tab(c, c, 0) && !layout.move_out(c, c, Direction::Left));
+        assert_eq!(layout.tabs().len(), 3);
     }
 
     #[test]
