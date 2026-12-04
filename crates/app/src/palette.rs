@@ -1,7 +1,8 @@
 //! Go to (⌘P), commands (⇧⌘P) and search (⇧⌘F), one palette over the window (decisions.md §6,
 //! `mockups/atelier-go-to.html`, `mockups/atelier-commands.html`, `mockups/atelier-search.html`,
-//! `docs/plans/go-to-and-commands.md`): a field, then sections of rows, the selected one marked
-//! `↵`. What a row does is the workspace's to run; the palette only says which was chosen.
+//! `docs/plans/go-to-and-commands.md`): a field, then sections of rows, the selected one in the
+//! hover grey (no `↵` beside it: David). What a row does is the workspace's to run; the palette
+//! only says which was chosen.
 
 use std::sync::Arc;
 
@@ -283,8 +284,7 @@ impl Palette {
                     .flex_none()
                     .text_color(colour::TEXT_SECONDARY)
                     .child(SharedString::from(item.detail.clone())),
-            )
-            .when(selected, |head| head.child(div().text_color(colour::YOU).child(keymap::shown(Command::PaletteRun))));
+            );
         let lines = item.lines.iter().enumerate().map(|(at, line)| {
             let selector = format!("search-line-{this}-{at}");
             let marks = line.marks.iter().map(|mark| (mark.clone(), marked));
@@ -415,14 +415,6 @@ impl Render for Palette {
                             .text_color(colour::TEXT_SECONDARY)
                             .child(SharedString::from(item.detail.clone())),
                     )
-                    .when(selected, |row| {
-                        row.child(
-                            div()
-                                .text_size(px(text::META))
-                                .text_color(colour::YOU)
-                                .child(keymap::shown(Command::PaletteRun)),
-                        )
-                    })
                     .into_any_element()
             });
             let title = (!group.title.is_empty()).then(|| {

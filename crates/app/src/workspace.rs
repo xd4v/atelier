@@ -2206,6 +2206,26 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_selected_row_is_its_grey_alone(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(WRITTEN);
+        let (_workspace, cx) = workspace(cx, &vault, None);
+        for key in ["cmd-p", "cmd-shift-p"] {
+            cx.simulate_keystrokes(key);
+            settle(cx);
+            assert!(cx.debug_bounds("palette-row-0").is_some(), "{key}: a row selected");
+            assert!(cx.debug_bounds("palette-run-hint").is_none(), "{key}: no \u{21B5} beside it (David)");
+            cx.simulate_keystrokes("escape");
+        }
+        cx.simulate_keystrokes("cmd-shift-f");
+        cx.simulate_input("worktree");
+        assert!((0..300).any(|_| {
+            settle(cx);
+            cx.debug_bounds("search-line-0-0").is_some()
+        }));
+        assert!(cx.debug_bounds("palette-run-hint").is_none(), "search: no \u{21B5} either");
+    }
+
+    #[gpui::test]
     fn the_palette_sits_as_the_mockup_draws_it(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (_workspace, cx) = workspace(cx, &vault, None);
