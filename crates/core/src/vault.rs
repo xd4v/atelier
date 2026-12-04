@@ -318,6 +318,14 @@ impl Vault {
         Some(board)
     }
 
+    /// Gives a task `title` in memory: what the screen shows the moment a rename is asked, before
+    /// its file is written. Returns its board.
+    pub fn set_title(&mut self, id: &TaskId, title: &str) -> Option<String> {
+        let board = self.find(id).ok()?.0.name().to_string();
+        self.boards.get_mut(&board)?.tasks.get_mut(id)?.title = Some(title.to_string());
+        Some(board)
+    }
+
     /// Updates the vault for one changed file or folder, without a rescan. Returns the board that
     /// changed, if any.
     pub fn apply(&mut self, change: Change) -> Option<String> {
@@ -654,6 +662,15 @@ mod tests {
         let (_, task) = vault.find(&id("undo-task-moves")).unwrap();
         assert_eq!((task.status.as_deref(), task.modified), (Some("done"), Some(now)));
         assert_eq!(vault.set_status(&id("nowhere"), "done", now), None, "no such task");
+    }
+
+    #[test]
+    fn a_task_is_retitled_in_memory_before_its_file_is_written() {
+        let mut vault = sample();
+        assert_eq!(vault.set_title(&id("undo-task-moves"), "Undo a move"), Some("monom-core".to_string()));
+        let (_, task) = vault.find(&id("undo-task-moves")).unwrap();
+        assert_eq!(task.title.as_deref(), Some("Undo a move"));
+        assert_eq!(vault.set_title(&id("nowhere"), "Anything"), None, "no such task");
     }
 
     #[test]

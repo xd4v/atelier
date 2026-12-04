@@ -323,6 +323,12 @@ fn one_line<'a>(text: &'a str, what: &str) -> Result<&'a str, EditError> {
     Ok(text)
 }
 
+/// A title typed in place of `shown` (renamed in place): folded to one line, as it would be
+/// written; nothing to write if it is empty or the same.
+pub fn retitled(shown: &str, typed: &str) -> Option<String> {
+    folded(typed, "a title").ok().filter(|title| title != shown)
+}
+
 /// `text` with every run of whitespace, line breaks included, folded into one space.
 fn folded(text: &str, what: &str) -> Result<String, EditError> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -494,6 +500,13 @@ Requirements.
         task.set_title("Fix the refresh race").unwrap();
         assert_eq!(task.title(), Some("Fix the refresh race"));
         assert_eq!(changed_lines(EXAMPLE, task.to_raw()), ["# Fix the refresh race"]);
+    }
+
+    #[test]
+    fn a_title_typed_over_the_shown_one_is_kept_folded_unless_empty_or_the_same() {
+        assert_eq!(retitled("Fix auth", "  Fix the\n refresh race ").as_deref(), Some("Fix the refresh race"));
+        assert_eq!(retitled("Fix auth", " Fix  auth "), None, "the same, once folded");
+        assert_eq!(retitled("Fix auth", " \t"), None, "emptied: the title stays");
     }
 
     #[test]
