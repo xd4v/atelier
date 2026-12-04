@@ -329,3 +329,72 @@ fn stopping_the_foreground_job_ends_it_and_never_the_shell() {
     let tail = session.tail_text(2);
     assert!(tail.starts_with("still-here\n") && tail.ends_with('$'), "read back as text: {tail:?}");
 }
+
+/// Whether a process is still there (a zombie not yet reaped counts as gone).
+fn alive(pid: u32) -> bool {
+    let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+    let stat = String::from_utf8_lossy(&out.stdout);
+    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+}
+
+/// The pids whose parent is `parent`.
+fn children(parent: u32) -> Vec<u32> {
+    let out = std::process::Command::new("pgrep").args(["-P", &parent.to_string()]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| line.trim().parse().ok()).collect()
+}
+
+#[test]
+fn a_session_let_go_ends_login_its_shell_and_what_runs_in_it() {
+    // As the app starts your shell: through `login`, which waits for its shell and ignores the
+    // hangup alacritty sends it, the shell in its own process group, a job in the foreground.
+    let user = std::env::var("USER").unwrap();
+    let args = ["-qflp", &user, "/bin/zsh", "-fc", "exec /bin/zsh -f -i"];
+    let session = Session::spawn(options("/usr/bin/login", &args)).unwrap();
+    let login = session.pid().unwrap();
+    let mut screen = Screen::default();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while children(login).is_empty() && Instant::now() < deadline {
+        sleep(Duration::from_millis(20));
+    }
+    let shell = children(login)[0];
+    session.write(b"sleep 60\r".to_vec());
+    let job = loop {
+        let _ = wait_for(&session, &mut screen, |_| true);
+        if let Some(job) = children(shell).first().copied() {
+            break job;
+        }
+        assert!(Instant::now() < deadline, "the job started");
+        sleep(Duration::from_millis(20));
+    };
+    drop(session);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while [login, shell, job].iter().any(|pid| alive(*pid)) && Instant::now() < deadline {
+        sleep(Duration::from_millis(20));
+    }
+    let left: Vec<u32> = [login, shell, job].into_iter().filter(|pid| alive(*pid)).collect();
+    // Never left behind, even when this fails.
+    for pid in &left {
+        let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+    assert!(left.is_empty(), "still running: {left:?} of login {login}, shell {shell}, job {job}");
+}
+
+#[test]
+fn a_session_let_go_as_soon_as_it_starts_ends_login() {
+    let user = std::env::var("USER").unwrap();
+    let args = ["-flp", &user, "/bin/zsh", "-fc", "exec -a -zsh /bin/zsh"];
+    let session = Session::spawn(options("/usr/bin/login", &args)).unwrap();
+    let login = session.pid().unwrap();
+    sleep(Duration::from_millis(30));
+    drop(session);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive(login) && Instant::now() < deadline {
+        sleep(Duration::from_millis(20));
+    }
+    let shells = children(login);
+    let left = alive(login);
+    for pid in shells.iter().chain([login].iter()) {
+        let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+    assert!(!left, "login {login} still running, with {shells:?}");
+}

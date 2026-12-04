@@ -107,6 +107,65 @@ struct Tapped {
     watch: ClearWatch,
 }
 
+/// How long the PTY's processes are given to end once hung up, before they are killed.
+const HANG_UP_GRACE: Duration = Duration::from_millis(500);
+
+impl Drop for Tapped {
+    /// alacritty hangs up the program it started and waits for it, all before closing the PTY. A
+    /// shell started through `login` outlives that: `login` ignores the hangup until its shell is
+    /// up, then waits for it, and the shell, its terminal never closed, never hears one. So the
+    /// PTY's own processes are hung up first, as a terminal window closing does (the foreground
+    /// job, and the program's children, each in its own group), again until they end or the grace
+    /// is out, and what lingers is killed: no pane leaves a shell or an agent running unseen. On
+    /// alacritty's reader thread, never the UI's.
+    fn drop(&mut self) {
+        let Ok(leader) = libc::pid_t::try_from(self.pty.child().id()) else { return };
+        let tty = std::os::fd::AsRawFd::as_raw_fd(self.pty.file());
+        let deadline = Instant::now() + HANG_UP_GRACE;
+        while !exited(leader) {
+            if Instant::now() >= deadline {
+                for pid in children(leader).into_iter().chain([leader]) {
+                    // SAFETY: a signal to a process this session started, or one of its children.
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+                return;
+            }
+            // SAFETY: plain calls on a PTY this session holds open and pids it started.
+            unsafe {
+                let foreground = libc::tcgetpgrp(tty);
+                if foreground > 0 {
+                    libc::killpg(foreground, libc::SIGHUP);
+                }
+                for child in children(leader) {
+                    libc::killpg(libc::getpgid(child), libc::SIGHUP);
+                    libc::kill(child, libc::SIGHUP);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// Whether `pid`, a child of this process, has exited (it is not reaped: alacritty does that).
+fn exited(pid: libc::pid_t) -> bool {
+    // SAFETY: `info` is plain data the call fills; WNOWAIT leaves the child to be waited for.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        let asked =
+            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT);
+        asked != 0 || info.si_pid == pid
+    }
+}
+
+/// The processes whose parent is `pid`, as the kernel lists them (a few: a shell's).
+fn children(pid: libc::pid_t) -> Vec<libc::pid_t> {
+    let mut pids = [0 as libc::pid_t; 64];
+    let size = std::mem::size_of_val(&pids) as libc::c_int;
+    // SAFETY: the kernel writes at most `size` bytes into `pids`.
+    let listed = unsafe { libc::proc_listchildpids(pid, pids.as_mut_ptr().cast(), size) };
+    pids.into_iter().take(usize::try_from(listed).unwrap_or(0).min(64)).filter(|pid| *pid > 0).collect()
+}
+
 impl io::Read for Tapped {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let read = self.pty.reader().read(buf)?;
