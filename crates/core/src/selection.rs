@@ -42,12 +42,41 @@ pub fn step(
         Arrow::Left => columns[..column].iter().rev().find(filled)?,
         Arrow::Right => columns[column + 1..].iter().find(filled)?,
     };
-    // Nearest the same height as drawn, else at the same place.
+    land(target, from, index, height_of)
+}
+
+/// Where a selection from `from` (at `index` in its column) lands in another column, `target`:
+/// nearest the same height as drawn, else at the same place, else the last there is.
+fn land(target: &[TaskId], from: &TaskId, index: usize, height_of: impl Fn(&TaskId) -> Option<f32>) -> Option<TaskId> {
     let nearest = height_of(from).and_then(|height| {
         let drawn = target.iter().filter_map(|task| Some((task, (height_of(task)? - height).abs())));
         drawn.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(task, _)| task.clone())
     });
-    nearest.or_else(|| target.get(index.min(target.len() - 1)).cloned())
+    nearest.or_else(|| target.get(index.min(target.len().checked_sub(1)?)).cloned())
+}
+
+/// Where ⌘ + `arrow` takes the selection from `from`, all the way: the top or the bottom of its
+/// column, or the first or the last column with tasks, nearest the same height as `step` lands.
+/// `None`: it is there already.
+pub fn jump(
+    columns: &[Vec<TaskId>],
+    from: &TaskId,
+    arrow: Arrow,
+    height_of: impl Fn(&TaskId) -> Option<f32>,
+) -> Option<TaskId> {
+    let (column, index) = place(columns, from)?;
+    let tasks = &columns[column];
+    let filled = |(_, tasks): &(usize, &Vec<TaskId>)| !tasks.is_empty();
+    let (to, target) = match arrow {
+        Arrow::Up => return tasks.first().filter(|top| *top != from).cloned(),
+        Arrow::Down => return tasks.last().filter(|bottom| *bottom != from).cloned(),
+        Arrow::Left => columns.iter().enumerate().find(filled)?,
+        Arrow::Right => columns.iter().enumerate().rev().find(filled)?,
+    };
+    if to == column {
+        return None;
+    }
+    land(target, from, index, height_of)
 }
 
 /// The selection once the board changed: its task wherever it went; gone, the task after it in
@@ -115,6 +144,26 @@ mod tests {
         let none = |_: &TaskId| None;
         assert_eq!(step(&board, &id("b"), Arrow::Right, none), Some(id("e")));
         assert_eq!(step(&board, &id("c"), Arrow::Right, none), Some(id("e")));
+    }
+
+    #[test]
+    fn command_arrows_go_all_the_way() {
+        let board = ids(&[&[], &["a", "b", "c"], &["d"], &["e", "f"], &[]]);
+        let height = |task: &TaskId| match task.as_str() {
+            "a" | "e" => Some(10.),
+            "b" => Some(50.),
+            "c" | "f" => Some(120.),
+            "d" => Some(20.),
+            _ => None,
+        };
+        assert_eq!(jump(&board, &id("b"), Arrow::Down, height), Some(id("c")), "the bottom of its column");
+        assert_eq!(jump(&board, &id("c"), Arrow::Up, height), Some(id("a")), "the top");
+        assert_eq!(jump(&board, &id("a"), Arrow::Up, height), None, "there already");
+        assert_eq!(jump(&board, &id("c"), Arrow::Right, height), Some(id("f")), "the last column with tasks, nearest");
+        assert_eq!(jump(&board, &id("f"), Arrow::Left, height), Some(id("c")), "the first, nearest");
+        assert_eq!(jump(&board, &id("d"), Arrow::Left, height), Some(id("a")));
+        assert_eq!(jump(&board, &id("e"), Arrow::Right, height), None, "in the last already");
+        assert_eq!(jump(&board, &id("x"), Arrow::Down, height), None);
     }
 
     #[test]

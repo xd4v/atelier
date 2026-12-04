@@ -35,6 +35,10 @@ actions!(
         SelectDown,
         SelectLeft,
         SelectRight,
+        SelectTop,
+        SelectBottom,
+        SelectFirstColumn,
+        SelectLastColumn,
         OpenSelected,
         DeleteSelected,
         Deselect
@@ -157,17 +161,21 @@ impl BoardView {
         self.columns.iter().map(|column| column.rows.iter().map(|row| row.id.clone()).collect()).collect()
     }
 
-    /// An arrow: the selection moves that way; with none, the first arrow selects the task last
-    /// opened, else the row under the pointer, else the first. The row is scrolled into view.
-    fn select_toward(&mut self, arrow: Arrow, cx: &mut Context<Self>) {
+    /// An arrow: the selection moves that way, one task, or with ⌘ all the way (`all`). With
+    /// none, the first arrow selects the task last opened, else the row under the pointer, else
+    /// the first; with ⌘, it goes all the way from there. The row is scrolled into view.
+    fn select_toward(&mut self, arrow: Arrow, all: bool, cx: &mut Context<Self>) {
         let ids = self.ids();
-        let next = match &self.selected {
-            None => selection::first(&ids, self.last_opened.as_ref(), self.hovered.as_ref()),
-            Some(from) => {
-                let heights = self.heights.borrow();
-                selection::step(&ids, from, arrow, |task| heights.get(task).copied())
-            }
+        let heights = self.heights.borrow();
+        let height_of = |task: &TaskId| heights.get(task).copied();
+        let next = match (&self.selected, all) {
+            (None, false) => selection::first(&ids, self.last_opened.as_ref(), self.hovered.as_ref()),
+            (None, true) => selection::first(&ids, self.last_opened.as_ref(), self.hovered.as_ref())
+                .map(|start| selection::jump(&ids, &start, arrow, height_of).unwrap_or(start)),
+            (Some(from), false) => selection::step(&ids, from, arrow, height_of),
+            (Some(from), true) => selection::jump(&ids, from, arrow, height_of),
         };
+        drop(heights);
         let Some(next) = next else { return };
         let place =
             ids.iter().enumerate().find_map(|(column, tasks)| Some((column, tasks.iter().position(|t| *t == next)?)));
@@ -435,10 +443,14 @@ impl Render for BoardView {
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(|view, _: &SelectUp, _, cx| view.select_toward(Arrow::Up, cx)))
-            .on_action(cx.listener(|view, _: &SelectDown, _, cx| view.select_toward(Arrow::Down, cx)))
-            .on_action(cx.listener(|view, _: &SelectLeft, _, cx| view.select_toward(Arrow::Left, cx)))
-            .on_action(cx.listener(|view, _: &SelectRight, _, cx| view.select_toward(Arrow::Right, cx)))
+            .on_action(cx.listener(|view, _: &SelectUp, _, cx| view.select_toward(Arrow::Up, false, cx)))
+            .on_action(cx.listener(|view, _: &SelectDown, _, cx| view.select_toward(Arrow::Down, false, cx)))
+            .on_action(cx.listener(|view, _: &SelectLeft, _, cx| view.select_toward(Arrow::Left, false, cx)))
+            .on_action(cx.listener(|view, _: &SelectRight, _, cx| view.select_toward(Arrow::Right, false, cx)))
+            .on_action(cx.listener(|view, _: &SelectTop, _, cx| view.select_toward(Arrow::Up, true, cx)))
+            .on_action(cx.listener(|view, _: &SelectBottom, _, cx| view.select_toward(Arrow::Down, true, cx)))
+            .on_action(cx.listener(|view, _: &SelectFirstColumn, _, cx| view.select_toward(Arrow::Left, true, cx)))
+            .on_action(cx.listener(|view, _: &SelectLastColumn, _, cx| view.select_toward(Arrow::Right, true, cx)))
             .on_action(cx.listener(|view, _: &OpenSelected, _, cx| {
                 if let Some(task) = view.selected.clone() {
                     view.open_task(task, cx);
@@ -1010,6 +1022,28 @@ mod tests {
         drawn(cx);
         assert_eq!(selected(&view, cx), None);
         assert!(cx.debug_bounds("selected-ring").is_none());
+    }
+
+    #[gpui::test]
+    fn command_arrows_go_all_the_way(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = keyed(cx, &vault);
+        let column = |view: &Entity<BoardView>, cx: &mut VisualTestContext, index: usize| {
+            view.read_with(cx, |view, _| {
+                view.columns[index].rows.iter().map(|row| row.id.to_string()).collect::<Vec<_>>()
+            })
+        };
+        let todo = column(&view, cx, 0);
+        cx.simulate_keystrokes("cmd-down");
+        drawn(cx);
+        assert_eq!(selected(&view, cx).as_ref(), todo.last(), "with none selected: from the first, to the bottom");
+        cx.simulate_keystrokes("cmd-up");
+        assert_eq!(selected(&view, cx).as_ref(), todo.first(), "the top");
+        cx.simulate_keystrokes("cmd-right");
+        drawn(cx);
+        assert_eq!(selected(&view, cx).as_deref(), Some("pty-resize"), "the last column with tasks");
+        cx.simulate_keystrokes("cmd-left");
+        assert_eq!(selected(&view, cx).as_ref(), todo.first(), "the first, nearest the same height");
     }
 
     #[gpui::test]
