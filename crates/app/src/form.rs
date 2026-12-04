@@ -74,6 +74,33 @@ pub fn textarea_box(focused: bool) -> Div {
         .line_height(relative(layout::TEXTAREA_LINE_HEIGHT))
 }
 
+/// A sheet over the window (`atelier-new-task`, `atelier-task-delete`), its parts to add: the
+/// sheet's grey, a hairline border, its corners and its shadow, in the body's type.
+pub fn sheet() -> Div {
+    let (shadow_y, shadow_blur, shadow_strength) = layout::SHEET_SHADOW;
+    div()
+        .bg(colour::SHEET)
+        .border(px(layout::HAIRLINE))
+        .border_color(colour::HAIRLINE)
+        .rounded(px(layout::SHEET_RADIUS))
+        .shadow(vec![gpui::BoxShadow {
+            color: Hsla::black().opacity(shadow_strength),
+            offset: gpui::point(px(0.0), px(shadow_y)),
+            blur_radius: px(shadow_blur),
+            spread_radius: px(0.0),
+            inset: false,
+        }])
+        .text_color(colour::TEXT)
+        .text_size(px(text::BODY))
+        .line_height(relative(text::LINE_HEIGHT))
+}
+
+/// What dims the window behind a sheet, `viewport` big: it takes the pointer, so nothing under
+/// the sheet reacts while it is open.
+pub fn backdrop(id: &'static str, viewport: gpui::Size<gpui::Pixels>) -> Stateful<Div> {
+    div().id(id).debug_selector(move || id.into()).w(viewport.width).h(viewport.height).bg(colour::BACKDROP).occlude()
+}
+
 /// The screen's main action: solid blue, its shortcut after it.
 pub fn solid_button(id: &'static str, label: &'static str, shortcut: Option<String>) -> Stateful<Div> {
     div()

@@ -4,8 +4,8 @@
 use atelier_core::delete::Plan;
 use atelier_core::task::TaskId;
 use gpui::{
-    App, BoxShadow, Context, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, point, px, relative,
+    App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::dot::{DotState, dot};
@@ -103,9 +103,8 @@ impl Render for DeleteSheet {
         let delete =
             form::solid_button("delete-confirm", "Stop agents and delete", Some(keymap::shown(Command::ConfirmDelete)))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DeleteChoice::Delete)));
-        let (shadow_y, shadow_blur, shadow_strength) = layout::SHEET_SHADOW;
         let (pad_y, pad_x) = layout::DIALOG_PAD;
-        let dialog = div()
+        let dialog = form::sheet()
             .id("delete-sheet")
             .debug_selector(|| "delete-sheet".into())
             .key_context(Scope::Dialog.context().unwrap_or_default())
@@ -120,33 +119,13 @@ impl Render for DeleteSheet {
             .flex()
             .flex_col()
             .gap(px(layout::SHEET_GAP))
-            .bg(colour::SHEET)
-            .border(px(layout::HAIRLINE))
-            .border_color(colour::HAIRLINE)
-            .rounded(px(layout::SHEET_RADIUS))
-            .shadow(vec![BoxShadow {
-                color: Hsla::black().opacity(shadow_strength),
-                offset: point(px(0.0), px(shadow_y)),
-                blur_radius: px(shadow_blur),
-                spread_radius: px(0.0),
-                inset: false,
-            }])
-            .text_color(colour::TEXT)
-            .text_size(px(text::BODY))
-            .line_height(relative(text::LINE_HEIGHT))
             .child(div().font_weight(text::SEMIBOLD).child(SharedString::from(title)))
             .child(said)
             .child(lines)
             .child(div().flex().justify_end().items_center().gap(px(layout::SHEET_GAP)).child(cancel).child(delete));
-        // The backdrop takes the pointer: nothing under the dialog reacts while it is open.
-        div()
-            .id("delete-backdrop")
+        form::backdrop("delete-backdrop", viewport)
             .key_context(Scope::Form.context().unwrap_or_default())
             .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(DeleteChoice::Cancel)))
-            .w(viewport.width)
-            .h(viewport.height)
-            .bg(colour::BACKDROP)
-            .occlude()
             .child(dialog)
     }
 }

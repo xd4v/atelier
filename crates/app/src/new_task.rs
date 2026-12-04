@@ -11,9 +11,9 @@ use atelier_core::task::TaskId;
 use atelier_core::task_folder;
 use atelier_core::vault::{TaskSummary, Vault, task_path};
 use gpui::{
-    App, AppContext, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    point, prelude::FluentBuilder, px, relative,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_base::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 
@@ -367,8 +367,7 @@ impl Render for NewTaskSheet {
                             .on_click(cx.listener(|sheet, _, window, cx| sheet.create(true, window, cx))),
                     ),
             );
-        let (shadow_y, shadow_blur, shadow_strength) = layout::SHEET_SHADOW;
-        let sheet = div()
+        let sheet = form::sheet()
             .id("new-task-sheet")
             .debug_selector(|| "new-task-sheet".into())
             .key_context(crate::keymap::Scope::Form.context().unwrap_or_default())
@@ -380,32 +379,10 @@ impl Render for NewTaskSheet {
             .top(px(layout::SHEET_TOP))
             .left(px(((f32::from(viewport.width) - width) / 2.0).max(0.0)))
             .w(px(width))
-            .bg(colour::SHEET)
-            .border(px(layout::HAIRLINE))
-            .border_color(colour::HAIRLINE)
-            .rounded(px(layout::SHEET_RADIUS))
-            .shadow(vec![BoxShadow {
-                color: Hsla::black().opacity(shadow_strength),
-                offset: point(px(0.0), px(shadow_y)),
-                blur_radius: px(shadow_blur),
-                spread_radius: px(0.0),
-                inset: false,
-            }])
-            .text_color(colour::TEXT)
-            .text_size(px(text::BODY))
-            .line_height(relative(text::LINE_HEIGHT))
             .child(header)
             .child(body)
             .child(footer);
-        // The backdrop takes the pointer: nothing under the sheet reacts while it is open.
-        div()
-            .id("new-task-backdrop")
-            .debug_selector(|| "new-task-backdrop".into())
-            .w(viewport.width)
-            .h(viewport.height)
-            .bg(colour::BACKDROP)
-            .occlude()
-            .child(sheet)
+        form::backdrop("new-task-backdrop", viewport).child(sheet)
     }
 }
 
