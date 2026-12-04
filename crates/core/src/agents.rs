@@ -597,6 +597,13 @@ impl Agents {
         self.task_range(task).map(|(_, agent)| agent.harness.as_deref()).collect()
     }
 
+    /// The agent that last said something in a task: its pane, what it is (`claude`), and when.
+    /// Who finished it, for sign-off.
+    pub fn last_in_task(&self, task: &TaskId) -> Option<(PaneId, Option<&str>, SystemTime)> {
+        let (pane, agent) = self.task_range(task).max_by_key(|(_, agent)| agent.since)?;
+        Some((pane, agent.harness.as_deref(), agent.since))
+    }
+
     pub fn of_task(&self, task: &TaskId) -> TaskAgents {
         let mut counted = TaskAgents::default();
         for (_, agent) in self.task_range(task) {
@@ -666,6 +673,17 @@ mod tests {
 
     fn at(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn the_last_agent_to_say_something_in_a_task_is_who_finished_it() {
+        let mut agents = Agents::default();
+        assert_eq!(agents.last_in_task(&task("a")), None);
+        let claude = Detail { harness: Some("claude".into()), ..Detail::default() };
+        agents.report_with(&task("a"), PaneId(1), Report::Done, claude, at(5));
+        agents.report(&task("a"), PaneId(2), Report::Working, at(3));
+        agents.report(&task("b"), PaneId(3), Report::Done, at(9));
+        assert_eq!(agents.last_in_task(&task("a")), Some((PaneId(1), Some("claude"), at(5))));
     }
 
     #[test]

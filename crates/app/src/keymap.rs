@@ -87,6 +87,8 @@ pub enum Command {
     NextField,
     PreviousField,
     ConfirmDelete,
+    SignOffMain,
+    SendBack,
 }
 
 /// Where a key works, from the outside in: a terminal sits in a space, in the app.
@@ -99,6 +101,8 @@ pub enum Scope {
     Terminal,
     /// A form: the new task sheet, the first run.
     Form,
+    /// The sign-off screen (decisions.md §9).
+    SignOff,
     /// A dialog that asks before something is done (deleting a task with live agents): inside a
     /// form, its Escape cancelling.
     Dialog,
@@ -114,6 +118,7 @@ impl Scope {
             Scope::Terminal => Some("Terminal"),
             Scope::Form => Some("Form"),
             Scope::Dialog => Some("Dialog"),
+            Scope::SignOff => Some("SignOff"),
         }
     }
 }
@@ -222,6 +227,9 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::NextField, "tab", Scope::Form),
     bind(Command::PreviousField, "shift-tab", Scope::Form),
     bind(Command::ConfirmDelete, "cmd-backspace", Scope::Dialog),
+    // Sign-off: ⌘↵ its main action (Sign off, or Send back once a hook failed).
+    bind(Command::SignOffMain, "cmd-enter", Scope::SignOff),
+    bind(Command::SendBack, "cmd-shift-enter", Scope::SignOff),
 ];
 
 /// The command `keystroke` runs, given the scopes around the focus, innermost first.
@@ -404,6 +412,9 @@ mod tests {
             (PreviousField, "shift-tab", Scope::Form),
             // The delete dialog's own: in its scope only, never a text field's.
             (ConfirmDelete, "cmd-backspace", Scope::Dialog),
+            // Sign-off's: ⌘↵ its main action (Sign off, or Send back once a hook failed).
+            (SignOffMain, "cmd-enter", Scope::SignOff),
+            (SendBack, "cmd-shift-enter", Scope::SignOff),
         ];
         for (command, keys_, scope) in expected {
             assert_eq!(keys(command), Some((keys_, scope)), "{command:?}");

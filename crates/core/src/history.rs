@@ -13,10 +13,11 @@ pub struct History {
 }
 
 impl History {
-    /// A window opening at `place`; a space opened at launch has its `board` behind it.
+    /// A window opening at `place`; a space or a sign-off opened at launch has its `board`
+    /// behind it.
     pub fn new(place: Location, board: Option<String>) -> History {
-        match (&place, board) {
-            (Location::Space(_), Some(board)) => History { places: vec![Location::Board(board), place], at: 1 },
+        match (place.task(), board) {
+            (Some(_), Some(board)) => History { places: vec![Location::Board(board), place], at: 1 },
             _ => History { places: vec![place], at: 0 },
         }
     }
@@ -95,6 +96,10 @@ mod tests {
         assert_eq!(history.back(ALL), Some(&board("core")));
         let mut on_a_board = History::new(board("core"), Some("ignored".into()));
         assert_eq!(on_a_board.back(ALL), None);
+        let signing = Location::SignOff(TaskId::parse("fix-auth").unwrap());
+        let mut history = History::new(signing.clone(), Some("core".into()));
+        assert_eq!(history.current(), &signing);
+        assert_eq!(history.back(ALL), Some(&board("core")), "a sign-off too");
     }
 
     #[test]

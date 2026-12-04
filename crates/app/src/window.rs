@@ -104,13 +104,11 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     let status: Slot = Box::new(move |_, cx| {
         let space = match workspace.read(cx).current() {
             Location::Space(task) => workspace.read(cx).space(task).cloned(),
-            Location::Board(_) => None,
+            Location::Board(_) | Location::SignOff(_) => None,
         };
         let vault = model.read(cx);
-        let folder = match workspace.read(cx).current() {
-            Location::Space(task) => workspace.read(cx).folder(task).cloned().map(|folder| (task.clone(), folder)),
-            Location::Board(_) => None,
-        };
+        let here = workspace.read(cx).current().task().cloned();
+        let folder = here.and_then(|task| workspace.read(cx).folder(&task).cloned().map(|folder| (task, folder)));
         let folder_errors: Vec<SharedString> =
             folder.iter().flat_map(|(_, folder)| folder.errors.iter().cloned().map(SharedString::from)).collect();
         let said = [vault.trouble(), vault.problems(), workspace.read(cx).trouble()]
@@ -338,7 +336,7 @@ fn breadcrumb(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> gpui::AnyEle
                 )
                 .into_any_element()
         }
-        Location::Space(task) => {
+        Location::Space(task) | Location::SignOff(task) => {
             let title = workspace.read(cx).model().read(cx).vault().find(&task).ok().and_then(|(_, t)| t.title.clone());
             let title = title.unwrap_or_else(|| task.to_string());
             let (board_selector, title_selector) = (format!("crumb-{board}"), format!("crumb-title-{task}"));

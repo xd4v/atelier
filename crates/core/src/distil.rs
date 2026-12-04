@@ -128,13 +128,19 @@ pub fn line_text(line: &Line) -> String {
         true => format!("`` {} ``", line.command),
         false => format!("`{}`", line.command),
     };
+    format!("- {command} \u{b7} {}", outcome(line))
+}
+
+/// How a line's run went, as its line and the sign-off screen say it: `ok · 41 passed`,
+/// `failed · exit 101`, `ran`.
+pub fn outcome(line: &Line) -> String {
     let outcome = match line.exit {
         Some(0) => "ok".to_string(),
         Some(exit) => format!("failed \u{b7} exit {exit}"),
         None => "ran".to_string(),
     };
     let result = line.result.as_ref().map(|result| format!(" \u{b7} {result}")).unwrap_or_default();
-    format!("- {command} \u{b7} {outcome}{result}")
+    format!("{outcome}{result}")
 }
 
 /// The whole `## Commands` section's text, a line each.

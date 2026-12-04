@@ -18,6 +18,7 @@ mod pane;
 mod reader;
 mod settings_view;
 mod shell;
+mod sign_off;
 mod socket_server;
 mod space_view;
 mod tab_menu;
@@ -124,6 +125,8 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         NextField => Box::new(form::NextField),
         PreviousField => Box::new(form::PreviousField),
         ConfirmDelete => Box::new(delete_sheet::ConfirmDelete),
+        SignOffMain => Box::new(sign_off::SignOffMain),
+        SendBack => Box::new(sign_off::SendBack),
     }
 }
 

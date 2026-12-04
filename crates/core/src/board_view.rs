@@ -38,6 +38,8 @@ pub struct RowView {
     pub assignee: Option<String>,
     /// `<id> · <age>`: what happened last, and when.
     pub meta: String,
+    /// In review, waiting to be signed off: its row offers it (`review and sign off ↵`).
+    pub to_sign: bool,
 }
 
 /// `rang`: tasks whose pane rang the bell while their space was out of view: their meta line says
@@ -82,6 +84,7 @@ pub fn columns(board: &Board, now: SystemTime, rang: &BTreeSet<TaskId>, agents: 
                     [Some(task.id.as_str()), bell, words.as_deref(), age.as_deref()].into_iter().flatten().collect();
                 parts.join(" \u{b7} ")
             },
+            to_sign: column == "review",
         });
     }
     columns
@@ -161,6 +164,7 @@ mod tests {
         let untitled = row(2);
         assert_eq!((untitled.title.as_str(), untitled.state), ("untitled", RowState::Waiting), "no heading: the id");
         assert_eq!(untitled.meta, "untitled \u{b7} 2d ago");
+        assert!(untitled.to_sign && !fix.to_sign, "in review, it is to sign off");
         assert_eq!(row(3).state, RowState::Signed, "the last column");
     }
 

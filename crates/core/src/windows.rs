@@ -18,6 +18,18 @@ pub enum Location {
     Board(String),
     /// A task's space.
     Space(TaskId),
+    /// A task's sign-off (decisions.md §9).
+    SignOff(TaskId),
+}
+
+impl Location {
+    /// The task a space or a sign-off is of.
+    pub fn task(&self) -> Option<&TaskId> {
+        match self {
+            Location::Board(_) => None,
+            Location::Space(task) | Location::SignOff(task) => Some(task),
+        }
+    }
 }
 
 /// Every open window's location, front window first.
@@ -25,6 +37,7 @@ pub fn to_json(windows: &[Location]) -> Json {
     let entry = |location: &Location| match location {
         Location::Board(name) => Json::object([("board", Json::str(name))]),
         Location::Space(task) => Json::object([("space", Json::str(task.as_str()))]),
+        Location::SignOff(task) => Json::object([("sign_off", Json::str(task.as_str()))]),
     };
     Json::object([("schema", Json::Int(SCHEMA)), ("windows", Json::Array(windows.iter().map(entry).collect()))])
 }
@@ -43,7 +56,8 @@ pub fn from_json(json: &Json) -> Result<Vec<Location>, StateFileError> {
         if let Some(name) = entry.get("board").and_then(Json::as_str).filter(|name| is_slug(name)) {
             return Some(Location::Board(name.to_string()));
         }
-        entry.get("space").and_then(Json::as_str).and_then(|id| TaskId::parse(id).ok()).map(Location::Space)
+        let task = |key: &str| entry.get(key).and_then(Json::as_str).and_then(|id| TaskId::parse(id).ok());
+        task("space").map(Location::Space).or_else(|| task("sign_off").map(Location::SignOff))
     };
     Ok(json.get("windows").and_then(Json::as_array).unwrap_or_default().iter().filter_map(entry).collect())
 }
@@ -71,13 +85,17 @@ mod tests {
     use super::*;
 
     fn sample() -> Vec<Location> {
-        vec![Location::Space(TaskId::parse("fix-auth").unwrap()), Location::Board("atelier".into())]
+        let task = TaskId::parse("fix-auth").unwrap();
+        vec![Location::Space(task.clone()), Location::Board("atelier".into()), Location::SignOff(task)]
     }
 
     #[test]
     fn locations_round_trip_in_order() {
         let text = to_json(&sample()).to_string();
-        assert_eq!(text, r#"{"schema":1,"windows":[{"space":"fix-auth"},{"board":"atelier"}]}"#);
+        assert_eq!(
+            text,
+            r#"{"schema":1,"windows":[{"space":"fix-auth"},{"board":"atelier"},{"sign_off":"fix-auth"}]}"#
+        );
         assert_eq!(from_json(&Json::parse(&text).unwrap()).unwrap(), sample());
     }
 
