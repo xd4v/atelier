@@ -979,16 +979,30 @@ impl Workspace {
     fn rename_column(&mut self, event: &RenameColumn, cx: &mut Context<Self>) {
         let Some(board) = self.board_shown(cx) else { return };
         let root = self.model.read(cx).root().to_path_buf();
+        let defaults = self.machine.hook_defaults.clone();
         let (from, to) = (event.from.clone(), event.to.clone());
         let writing = cx.background_executor().spawn({
             let (from, to) = (from.clone(), to.clone());
-            async move { ops::rename_column(&root, &board, &from, &to) }
+            async move {
+                // This Mac's hooks are keyed by a column's name, for every board, so they keep the
+                // old one: said, not changed, when they ran for this column and now will not.
+                let own = !board.config().hooks_for(&from).is_empty();
+                let defaults = atelier_core::hooks::load_defaults(&defaults).ok().flatten();
+                let left = !own && defaults.is_some_and(|defaults| !defaults.hooks_for(&from).is_empty());
+                (ops::rename_column(&root, &board, &from, &to), left)
+            }
         });
         cx.spawn(async move |this, cx| {
-            let written = writing.await;
+            let (written, left) = writing.await;
             let _ = this.update(cx, |workspace, cx| {
                 workspace.note = Some(match written {
-                    Ok(count) => Note::Done { said: renamed_words(&from, &to, count), failed: None },
+                    Ok(count) => {
+                        let mut said = renamed_words(&from, &to, count);
+                        if left {
+                            said.push_str(&format!(" \u{b7} this Mac's {from} hooks no longer run for it"));
+                        }
+                        Note::Done { said, failed: None }
+                    }
                     Err(why) => {
                         workspace.board.update(cx, |board, cx| board.rename_failed(cx));
                         Note::Done { said: format!("{from} kept its name"), failed: Some(why.to_string()) }
@@ -1186,8 +1200,7 @@ struct HookRun {
 fn renamed_words(from: &str, to: &str, tasks: usize) -> String {
     match tasks {
         0 => format!("renamed {from} to {to}"),
-        1 => format!("renamed {from} to {to}, with its 1 task"),
-        tasks => format!("renamed {from} to {to}, with its {tasks} tasks"),
+        tasks => format!("renamed {from} to {to}, with its {}", atelier_core::words::count(tasks, "task")),
     }
 }
 
@@ -1196,7 +1209,7 @@ fn deleted_words(name: &str, hooks: usize) -> String {
     match hooks {
         0 => format!("deleted column {name}"),
         1 => format!("deleted column {name} and its hook"),
-        hooks => format!("deleted column {name} and its {hooks} hooks"),
+        hooks => format!("deleted column {name} and its {}", atelier_core::words::count(hooks, "hook")),
     }
 }
 
@@ -2089,6 +2102,24 @@ mod tests {
             "the board follows its files: {:?}",
             doing(cx)
         );
+    }
+
+    #[gpui::test]
+    fn a_rename_says_when_this_mac_s_hooks_for_the_old_name_stop_running_for_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        // This Mac's defaults, for every board: keyed by a column's name, which they keep.
+        std::fs::write(vault.0.join("hooks.yml"), "hooks:\n  on_status:\n    in-progress: [echo started]\n").unwrap();
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let board = workspace.read_with(cx, |w, _| w.board.clone());
+        board
+            .update(cx, |_, cx| cx.emit(crate::board::RenameColumn { from: "in-progress".into(), to: "doing".into() }));
+        let said = Note::Done {
+            said:
+                "renamed in-progress to doing, with its 1 task \u{b7} this Mac's in-progress hooks no longer run for it"
+                    .into(),
+            failed: None,
+        };
+        assert_eq!(said_done(&workspace, cx), Some(said));
     }
 
     #[gpui::test]
