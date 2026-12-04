@@ -427,7 +427,15 @@ impl SignOffView {
                 .child(quiet(format!(
                     "Signing moves the task to done, runs the hooks in order and writes the summary and key commands to {}.",
                     self.file_name()
-                ))),
+                )))
+                // Hooks it could not read (said in their section): it can still be signed, knowingly.
+                .when(self.loaded.as_ref().is_some_and(|loaded| loaded.trouble.is_some()), |row| {
+                    row.child(
+                        form::text_button("sign-off-without-hooks", "Sign off without hooks")
+                            .text_color(colour::TEXT_SECONDARY)
+                            .on_click(cx.listener(|view, _, _, cx| view.sign(cx))),
+                    )
+                }),
             Phase::Stopped(at) => row
                 .child(
                     form::solid_button("send-back", "Send back", Some(main))
@@ -739,6 +747,28 @@ mod tests {
             "pushed\nafter\n",
             "the first did not run again"
         );
+    }
+
+    #[gpui::test]
+    fn hooks_that_cannot_be_read_are_said_and_it_can_be_signed_without_them(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        let (view, cx) = screen(cx, &dir, &[]);
+        view.update(cx, |view, cx| {
+            if let Some(loaded) = view.loaded.as_mut() {
+                loaded.trouble = Some("your default hooks are not read: line 2".into());
+            }
+            cx.notify();
+        });
+        until(&view, cx, |_| true);
+        assert!(cx.debug_bounds("sign-off-without-hooks").is_some(), "offered at once");
+        let said = signed(cx, &view);
+        cx.simulate_keystrokes("cmd-enter");
+        until(&view, cx, |_| true);
+        assert!(said.borrow().is_empty(), "⌘↵ does not sign past hooks it could not read");
+        let without = cx.debug_bounds("sign-off-without-hooks").unwrap().center();
+        cx.simulate_click(without, gpui::Modifiers::default());
+        assert!(until(&view, cx, |_| !said.borrow().is_empty()));
+        assert_eq!(*said.borrow(), [SignOffEvent::Signed]);
     }
 
     #[gpui::test]
