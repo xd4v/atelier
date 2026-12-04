@@ -555,14 +555,15 @@ impl Focusable for SignOffView {
 impl Render for SignOffView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (top, sides, bottom) = layout::SIGN_OFF_PAD;
-        let body = self.loaded.clone().map(|loaded| {
+        // Drawn from what was loaded, borrowed: a running hook draws again each second.
+        let body = self.loaded.as_ref().map(|loaded| {
             div()
                 .flex()
                 .flex_wrap()
                 .gap(px(layout::SIGN_OFF_COLUMN_GAP))
                 .max_w(px(layout::SIGN_OFF_MAX_WIDTH))
-                .child(self.left(&loaded))
-                .child(self.right(&loaded))
+                .child(self.left(loaded))
+                .child(self.right(loaded))
         });
         let actions = self.loaded.is_some().then(|| self.actions(cx));
         let trouble = self.trouble.clone().map(|why| {
