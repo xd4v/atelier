@@ -50,6 +50,18 @@ pub fn short(elapsed: std::time::Duration) -> String {
     }
 }
 
+/// How long something ran, to the second, the way a finished run says it: `6.2s`, `42s`,
+/// `2m 14s`, `1h 02m`. Rounded down.
+pub fn clock(elapsed: std::time::Duration) -> String {
+    let (millis, seconds) = (elapsed.as_millis(), elapsed.as_secs());
+    match seconds {
+        0..10 => format!("{}.{}s", millis / 1000, millis % 1000 / 100),
+        10..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m {:02}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {:02}m", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
 /// The calendar date of a day counted from 1970-01-01, as `(year, month, day)` (Howard Hinnant's
 /// `civil_from_days`).
 pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
@@ -67,6 +79,17 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_s_time_reads_to_the_second() {
+        let at = |ms: u64| clock(std::time::Duration::from_millis(ms));
+        assert_eq!(at(6_249), "6.2s", "under ten seconds, a tenth");
+        assert_eq!(at(400), "0.4s");
+        assert_eq!(at(42_900), "42s");
+        assert_eq!(at(134_000), "2m 14s");
+        assert_eq!(at(60_000), "1m 00s");
+        assert_eq!(at(3_725_000), "1h 02m");
+    }
 
     #[test]
     fn ages_read_like_a_person_says_them() {

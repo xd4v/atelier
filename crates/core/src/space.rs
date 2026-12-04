@@ -146,6 +146,33 @@ impl Layout {
         pane
     }
 
+    /// An id for a pane not in the layout yet (a run kept out of view): never given to another.
+    pub fn reserve(&mut self) -> PaneId {
+        let pane = PaneId(self.next_id);
+        self.next_id += 1;
+        pane
+    }
+
+    /// Puts `pane` (reserved) beside `target`, after it along `axis`, sharing its place evenly;
+    /// focus stays where it was. `false` if `target` is not here or `pane` already is.
+    pub fn place_beside(&mut self, target: PaneId, pane: PaneId, axis: Axis) -> bool {
+        if self.root.contains(pane) {
+            return false;
+        }
+        let split = SplitId(self.next_id);
+        let Some(slot) = self.root.find(target) else { return false };
+        let old = std::mem::replace(slot, Node::Pane(pane));
+        *slot = Node::Split(Split {
+            id: split,
+            axis,
+            ratio: 0.5,
+            first: Box::new(old),
+            second: Box::new(Node::Pane(pane)),
+        });
+        self.next_id += 1;
+        true
+    }
+
     /// Closes a pane: its sibling takes the whole of their split. The last pane stays; `false` then,
     /// or when the pane is not in this space.
     pub fn close(&mut self, pane: PaneId) -> bool {
@@ -399,6 +426,26 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_kept_out_of_view_shows_beside_its_caller_without_taking_focus() {
+        let mut layout = Layout::default();
+        let right = layout.split(Axis::Row);
+        layout.focus(PaneId(0));
+        let run = layout.reserve();
+        assert!(!layout.panes().contains(&run), "out of view");
+        let later = layout.split(Axis::Column);
+        assert!(![PaneId(0), right, later].contains(&run), "its id is never given again");
+        layout.focus(right);
+        assert!(layout.place_beside(PaneId(0), run, Axis::Row));
+        assert_eq!(layout.focused(), right, "focus stays");
+        let rects: BTreeMap<PaneId, Rect> = layout.rects().into_iter().collect();
+        assert!(rects[&run].x > rects[&PaneId(0)].x, "to its right");
+        assert!((rects[&run].width - rects[&PaneId(0)].width).abs() < 1e-6, "sharing its place");
+        assert!(!layout.place_beside(PaneId(0), run, Axis::Row), "already there");
+        let another = layout.reserve();
+        assert!(!layout.place_beside(PaneId(99), another, Axis::Row), "beside a pane not here");
+    }
 
     fn ids(layout: &Layout) -> Vec<u64> {
         layout.panes().into_iter().map(|p| p.0).collect()

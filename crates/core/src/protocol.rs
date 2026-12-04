@@ -27,13 +27,38 @@ pub enum Request {
     /// An agent's state (`atl status`), from the pane it runs in, and what its hook said of it.
     /// Answered `Noted`.
     Status { task: TaskId, pane: PaneId, report: Report, detail: Detail },
+    /// Runs `command` (MCP `run`): in `pane` if given, else in a new pane beside the agent's own
+    /// (`caller`). Answered `Pane`, at once.
+    Run { task: TaskId, caller: Option<PaneId>, pane: Option<PaneId>, command: String },
+    /// Waits for what runs in `pane` to end, at most `seconds` (MCP `wait_for_exit`). Answered
+    /// `Said`: how it ended, or that it goes on.
+    WaitForExit { task: TaskId, pane: PaneId, seconds: u64 },
+    /// A pane's last `lines` lines, scrollback included (MCP `read_pane`). Answered `Said`.
+    ReadPane { task: TaskId, pane: PaneId, lines: u64 },
+    /// A shell pane beside the agent's own, right or `down` (MCP `open_pane`). Answered `Pane`.
+    OpenPane { task: TaskId, caller: Option<PaneId>, down: bool, cwd: Option<String> },
+    /// Closes `pane`, never the agent's own (MCP `close_pane`). Answered `Said`.
+    ClosePane { task: TaskId, caller: Option<PaneId>, pane: PaneId },
+    /// Starts a task's space if it is not running (MCP `open_space`). Answered `Said`: its panes.
+    OpenSpace { task: TaskId },
 }
 
 /// What the app answers when it can.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
-    Pong { version: String, pid: u32 },
+    Pong {
+        version: String,
+        pid: u32,
+    },
     Noted,
+    /// The pane a request opened.
+    Pane {
+        pane: PaneId,
+    },
+    /// What the app tells the agent, in words.
+    Said {
+        text: String,
+    },
 }
 
 /// Why a request was not done, for a person to read (`atl` and the MCP server pass it on).
@@ -82,6 +107,38 @@ impl Request {
                     }
                 }
             }
+            Request::Run { task, caller, pane, command } => {
+                fields.extend([("kind", Json::str("run")), ("task", Json::str(task.as_str()))]);
+                fields.extend(caller.map(|caller| ("caller", pane_json(caller))));
+                fields.extend(pane.map(|pane| ("pane", pane_json(pane))));
+                fields.push(("command", Json::str(command)));
+            }
+            Request::WaitForExit { task, pane, seconds } => fields.extend([
+                ("kind", Json::str("wait_for_exit")),
+                ("task", Json::str(task.as_str())),
+                ("pane", pane_json(*pane)),
+                ("seconds", Json::Int(i64::try_from(*seconds).unwrap_or(i64::MAX))),
+            ]),
+            Request::ReadPane { task, pane, lines } => fields.extend([
+                ("kind", Json::str("read_pane")),
+                ("task", Json::str(task.as_str())),
+                ("pane", pane_json(*pane)),
+                ("lines", Json::Int(i64::try_from(*lines).unwrap_or(i64::MAX))),
+            ]),
+            Request::OpenPane { task, caller, down, cwd } => {
+                fields.extend([("kind", Json::str("open_pane")), ("task", Json::str(task.as_str()))]);
+                fields.extend(caller.map(|caller| ("caller", pane_json(caller))));
+                fields.push(("down", Json::Bool(*down)));
+                fields.extend(cwd.as_deref().map(|cwd| ("cwd", Json::str(cwd))));
+            }
+            Request::ClosePane { task, caller, pane } => {
+                fields.extend([("kind", Json::str("close_pane")), ("task", Json::str(task.as_str()))]);
+                fields.extend(caller.map(|caller| ("caller", pane_json(caller))));
+                fields.push(("pane", pane_json(*pane)));
+            }
+            Request::OpenSpace { task } => {
+                fields.extend([("kind", Json::str("open_space")), ("task", Json::str(task.as_str()))]);
+            }
         }
         format!("{}\n", Json::object(fields))
     }
@@ -98,8 +155,35 @@ impl Request {
             ));
         }
         let text = |key: &str| json.get(key).and_then(Json::as_str).ok_or_else(|| malformed(&format!("no {key}")));
+        let task = || TaskId::parse(text("task")?).map_err(|e| malformed(&e.to_string()));
+        let number = |key: &str| json.get(key).and_then(Json::as_i64).and_then(|n| u64::try_from(n).ok());
+        let pane = |key: &str| number(key).map(PaneId).ok_or_else(|| malformed(&format!("no {key}")));
         match json.get("kind").and_then(Json::as_str).ok_or_else(|| malformed("no kind"))? {
             "ping" => Ok(Request::Ping),
+            "run" => Ok(Request::Run {
+                task: task()?,
+                caller: pane("caller").ok(),
+                pane: pane("pane").ok(),
+                command: text("command")?.to_string(),
+            }),
+            "wait_for_exit" => Ok(Request::WaitForExit {
+                task: task()?,
+                pane: pane("pane")?,
+                seconds: number("seconds").ok_or_else(|| malformed("no seconds"))?,
+            }),
+            "read_pane" => Ok(Request::ReadPane {
+                task: task()?,
+                pane: pane("pane")?,
+                lines: number("lines").ok_or_else(|| malformed("no lines"))?,
+            }),
+            "open_pane" => Ok(Request::OpenPane {
+                task: task()?,
+                caller: pane("caller").ok(),
+                down: json.get("down") == Some(&Json::Bool(true)),
+                cwd: json.get("cwd").and_then(Json::as_str).map(String::from),
+            }),
+            "close_pane" => Ok(Request::ClosePane { task: task()?, caller: pane("caller").ok(), pane: pane("pane")? }),
+            "open_space" => Ok(Request::OpenSpace { task: task()? }),
             "status" => {
                 let task = TaskId::parse(text("task")?).map_err(|e| malformed(&e.to_string()))?;
                 let pane = json.get("pane").and_then(Json::as_i64).and_then(|pane| u64::try_from(pane).ok());
@@ -120,6 +204,10 @@ impl Request {
             kind => Err(Refusal::new(Code::Unknown, format!("this Atelier does not know `{kind}`: update Atelier"))),
         }
     }
+}
+
+fn pane_json(pane: PaneId) -> Json {
+    Json::Int(i64::try_from(pane.0).unwrap_or(i64::MAX))
 }
 
 /// A status's details by the names the protocol writes them under.
@@ -145,6 +233,8 @@ pub fn response_line(response: &Response) -> String {
                 ("pid", Json::Int(i64::from(*pid))),
             ]),
         ),
+        Ok(Reply::Pane { pane }) => ("ok", Json::object([("kind", Json::str("pane")), ("pane", pane_json(*pane))])),
+        Ok(Reply::Said { text }) => ("ok", Json::object([("kind", Json::str("said")), ("text", Json::str(text))])),
         Err(refusal) => (
             "error",
             Json::object([("code", Json::str(refusal.code.as_str())), ("message", Json::str(&refusal.message))]),
@@ -170,6 +260,14 @@ pub fn response_from_line(line: &str) -> Result<Response, String> {
             Ok(Ok(Reply::Pong { version: version.to_string(), pid: pid.ok_or_else(|| garbled("no pid"))? }))
         }
         Some("noted") => Ok(Ok(Reply::Noted)),
+        Some("pane") => {
+            let pane = ok.get("pane").and_then(Json::as_i64).and_then(|pane| u64::try_from(pane).ok());
+            Ok(Ok(Reply::Pane { pane: PaneId(pane.ok_or_else(|| garbled("no pane"))?) }))
+        }
+        Some("said") => {
+            let text = ok.get("text").and_then(Json::as_str).ok_or_else(|| garbled("no text"))?;
+            Ok(Ok(Reply::Said { text: text.to_string() }))
+        }
         _ => Err(garbled("an answer of a kind it does not know")),
     }
 }
@@ -214,6 +312,31 @@ mod tests {
         let line = Request::Ping.to_line();
         assert_eq!(line, "{\"v\":1,\"kind\":\"ping\"}\n");
         assert_eq!(Request::from_line(&line), Ok(Request::Ping));
+    }
+
+    #[test]
+    fn the_live_tools_are_requests_that_read_back() {
+        let task = || TaskId::parse("fix-auth").unwrap();
+        let requests = [
+            Request::Run { task: task(), caller: Some(PaneId(0)), pane: None, command: "cargo test\n# \"x\"".into() },
+            Request::Run { task: task(), caller: None, pane: Some(PaneId(4)), command: "ls".into() },
+            Request::WaitForExit { task: task(), pane: PaneId(3), seconds: 60 },
+            Request::ReadPane { task: task(), pane: PaneId(3), lines: 100 },
+            Request::OpenPane { task: task(), caller: Some(PaneId(0)), down: true, cwd: Some("/tmp/a b".into()) },
+            Request::OpenPane { task: task(), caller: None, down: false, cwd: None },
+            Request::ClosePane { task: task(), caller: Some(PaneId(0)), pane: PaneId(3) },
+            Request::OpenSpace { task: task() },
+        ];
+        for request in requests {
+            let line = request.to_line();
+            assert_eq!(line.matches('\n').count(), 1, "{line:?}");
+            assert_eq!(Request::from_line(&line), Ok(request));
+        }
+        let no_pane = r#"{"v":1,"kind":"wait_for_exit","task":"fix-auth","seconds":5}"#;
+        assert_eq!(Request::from_line(no_pane).unwrap_err().code, Code::Malformed);
+        for reply in [Reply::Pane { pane: PaneId(3) }, Reply::Said { text: "ok \u{b7} exit 0\nlast".into() }] {
+            assert_eq!(response_from_line(&response_line(&Ok(reply.clone()))), Ok(Ok(reply)));
+        }
     }
 
     #[test]

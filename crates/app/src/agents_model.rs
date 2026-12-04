@@ -98,6 +98,7 @@ impl AgentsModel {
                 self.report_with(task, *pane, *report, detail.clone(), SystemTime::now(), cx)
             }
             Request::Ping => Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }),
+            _ => Err(Refusal::new(Code::Unknown, "this Atelier does not run agents' commands yet: update Atelier")),
         }
     }
 }
