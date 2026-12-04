@@ -3279,6 +3279,12 @@ mod tests {
         let (text, clash) =
             third.read_with(cx, |reader, cx| (reader.editor().read(cx).value().to_string(), reader.clash().is_some()));
         assert_eq!((text.as_str(), clash), ("// fn drag() {}\n", true), "your text, and the change on disk said");
+        // Kept again, and the same change saved elsewhere meanwhile: nothing left unsaved.
+        quit(&third, &drafts, cx);
+        std::fs::write(&path, "// fn drag() {}\n").unwrap();
+        let fourth = reopened(&path, cx);
+        let (unsaved, clash) = fourth.read_with(cx, |reader, _| (reader.unsaved(), reader.clash().is_some()));
+        assert_eq!((unsaved, clash), (false, false), "the file says it already");
     }
 
     #[gpui::test]

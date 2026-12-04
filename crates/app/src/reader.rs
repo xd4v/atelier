@@ -496,6 +496,10 @@ impl ReaderView {
     /// a file changed since is said, as a change under your edit is.
     fn restore(&mut self, draft: drafts::Draft, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Content::Text(now)) = &self.content else { return };
+        // Saved since, as it was (in another editor): nothing is left to bring back.
+        if *now == draft.text {
+            return;
+        }
         if *now != draft.base {
             self.clash = Some("changed on disk".into());
         }
