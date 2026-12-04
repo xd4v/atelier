@@ -84,7 +84,7 @@ impl Committer {
             _changes: changes,
         };
         // At launch: what waited from before is committed, and the vault syncs.
-        committer.run(cx);
+        committer.run(true, cx);
         committer
     }
 
@@ -115,7 +115,7 @@ impl Committer {
         if self.busy {
             self.sync_again = true;
         } else {
-            self.run(cx);
+            self.run(true, cx);
         }
     }
 
@@ -145,15 +145,19 @@ impl Committer {
         {
             return self.arm(cx);
         }
-        self.run(cx);
+        self.run(false, cx);
     }
 
     /// The one job, off the UI thread: commits what changed (the agents' writes under their names),
     /// then syncs, so a merge never meets an uncommitted card. Its phase is said once it takes
-    /// long, woken by the git thread, never polled.
-    fn run(&mut self, cx: &mut Context<Self>) {
+    /// long, woken by the git thread, never polled. Run for a burst of changes (`sync` false), it
+    /// syncs only what it committed: a pull's own writes commit nothing, and fetch nothing more.
+    fn run(&mut self, sync: bool, cx: &mut Context<Self>) {
         if self.busy {
-            self.again = true;
+            match sync {
+                true => self.sync_again = true,
+                false => self.again = true,
+            }
             return;
         }
         self.burst = None;
@@ -175,9 +179,12 @@ impl Committer {
                     }
                     Ok::<_, String>(paths)
                 })();
-                let synced = sync::run(&root, &|now| {
-                    *phase.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
-                    woken.signal();
+                let new = committed.as_ref().is_ok_and(|paths| !paths.is_empty());
+                let synced = (sync || new).then(|| {
+                    sync::run(&root, &|now| {
+                        *phase.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+                        woken.signal();
+                    })
                 });
                 woken.close();
                 (committed, synced)
@@ -205,7 +212,7 @@ impl Committer {
     }
 
     /// What the job came to: said, and what was asked meanwhile run next.
-    fn done(&mut self, committed: Result<Vec<String>, String>, synced: sync::Outcome, cx: &mut Context<Self>) {
+    fn done(&mut self, committed: Result<Vec<String>, String>, synced: Option<sync::Outcome>, cx: &mut Context<Self>) {
         (self.busy, self.phase, self.phase_shown) = (false, None, false);
         match committed {
             Ok(paths) => {
@@ -216,6 +223,8 @@ impl Committer {
             }
             Err(why) => self.trouble = Some(format!("vault changes not committed: {why}").into()),
         }
+        // No sync this time: what the last one said stands.
+        let Some(synced) = synced else { return self.next(cx) };
         match Said::after(&synced) {
             // A pull is said for its while, then goes.
             pulled @ Some(Said::Pulled { .. }) => {
@@ -236,6 +245,11 @@ impl Committer {
                 self._fade = None;
             }
         }
+        self.next(cx);
+    }
+
+    /// Runs what was asked while the job ran.
+    fn next(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.again) {
             self.changed(cx);
         }
@@ -341,10 +355,15 @@ mod tests {
         assert!(until(cx, |cx| said(&committer, cx).is_some()));
         let pulled = Some(Said::Pulled { changes: 1, assigned: vec![] });
         assert_eq!(said(&committer, cx), pulled);
-        // What the pull wrote wakes a job of its own, which finds nothing new: the note stays.
+        // What the pull wrote wakes a job of its own, which finds nothing new: the note stays,
+        // and nothing went to the network for it.
+        let fetched = || std::fs::metadata(vault.0.join(".git/FETCH_HEAD")).unwrap().modified().unwrap();
+        let before = fetched();
+        std::thread::sleep(Duration::from_millis(20));
         pass(cx, SETTLE.as_secs() + 1);
         assert!(until(cx, |cx| committer.read_with(cx, |committer, _| !committer.busy)));
         assert_eq!(said(&committer, cx), pulled, "said for its while, not until the next sync");
+        assert_eq!(fetched(), before, "nothing committed: no sync");
         cx.executor().advance_clock(atelier_core::sync::PULLED_FADE);
         cx.run_until_parked();
         assert_eq!(said(&committer, cx), None, "it fades");
