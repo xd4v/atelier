@@ -10,6 +10,13 @@ use crate::space::PaneId;
 /// A run is kept out of view this long: a quick command never flashes a pane.
 pub const SHOW_AFTER: Duration = Duration::from_secs(10);
 
+/// The most runs a space keeps at once, going or ended: each is a shell. Ended ones out of view go
+/// first to make room; past it, a new run is refused, in words.
+pub const MAX_RUNS: usize = 16;
+
+/// The most lines `read_pane` reads at once.
+pub const MAX_READ_LINES: u64 = 1000;
+
 /// The longest `wait_for_exit` holds an agent's turn: past it, the agent hears the run goes on.
 pub const MAX_WAIT: Duration = Duration::from_secs(60);
 

@@ -523,6 +523,7 @@ impl SpaceView {
             self.runs.insert(pane, AgentRun { run, made: false });
             return Ok(Reply::Pane { pane });
         }
+        self.make_room_for_a_run(window, cx)?;
         // A pane of its own, out of view for now, in the folder its agent works in.
         let pane = self.layout.reserve();
         let cwd = caller.and_then(|caller| self.folder_of(caller, cx));
@@ -543,6 +544,32 @@ impl SpaceView {
         Ok(Reply::Pane { pane })
     }
 
+    /// Lets go of the oldest ended runs out of view while the space holds `MAX_RUNS` (each is a
+    /// shell); refused if all of them are still going.
+    fn make_room_for_a_run(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), Refusal> {
+        while self.runs.len() >= runs::MAX_RUNS {
+            let ended_out_of_view =
+                self.runs.iter().filter(|(_, entry)| entry.made && !entry.run.shown && entry.run.ended.is_some());
+            let Some(oldest) = ended_out_of_view.min_by_key(|(_, entry)| entry.run.started).map(|(pane, _)| *pane)
+            else {
+                return Err(failed(format!(
+                    "{} runs are going in this space: wait for one to end, or close one",
+                    runs::MAX_RUNS
+                )));
+            };
+            self.close(oldest, window, cx);
+        }
+        Ok(())
+    }
+
+    /// Whether a pane has room for another beside it along `axis` (as last drawn; yes before it is).
+    fn fits_beside(&self, pane: PaneId, axis: Axis) -> bool {
+        self.measured.borrow().panes.get(&pane).is_none_or(|bounds| match axis {
+            Axis::Row => can_split(f32::from(bounds.size.width), layout::HAIRLINE, layout::PANE_MIN.0),
+            Axis::Column => can_split(f32::from(bounds.size.height), layout::HAIRLINE, layout::PANE_MIN.1),
+        })
+    }
+
     /// Ten seconds on and still running: the run's pane is put beside its agent's, focus left
     /// where it is.
     fn show_run(&mut self, pane: PaneId, cx: &mut Context<Self>) {
@@ -553,9 +580,11 @@ impl SpaceView {
         }
         let beside = entry.run.caller.filter(|caller| self.layout.panes().contains(caller));
         let beside = beside.unwrap_or_else(|| self.layout.focused());
-        if !self.layout.place_beside(beside, pane, Axis::Row) {
+        // No room beside it: it stays out of view, read as ever with read_pane.
+        if !self.fits_beside(beside, Axis::Row) || !self.layout.place_beside(beside, pane, Axis::Row) {
             return;
         }
+        let Some(entry) = self.runs.get_mut(&pane) else { return };
         entry.run.shown = true;
         let run = entry.run.clone();
         if let Some(terminal) = self.panes.get(&pane) {
@@ -597,6 +626,7 @@ impl SpaceView {
     /// A pane's last `lines` lines, as text (MCP `read_pane`).
     pub fn read_pane(&self, pane: PaneId, lines: u64, cx: &App) -> Response {
         let terminal = self.panes.get(&pane).ok_or_else(|| no_pane(pane))?;
+        let lines = lines.min(runs::MAX_READ_LINES);
         let text = terminal.read(cx).tail_text(usize::try_from(lines).unwrap_or(usize::MAX));
         Ok(Reply::Said {
             text: if text.is_empty() { format!("pane {} has printed nothing yet", pane.0) } else { text },
@@ -615,14 +645,8 @@ impl SpaceView {
         let caller = caller.filter(|caller| self.layout.panes().contains(caller));
         let beside = caller.unwrap_or_else(|| self.layout.focused());
         let axis = if down { Axis::Column } else { Axis::Row };
-        if let Some(bounds) = self.measured.borrow().panes.get(&beside) {
-            let fits = match axis {
-                Axis::Row => can_split(f32::from(bounds.size.width), layout::HAIRLINE, layout::PANE_MIN.0),
-                Axis::Column => can_split(f32::from(bounds.size.height), layout::HAIRLINE, layout::PANE_MIN.1),
-            };
-            if !fits {
-                return Err(failed(format!("no room beside pane {}: close a pane first", beside.0)));
-            }
+        if !self.fits_beside(beside, axis) {
+            return Err(failed(format!("no room beside pane {}: close a pane first", beside.0)));
         }
         let pane = self.layout.reserve();
         self.layout.place_beside(beside, pane, axis);
@@ -882,12 +906,7 @@ impl SpaceView {
     }
 
     fn split(&mut self, axis: Axis, window: &mut Window, cx: &mut Context<Self>) {
-        let bounds = self.measured.borrow().panes.get(&self.layout.focused()).copied();
-        let fits = bounds.is_none_or(|bounds| match axis {
-            Axis::Row => can_split(f32::from(bounds.size.width), layout::HAIRLINE, layout::PANE_MIN.0),
-            Axis::Column => can_split(f32::from(bounds.size.height), layout::HAIRLINE, layout::PANE_MIN.1),
-        });
-        if !fits {
+        if !self.fits_beside(self.layout.focused(), axis) {
             return;
         }
         let pane = self.layout.split(axis);
@@ -2076,6 +2095,30 @@ mod tests {
         assert!(said(&wait(&space, ok, cx), cx).starts_with("ok"));
         turn_ends(&agents, cx);
         assert!(!space.read_with(cx, |space, _| space.layout.panes().contains(&ok)), "folded away");
+    }
+
+    #[gpui::test]
+    fn runs_are_bounded_even_when_an_agent_never_says_its_turn_ended(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, _agents, cx) = marking_space(&vault, cx);
+        // Quick runs, out of view, from an agent whose hooks never say done.
+        let quick: Vec<PaneId> =
+            (0..atelier_core::runs::MAX_RUNS).map(|_| run_from_agent(&space, "true", cx)).collect();
+        for pane in &quick {
+            said(&wait(&space, *pane, cx), cx);
+        }
+        let more = run_from_agent(&space, "sleep 30", cx);
+        let kept = space.read_with(cx, |space, _| space.runs.len());
+        assert_eq!(kept, atelier_core::runs::MAX_RUNS, "the oldest ended one let go to make room");
+        assert!(!space.read_with(cx, |space, _| space.panes.contains_key(&quick[0])), "its shell with it");
+        assert!(space.read_with(cx, |space, _| space.runs.contains_key(&more)));
+        // All going at once: a new one is refused, in words.
+        for _ in 1..atelier_core::runs::MAX_RUNS {
+            run_from_agent(&space, "sleep 30", cx);
+        }
+        let refused =
+            space.update_in(cx, |space, window, cx| space.run(Some(PaneId(0)), None, "ls".into(), window, cx));
+        assert!(refused.is_err_and(|refusal| refusal.message.contains("runs are going")), "bounded");
     }
 
     #[gpui::test]

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use atelier_core::json::Json;
 use atelier_core::protocol::{Reply, Request};
-use atelier_core::runs::MAX_WAIT;
+use atelier_core::runs::{MAX_READ_LINES, MAX_WAIT};
 use atelier_core::socket::{self, ClientError};
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
@@ -22,9 +22,6 @@ pub struct App {
 
 /// How long a request waits for the app beyond what it asks to wait for: its UI answers within 5 s.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
-
-/// The most of a pane `read_pane` reads at once.
-const MAX_LINES: u64 = 1000;
 
 pub(crate) const TOOLS: [Tool; 6] = [
     Tool {
@@ -108,8 +105,8 @@ pub(crate) fn call(name: &str, arguments: &Json, here: Option<&str>, app: Option
                 }
                 "read_pane" => {
                     let lines = number(arguments, "lines")?.unwrap_or(100);
-                    if lines > MAX_LINES {
-                        return Err(format!("read {MAX_LINES} lines at most at once"));
+                    if lines > MAX_READ_LINES {
+                        return Err(format!("read {MAX_READ_LINES} lines at most at once"));
                     }
                     Request::ReadPane { task, pane: pane(arguments)?, lines }
                 }

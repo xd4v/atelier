@@ -517,7 +517,7 @@ impl TerminalView {
         let running = self.run.as_ref().is_some_and(|run| run.ended.is_none());
         self._run_tick = running.then(|| {
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                cx.background_executor().timer(crate::theme::motion::RUN_TICK).await;
                 let _ = this.update(cx, |view, cx| {
                     view.tick_run(cx);
                     cx.notify();

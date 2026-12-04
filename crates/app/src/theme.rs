@@ -308,6 +308,9 @@ pub mod terminal {
 pub mod motion {
     use std::time::Duration;
 
+    /// How often a run's header draws its time again while it runs (whole seconds).
+    pub const RUN_TICK: Duration = Duration::from_secs(1);
+
     /// One breath of a working agent's dot (`thinking` in §7).
     pub const BREATH: Duration = Duration::from_millis(2400);
     /// The dot's opacity at the bottom of a breath.
