@@ -82,6 +82,7 @@ pub enum Command {
     Cancel,
     NextField,
     PreviousField,
+    ConfirmDelete,
 }
 
 /// Where a key works, from the outside in: a terminal sits in a space, in the app.
@@ -94,6 +95,9 @@ pub enum Scope {
     Terminal,
     /// A form: the new task sheet, the first run.
     Form,
+    /// A dialog that asks before something is done (deleting a task with live agents): inside a
+    /// form, its Escape cancelling.
+    Dialog,
 }
 
 impl Scope {
@@ -105,6 +109,7 @@ impl Scope {
             Scope::Space => Some("Space"),
             Scope::Terminal => Some("Terminal"),
             Scope::Form => Some("Form"),
+            Scope::Dialog => Some("Dialog"),
         }
     }
 }
@@ -207,6 +212,7 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::Cancel, "escape", Scope::Form),
     bind(Command::NextField, "tab", Scope::Form),
     bind(Command::PreviousField, "shift-tab", Scope::Form),
+    bind(Command::ConfirmDelete, "cmd-backspace", Scope::Dialog),
 ];
 
 /// The command `keystroke` runs, given the scopes around the focus, innermost first.
@@ -383,6 +389,8 @@ mod tests {
             (Cancel, "escape", Scope::Form),
             (NextField, "tab", Scope::Form),
             (PreviousField, "shift-tab", Scope::Form),
+            // The delete dialog's own: in its scope only, never a text field's.
+            (ConfirmDelete, "cmd-backspace", Scope::Dialog),
         ];
         for (command, keys_, scope) in expected {
             assert_eq!(keys(command), Some((keys_, scope)), "{command:?}");

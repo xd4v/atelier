@@ -280,6 +280,15 @@ pub mod layout {
     pub const SHEET_GAP: f32 = S16;
     /// The footer's padding: vertical, horizontal.
     pub const SHEET_FOOTER_PAD: (f32, f32) = (12.0, S16);
+    /// A dialog that asks first (`atelier-task-delete`): its width, how far down, its padding
+    /// (vertical, horizontal), its lines' padding and label column (`14ch` at the meta size), and
+    /// the space between a button and its key.
+    pub const DIALOG_WIDTH: f32 = 480.0;
+    pub const DIALOG_TOP: f32 = 200.0;
+    pub const DIALOG_PAD: (f32, f32) = (20.0, S24);
+    pub const DIALOG_LINES_PAD: f32 = 12.0;
+    pub const DIALOG_LABEL_WIDTH: f32 = 14.0 * 0.6 * 12.0;
+    pub const DIALOG_KEY_GAP: f32 = S8;
     /// The sheet's shadow (`0 24px 64px rgba(0, 0, 0, 0.5)`): offset down, blur, strength.
     pub const SHEET_SHADOW: (f32, f32, f32) = (S24, 64.0, 0.5);
 

@@ -22,6 +22,7 @@ use gpui::{
 
 use crate::agents_model::AgentsHandle;
 use crate::board::{BoardView, DeleteTask, NewTaskIn, OpenTask};
+use crate::delete_sheet::{DeleteChoice, DeleteSheet};
 use crate::new_task::{NewTaskSheet, SheetEvent};
 use crate::space_view::{Rang, SpaceView, Store};
 use crate::theme::layout;
@@ -123,6 +124,8 @@ pub struct Workspace {
     trouble: Option<SharedString>,
     /// What the last delete came to, for the status bar.
     delete_note: Option<DeleteNote>,
+    /// The dialog asking before a task with live agents is deleted, while it is open.
+    delete_sheet: Option<(Entity<DeleteSheet>, Subscription)>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -184,6 +187,7 @@ impl Workspace {
             focus_on_start: None,
             trouble: None,
             delete_note: None,
+            delete_sheet: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -548,20 +552,77 @@ impl Workspace {
         self.delete_note.as_ref()
     }
 
-    /// Deletes a task (⌘⌫, its menu): its file to the Trash first, off the UI thread; once it is
-    /// there, the task leaves the board and its space goes, ending its programs; then its layout
-    /// and its log follow it. A refusal leaves everything as it was, and says so with retry.
-    pub fn delete_task(&mut self, task: &TaskId, _: &mut Window, cx: &mut Context<Self>) {
+    /// Deletes a task (⌘⌫, its menu): what goes and what stays is planned off the UI thread;
+    /// with agents live in it, the dialog asks first (`atelier-task-delete`).
+    pub fn delete_task(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        self.plan_delete(task, false, window, cx);
+    }
+
+    fn plan_delete(&mut self, task: &TaskId, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
         let vault = self.model.read(cx).vault();
         let Some(board) = vault.board_of(task).map(String::from) else { return };
         let relative = task_path(&board, task);
         let root = self.model.read(cx).root().to_path_buf();
-        let (work, trash, task) = (self.machine.work.clone(), crate::trash::call(cx), task.clone());
+        let (work, task) = (self.machine.work.clone(), task.clone());
+        let planning = cx.background_executor().spawn({
+            let (relative, task) = (relative.clone(), task.clone());
+            async move { delete::plan(root.join(&relative), delete::facts(&root, &work, &board, &task)) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let plan = planning.await;
+            let _ = this.update_in(cx, |workspace, window, cx| {
+                let live = cx.try_global::<AgentsHandle>().map(|agents| {
+                    let agents = agents.0.read(cx).agents();
+                    (delete::agents_named(&agents.in_task(&task)), agents.of_task(&task).working > 0)
+                });
+                match live {
+                    Some((Some(named), working)) if !asked => {
+                        workspace.ask_to_delete(task, named, working, plan, window, cx)
+                    }
+                    _ => workspace.trash_task(task, relative, plan, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the dialog that names the agents a delete would stop; deleting from it trashes the
+    /// task as planned.
+    fn ask_to_delete(
+        &mut self,
+        task: TaskId,
+        agents: String,
+        working: bool,
+        plan: delete::Plan,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.delete_sheet.is_some() {
+            return;
+        }
+        let sheet = cx.new(|cx| DeleteSheet::new(task.clone(), agents, working, &plan, cx));
+        let relative = self.model.read(cx).vault().board_of(&task).map(|board| task_path(board, &task));
+        let subscription = cx.subscribe_in(&sheet, window, move |workspace, _, choice: &DeleteChoice, window, cx| {
+            workspace.delete_sheet = None;
+            workspace.show(window, cx);
+            if let (DeleteChoice::Delete, Some(relative)) = (choice, relative.clone()) {
+                workspace.trash_task(task.clone(), relative, plan.clone(), cx);
+            }
+            cx.notify();
+        });
+        window.focus(&sheet.focus_handle(cx), cx);
+        self.delete_sheet = Some((sheet, subscription));
+        cx.notify();
+    }
+
+    /// Sends a task to the Trash as planned: its file first, off the UI thread; once it is there,
+    /// the task leaves the board and its space goes, ending its programs; then its layout and its
+    /// log follow it. A refusal leaves everything as it was, and says so with retry.
+    fn trash_task(&mut self, task: TaskId, relative: PathBuf, plan: delete::Plan, cx: &mut Context<Self>) {
+        let trash = crate::trash::call(cx);
         let first = cx.background_executor().spawn({
-            let (root, relative, task, trash) = (root.clone(), relative.clone(), task.clone(), trash.clone());
+            let trash = trash.clone();
             async move {
-                let facts = delete::facts(&root, &work, &board, &task);
-                let plan = delete::plan(root.join(&relative), facts);
                 let sent = delete::run(plan.file(), |path| trash(path));
                 (plan, sent)
             }
@@ -601,8 +662,9 @@ impl Workspace {
 
     /// Tries the delete that failed again (the status bar's retry).
     pub fn retry_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Asked already, if it had to be.
         if let Some(DeleteNote::Failed { task, .. }) = self.delete_note.take() {
-            self.delete_task(&task, window, cx);
+            self.plan_delete(&task, true, window, cx);
         }
     }
 
@@ -879,6 +941,10 @@ impl Render for Workspace {
             .child(main)
             // Over the whole window, the chrome included.
             .children(self.sheet.as_ref().map(|(sheet, _)| {
+                let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
+                deferred(corner.child(sheet.clone())).with_priority(1)
+            }))
+            .children(self.delete_sheet.as_ref().map(|(sheet, _)| {
                 let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
                 deferred(corner.child(sheet.clone())).with_priority(1)
             }))
@@ -1458,6 +1524,56 @@ mod tests {
             vault.0.join("work/b/export-md").display()
         );
         assert_eq!(said, Some(DeleteNote::Done(expected)));
+    }
+
+    #[gpui::test]
+    fn a_task_with_a_live_agent_asks_first_and_cancel_leaves_everything(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
+        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let sent = fake_trash(cx, vault.0.join("../trash-of-the-test"), Default::default());
+        agents.update(cx, |agents, cx| {
+            agents.opened(&task("export-md"), PaneId(0));
+            let claude = atelier_core::agents::Detail { harness: Some("claude".into()), ..Default::default() };
+            let working = atelier_core::agents::Report::Working;
+            agents
+                .report_with(&task("export-md"), PaneId(0), working, claude, std::time::SystemTime::now(), cx)
+                .unwrap();
+        });
+        let asked = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+            (0..300).any(|_| {
+                settle(cx);
+                workspace.read_with(cx, |w, _| w.delete_sheet.is_some())
+            })
+        };
+        workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
+        assert!(asked(&workspace, cx), "it asks first");
+        let words = workspace.read_with(cx, |w, cx| w.delete_sheet.as_ref().unwrap().0.read(cx).words());
+        assert_eq!(
+            words,
+            (
+                "Delete export-md?".to_string(),
+                "Claude Code is running in this task. Deleting stops them.".to_string(),
+                "export-md.md".to_string(),
+                None
+            )
+        );
+        assert!(sent.lock().unwrap().is_empty(), "nothing yet");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert!(workspace.read_with(cx, |w, _| w.delete_sheet.is_none()), "escape cancels");
+        assert!(sent.lock().unwrap().is_empty());
+        assert!(workspace.read_with(cx, |w, cx| w.model.read(cx).vault().find(&task("export-md")).is_ok()));
+        workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
+        assert!(asked(&workspace, cx));
+        cx.simulate_keystrokes("cmd-backspace");
+        assert!((0..300).any(|_| {
+            settle(cx);
+            !sent.lock().unwrap().is_empty()
+        }));
+        assert!(workspace.read_with(cx, |w, _| w.delete_sheet.is_none()));
+        assert!(workspace.read_with(cx, |w, cx| w.model.read(cx).vault().find(&task("export-md")).is_err()));
     }
 
     #[gpui::test]

@@ -567,6 +567,12 @@ impl Agents {
         self.panes.range(range).map(|((_, pane), agent)| (*pane, agent))
     }
 
+    /// The agents live in a task's panes, by what they say they are (`claude`, `pi`; `None`
+    /// when unsaid): what deleting the task would stop.
+    pub fn in_task(&self, task: &TaskId) -> Vec<Option<&str>> {
+        self.task_range(task).map(|(_, agent)| agent.harness.as_deref()).collect()
+    }
+
     pub fn of_task(&self, task: &TaskId) -> TaskAgents {
         let mut counted = TaskAgents::default();
         for (_, agent) in self.task_range(task) {
@@ -636,6 +642,17 @@ mod tests {
 
     fn at(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn a_task_s_live_agents_are_listed_by_harness() {
+        let mut agents = Agents::default();
+        assert!(agents.in_task(&task("a")).is_empty());
+        let claude = Detail { harness: Some("claude".into()), ..Detail::default() };
+        agents.report_with(&task("a"), PaneId(1), Report::Working, claude, at(1));
+        agents.report(&task("a"), PaneId(2), Report::Done, at(2));
+        agents.report(&task("b"), PaneId(3), Report::Working, at(3));
+        assert_eq!(agents.in_task(&task("a")), [Some("claude"), None]);
     }
 
     #[test]

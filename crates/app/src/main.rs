@@ -4,6 +4,7 @@ mod agents_model;
 mod assets;
 mod board;
 mod chrome;
+mod delete_sheet;
 mod dock_icon;
 mod dot;
 mod first_run;
@@ -118,6 +119,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         Cancel => Box::new(form::Cancel),
         NextField => Box::new(form::NextField),
         PreviousField => Box::new(form::PreviousField),
+        ConfirmDelete => Box::new(delete_sheet::ConfirmDelete),
     }
 }
 
