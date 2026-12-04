@@ -220,6 +220,19 @@ regression is a number, not a feeling.
   an agent in a hidden tab turns its tab blue within a frame of `atl status waiting`; a space
   saved with tabs reopens with them, and one saved before tabs reopens as it was.
 
+### M1.9 The app's icon in the Dock · GO · §2 App icon
+- Today `cargo run` starts a bare binary, so the Dock and ⌘-Tab show macOS's generic `exec`
+  icon. At launch, the app sets `NSApplication.applicationIconImage` to the lit Grille
+  (`crates/app/icon/states/dock-working-1024.png`), compiled into the binary like the fonts: no
+  bundle needed, so every development build shows it. Through `objc2-app-kit`, already built
+  for GPUI: no new crate in the tree.
+- Set once, on the main thread, before the first window; never per frame. A bundled build
+  (M6.1) gets the same icon from `AppIcon.icns` before launch, so the Dock never flashes the
+  generic one there.
+- Only the lit icon (§2). The Dock following agent state stays an open item (§2 Open).
+- **Done when:** a test checks the compiled image is the 1024 px PNG; David runs the app and
+  sees the Grille in the Dock and in ⌘-Tab.
+
 ---
 
 ## Phase 2: Boards
