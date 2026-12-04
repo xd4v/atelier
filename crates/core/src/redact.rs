@@ -99,7 +99,32 @@ fn words(text: &str) -> Vec<std::ops::Range<usize>> {
     if let Some(begun) = start {
         words.push(begun..text.len());
     }
-    words
+    // `;`, `&` and `|` outside quotes end a word too, and are one of their own (`&&`).
+    words.into_iter().flat_map(|word| split_operators(text, word)).collect()
+}
+
+/// A word split where unquoted shell operators (`;`, `&`, `|`) begin and end.
+fn split_operators(text: &str, word: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+    let mut parts = Vec::new();
+    let (mut start, mut quote, mut escaped, mut in_operator) = (word.start, None, false, false);
+    for (offset, c) in text[word.clone()].char_indices() {
+        let at = word.start + offset;
+        let operator = quote.is_none() && !escaped && matches!(c, ';' | '&' | '|');
+        if operator != in_operator && at > start {
+            parts.push(start..at);
+            start = at;
+        }
+        in_operator = operator;
+        match (c, quote) {
+            _ if escaped => escaped = false,
+            ('\\', _) => escaped = true,
+            (c, Some(open)) if c == open => quote = None,
+            ('\'' | '"', None) => quote = Some(c),
+            _ => {}
+        }
+    }
+    parts.push(start..word.end);
+    parts
 }
 
 /// Flags whose value is a secret: `--token X` or `--token=X`.
@@ -298,12 +323,18 @@ mod tests {
             "git remote add o https://x-access-token:***@github.com/o/r",
         ),
         // Tokens by their shapes.
-        ("gh auth login --with-token gh\u{70}_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5", "gh auth login --with-token ghp_***"),
+        (
+            "gh auth login --with-token gh\u{70}_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5",
+            "gh auth login --with-token ghp_***",
+        ),
         ("curl -d token=github_\u{70}at_11ABCDEFG0abcdefghijklmnopqrstuvwxyz api", "curl -d token=github_pat_*** api"),
         ("OPENAI_KEY_FILE=x run s\u{6b}-proj-abcdefghijklmnopqrstuvwx1234", "OPENAI_KEY_FILE=x run sk-***"),
         ("echo s\u{6b}-ant-api03-abcdefghijklmnopqrstuvwxyz-0123456789", "echo sk-***"),
         ("stripe charges list --api-key sk_\u{6c}ive_51Habcdefghijklmnopqrstuv", "stripe charges list --api-key ***"),
-        ("aws configure set aws_access_key_id AKI\u{41}IOSFODNN7EXAMPLE", "aws configure set aws_access_key_id AKIA***"),
+        (
+            "aws configure set aws_access_key_id AKI\u{41}IOSFODNN7EXAMPLE",
+            "aws configure set aws_access_key_id AKIA***",
+        ),
         (
             "curl 'https://maps.googleapis.com/x?key=AI\u{7a}aSyA1234567890abcdefghijklmnopqrstuv'",
             "curl 'https://maps.googleapis.com/x?key=AIza***'",
@@ -321,6 +352,10 @@ mod tests {
         ("API_KEY=\"xyz\" npm run deploy", "API_KEY=*** npm run deploy"),
         ("env AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI cargo run", "env AWS_SECRET_ACCESS_KEY=*** cargo run"),
         ("SESSION_COOKIE=abc ./bench", "SESSION_COOKIE=*** ./bench"),
+        // A value ends where the shell ends it: at `;`, `&`, `|`.
+        ("export API_TOKEN=s3cret; exit 3", "export API_TOKEN=***; exit 3"),
+        ("cd api&&GH_TOKEN=x gh pr create", "cd api&&GH_TOKEN=*** gh pr create"),
+        ("mysql --password=pw|tee out", "mysql --password=***|tee out"),
         // Secret flags.
         ("mysql --password=hunter2 -u root", "mysql --password=*** -u root"),
         ("vault login --token s.abcdef123", "vault login --token ***"),
