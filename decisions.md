@@ -307,7 +307,7 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 | waiting on you | blue | Stuck on you (a question, a permission), or its turn over and not seen yet: your move. |
 | signed off | solid dark grey | You signed. It goes quiet. |
 
-- **Lime only where an agent is working. Blue only where you can act.** Coral only for what failed.
+- **Lime only where an agent is working. Blue only where you can act.** Coral for failure, danger and destructive actions.
 - Agents report their state through **`atl status working | waiting | done`**, called from their own hooks (§6, Settings → Agents). `TASK_ID` in the pane's env tells `atl` which task.
 - **A dot never moves a card.** `done` (Claude Code's `Stop`, which fires after every turn) turns the dot blue and nothing else. Moving a task to review is explicit (§9).
 - **Blue is unread.** A turn over is blue until you have seen it: its pane shown in the space on screen, the window active. Seen, the agent goes quiet, like a message read: its pane header keeps the hollow ring and says `done`, and nothing else shows it (no row dot, no sidebar dot, not in the status bar's count, not ⇧⌘U's). A turn that ends while you watch is seen as it ends. An agent stuck on you (a question, a permission) stays blue until you answer, seen or not. Its next turn over is unread again. A resumed agent comes back quiet if its last turn was seen (the space file keeps `seen`), else blue.
@@ -528,7 +528,7 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `
 - Tone first. Size only when tone is not enough.
 - Lime only where an agent is working.
 - Blue only where you can act.
-- Coral only for what failed. Text and dots, never fills.
+- Coral is for failure, danger and destructive actions (David, 4 December 2026): what failed, and a menu item that removes or deletes (Delete task, Delete column, Remove from Atelier…), whose title turns coral under the pointer. Text and dots, never fills.
 - A hairline before a box. Space before a hairline.
 - Spacing in 4 · 8 · 16 · 24 · 32 · 48.
 - One solid blue button per screen, its main action: **Sign off**, the new task sheet's **Create and open**, the delete dialog's **Stop agents and delete** (David, M2.7).
