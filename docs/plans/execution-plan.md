@@ -532,7 +532,8 @@ Each matches its mockup by screenshot.
   Delete column. Sort by, Collapse, Hide and When a task lands here wait on David's calls, Collapse
   and Hide on a drawing: [plan](column-menu.md).
 - [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 41 first (§18 item 10); rebinding edits the M1.4 keymap
-- [ ] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · blocked on a signed bundle (M6.1): `docs/plans/notifications.md`
+- [ ] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · needs an app bundle: the development one (`cargo xtask bundle`, [plan](dev-bundle.md)), once it
+  is checked to get banners; else M6.1's signing: `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, diff, General, light theme** · DESIGN FIRST (§18)
 
 ## Phase 6: Ship

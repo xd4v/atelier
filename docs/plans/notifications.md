@@ -1,11 +1,12 @@
 # Notifications and the Dock: plan
 
-- **Status:** blocked. Needs (1) agent states in the app: an agent waiting, with what it waits
-  for (M3.2, over the socket of M3.1); (2) boards, tasks and spaces in the app, for the
-  `board · task` line and for "Open task" to land somewhere (M2.1, M2.3); (3) a signed `.app`
-  bundle with a bundle identifier: macOS delivers `UNUserNotificationCenter` banners only to
-  bundled apps, never to the bare binary `cargo run` launches (M6.1, or a development bundle
-  earlier).
+- **Status:** ready, once the development bundle is checked to get banners. Its needs are met:
+  (1) agent states in the app (M3.2, over the socket of M3.1); (2) boards, tasks and spaces, for
+  the `board · task` line and for "Open task" to land somewhere (M2.1, M2.3); (3) an `.app` bundle
+  with a bundle identifier, as macOS delivers `UNUserNotificationCenter` banners only to bundled
+  apps, never to the bare binary `cargo run` launches: `cargo xtask bundle`, signed ad hoc
+  (`docs/plans/dev-bundle.md`). If an ad-hoc signed bundle gets no banners on this macOS, this
+  waits on M6.1's signing after all.
 - **Design:** `mockups/atelier-notifications.html` (decisions.md §18 item 7, now drawn; rules in
   §7 "Away from the window").
 
