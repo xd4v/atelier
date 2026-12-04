@@ -1200,7 +1200,8 @@ mod tests {
         // Your move, written: its column's hooks run, with the task's environment.
         model.update(cx, |model, cx| model.move_task(&task("fix-auth"), "doing", cx));
         let ran = vault.0.join("ran-doing");
-        let ok = until(cx, &|_| ran.exists());
+        // Written, not only made: `>` makes the file before `echo` writes to it.
+        let ok = until(cx, &|_| std::fs::read_to_string(&ran).is_ok_and(|text| text.ends_with('\n')));
         assert!(ok, "doing's hook ran: {:?}", workspace.read_with(cx, |w, _| w.trouble()));
         assert_eq!(std::fs::read_to_string(&ran).unwrap().trim(), "fix-auth");
         // Moved elsewhere (atl, an agent, an editor): its hooks run too; the first failure stops
