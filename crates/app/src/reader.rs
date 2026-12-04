@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use atelier_core::drafts;
 use atelier_core::watch::Watcher;
 use atelier_terminal::wakeup::Wakeup;
 use gpui::Subscription;
@@ -120,6 +121,12 @@ pub fn title(path: &Path, folder: Option<&Path>, home: Option<&Path>) -> String 
     }
 }
 
+/// Where this Mac keeps the drafts of edits not saved when Atelier quit (`core::drafts`): set at
+/// launch; none (tests, unless they set it), none kept.
+pub struct DraftsDir(pub PathBuf);
+
+impl gpui::Global for DraftsDir {}
+
 /// A file in a pane, read-only.
 pub struct ReaderView {
     path: PathBuf,
@@ -142,9 +149,12 @@ pub struct ReaderView {
     clash: Option<String>,
     /// ⌘W was pressed on unsaved changes: the next closes without them.
     closing: bool,
+    /// Whether this file's draft (an edit not saved when Atelier last quit) has been looked for.
+    drafted: bool,
     /// Why the last ⌘S did not save.
     trouble: Option<String>,
     _edits: Subscription,
+    _quit: Subscription,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -190,8 +200,10 @@ impl ReaderView {
             saving: false,
             clash: None,
             closing: false,
+            drafted: false,
             trouble: None,
             _edits: edits,
+            _quit: cx.on_app_quit(|reader, cx| reader.keep_at_quit(cx)),
             _watcher: None,
             _follow: None,
         };
@@ -217,6 +229,21 @@ impl ReaderView {
         let name =
             self.path.file_name().map_or_else(|| self.title.clone(), |name| name.to_string_lossy().into_owned().into());
         pane::Face { label: name, dot: None, unsaved: self.unsaved() }
+    }
+
+    /// Quitting: an edit not saved is kept as a draft, off the UI thread (quitting waits for it).
+    pub fn keep_at_quit(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let (Some(Content::Text(base)), true) = (&self.content, self.unsaved()) else { return Task::ready(()) };
+        let Some(dir) = cx.try_global::<DraftsDir>().map(|dir| dir.0.clone()) else { return Task::ready(()) };
+        let draft = drafts::Draft {
+            file: self.path.clone(),
+            base: base.clone(),
+            text: self.editor.read(cx).value().to_string(),
+        };
+        // Quitting, nowhere is left to say a failure.
+        cx.background_executor().spawn(async move {
+            let _ = drafts::keep(&dir, &draft);
+        })
     }
 
     /// Whether you changed it since it was read or saved.
@@ -348,6 +375,7 @@ impl ReaderView {
             self.path = path;
             self.title = title.into();
             self.content = None;
+            self.drafted = false;
             self.follow(window, cx);
         }
         self.place = Some(place(line, column));
@@ -400,14 +428,21 @@ impl ReaderView {
 
     fn start_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.path.clone();
+        // The first read takes back the file's draft, if Atelier quit on an edit of it.
+        let drafts = (!std::mem::replace(&mut self.drafted, true))
+            .then(|| cx.try_global::<DraftsDir>().map(|dir| dir.0.clone()))
+            .flatten();
         let read = cx.background_executor().spawn({
             let path = path.clone();
-            async move { read(&path) }
+            async move { (read(&path), drafts.and_then(|dir| drafts::take(&dir, &path))) }
         });
         cx.spawn_in(window, async move |this, cx| {
-            let content = read.await;
+            let (content, draft) = read.await;
             let _ = this.update_in(cx, |reader, window, cx| {
                 reader.apply(&path, content, window, cx);
+                if let Some(draft) = draft {
+                    reader.restore(draft, window, cx);
+                }
                 // Changes came while it read: once more, for all of them.
                 if reader.reads.done() {
                     reader.start_read(window, cx);
@@ -454,6 +489,19 @@ impl ReaderView {
         self.editor.update(cx, |editor, cx| editor.set_readonly(!editable, cx));
         self.content = Some(content);
         self.go_to_place(cx);
+        cx.notify();
+    }
+
+    /// An edit not saved when Atelier quit, back as it was: unsaved, over what the file held then;
+    /// a file changed since is said, as a change under your edit is.
+    fn restore(&mut self, draft: drafts::Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Content::Text(now)) = &self.content else { return };
+        if *now != draft.base {
+            self.clash = Some("changed on disk".into());
+        }
+        self.content = Some(Content::Text(draft.base));
+        self.editor.update(cx, |editor, cx| editor.set_value(draft.text, window, cx));
+        self.version = self.saved + 1;
         cx.notify();
     }
 

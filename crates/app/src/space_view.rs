@@ -3235,6 +3235,52 @@ mod tests {
         assert!(reader.read_with(cx, |reader, _| reader.clash().is_none()));
     }
 
+    /// A reader of `path` opened afresh, as at the next launch, once it has read its file.
+    fn reopened(path: &std::path::Path, cx: &mut VisualTestContext) -> Entity<ReaderView> {
+        let reader = cx
+            .update(|window, cx| cx.new(|cx| ReaderView::new(path.to_path_buf(), "f".into(), None, None, window, cx)));
+        assert!((0..300).any(|_| {
+            settle_quick(cx);
+            reader.read_with(cx, |reader, _| reader.content().is_some())
+        }));
+        reader
+    }
+
+    /// Quitting, as far as the reader goes: what it keeps, kept.
+    fn quit(reader: &Entity<ReaderView>, drafts: &TempDir, cx: &mut VisualTestContext) {
+        reader.update(cx, |reader, cx| reader.keep_at_quit(cx)).detach();
+        assert!(
+            (0..300).any(|_| {
+                settle_quick(cx);
+                std::fs::read_dir(&drafts.0).is_ok_and(|mut kept| kept.next().is_some())
+            }),
+            "kept as a draft"
+        );
+    }
+
+    #[gpui::test]
+    fn an_edit_not_saved_when_atelier_quits_comes_back_when_its_file_opens_again(cx: &mut TestAppContext) {
+        let (vault, drafts) = (TempDir::new(), TempDir::new());
+        cx.update(|cx| cx.set_global(crate::reader::DraftsDir(drafts.0.clone())));
+        let (_space, reader, path, cx) = a_file_open(cx, &vault, "drag.rs", "fn drag() {}\n");
+        cx.simulate_input("// ");
+        settle(cx);
+        quit(&reader, &drafts, cx);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn drag() {}\n", "never written behind your back");
+        let again = reopened(&path, cx);
+        let (text, unsaved, clash) = again.read_with(cx, |reader, cx| {
+            (reader.editor().read(cx).value().to_string(), reader.unsaved(), reader.clash().is_some())
+        });
+        assert_eq!((text.as_str(), unsaved, clash), ("// fn drag() {}\n", true, false), "yours, not saved yet");
+        // Kept again, then the file changed meanwhile (an agent): back, and the change said.
+        quit(&again, &drafts, cx);
+        std::fs::write(&path, "fn dragged() {}\n").unwrap();
+        let third = reopened(&path, cx);
+        let (text, clash) =
+            third.read_with(cx, |reader, cx| (reader.editor().read(cx).value().to_string(), reader.clash().is_some()));
+        assert_eq!((text.as_str(), clash), ("// fn drag() {}\n", true), "your text, and the change on disk said");
+    }
+
     #[gpui::test]
     fn an_agent_s_write_under_your_edit_is_said_and_written_over_only_when_you_say(cx: &mut TestAppContext) {
         let vault = TempDir::new();

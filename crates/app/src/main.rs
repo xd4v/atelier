@@ -184,6 +184,8 @@ fn main() {
         // under a millisecond; only another app at the same path that does not answer makes it
         // wait, half a second at most.
         let support = std::env::home_dir().map_or_else(std::env::temp_dir, |home| settings::support_dir(&home));
+        // An edit not saved when Atelier quits is kept here, and comes back with its file.
+        cx.set_global(reader::DraftsDir(support.join("drafts")));
         let socket_note = match socket_server::AppSocket::start(&socket::default_path(&support, &std::env::temp_dir()))
         {
             Ok(socket) => {
