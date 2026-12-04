@@ -303,6 +303,7 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 - **Only that list is synced**, as part of the task file: small, reviewed by the human at sign-off, through the same secret clean-up.
 - `## Commands` is written by Atelier itself, so unlike Spec or Decisions it has a **fixed structure search can rely on**.
 - **Search** (`cmd` filter) matches that list on every machine, plus the full local log on yours.
+- As built (M3.6, `docs/plans/command-log.md`): `.atelier/log/<task>.jsonl`, private (0600), a line per command with the fields above (`exit` null when nobody said: Codex never does). Shell commands and an agent's `run` come from OSC 133; an agent's own commands from its hooks, each end naming its command, so commands an agent runs at once (Claude Code does) each end as their own; connect adds Claude Code's `PostToolUseFailure`, which says the exit code of a command that failed. The commit before and after is read from the repository's files, no git process. Redaction runs as a line is written; reading takes the last lines from the end.
 
 ---
 

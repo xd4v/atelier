@@ -1,6 +1,6 @@
 # The command log (M3.6): plan
 
-- **Status:** building (GO).
+- **Status:** built (M3.6).
 - **Spec:** decisions.md §8 (fields, local only, never synced, no output, redacted), execution plan
   M3.6.
 
@@ -60,3 +60,14 @@ The rules are tested on a corpus of both.
   size. A command line is kept to its first 4 KiB.
 - Reading takes the last lines from the end of the file, in blocks, never the whole log.
 - Writing runs off the UI thread; one that fails is said in the status bar.
+
+## As built
+
+- As planned, plus what the real agents showed: **Claude Code runs commands at once** (two
+  `PreToolUse` before either `PostToolUse`), so an agent's commands are followed as a list and each
+  end names the command it ends (Claude's and Codex's payloads say it; pi's extension remembers it
+  by `toolCallId`). A command waiting on your permission has not run; what never said it ended ends
+  with the turn, exit unknown; a tool that is not a command (an edit) ends none.
+- A command whose start went unseen (it began and ended between two reads of the pane) takes the
+  commit its folder was last seen at as its commit before.
+- Redaction is tested on a corpus; a value ends where the shell ends it (`;`, `&`, `|`).
