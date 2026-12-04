@@ -110,6 +110,29 @@ pub fn remember(path: &Path, vault: &Path, name: Option<&str>) -> Result<(), Sta
     save(path, &settings)
 }
 
+/// Forgets `vault` in the settings at `path` (its folder stays where it is): the current one
+/// becomes the next in the switcher's order, else the one before. What else the file knew stays.
+pub fn forget(path: &Path, vault: &Path) -> Result<(), StateFileError> {
+    let mut settings = load(path)?;
+    let Some(at) = settings.vaults.iter().position(|known| known.path == vault) else { return Ok(()) };
+    if settings.current() == Some(vault) {
+        let next =
+            settings.vaults.get(at + 1).or_else(|| at.checked_sub(1).and_then(|before| settings.vaults.get(before)));
+        settings.current = next.map(|next| next.path.clone());
+    }
+    settings.vaults.remove(at);
+    save(path, &settings)
+}
+
+/// Renames `vault` in the settings at `path`: only its name changes.
+pub fn rename(path: &Path, vault: &Path, name: &str) -> Result<(), StateFileError> {
+    let mut settings = load(path)?;
+    if let Some(known) = settings.vaults.iter_mut().find(|known| known.path == vault) {
+        known.name = name.to_string();
+    }
+    save(path, &settings)
+}
+
 /// Settings as their file holds them.
 fn to_json(settings: &Settings) -> Json {
     let vaults = settings.vaults.iter().map(|vault| {
@@ -176,6 +199,31 @@ mod tests {
         std::fs::write(&path, "not json").unwrap();
         assert!(remember(&path, Path::new("/c/oss"), None).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json", "left as it was");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_vault_forgotten_or_renamed_changes_that_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("atelier-forget-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        for vault in ["/a/personal", "/b/whimsical", "/c/oss"] {
+            remember(&path, Path::new(vault), None).unwrap();
+        }
+        remember(&path, Path::new("/b/whimsical"), None).unwrap();
+        rename(&path, Path::new("/b/whimsical"), "team").unwrap();
+        forget(&path, Path::new("/b/whimsical")).unwrap();
+        let settings = load(&path).unwrap();
+        assert_eq!(settings.vaults.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["personal", "oss"]);
+        assert_eq!(settings.current(), Some(Path::new("/c/oss")), "the current one forgotten: the next");
+        rename(&path, Path::new("/a/personal"), "home").unwrap();
+        assert_eq!(load(&path).unwrap().vaults[0].name, "home");
+        assert_eq!(load(&path).unwrap().current(), Some(Path::new("/c/oss")), "renaming keeps the current one");
+        forget(&path, Path::new("/c/oss")).unwrap();
+        assert_eq!(
+            load(&path).unwrap().current(),
+            Some(Path::new("/a/personal")),
+            "the last one forgotten: the one before"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

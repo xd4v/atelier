@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use atelier_core::sync::{Clash, ClashKind, Outcome, Phase, run};
+use atelier_core::sync::{Clash, ClashKind, Outcome, Phase, run, unpushed};
 use common::TempDir;
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -113,6 +113,10 @@ fn a_remote_out_of_reach_is_offline_with_what_waits() {
     commit(&david.0, "boards/b/a.md", "---\nstatus: todo\n---\n");
     commit(&david.0, "boards/b/b.md", "---\nstatus: todo\n---\n");
     assert_eq!(sync(&david.0), Outcome::Offline { waiting: 2 });
+    assert_eq!(unpushed(&david.0), 2, "what removing the vault would leave behind");
+    let alone = TempDir::new();
+    git(&alone.0, &["init", "-q"]);
+    assert_eq!(unpushed(&alone.0), 0, "no remote: nothing is pushed, nothing waits to be");
 }
 
 #[test]

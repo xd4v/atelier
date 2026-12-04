@@ -177,12 +177,7 @@ pub fn newly_assigned(before: Option<&str>, after: Option<&str>, me: &dyn Fn(&st
 /// what it is doing. Git off the UI thread, never prompting.
 pub fn run(vault: &Path, phase: &dyn Fn(Phase)) -> Outcome {
     let git = |args: &[&str]| git::run(vault, args);
-    let Some(remote) = git(&["remote"]).ok().and_then(|remotes| {
-        let names: Vec<&str> = remotes.lines().collect();
-        names.iter().find(|name| **name == "origin").or(names.first()).map(|name| name.to_string())
-    }) else {
-        return Outcome::NoRemote;
-    };
+    let Some(remote) = remote_of(vault) else { return Outcome::NoRemote };
     let Ok(branch) = git(&["symbolic-ref", "--quiet", "--short", "HEAD"]) else {
         return Outcome::Failed { why: "the vault is on no branch: nothing is pulled or pushed".into() };
     };
@@ -190,8 +185,7 @@ pub fn run(vault: &Path, phase: &dyn Fn(Phase)) -> Outcome {
         let args: Vec<&str> = ["rev-list", "--count"].iter().chain(range).copied().collect();
         git(&args).ok().and_then(|count| count.parse::<usize>().ok()).unwrap_or(0)
     };
-    let remotes = format!("--remotes={remote}");
-    let waiting = || count(&["HEAD", "--not", &remotes]);
+    let waiting = || waiting(vault, &remote);
     let unreachable = |why: String| match is_offline(&why) {
         true => Outcome::Offline { waiting: waiting() },
         false => Outcome::Failed { why },
@@ -230,6 +224,25 @@ pub fn run(vault: &Path, phase: &dyn Fn(Phase)) -> Outcome {
         }
     }
     Outcome::Failed { why: "the remote kept moving while the vault pushed: it tries again at the next sync".into() }
+}
+
+/// How many commits the vault has that its remote does not: what removing it would leave unpushed.
+/// None without a remote (nothing is pushed there, nothing waits to be).
+pub fn unpushed(vault: &Path) -> usize {
+    remote_of(vault).map_or(0, |remote| waiting(vault, &remote))
+}
+
+/// The remote the vault syncs with: `origin`, else its first.
+fn remote_of(vault: &Path) -> Option<String> {
+    let remotes = git::run(vault, &["remote"]).ok()?;
+    let names: Vec<&str> = remotes.lines().collect();
+    names.iter().find(|name| **name == "origin").or(names.first()).map(|name| name.to_string())
+}
+
+/// Commits on the vault's branch that `remote` has none of.
+fn waiting(vault: &Path, remote: &str) -> usize {
+    let counted = git::run(vault, &["rev-list", "--count", "HEAD", "--not", &format!("--remotes={remote}")]);
+    counted.ok().and_then(|count| count.parse().ok()).unwrap_or(0)
 }
 
 /// Whether a push was refused because the remote has commits the vault does not.
