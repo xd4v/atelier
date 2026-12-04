@@ -89,6 +89,14 @@ pub enum Command {
     ConfirmDelete,
     SignOffMain,
     SendBack,
+    GoTo,
+    ShowCommands,
+    SyncNow,
+    ShowTaskFile,
+    PaletteUp,
+    PaletteDown,
+    PaletteRun,
+    PaletteClose,
 }
 
 /// Where a key works, from the outside in: a terminal sits in a space, in the app.
@@ -106,6 +114,8 @@ pub enum Scope {
     /// A dialog that asks before something is done (deleting a task with live agents): inside a
     /// form, its Escape cancelling.
     Dialog,
+    /// Go to and commands (⌘P, ⇧⌘P): its keys work while its field has the keyboard.
+    Palette,
 }
 
 impl Scope {
@@ -119,6 +129,7 @@ impl Scope {
             Scope::Form => Some("Form"),
             Scope::Dialog => Some("Dialog"),
             Scope::SignOff => Some("SignOff"),
+            Scope::Palette => Some("Palette"),
         }
     }
 }
@@ -230,7 +241,80 @@ pub const DEFAULTS: &[Binding] = &[
     // Sign-off: ⌘↵ its main action (Sign off, or Send back once a hook failed).
     bind(Command::SignOffMain, "cmd-enter", Scope::SignOff),
     bind(Command::SendBack, "cmd-shift-enter", Scope::SignOff),
+    // Go to and commands, and their keys while open.
+    bind(Command::GoTo, "cmd-p", Scope::App),
+    bind(Command::ShowCommands, "cmd-shift-p", Scope::App),
+    bind(Command::PaletteUp, "up", Scope::Palette),
+    bind(Command::PaletteDown, "down", Scope::Palette),
+    bind(Command::PaletteRun, "enter", Scope::Palette),
+    bind(Command::PaletteClose, "escape", Scope::Palette),
 ];
+
+/// Commands with no key yet, run by name (⇧⌘P), and where they are offered.
+pub const KEYLESS: &[(Command, Scope)] = &[(Command::SyncNow, Scope::App), (Command::ShowTaskFile, Scope::Space)];
+
+impl Command {
+    /// Its name in the command palette (⇧⌘P); `None` for what is not run by name: a form's or the
+    /// palette's own keys, the board's arrows, a numbered board or tab, copy and paste.
+    pub fn title(self) -> Option<&'static str> {
+        use Command::*;
+        Some(match self {
+            Quit => "Quit Atelier",
+            FullScreen => "Toggle full screen",
+            ToggleSidebar => "Toggle sidebar",
+            GoBack => "Go back",
+            GoForward => "Go forward",
+            MoveTaskLeft => "Move task left",
+            MoveTaskRight => "Move task right",
+            DeleteSelected => "Delete selected task",
+            SplitRight => "Split pane right",
+            SplitDown => "Split pane down",
+            CloseTab => "Close tab",
+            EvenOut => "Even out splits",
+            RenameTab => "Rename tab",
+            NewTab => "New tab",
+            NewAgentTab => "New agent tab",
+            OpenFile => "Open file",
+            ReopenTab => "Reopen closed tab",
+            NextTab => "Next tab",
+            PreviousTab => "Previous tab",
+            MoveTabLeft => "Move tab left",
+            MoveTabRight => "Move tab right",
+            MoveTabToLeft => "Move tab to the pane on the left",
+            MoveTabToRight => "Move tab to the pane on the right",
+            MoveTabToUp => "Move tab to the pane above",
+            MoveTabToDown => "Move tab to the pane below",
+            Save => "Save file",
+            TextBigger => "Bigger text",
+            TextSmaller => "Smaller text",
+            TextReset => "Reset text size",
+            ClearPane => "Clear pane",
+            ClearScreen => "Clear screen",
+            NewTask => "New task",
+            NextWaiting => "Go to what waits on you",
+            Settings => "Settings",
+            SyncNow => "Sync now",
+            ShowTaskFile => "Show task file",
+            _ => return None,
+        })
+    }
+}
+
+/// The commands offered by name where the focus is (`scopes`, innermost first), each once, in the
+/// table's order, with its name.
+pub fn named(scopes: &[Scope]) -> Vec<(Command, &'static str)> {
+    let bound = DEFAULTS.iter().map(|binding| (binding.command, binding.scope));
+    let mut named: Vec<(Command, &'static str)> = Vec::new();
+    for (command, scope) in bound.chain(KEYLESS.iter().copied()) {
+        if let Some(title) = command.title()
+            && scopes.contains(&scope)
+            && !named.iter().any(|(seen, _)| *seen == command)
+        {
+            named.push((command, title));
+        }
+    }
+    named
+}
 
 /// The command `keystroke` runs, given the scopes around the focus, innermost first.
 #[cfg_attr(
@@ -308,6 +392,27 @@ mod tests {
     }
 
     const IN_TERMINAL: &[Scope] = &[Scope::Terminal, Scope::Space, Scope::App];
+
+    #[test]
+    fn the_palette_offers_what_works_where_you_are_each_once_by_name() {
+        let names = |scopes: &[Scope]| named(scopes).into_iter().map(|(_, name)| name).collect::<Vec<_>>();
+        let in_space = names(IN_TERMINAL);
+        for name in
+            ["Split pane right", "Split pane down", "Close tab", "Rename tab", "Sync now", "Show task file", "New task"]
+        {
+            assert!(in_space.contains(&name), "{name} in a space");
+        }
+        assert_eq!(in_space.iter().filter(|name| **name == "Next tab").count(), 1, "bound twice, named once");
+        let on_board = names(&[Scope::Board, Scope::App]);
+        assert!(on_board.contains(&"Move task right") && on_board.contains(&"Sync now"));
+        assert!(!on_board.contains(&"Split pane right"), "a space's command, not a board's");
+        assert!(!in_space.contains(&"Move task right"));
+        for unnamed in [SelectUp, Board1, Tab1, Copy, Confirm, PaletteRun, GoTo, ShowCommands] {
+            assert_eq!(unnamed.title(), None, "{unnamed:?}");
+        }
+        assert_eq!(shown(SplitRight), "\u{2318}D");
+        assert_eq!(shown(SyncNow), "", "no key: none shown");
+    }
 
     #[test]
     fn every_default_parses() {
@@ -415,6 +520,13 @@ mod tests {
             // Sign-off's: ⌘↵ its main action (Sign off, or Send back once a hook failed).
             (SignOffMain, "cmd-enter", Scope::SignOff),
             (SendBack, "cmd-shift-enter", Scope::SignOff),
+            // Go to and commands (§6), and the palette's own keys.
+            (GoTo, "cmd-p", Scope::App),
+            (ShowCommands, "cmd-shift-p", Scope::App),
+            (PaletteUp, "up", Scope::Palette),
+            (PaletteDown, "down", Scope::Palette),
+            (PaletteRun, "enter", Scope::Palette),
+            (PaletteClose, "escape", Scope::Palette),
         ];
         for (command, keys_, scope) in expected {
             assert_eq!(keys(command), Some((keys_, scope)), "{command:?}");

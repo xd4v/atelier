@@ -15,6 +15,7 @@ mod keymap;
 mod menu;
 mod new_task;
 mod own_thread;
+mod palette;
 mod pane;
 mod reader;
 mod settings_view;
@@ -129,6 +130,14 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         ConfirmDelete => Box::new(delete_sheet::ConfirmDelete),
         SignOffMain => Box::new(sign_off::SignOffMain),
         SendBack => Box::new(sign_off::SendBack),
+        GoTo => Box::new(workspace::GoTo),
+        ShowCommands => Box::new(workspace::ShowCommands),
+        SyncNow => Box::new(vault_git::SyncNow),
+        ShowTaskFile => Box::new(space_view::ShowTaskFile),
+        PaletteUp => Box::new(palette::Up),
+        PaletteDown => Box::new(palette::Down),
+        PaletteRun => Box::new(palette::Run),
+        PaletteClose => Box::new(palette::Close),
     }
 }
 

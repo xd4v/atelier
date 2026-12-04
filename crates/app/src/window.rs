@@ -42,6 +42,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     // The vault's changes committed as they settle (decisions.md §12); held by the status bar,
     // which says what could not be.
     let committer = cx.new(|cx| crate::vault_git::Committer::new(model.clone(), cx));
+    cx.set_global(crate::vault_git::GitHandle(committer.clone()));
     cx.observe(&committer, |_, _, cx| cx.notify()).detach();
     // The window to the front: the vault syncs (at most once in a while).
     let focused = committer.clone();
@@ -537,12 +538,11 @@ mod tests {
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
-    #[gpui::test]
-    fn a_task_a_pull_assigned_to_you_is_said_and_its_link_opens_it(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(FILES);
+    /// The vault in a repository with a remote, and a teammate's clone of it.
+    fn shared(vault: &TempDir) -> (TempDir, TempDir) {
         let (remote, sam) = (TempDir::new(), TempDir::new());
         git(&remote.0, &["init", "-q", "--bare"]);
-        for dir in [&vault, &sam] {
+        for dir in [vault, &sam] {
             if dir.0 == vault.0 {
                 git(&dir.0, &["init", "-q"]);
             } else {
@@ -560,6 +560,43 @@ mod tests {
             }
         }
         git(&sam.0, &["pull", "-q"]);
+        (remote, sam)
+    }
+
+    #[gpui::test]
+    fn sync_now_runs_from_the_commands(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (_remote, sam) = shared(&vault);
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let cx = open(cx, &vault);
+        // Its launch sync done, before the teammate pushes.
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            redraw(cx);
+        }
+        std::fs::write(sam.0.join("boards/alpha/new.md"), "---\nstatus: todo\n---\n# New\n").unwrap();
+        git(&sam.0, &["add", "."]);
+        git(&sam.0, &["commit", "-q", "-m", "new"]);
+        git(&sam.0, &["push", "-q"]);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.simulate_input("sync now");
+        cx.simulate_keystrokes("enter");
+        let pulled = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            redraw(cx);
+            vault.0.join("boards/alpha/new.md").exists()
+        });
+        assert!(pulled, "synced at once");
+    }
+
+    #[gpui::test]
+    fn a_task_a_pull_assigned_to_you_is_said_and_its_link_opens_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (_remote, sam) = shared(&vault);
         std::fs::write(sam.0.join("boards/alpha/one.md"), "---\nstatus: todo\nassignee: david\n---\n# One\n").unwrap();
         git(&sam.0, &["commit", "-q", "-am", "for david"]);
         git(&sam.0, &["push", "-q"]);

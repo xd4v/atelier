@@ -313,6 +313,25 @@ pub mod layout {
     /// The sheet's shadow (`0 24px 64px rgba(0, 0, 0, 0.5)`): offset down, blur, strength.
     pub const SHEET_SHADOW: (f32, f32, f32) = (S24, 64.0, 0.5);
 
+    // Go to and commands (`atelier-go-to`, `atelier-commands`): a sheet's panel.
+    pub const PALETTE_WIDTH: f32 = 560.0;
+    /// From the window's top.
+    pub const PALETTE_TOP: f32 = 120.0;
+    /// The field: its height, its side padding, the gap after its `›`.
+    pub const PALETTE_FIELD_HEIGHT: f32 = S48;
+    pub const PALETTE_FIELD_PAD_X: f32 = S16;
+    pub const PALETTE_FIELD_GAP: f32 = 12.0;
+    /// Around the sections, and between them.
+    pub const PALETTE_PAD: f32 = S8;
+    /// A section's title (`recent`): its padding, vertical and side.
+    pub const PALETTE_TITLE_PAD: (f32, f32) = (S4, 12.0);
+    /// A row: its padding, vertical and side; the gap between its parts; its corners.
+    pub const PALETTE_ROW_PAD: (f32, f32) = (S8, 12.0);
+    pub const PALETTE_ROW_GAP: f32 = 12.0;
+    pub const PALETTE_ROW_RADIUS: f32 = S4;
+    /// The rule between sections, inset from the panel's sides.
+    pub const PALETTE_RULE_INSET: f32 = S4;
+
     // First run (`atelier-first-run`).
     /// The page's padding: top, sides, bottom; its widest; between its parts.
     pub const FIRST_RUN_PAD: (f32, f32, f32) = (120.0, 96.0, S48);

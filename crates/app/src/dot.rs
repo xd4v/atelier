@@ -4,6 +4,7 @@
 use gpui::{Animation, AnimationExt, AnyElement, ElementId, IntoElement, Rgba, Styled, div, px};
 
 use atelier_core::agents::{Agent, Lit};
+use atelier_core::board_view::RowState;
 
 use crate::theme::colour;
 use crate::theme::motion::BREATH_FLOOR;
@@ -27,6 +28,18 @@ impl From<Lit> for DotState {
         match lit {
             Lit::Working => DotState::Thinking,
             Lit::Waiting => DotState::Waiting,
+        }
+    }
+}
+
+impl From<RowState> for DotState {
+    /// A task's dot, as its row (or go to) says it.
+    fn from(state: RowState) -> DotState {
+        match state {
+            RowState::Idle => DotState::Idle,
+            RowState::Working => DotState::Thinking,
+            RowState::Waiting => DotState::Waiting,
+            RowState::Signed => DotState::Signed,
         }
     }
 }

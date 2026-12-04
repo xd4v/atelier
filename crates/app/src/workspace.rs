@@ -23,15 +23,20 @@ use gpui::{
 use crate::agents_model::AgentsHandle;
 use crate::board::{BoardView, DeleteTask, NewTaskIn, OpenTask, SignOffTask};
 use crate::delete_sheet::{DeleteChoice, DeleteSheet};
+use crate::keymap::Scope;
 use crate::new_task::{NewTaskSheet, SheetEvent};
+use crate::palette::{Choice, Mode, Palette, PaletteEvent};
 use crate::sign_off::{SignOffEvent, SignOffView};
 use crate::space_view::{Rang, SpaceView, Store};
 use crate::theme::layout;
 use crate::vault_model::{Entered, TaskRemoved, VaultChanged, VaultModel};
+use atelier_core::goto::{self, Place};
 
 actions!(
     workspace,
     [
+        GoTo,
+        ShowCommands,
         GoBack,
         GoForward,
         NewTask,
@@ -128,6 +133,10 @@ pub struct Workspace {
     note: Option<Note>,
     /// The dialog asking before a task with live agents is deleted, while it is open.
     delete_sheet: Option<(Entity<DeleteSheet>, Subscription)>,
+    /// Go to or commands, while open, and where the keyboard was before it.
+    palette: Option<(Entity<Palette>, Subscription, Option<FocusHandle>)>,
+    /// The tasks you opened, latest first (go to's `recent`), kept in `.atelier/recent.json`.
+    recent: Vec<TaskId>,
     /// Each task's sign-off screen once opened: a sign-off running goes on when you leave it.
     sign_offs: HashMap<TaskId, (Entity<SignOffView>, Subscription)>,
     focus: FocusHandle,
@@ -201,12 +210,105 @@ impl Workspace {
             trouble: None,
             note: None,
             delete_sheet: None,
+            palette: None,
+            recent: Vec::new(),
             sign_offs: HashMap::new(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         workspace.show(window, cx);
+        // What you opened before, read off the UI thread; what you open meanwhile stays first.
+        let root = workspace.model.read(cx).root().to_path_buf();
+        let reading = cx.background_executor().spawn(async move { goto::load_recent(&root) });
+        cx.spawn(async move |this, cx| {
+            let before = reading.await;
+            let _ = this.update(cx, |workspace, _| {
+                for task in before {
+                    if !workspace.recent.contains(&task) {
+                        workspace.recent.push(task);
+                    }
+                }
+                workspace.recent.truncate(goto::RECENT_KEPT);
+            });
+        })
+        .detach();
         workspace
+    }
+
+    /// ⌘P or ⇧⌘P: the palette, on places or commands. The same again closes it, the other
+    /// switches it; a sheet holding the window keeps it closed.
+    fn open_palette(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet.is_some() || self.delete_sheet.is_some() {
+            return;
+        }
+        let was = match self.palette.take() {
+            Some((open, _, was)) if open.read(cx).mode() == mode => {
+                self.palette = Some((open, Subscription::new(|| {}), was));
+                return self.close_palette(window, cx);
+            }
+            Some((_, _, was)) => was,
+            None => window.focused(cx),
+        };
+        let palette = match mode {
+            Mode::GoTo => {
+                let (model, recent) = (self.model.clone(), self.recent.clone());
+                cx.new(|cx| Palette::go_to(model, recent, window, cx))
+            }
+            Mode::Commands => {
+                // What works where the keyboard was, innermost first.
+                let scopes = match self.current() {
+                    Location::Board(_) => vec![Scope::Board, Scope::App],
+                    Location::Space(_) => vec![Scope::Terminal, Scope::Space, Scope::App],
+                    Location::SignOff(_) => vec![Scope::SignOff, Scope::App],
+                };
+                cx.new(|cx| Palette::commands(scopes, window, cx))
+            }
+        };
+        let chosen = cx.subscribe_in(&palette, window, |workspace, _, event: &PaletteEvent, window, cx| match event {
+            PaletteEvent::Chose(choice) => workspace.chose(choice.clone(), window, cx),
+            PaletteEvent::Closed => workspace.close_palette(window, cx),
+        });
+        palette.update(cx, |palette, cx| palette.focus(window, cx));
+        self.palette = Some((palette, chosen, was));
+        cx.notify();
+    }
+
+    /// Closes the palette, the keyboard back where it was.
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, _, was)) = self.palette.take() {
+            match was {
+                Some(was) => window.focus(&was, cx),
+                None => window.focus(&self.focus, cx),
+            }
+            cx.notify();
+        }
+    }
+
+    /// A row of the palette chosen: a place gone to, or a command run where the keyboard was, as
+    /// its key would.
+    fn chose(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_palette(window, cx);
+        match choice {
+            Choice::Go(Place::Task(task)) => self.open_task(&task, window, cx),
+            Choice::Go(Place::Board(board)) => self.go(Location::Board(board), window, cx),
+            Choice::Run(command) => window.dispatch_action(crate::command_action(command), cx),
+        }
+    }
+
+    /// A task opened: first in go to's `recent`, written off the UI thread.
+    fn remember(&mut self, task: &TaskId, cx: &mut Context<Self>) {
+        self.recent = goto::opened(&self.recent, task);
+        let (root, recent) = (self.model.read(cx).root().to_path_buf(), self.recent.clone());
+        let writing = cx.background_executor().spawn(async move { goto::save_recent(&root, &recent) });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = writing.await {
+                let _ = this.update(cx, |workspace, cx| {
+                    workspace.trouble = Some(format!("recent tasks not kept: {e}").into());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// What you are looking at, for the agents (decisions.md §7): the tabs shown in the space on
@@ -809,6 +911,7 @@ impl Workspace {
                 window.focus(&self.board.focus_handle(cx), cx);
             }
             Location::Space(task) => {
+                self.remember(&task, cx);
                 // Seen: its bell is said no more.
                 if self.rang.remove(&task) {
                     self.board.update(cx, |board, cx| board.set_rang(self.rang.clone(), cx));
@@ -1097,6 +1200,13 @@ impl Render for Workspace {
             .size_full()
             .key_context("Workspace")
             .track_focus(&self.focus)
+            .on_action(cx.listener(|w, _: &GoTo, window, cx| w.open_palette(Mode::GoTo, window, cx)))
+            .on_action(|_: &crate::vault_git::SyncNow, _, cx| {
+                if let Some(git) = cx.try_global::<crate::vault_git::GitHandle>().map(|git| git.0.clone()) {
+                    git.update(cx, |git, cx| git.sync_now(cx));
+                }
+            })
+            .on_action(cx.listener(|w, _: &ShowCommands, window, cx| w.open_palette(Mode::Commands, window, cx)))
             .on_action(cx.listener(|w, _: &GoBack, window, cx| w.step(false, window, cx)))
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
             .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
@@ -1119,6 +1229,10 @@ impl Render for Workspace {
             .children(self.delete_sheet.as_ref().map(|(sheet, _)| {
                 let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
                 deferred(corner.child(sheet.clone())).with_priority(1)
+            }))
+            .children(self.palette.as_ref().map(|(palette, _, _)| {
+                let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
+                deferred(corner.child(palette.clone())).with_priority(1)
             }))
     }
 }
@@ -1616,6 +1730,121 @@ mod tests {
             let board = w.board().read(cx);
             board.columns().iter().flat_map(|c| c.rows.iter()).find(|r| r.id.as_str() == id).unwrap().meta.clone()
         })
+    }
+
+    /// The palette's panel, while it is open.
+    fn palette_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+        workspace.read_with(cx, |w, _| w.palette.is_some())
+    }
+
+    #[gpui::test]
+    fn go_to_finds_a_task_as_you_type_and_opens_its_space(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-p");
+        settle(cx);
+        assert!(palette_open(&workspace, cx), "cmd-p opens it");
+        cx.simulate_input("export");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("export-md")));
+        assert!(!palette_open(&workspace, cx), "gone once it went");
+        assert_eq!(workspace.read_with(cx, |w, _| w.recent.first().cloned()), Some(task("export-md")), "remembered");
+        let saved = atelier_core::goto::load_recent(&vault.0);
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                atelier_core::goto::load_recent(&vault.0).first() == Some(&task("export-md"))
+            }),
+            "written to its file: {saved:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn go_to_finds_a_board_and_esc_gives_the_keyboard_back(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-p");
+        settle(cx);
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert!(!palette_open(&workspace, cx));
+        let board_has_keys = workspace.update_in(cx, |w, window, cx| w.board.focus_handle(cx).is_focused(window));
+        assert!(board_has_keys, "the keyboard back where it was");
+        cx.simulate_keystrokes("cmd-p");
+        cx.simulate_input("other");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("other".into()));
+    }
+
+    #[gpui::test]
+    fn commands_run_what_you_pick_where_you_were(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let panes = |cx: &mut VisualTestContext| {
+            workspace
+                .read_with(cx, |w, cx| w.space(&task("drag-cards")).map(|space| space.read(cx).shown_panes().len()))
+        };
+        assert!((0..300).any(|_| {
+            settle(cx);
+            panes(cx).is_some()
+        }));
+        let before = panes(cx).unwrap();
+        cx.simulate_keystrokes("cmd-shift-p");
+        settle(cx);
+        cx.simulate_input("split pane right");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert!(!palette_open(&workspace, cx));
+        assert_eq!(panes(cx), Some(before + 1), "split where you were");
+        // A command with no key, by name only.
+        let task_file = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.space(&task("drag-cards")).unwrap().read(cx).task_file().is_some())
+        };
+        let shown = task_file(cx);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.simulate_input("show task file");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert_eq!(task_file(cx), !shown, "the task file shown, or hidden");
+        cx.simulate_keystrokes("cmd-shift-p");
+        settle(cx);
+        cx.simulate_keystrokes("cmd-p");
+        settle(cx);
+        assert!(palette_open(&workspace, cx), "cmd-p while it is open switches it, not a second one");
+    }
+
+    #[gpui::test]
+    fn the_arrows_move_the_selection_and_enter_runs_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-p");
+        settle(cx);
+        let selected = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.palette.as_ref().map(|(palette, _, _)| palette.read(cx).selected()))
+        };
+        assert_eq!(selected(cx), Some(0));
+        cx.simulate_keystrokes("down down");
+        assert_eq!(selected(cx), Some(2), "across recent and into boards");
+        cx.simulate_keystrokes("up up up");
+        assert_eq!(selected(cx), Some(0), "kept within the rows");
+        cx.simulate_keystrokes("down enter");
+        settle(cx);
+        assert!(matches!(here(&workspace, cx), Location::Space(_)), "the second recent task opened");
+    }
+
+    #[gpui::test]
+    fn the_palette_sits_as_the_mockup_draws_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (_workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-p");
+        settle(cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let panel = cx.debug_bounds("palette").expect("drawn");
+        assert_eq!((panel.size.width, panel.origin.y), (gpui::px(560.0), gpui::px(120.0)));
+        let field = cx.debug_bounds("palette-field").expect("its field");
+        assert_eq!(field.size.height, gpui::px(48.0));
     }
 
     #[gpui::test]

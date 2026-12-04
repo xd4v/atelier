@@ -746,12 +746,7 @@ fn row_body(row: &RowView, board: Option<WeakEntity<BoardView>>, reduce_motion: 
                 })
             })
     });
-    let state = match row.state {
-        RowState::Idle => DotState::Idle,
-        RowState::Working => DotState::Thinking,
-        RowState::Waiting => DotState::Waiting,
-        RowState::Signed => DotState::Signed,
-    };
+    let state = DotState::from(row.state);
     let title_colour = if row.state == RowState::Signed { colour::TEXT_SECONDARY } else { colour::TEXT };
     div()
         .py(px(layout::ROW_PAD))

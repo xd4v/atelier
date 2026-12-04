@@ -41,6 +41,7 @@ use atelier_core::protocol::{Refusal, Reply, Response};
 actions!(
     space,
     [
+        ShowTaskFile,
         SplitRight,
         SplitDown,
         CloseTab,
@@ -1965,6 +1966,8 @@ impl Render for SpaceView {
             .key_context("Space")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::split_right))
+            // Show task file (⇧⌘P), as the title bar's toggle.
+            .on_action(cx.listener(|space, _: &ShowTaskFile, window, cx| space.toggle_task_file(window, cx)))
             .on_action(cx.listener(Self::split_down))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(|space, _: &FocusLeft, window, cx| space.focus_toward(Direction::Left, window, cx)))

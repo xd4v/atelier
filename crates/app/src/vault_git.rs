@@ -16,6 +16,13 @@ use gpui::{Context, Entity, SharedString, Subscription, Task};
 use crate::agents_model::AgentsHandle;
 use crate::vault_model::{VaultChanged, VaultModel};
 
+gpui::actions!(vault_git, [SyncNow]);
+
+/// The vault's git, for what asks it from elsewhere ("Sync now").
+pub struct GitHandle(pub Entity<Committer>);
+
+impl gpui::Global for GitHandle {}
+
 pub struct Committer {
     root: PathBuf,
     /// The first and last change of the burst waiting to be committed, if one waits.
@@ -120,6 +127,11 @@ impl Committer {
             return;
         }
         self.last_focus_sync = Some(now);
+        self.sync(cx);
+    }
+
+    /// "Sync now" (⇧⌘P): what waits is committed, then the vault syncs, at once.
+    pub fn sync_now(&mut self, cx: &mut Context<Self>) {
         self.sync(cx);
     }
 
