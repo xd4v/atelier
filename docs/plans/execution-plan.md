@@ -46,6 +46,7 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | [`atelier-sign-off`](../../mockups/atelier-sign-off.html) | [png](../../screenshots/atelier-sign-off.png) | ready to sign off | M3.8 |
 | [`atelier-sign-off-failed`](../../mockups/atelier-sign-off-failed.html) | [png](../../screenshots/atelier-sign-off-failed.png) | sign-off stopped by a hook | M3.8 |
 | [`atelier-sync-states`](../../mockups/atelier-sync-states.html) | [png](../../screenshots/atelier-sync-states.png) | the status bar's sync states | M4.2 |
+| [`atelier-sync-resolve`](../../mockups/atelier-sync-resolve.html) | [png](../../screenshots/atelier-sync-resolve.png) | settling a sync conflict, piece by piece | Later: multiplayer |
 | [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html) | [png](../../screenshots/atelier-vault-menu.png) | the vault switcher open | M4.5 |
 | [`atelier-vault-add`](../../mockups/atelier-vault-add.html) | [png](../../screenshots/atelier-vault-add.png) | adding a vault | M4.5 |
 | [`atelier-vault-remove-menu`](../../mockups/atelier-vault-remove-menu.html) | [png](../../screenshots/atelier-vault-remove-menu.png) | a vault's right-click menu | M4.5 |
@@ -444,12 +445,16 @@ regression is a number, not a feeling.
 - Interval and focus-triggered pull/push, never prompting; the six status bar states.
 - **Done when:** each state is reproduced in an integration test against a local bare remote.
 
-### M4.3 Frontmatter merge driver · PLAN FIRST · §12
-- `atl merge-driver`, field-level merge of frontmatter; registered in the vault's
-  `.gitattributes` and git config.
-- **Done when:** concurrent status changes on two clones merge cleanly; true conflicts surface as
-  the blue "conflict in … · resolve" state.
-- **Plan first because:** it writes git config, and a wrong merge loses someone's work silently.
+### M4.3 A clash keeps yours, and says so · GO · §12
+- Atelier is a solo product that uses git with good defaults; multiplayer is what git gives as a
+  by-product (David, 4 December 2026). So no merge driver and no resolve screen yet: a sync whose
+  merge clashes keeps your side of the clashing lines (`git merge -X ours`), takes everything
+  else, and says it (`drag-cards.md: you and Sam changed the same lines; yours kept`). Theirs
+  stays in the vault's history. A task deleted on one side and edited on the other is kept.
+  Syncing never stops on a clash.
+- **Done when:** two clones changing the same line of a task both end in sync, with the vault
+  holding yours and the status bar saying so; a delete against an edit keeps the file.
+- The field-level merge driver and the resolve sheet wait for multiplayer (below).
 
 ### M4.4 Code state, read only · GO · §12 Code
 - Branch, ahead/behind, diff stats per repo, on cards and in the status bar; refreshed from
@@ -515,6 +520,20 @@ Each matches its mockup by screenshot.
 - [ ] **M6.1 Signing, notarization, DMG, Homebrew cask** · PLAN FIRST · §14
 - [ ] **M6.2 Auto-update** · PLAN FIRST (open in §14)
 - [ ] **M6.3 Domain, landing page, brand assets** · §2 Open
+
+---
+
+## Later: multiplayer
+
+Not before the solo product is lived in. Drawn and planned already, for when it comes:
+
+- **The frontmatter merge driver** (was M4.3): field-level merge of task files, registered in the
+  vault's `.gitattributes` and its own git config. [Plan](merge-driver.md), parked.
+- **Settling a conflict** in a sheet, piece by piece, yours or theirs, who and when:
+  [`atelier-sync-resolve`](../../mockups/atelier-sync-resolve.html)
+  ([png](../../screenshots/atelier-sync-resolve.png)), four states: one field, a field and a spec
+  passage, deleted against edited, the second of several files. Its "Later" leaves the conflict
+  said in the status bar (`conflict in drag-cards.md · resolve`).
 
 ---
 

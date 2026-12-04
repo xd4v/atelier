@@ -1,6 +1,10 @@
 # Frontmatter merge driver (M4.3): plan
 
-- **Status:** PLAN FIRST. Waiting on David's calls (the questions at the end) before any code.
+- **Status:** parked for multiplayer (David, 4 December 2026): Atelier is a solo product that uses
+  git with good defaults, and a clash keeps yours, said (execution plan M4.3). The resolve sheet
+  this plan's question 2 asked for is drawn: `mockups/atelier-sync-resolve.html`. Question 3 had
+  an answer in the making: the latest column move wins, said, rather than a conflict (commits carry
+  their time). Picked up when multiplayer is.
 - **Spec:** decisions.md §12 ("custom git merge driver for frontmatter so concurrent status changes
   rarely conflict"; a true conflict is the blue `conflict in drag-cards.md · resolve`), execution
   plan M4.3. Builds on M4.2 (`docs/plans/sync.md`), which merges and, until this, aborts on any
