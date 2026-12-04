@@ -255,7 +255,8 @@ pub const KEYLESS: &[(Command, Scope)] = &[(Command::SyncNow, Scope::App), (Comm
 
 impl Command {
     /// Its name in the command palette (⇧⌘P); `None` for what is not run by name: a form's or the
-    /// palette's own keys, the board's arrows, a numbered board or tab, copy and paste.
+    /// palette's own keys, the board's arrows, a numbered board or tab, copy and paste, and deleting
+    /// the selected task (destructive, a typo away in a fuzzy list: ⌘⌫ only).
     pub fn title(self) -> Option<&'static str> {
         use Command::*;
         Some(match self {
@@ -266,7 +267,6 @@ impl Command {
             GoForward => "Go forward",
             MoveTaskLeft => "Move task left",
             MoveTaskRight => "Move task right",
-            DeleteSelected => "Delete selected task",
             SplitRight => "Split pane right",
             SplitDown => "Split pane down",
             CloseTab => "Close tab",
@@ -407,7 +407,7 @@ mod tests {
         assert!(on_board.contains(&"Move task right") && on_board.contains(&"Sync now"));
         assert!(!on_board.contains(&"Split pane right"), "a space's command, not a board's");
         assert!(!in_space.contains(&"Move task right"));
-        for unnamed in [SelectUp, Board1, Tab1, Copy, Confirm, PaletteRun, GoTo, ShowCommands] {
+        for unnamed in [SelectUp, Board1, Tab1, Copy, Confirm, PaletteRun, GoTo, ShowCommands, DeleteSelected] {
             assert_eq!(unnamed.title(), None, "{unnamed:?}");
         }
         assert_eq!(shown(SplitRight), "\u{2318}D");
