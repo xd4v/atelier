@@ -35,5 +35,5 @@
 3. **Hide.** Recommendation: fold into views (M5.2), where a view names its columns and the
    `all ▾` menu brings a hidden one back; a column hidden with no way back is a trap.
 4. ~~**When a task lands here (2 hooks).**~~ Decided (David, 4 December 2026): no submenu. The item
-   is **Edit board.yml…** with the column's hook count, opening the file in the app you edit it
-   with; hooks are the file's (decisions.md §11). Built.
+   is **Edit board.yml…** with the column's hook count, the window showing the file in Atelier's
+   own editor, as a space with one pane; hooks are the file's (decisions.md §11). Built.

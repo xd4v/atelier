@@ -136,7 +136,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     let status: Slot = Box::new(move |_, cx| {
         let space = match workspace.read(cx).current() {
             Location::Space(task) => workspace.read(cx).space(task).cloned(),
-            Location::Board(_) | Location::SignOff(_) => None,
+            Location::Board(_) | Location::SignOff(_) | Location::BoardFile(_) => None,
         };
         let vault = model.read(cx);
         let here = workspace.read(cx).current().task().cloned();
@@ -404,8 +404,8 @@ fn repo_lines(workspace: &Entity<Workspace>, task: &TaskId, folder: &Folder) -> 
     lines
 }
 
-/// Where you are: on a board, its name and how many tasks; in a space, `board / task title`, the
-/// board a way back to it.
+/// Where you are: on a board, its name and how many tasks; in a space, `board / task title`, and
+/// on its file `board / board.yml`, the board a way back to it.
 fn breadcrumb(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> gpui::AnyElement {
     let here = workspace.read(cx).current().clone();
     let board_view = workspace.read(cx).board().read(cx);
@@ -427,10 +427,17 @@ fn breadcrumb(workspace: &Entity<Workspace>, cx: &mut gpui::App) -> gpui::AnyEle
                 )
                 .into_any_element()
         }
-        Location::Space(task) | Location::SignOff(task) => {
-            let title = workspace.read(cx).model().read(cx).vault().find(&task).ok().and_then(|(_, t)| t.title.clone());
-            let title = title.unwrap_or_else(|| task.to_string());
-            let (board_selector, title_selector) = (format!("crumb-{board}"), format!("crumb-title-{task}"));
+        Location::Space(_) | Location::SignOff(_) | Location::BoardFile(_) => {
+            // A task's title, or the board's file.
+            let (title, title_selector) = match here.task() {
+                Some(task) => {
+                    let vault = workspace.read(cx).model().read(cx).vault();
+                    let title = vault.find(task).ok().and_then(|(_, t)| t.title.clone());
+                    (title.unwrap_or_else(|| task.to_string()), format!("crumb-title-{task}"))
+                }
+                None => ("board.yml".to_string(), "crumb-board-file".to_string()),
+            };
+            let board_selector = format!("crumb-{board}");
             let (workspace, open) = (workspace.clone(), board.clone());
             div()
                 .flex()
@@ -831,6 +838,22 @@ mod tests {
         redraw(cx);
         assert_eq!(bodies(cx).last().map(String::as_str), Some("alpha \u{b7} one\nWhich one, the red or the blue?"));
         assert_eq!(bodies(cx).len(), 2, "once, 10 s after the first");
+    }
+
+    #[gpui::test]
+    fn a_board_s_file_says_where_it_is_in_the_breadcrumb(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let cx = open(cx, &vault);
+        let workspace = shown_workspace(cx);
+        let board = workspace.read_with(cx, |w, _| w.board().clone());
+        board.update(cx, |_, cx| cx.emit(crate::board::EditBoardFile("alpha".into())));
+        let shown = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            bounds(cx, "crumb-board-file").is_some()
+        });
+        assert!(shown, "alpha / board.yml");
+        assert!(bounds(cx, "crumb-alpha").is_some(), "its board, a way back");
     }
 
     #[gpui::test]

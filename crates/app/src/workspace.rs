@@ -28,9 +28,10 @@ use crate::delete_sheet::{DeleteChoice, DeleteSheet};
 use crate::keymap::Scope;
 use crate::new_task::{NewTaskSheet, SheetEvent};
 use crate::palette::{Choice, Mode, Palette, PaletteEvent};
+use crate::reader::ReaderView;
 use crate::remove_vault::{RemoveChoice, RemoveVaultSheet};
 use crate::sign_off::{SignOffEvent, SignOffView};
-use crate::space_view::{Rang, SpaceView, Store};
+use crate::space_view::{CloseTab, Rang, Save, SpaceView, Store};
 use crate::theme::layout;
 use crate::vault_model::{Entered, TaskRemoved, VaultChanged, VaultModel};
 use atelier_core::goto::{self, Place};
@@ -79,9 +80,6 @@ pub struct Machine {
     pub hooks_shell: Vec<String>,
     /// The app's default hooks (`hooks.yml` in Atelier's folder).
     pub hook_defaults: PathBuf,
-    /// How a file is opened to be edited by hand, its path given last: macOS's `open`, so in the
-    /// app you chose for it.
-    pub opener: Vec<String>,
 }
 
 impl Machine {
@@ -101,7 +99,6 @@ impl Machine {
             clones: support.join("repos.json"),
             hooks_shell: vec![shell, "-l".into(), "-c".into()],
             hook_defaults: support.join("hooks.yml"),
-            opener: vec!["/usr/bin/open".into()],
         }
     }
 }
@@ -161,6 +158,9 @@ pub struct Workspace {
     recent: Vec<TaskId>,
     /// Each task's sign-off screen once opened: a sign-off running goes on when you leave it.
     sign_offs: HashMap<TaskId, (Entity<SignOffView>, Subscription)>,
+    /// Boards' `board.yml`, each in Atelier's editor once opened (Edit board.yml…): kept while you
+    /// are elsewhere, with what you have not saved.
+    board_files: HashMap<String, Entity<ReaderView>>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -187,10 +187,13 @@ impl Workspace {
                 None => (first(), None),
             },
             Some(Location::Board(board)) if vault.board(&board).is_some() => (Location::Board(board), None),
+            Some(Location::BoardFile(board)) if vault.board(&board).is_some() => {
+                (Location::BoardFile(board.clone()), Some(board))
+            }
             _ => (first(), None),
         };
         let shown = match &place {
-            Location::Board(board) => Some(board.clone()),
+            Location::Board(board) | Location::BoardFile(board) => Some(board.clone()),
             Location::Space(_) | Location::SignOff(_) => behind.clone(),
         };
         let board = cx.new(|cx| BoardView::new(model.clone(), shown, cx));
@@ -209,7 +212,9 @@ impl Workspace {
             }),
             cx.subscribe(&board, |workspace, _, event: &RenameColumn, cx| workspace.rename_column(event, cx)),
             cx.subscribe(&board, |workspace, _, event: &DeleteColumn, cx| workspace.delete_column(&event.0, cx)),
-            cx.subscribe(&board, |workspace, _, _: &EditBoardFile, cx| workspace.edit_board_file(cx)),
+            cx.subscribe_in(&board, window, |workspace, _, _: &EditBoardFile, window, cx| {
+                workspace.edit_board_file(window, cx)
+            }),
             cx.subscribe_in(&model, window, |workspace, _, _: &VaultChanged, window, cx| {
                 workspace.leave_if_gone(window, cx)
             }),
@@ -240,6 +245,7 @@ impl Workspace {
             remove_vault: None,
             recent: Vec::new(),
             sign_offs: HashMap::new(),
+            board_files: HashMap::new(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -378,6 +384,7 @@ impl Workspace {
                     Location::Board(_) => vec![Scope::Board, Scope::App],
                     Location::Space(_) => vec![Scope::Terminal, Scope::Space, Scope::App],
                     Location::SignOff(_) => vec![Scope::SignOff, Scope::App],
+                    Location::BoardFile(_) => vec![Scope::App],
                 };
                 cx.new(|cx| Palette::commands(scopes, window, cx))
             }
@@ -861,7 +868,7 @@ impl Workspace {
         }
         let vault = self.model.read(cx).vault();
         let exists = |place: &Location| match place {
-            Location::Board(board) => vault.board(board).is_some(),
+            Location::Board(board) | Location::BoardFile(board) => vault.board(board).is_some(),
             Location::Space(task) | Location::SignOff(task) => vault.find(task).is_ok(),
         };
         let moved = if forward { self.history.forward(exists).is_some() } else { self.history.back(exists).is_some() };
@@ -1035,33 +1042,24 @@ impl Workspace {
         .detach();
     }
 
-    /// Edit board.yml…: the board's file opened in the app you edit it with (written first for a
-    /// board on the defaults), off the UI thread; one that cannot be is said.
-    fn edit_board_file(&mut self, cx: &mut Context<Self>) {
+    /// Edit board.yml…: the window shows the board's file in Atelier's editor, as opening a task
+    /// shows its space. A board on the defaults gets its file written first, off the UI thread;
+    /// one that cannot be is said.
+    fn edit_board_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(board) = self.board_shown(cx) else { return };
         let root = self.model.read(cx).root().to_path_buf();
-        let opener = self.machine.opener.clone();
-        let opening = cx.background_executor().spawn(async move {
-            let path = ops::board_file_to_edit(&root, &board).map_err(|e| e.to_string())?;
-            let (program, args) = opener.split_first().ok_or("no way to open a file is set")?;
-            let opened = std::process::Command::new(program).args(args).arg(&path).output();
-            match opened {
-                Ok(out) if out.status.success() => Ok(()),
-                Ok(out) => {
-                    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    Err(if said.is_empty() { format!("its opener {}", out.status) } else { said })
-                }
-                Err(e) => Err(e.to_string()),
-            }
-            .map_err(|why| format!("{}: {why}", path.display()))
-        });
-        cx.spawn(async move |this, cx| {
-            if let Err(why) = opening.await {
-                let _ = this.update(cx, |workspace, cx| {
-                    workspace.note = Some(Note::Done { said: "board.yml not opened".into(), failed: Some(why) });
+        let name = board.name().to_string();
+        let writing = cx.background_executor().spawn(async move { ops::board_file_to_edit(&root, &board) });
+        cx.spawn_in(window, async move |this, cx| {
+            let written = writing.await;
+            let _ = this.update_in(cx, |workspace, window, cx| match written {
+                Ok(_) => workspace.go(Location::BoardFile(name), window, cx),
+                Err(why) => {
+                    workspace.note =
+                        Some(Note::Done { said: "board.yml not opened".into(), failed: Some(why.to_string()) });
                     cx.notify();
-                });
-            }
+                }
+            });
         })
         .detach();
     }
@@ -1087,6 +1085,17 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// ⌘W on a board's file, saved or let go: closed, and back where you came from, as ⌘[ goes
+    /// (so ⌘] opens it again); its board when nothing is behind it.
+    fn close_board_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Location::BoardFile(board) = self.current().clone() else { return };
+        self.board_files.remove(&board);
+        self.step(false, window, cx);
+        if self.current() == &Location::BoardFile(board.clone()) {
+            self.go(Location::Board(board), window, cx);
+        }
     }
 
     /// Tries the delete that failed again (the status bar's retry).
@@ -1135,6 +1144,15 @@ impl Workspace {
             Location::Board(board) => {
                 self.board.update(cx, |view, cx| view.open(&board, cx));
                 window.focus(&self.board.focus_handle(cx), cx);
+            }
+            Location::BoardFile(board) => {
+                self.board.update(cx, |view, cx| view.open(&board, cx));
+                let path = self.model.read(cx).root().join(atelier_core::vault::config_path(&board));
+                let reader = self
+                    .board_files
+                    .entry(board)
+                    .or_insert_with(|| cx.new(|cx| ReaderView::new(path, "board.yml".into(), None, None, window, cx)));
+                window.focus(&reader.focus_handle(cx), cx);
             }
             Location::Space(task) => {
                 self.remember(&task, cx);
@@ -1433,6 +1451,23 @@ impl Render for Workspace {
         let screen = match self.current() {
             Location::Space(task) => self.spaces.get(task).cloned().map(|space| space.into_any_element()),
             Location::SignOff(task) => self.sign_offs.get(task).map(|(view, _)| view.clone().into_any_element()),
+            // In the window as a space's one pane: its ⌘S and ⌘W, a space's keys.
+            Location::BoardFile(board) => self.board_files.get(board).map(|reader| {
+                let (saving, closing) = (reader.clone(), reader.clone());
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .key_context("Space")
+                    .on_action(move |_: &Save, _, cx| saving.update(cx, |reader, cx| reader.save(cx)))
+                    .on_action(cx.listener(move |workspace, _: &CloseTab, window, cx| {
+                        if closing.update(cx, |reader, cx| reader.ask_to_close(cx)) {
+                            workspace.close_board_file(window, cx);
+                        }
+                    }))
+                    .child(reader.clone())
+                    .into_any_element()
+            }),
             Location::Board(_) => None,
         };
         // A space and a sign-off run edge to edge, with their own padding; the board has the
@@ -1538,8 +1573,6 @@ mod tests {
             clones: vault.0.join("clones.json"),
             hooks_shell: vec!["/bin/sh".into(), "-c".into()],
             hook_defaults: vault.0.join("hooks.yml"),
-            // Nothing launched by a test.
-            opener: vec!["/usr/bin/true".into()],
         };
         let (workspace, cx) = cx.add_window_view(|window, cx| Workspace::new(model, machine, start, window, cx));
         settle(cx);
@@ -2176,29 +2209,95 @@ mod tests {
         assert_eq!(said_done(&workspace, cx), Some(said));
     }
 
-    #[gpui::test]
-    fn edit_board_yml_opens_the_board_s_file_writing_it_first_on_the_defaults(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(FILES);
-        let (workspace, cx) = workspace(cx, &vault, None);
+    /// Edit board.yml… chosen in a column's menu, and the window there.
+    fn edit_board_file(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
         let board = workspace.read_with(cx, |w, _| w.board.clone());
-        let file = vault.0.join("boards/b/board.yml");
         board.update(cx, |_, cx| cx.emit(crate::board::EditBoardFile("b".into())));
         assert!(
             (0..300).any(|_| {
                 settle(cx);
-                file.exists()
+                here(workspace, cx) == Location::BoardFile("b".into())
             }),
-            "a board on the defaults gets its file"
+            "the window shows the board's file"
         );
-        assert_eq!(workspace.read_with(cx, |w, _| w.note.clone()), None, "opened: nothing to say");
-        workspace.update(cx, |w, _| w.machine.opener = vec!["/usr/bin/false".into()]);
-        board.update(cx, |_, cx| cx.emit(crate::board::EditBoardFile("b".into())));
-        let said = said_done(&workspace, cx);
-        let failed = Some(Note::Done {
-            said: "board.yml not opened".into(),
-            failed: Some(format!("{}: its opener exit status: 1", file.display())),
-        });
-        assert_eq!(said, failed);
+    }
+
+    /// The board's file, as its editor holds it once read.
+    fn board_file_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+        workspace.read_with(cx, |w, cx| {
+            let reader = w.board_files.get("b")?;
+            reader.read(cx).content().is_some().then(|| reader.read(cx).editor().read(cx).value().to_string())
+        })
+    }
+
+    #[gpui::test]
+    fn edit_board_yml_opens_it_in_the_window_where_command_s_saves_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        edit_board_file(&workspace, cx);
+        let defaults = "columns: [todo, in-progress, review, done]\n";
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                board_file_text(&workspace, cx).as_deref() == Some(defaults)
+            }),
+            "a board on the defaults gets its file, read into Atelier's editor"
+        );
+        cx.simulate_input("# ours\n");
+        cx.simulate_keystrokes("cmd-s");
+        let file = vault.0.join("boards/b/board.yml");
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                std::fs::read_to_string(&file).is_ok_and(|text| text == format!("# ours\n{defaults}"))
+            }),
+            "saved"
+        );
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()), "⌘W: back to the board");
+        cx.simulate_keystrokes("cmd-]");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::BoardFile("b".into()), "and forward to it again");
+        cx.simulate_keystrokes("cmd-[");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()), "⌘[ too");
+    }
+
+    #[gpui::test]
+    fn the_board_s_file_with_changes_not_saved_asks_before_command_w_leaves_them(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        edit_board_file(&workspace, cx);
+        assert!((0..300).any(|_| {
+            settle(cx);
+            board_file_text(&workspace, cx).is_some()
+        }));
+        cx.simulate_input("# not yet\n");
+        settle(cx);
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::BoardFile("b".into()), "asked first");
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()), "the second closes it");
+        let file = std::fs::read_to_string(vault.0.join("boards/b/board.yml")).unwrap();
+        assert!(!file.contains("not yet"), "without them");
+    }
+
+    #[gpui::test]
+    fn a_window_left_on_a_board_s_file_opens_there_its_board_behind(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        std::fs::write(vault.0.join("boards/b/board.yml"), "columns: [todo, done]\n").unwrap();
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::BoardFile("b".into())));
+        assert_eq!(here(&workspace, cx), Location::BoardFile("b".into()));
+        assert!((0..300).any(|_| {
+            settle(cx);
+            board_file_text(&workspace, cx).as_deref() == Some("columns: [todo, done]\n")
+        }));
+        cx.simulate_keystrokes("cmd-[");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()));
     }
 
     #[gpui::test]
