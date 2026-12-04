@@ -15,7 +15,7 @@ pub const FONTS: [&[u8]; 2] = [
 /// small ones hand-tuned, so macOS picks the right one wherever it draws it.
 pub const APP_ICON: &[u8] = include_bytes!("../icon/AppIcon.icns");
 
-const ICONS: [(&str, &[u8]); 6] = [
+const ICONS: [(&str, &[u8]); 8] = [
     ("icons/sidebar.svg", include_bytes!("../assets/icons/sidebar.svg")),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
     ("icons/settings.svg", include_bytes!("../assets/icons/settings.svg")),
@@ -23,6 +23,9 @@ const ICONS: [(&str, &[u8]); 6] = [
     // A tab's `+` and close (`atelier-tabs`), drawn heavier than the 1.2 px of the others.
     ("icons/tab-plus.svg", include_bytes!("../assets/icons/tab-plus.svg")),
     ("icons/close.svg", include_bytes!("../assets/icons/close.svg")),
+    // The vault switcher's (`atelier-vault-menu`), and a column's `···` (`atelier-board-column-menu`).
+    ("icons/chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),
+    ("icons/more.svg", include_bytes!("../assets/icons/more.svg")),
 ];
 
 /// Icons by path, compiled into the binary: nothing to find on disk at run time.
@@ -72,6 +75,16 @@ mod tests {
         // 16 and 32 pt, hand-tuned with fewer holes (icon/README.md), through 512 pt at 2x.
         for kind in ["icp4", "icp5", "ic07", "ic08", "ic09", "ic10", "ic11", "ic12", "ic13", "ic14"] {
             assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
+        }
+    }
+
+    #[test]
+    fn every_icon_drawn_is_in_the_binary() {
+        // An icon not listed draws nothing, without a word: each file in the folder is listed.
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons");
+        for file in std::fs::read_dir(folder).unwrap() {
+            let name = format!("icons/{}", file.unwrap().file_name().to_string_lossy());
+            assert!(Assets.load(&name).unwrap().is_some(), "{name} is not in ICONS");
         }
     }
 }
