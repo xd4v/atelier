@@ -1515,6 +1515,18 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_sheet_s_cross_closes_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        settle(cx);
+        let cross = cx.debug_bounds("new-task-close").expect("the header's cross");
+        cx.simulate_click(cross.center(), Modifiers::default());
+        settle(cx);
+        assert!(!sheet_is_open(&workspace, cx));
+    }
+
+    #[gpui::test]
     fn a_branch_you_edit_stops_following_the_title_until_emptied(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);

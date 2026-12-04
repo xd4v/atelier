@@ -285,6 +285,10 @@ pub mod layout {
     pub const SHEET_RADIUS: f32 = S8;
     pub const SHEET_HEADER_HEIGHT: f32 = 40.0;
     pub const SHEET_HEADER_GAP: f32 = 12.0;
+    /// The header's close cross: its icon, and its button pulled right so the glyph lines up with
+    /// the sheet's padding (`margin-right: -8px`).
+    pub const SHEET_CLOSE_ICON: f32 = 12.0;
+    pub const SHEET_CLOSE_MARGIN: f32 = -8.0;
     pub const SHEET_PAD: f32 = S16;
     pub const SHEET_GAP: f32 = S16;
     /// The footer's padding: vertical, horizontal.
@@ -705,6 +709,13 @@ mod tests {
         assert_eq!(TAB_STRIP_HEIGHT, PANE_HEADER_PAD.0 * 2.0 + text::META * text::LINE_HEIGHT);
         assert_eq!((MENU_WIDTH, MENU_PAD, MENU_RADIUS, MENU_BELOW, MENU_ITEM_GAP), (260.0, 4.0, 6.0, 4.0, 16.0));
         assert_eq!((MENU_SHADOW, MENU_LABEL_PAD, MENU_RULE_MARGIN), ((16.0, 40.0, 0.45), (4.0, 10.0), 4.0));
+    }
+
+    #[test]
+    fn the_sheet_s_cross_lines_up_with_its_padding() {
+        use layout::*;
+        assert_eq!((SHEET_CLOSE_ICON, SHEET_CLOSE_MARGIN), (12.0, -8.0));
+        assert_eq!(ICON_BUTTON - SHEET_CLOSE_ICON, -2.0 * SHEET_CLOSE_MARGIN);
     }
 
     #[test]
