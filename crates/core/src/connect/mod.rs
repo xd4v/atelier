@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 pub use crate::agents::Harness;
 use crate::json::Json;
+
+pub mod server;
 use crate::quote::{first_word, shell_word};
 
 /// Whether a config has Atelier's hooks.
@@ -45,24 +47,35 @@ fn hooks(harness: Harness) -> &'static [(&'static str, Option<&'static str>, &'s
     }
 }
 
-/// What Atelier's hooks are, as the Agents tab lists them: each event (and the tool it matches),
-/// and the `atl status` word it says.
-pub fn described(harness: Harness) -> Vec<(String, &'static str)> {
-    match harness {
+/// What connecting adds, as the Agents tab lists it: each hook's event (and the tool it matches)
+/// and the `atl status` it runs, then Atelier's MCP server, and how its tools are trusted.
+pub fn described(harness: Harness) -> Vec<(String, String)> {
+    let said = |left: &str, right: String| (left.to_string(), right);
+    let mut lines: Vec<(String, String)> = match harness {
         Harness::Pi => vec![
-            ("agent_start".into(), "working"),
-            ("agent_settled".into(), "done"),
-            ("tool_execution_start · bash".into(), "running"),
-            ("tool_execution_end · bash".into(), "working"),
-        ],
+            ("agent_start", "working"),
+            ("agent_settled", "done"),
+            ("tool_execution_start \u{b7} bash", "running"),
+            ("tool_execution_end \u{b7} bash", "working"),
+        ]
+        .into_iter()
+        .map(|(event, word)| said(event, format!("atl status {word}")))
+        .collect(),
         harness => hooks(harness)
             .iter()
-            .map(|(event, matcher, word)| match matcher {
-                Some(matcher) => (format!("{event} \u{b7} {matcher}"), *word),
-                None => (event.to_string(), *word),
+            .map(|(event, matcher, word)| {
+                let event = matcher.map_or_else(|| event.to_string(), |matcher| format!("{event} \u{b7} {matcher}"));
+                (event, format!("atl status {word}"))
             })
             .collect(),
+    };
+    lines.push(said("mcp server atelier", "atl mcp".into()));
+    match harness {
+        Harness::Claude => lines.push(said("permissions.allow", TRUST.into())),
+        Harness::Codex => lines.push(said("tools approval", "approve".into())),
+        Harness::Pi => {}
     }
+    lines
 }
 
 /// The command a hook runs: Atelier's `atl`, by its full path (an agent's PATH may not have it).
@@ -90,9 +103,55 @@ fn fields(text: Option<&str>) -> Result<Vec<(String, Json)>, String> {
     }
 }
 
+/// Claude's permission for Atelier's own tools (David: trusted, they only change task files).
+const TRUST: &str = "mcp__atelier";
+
+/// Whether a config's `permissions.allow` trusts Atelier's tools.
+fn trusts(fields: &[(String, Json)]) -> bool {
+    let allow = fields.iter().find(|(key, _)| key == "permissions").and_then(|(_, p)| p.get("allow"));
+    allow.and_then(Json::as_array).is_some_and(|allow| allow.iter().any(|rule| rule.as_str() == Some(TRUST)))
+}
+
+/// Takes the trust in Atelier's tools out, with the `allow` and `permissions` it leaves empty.
+fn distrust(fields: &mut Vec<(String, Json)>) {
+    let Some(at) = fields.iter().position(|(key, _)| key == "permissions") else { return };
+    let Json::Object(permissions) = &mut fields[at].1 else { return };
+    let Some(allow_at) = permissions.iter().position(|(key, _)| key == "allow") else { return };
+    let Json::Array(allow) = &mut permissions[allow_at].1 else { return };
+    let had = allow.len();
+    allow.retain(|rule| rule.as_str() != Some(TRUST));
+    if allow.is_empty() && had > 0 {
+        permissions.remove(allow_at);
+        if permissions.is_empty() {
+            fields.remove(at);
+        }
+    }
+}
+
+/// Adds the trust in Atelier's tools to `permissions.allow`, once.
+fn trust(fields: &mut Vec<(String, Json)>) -> Result<(), String> {
+    if !fields.iter().any(|(key, _)| key == "permissions") {
+        fields.push(("permissions".into(), Json::Object(Vec::new())));
+    }
+    let Some((_, Json::Object(permissions))) = fields.iter_mut().find(|(key, _)| key == "permissions") else {
+        return Err("its `permissions` is not a JSON object".into());
+    };
+    if !permissions.iter().any(|(key, _)| key == "allow") {
+        permissions.push(("allow".into(), Json::Array(Vec::new())));
+    }
+    let Some((_, Json::Array(allow))) = permissions.iter_mut().find(|(key, _)| key == "allow") else {
+        return Err("its `permissions.allow` is not a JSON list".into());
+    };
+    if !allow.iter().any(|rule| rule.as_str() == Some(TRUST)) {
+        allow.push(Json::str(TRUST));
+    }
+    Ok(())
+}
+
 /// Takes Atelier's hook handlers out, with the groups, events and `hooks` they leave empty (and
-/// only those: an empty list of yours stays).
+/// only those: an empty list of yours stays), and its trust in Atelier's tools.
 fn strip(fields: &mut Vec<(String, Json)>) {
+    distrust(fields);
     let Some(at) = fields.iter().position(|(key, _)| key == "hooks") else { return };
     let Json::Object(events) = &mut fields[at].1 else { return };
     let mut emptied = false;
@@ -150,6 +209,9 @@ pub fn add_hooks(text: Option<&str>, atl: &Path, harness: Harness) -> Result<Str
         group.push(("hooks".to_string(), Json::Array(vec![handler])));
         groups.push(Json::Object(group));
     }
+    if harness == Harness::Claude {
+        trust(&mut fields)?;
+    }
     Ok(written(fields))
 }
 
@@ -179,9 +241,13 @@ pub fn hooked(text: Option<&str>, atl: &Path, harness: Harness) -> Hooked {
         }
     }
     let here = atl.to_string_lossy();
+    // Claude trusts Atelier's tools in the same file; Codex in its config.toml.
+    let trusted = harness != Harness::Claude || trusts(&fields);
     match () {
-        _ if found.is_empty() => Hooked::No,
-        _ if found.len() == hooks(harness).len() && found.iter().all(|program| *program == here) => Hooked::Yes,
+        _ if found.is_empty() && (harness != Harness::Claude || !trusted) => Hooked::No,
+        _ if found.len() == hooks(harness).len() && trusted && found.iter().all(|program| *program == here) => {
+            Hooked::Yes
+        }
         // Some of ours missing, or for an `atl` elsewhere: connecting again makes it whole.
         _ => Hooked::Stale,
     }
@@ -305,6 +371,17 @@ pub struct Profile {
     pub folder: PathBuf,
 }
 
+/// What connecting puts in an agent's config, a file each: its hooks (the dot), and Atelier's MCP
+/// server (its tools), which Claude Code is given through its own command instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Piece {
+    Hooks,
+    Server,
+}
+
+/// How long Claude's own `claude mcp` may take.
+const CLAUDE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 impl Profile {
     /// Its name beside the agent's when not the default: `personal` for `~/.claude-personal`.
     pub fn label(&self) -> Option<String> {
@@ -314,58 +391,125 @@ impl Profile {
         name.strip_prefix(&default)?.strip_prefix('-').map(String::from)
     }
 
-    /// The file Atelier writes in it.
+    /// The file its hooks are in.
     pub fn file(&self) -> PathBuf {
+        self.file_of(Piece::Hooks)
+    }
+
+    /// Every file connecting writes in, or has the agent write in: for the Agents tab.
+    pub fn files(&self) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = self.pieces().iter().map(|piece| self.file_of(*piece)).collect();
+        if self.harness == Harness::Claude {
+            files.push(self.claude_json());
+        }
+        files
+    }
+
+    /// What connecting writes in files of its own: Claude Code's server goes through `claude`.
+    fn pieces(&self) -> &'static [Piece] {
         match self.harness {
-            Harness::Claude => self.folder.join("settings.json"),
-            Harness::Codex => self.folder.join("hooks.json"),
-            Harness::Pi => self.folder.join("extensions").join("atelier.ts"),
+            Harness::Claude => &[Piece::Hooks],
+            Harness::Pi | Harness::Codex => &[Piece::Hooks, Piece::Server],
         }
     }
 
-    /// Where its file's bytes are: through a link to it (a config kept in a dotfiles repo), the
+    fn file_of(&self, piece: Piece) -> PathBuf {
+        match (self.harness, piece) {
+            (Harness::Claude, _) => self.folder.join("settings.json"),
+            (Harness::Codex, Piece::Hooks) => self.folder.join("hooks.json"),
+            (Harness::Codex, Piece::Server) => self.folder.join("config.toml"),
+            (Harness::Pi, Piece::Hooks) => self.folder.join("extensions").join("atelier.ts"),
+            (Harness::Pi, Piece::Server) => self.folder.join("mcp.json"),
+        }
+    }
+
+    /// Where a file's bytes are: through a link to it (a config kept in a dotfiles repo), the
     /// file linked to, so a write leaves the link a link.
-    fn target(&self) -> PathBuf {
-        let file = self.file();
+    fn target(&self, piece: Piece) -> PathBuf {
+        let file = self.file_of(piece);
         std::fs::canonicalize(&file).unwrap_or(file)
     }
 
-    /// The file's text; `None` when there is none.
-    fn read(&self) -> Result<Option<String>, String> {
-        match std::fs::read_to_string(self.file()) {
-            Ok(text) => Ok(Some(text)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("cannot read {}: {e}", self.file().display())),
-        }
+    /// A file's text; `None` when there is none.
+    fn read(&self, piece: Piece) -> Result<Option<String>, String> {
+        read_text(&self.file_of(piece))
     }
 
-    /// Whether it has Atelier's hooks, for this `atl`. Reads the disk.
-    pub fn state(&self, atl: &Path) -> Result<Hooked, String> {
-        let text = self.read()?;
-        Ok(match self.harness {
-            Harness::Pi => match text {
+    /// Whether a file of it has what connecting puts there, for this `atl`.
+    fn state_of(&self, piece: Piece, text: Option<&str>, atl: &Path) -> Result<Hooked, String> {
+        let state = match (self.harness, piece) {
+            (Harness::Pi, Piece::Hooks) => Ok(match text {
                 None => Hooked::No,
                 Some(text) if text == pi_extension(atl) => Hooked::Yes,
                 Some(_) => Hooked::Stale,
-            },
-            harness => hooked(text.as_deref(), atl, harness),
-        })
+            }),
+            (harness, Piece::Hooks) => Ok(hooked(text, atl, harness)),
+            (Harness::Codex, Piece::Server) => server::toml_state(text, atl),
+            (_, Piece::Server) => server::json_state(text, &server::pi_entry(atl)),
+        };
+        state.map_err(|why| format!("{}: {why}", self.file_of(piece).display()))
     }
 
-    /// Adds Atelier's hooks. Before the first write, the file as it was (or that there was none) is
-    /// kept in `backups`, with what was written; connecting again changes nothing.
+    /// A file's text with what connecting puts there.
+    fn added(&self, piece: Piece, text: Option<&str>, atl: &Path) -> Result<String, String> {
+        let added = match (self.harness, piece) {
+            (Harness::Pi, Piece::Hooks) => Ok(pi_extension(atl)),
+            (harness, Piece::Hooks) => add_hooks(text, atl, harness),
+            (Harness::Codex, Piece::Server) => server::add_toml(text, atl),
+            (_, Piece::Server) => server::add_json(text, server::pi_entry(atl)),
+        };
+        added.map_err(|why| format!("{} was left as it is: {why}", self.file_of(piece).display()))
+    }
+
+    /// A file's text without what connecting put there: `None`, the file goes (pi's extension).
+    fn removed(&self, piece: Piece, text: &str) -> Result<Option<String>, String> {
+        let removed = match (self.harness, piece) {
+            (Harness::Pi, Piece::Hooks) => Ok(None),
+            (_, Piece::Hooks) => remove_hooks(text).map(Some),
+            (Harness::Codex, Piece::Server) => Ok(Some(server::remove_toml(text))),
+            (_, Piece::Server) => server::remove_json(text).map(Some),
+        };
+        removed.map_err(|why| format!("{} was left as it is: {why}", self.file_of(piece).display()))
+    }
+
+    /// Whether its files have what connecting writes in them, for this `atl`. Reads the disk.
+    pub fn state(&self, atl: &Path) -> Result<Hooked, String> {
+        let states = self.pieces().iter().map(|piece| self.state_of(*piece, self.read(*piece)?.as_deref(), atl));
+        Ok(together(states.collect::<Result<Vec<_>, _>>()?))
+    }
+
+    /// Writes its hooks, and for pi and Codex Atelier's tools, in their files. Before the first
+    /// write of each, the file as it was (or that there was none) is kept in `backups`, with what
+    /// was written; connecting again changes nothing.
     pub fn connect(&self, atl: &Path, backups: &Path) -> Result<(), String> {
         self.connect_with(atl, backups, &mut || {})
     }
 
-    /// `connect`, with `meanwhile` run between each read of the file and its write: where an
-    /// agent rewriting its own config lands, for tests.
+    /// `connect`, with `meanwhile` run between each read of a file and its write: where an agent
+    /// rewriting its own config lands, for tests.
     fn connect_with(&self, atl: &Path, backups: &Path, meanwhile: &mut dyn FnMut()) -> Result<(), String> {
-        if self.state(atl)? == Hooked::Yes {
+        // Each file read first, and nothing written if one of them refuses (a server not ours).
+        for piece in self.pieces() {
+            self.state_of(*piece, self.read(*piece)?.as_deref(), atl)?;
+        }
+        for piece in self.pieces() {
+            self.connect_piece(*piece, atl, backups, meanwhile)?;
+        }
+        Ok(())
+    }
+
+    fn connect_piece(
+        &self,
+        piece: Piece,
+        atl: &Path,
+        backups: &Path,
+        meanwhile: &mut dyn FnMut(),
+    ) -> Result<(), String> {
+        if self.state_of(piece, self.read(piece)?.as_deref(), atl)? == Hooked::Yes {
             return Ok(());
         }
-        let file = self.file();
-        let record = self.record(backups);
+        let file = self.file_of(piece);
+        let record = self.record(piece, backups);
         // A backup kept by an earlier connect (an atl since moved) is the one to go back to.
         let earlier = Record::load(&record)?;
         let folder = file.parent().unwrap_or(&self.folder);
@@ -373,18 +517,14 @@ impl Profile {
         // The agent may rewrite its config while we do (a `/model` switch): written only over what
         // was read, else read again, a few times.
         let mut attempt = || -> Result<bool, String> {
-            let current = self.read()?;
-            let written = match self.harness {
-                Harness::Pi => pi_extension(atl),
-                harness => add_hooks(current.as_deref(), atl, harness)
-                    .map_err(|why| format!("{} was left as it is: {why}", file.display()))?,
-            };
+            let current = self.read(piece)?;
+            let written = self.added(piece, current.as_deref(), atl)?;
             let original = earlier.as_ref().map_or(current.clone(), |earlier| earlier.original.clone());
             // The backup first: a config is never changed without it.
             private_backups(backups, &record)?;
             let kept = Record { file: file.clone(), original, made_folder, written: written.clone() };
             write_file(&record, &kept.to_json())?;
-            let target = self.target();
+            let target = self.target(piece);
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
             }
@@ -419,17 +559,24 @@ impl Profile {
         Err(failed)
     }
 
-    /// Takes Atelier's hooks out. If the file is still exactly what Atelier wrote, it goes back as
-    /// it was, byte for byte (or goes, if there was none); if something changed it since, only
-    /// Atelier's hooks come out and the rest stays.
+    /// Takes out what connecting wrote. A file still exactly as Atelier wrote it goes back as it
+    /// was, byte for byte (or goes, if there was none); one something changed since keeps the
+    /// change, and only what Atelier put there comes out.
     pub fn disconnect(&self, backups: &Path) -> Result<(), String> {
         self.disconnect_with(backups, &mut || {})
     }
 
-    /// `disconnect`, with `meanwhile` run between each read of the file and its write.
+    /// `disconnect`, with `meanwhile` run between each read of a file and its write.
     fn disconnect_with(&self, backups: &Path, meanwhile: &mut dyn FnMut()) -> Result<(), String> {
-        let file = self.file();
-        let record = self.record(backups);
+        // Each file on its own: one that cannot be given back does not keep the others.
+        let failed: Vec<String> =
+            self.pieces().iter().filter_map(|piece| self.disconnect_piece(*piece, backups, meanwhile).err()).collect();
+        if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
+    }
+
+    fn disconnect_piece(&self, piece: Piece, backups: &Path, meanwhile: &mut dyn FnMut()) -> Result<(), String> {
+        let file = self.file_of(piece);
+        let record = self.record(piece, backups);
         let kept = Record::load(&record)?;
         let remove = |path: &Path| match std::fs::remove_file(path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("cannot remove {}: {e}", path.display())),
@@ -437,19 +584,18 @@ impl Profile {
         };
         let mut done = false;
         for _ in 0..ATTEMPTS {
-            let current = self.read()?;
+            let current = self.read(piece)?;
             let next = match (&kept, &current) {
                 (Some(kept), Some(current)) if *current == kept.written => kept.original.clone(),
                 (_, None) => None,
-                (_, Some(_)) if self.harness == Harness::Pi => None,
-                (_, Some(current)) => {
-                    Some(remove_hooks(current).map_err(|why| format!("{} was left as it is: {why}", file.display()))?)
-                }
+                (_, Some(current)) => self.removed(piece, current)?,
             };
             meanwhile();
             done = match (next, &current) {
-                (Some(text), _) => crate::fs::write_if_unchanged(&self.target(), current.as_deref(), text.as_bytes()),
-                (None, Some(current)) => crate::fs::remove_if_unchanged(&self.target(), current),
+                (Some(text), _) => {
+                    crate::fs::write_if_unchanged(&self.target(piece), current.as_deref(), text.as_bytes())
+                }
+                (None, Some(current)) => crate::fs::remove_if_unchanged(&self.target(piece), current),
                 (None, None) => Ok(true),
             }
             .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
@@ -469,11 +615,118 @@ impl Profile {
         remove(&record)
     }
 
-    /// Where its backup is kept: named after the harness and the folder.
-    fn record(&self, backups: &Path) -> PathBuf {
+    /// Where Claude Code keeps its MCP servers: `~/.claude.json` for the default profile, else
+    /// `.claude.json` in the profile's folder.
+    fn claude_json(&self) -> PathBuf {
+        match self.label() {
+            None => self.folder.parent().unwrap_or(&self.folder).join(".claude.json"),
+            Some(_) => self.folder.join(".claude.json"),
+        }
+    }
+
+    /// Whether Claude Code has Atelier's server, for this `atl` (only read: that file is
+    /// Claude's own, rewritten as it runs). Other agents have it in their files (`state`).
+    fn registered(&self, atl: &Path) -> Result<Hooked, String> {
+        let path = self.claude_json();
+        server::json_state(read_text(&path)?.as_deref(), &server::entry(atl))
+            .map_err(|why| format!("{}: {why}", path.display()))
+    }
+
+    /// Runs Claude Code's own `claude` on this profile.
+    fn claude(&self, program: &Path, args: &[&str]) -> Result<(), String> {
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        match self.label() {
+            None => command.env_remove(Harness::Claude.profile_var()),
+            Some(_) => command.env(Harness::Claude.profile_var(), &self.folder),
+        };
+        let said = format!("claude {}", args[..2].join(" "));
+        match crate::process::output_within(command, CLAUDE_TIMEOUT) {
+            Ok(Some(out)) if out.status.success() => Ok(()),
+            Ok(Some(out)) => Err(format!("{said} failed: {}", String::from_utf8_lossy(&out.stderr).trim())),
+            Ok(None) => Err(format!("{said} did not answer within {}s", CLAUDE_TIMEOUT.as_secs())),
+            Err(e) => Err(format!("cannot run {}: {e}", program.display())),
+        }
+    }
+
+    /// Whether it has everything connecting gives: its hooks, and Atelier's tools.
+    pub fn linked(&self, atl: &Path) -> Result<Hooked, String> {
+        let files = self.state(atl)?;
+        Ok(match self.harness {
+            Harness::Claude => together(vec![files, self.registered(atl)?]),
+            _ => files,
+        })
+    }
+
+    /// Connects everything: its hooks, and Atelier's tools (Claude Code's through its own
+    /// `program`, found where your shell finds it). Nothing at all if an `atelier` server is not
+    /// ours.
+    pub fn link(&self, atl: &Path, backups: &Path, program: Option<&Path>) -> Result<(), String> {
+        if self.harness != Harness::Claude {
+            return self.connect(atl, backups);
+        }
+        let registered = self.registered(atl)?;
+        self.connect(atl, backups)?;
+        let Some(program) = program else {
+            return Err("Claude Code was not found where your shell looks, so it cannot be given Atelier's tools: \
+                        connect again once it is"
+                .into());
+        };
+        let entry = server::entry(atl).to_string();
+        if registered == Hooked::Stale {
+            self.claude(program, &["mcp", "remove", "--scope", "user", server::NAME])?;
+        }
+        if registered != Hooked::Yes {
+            self.claude(program, &["mcp", "add-json", "--scope", "user", server::NAME, &entry])?;
+        }
+        Ok(())
+    }
+
+    /// Disconnects everything `link` connected; what cannot be taken out is said, and the rest is.
+    pub fn unlink(&self, backups: &Path, program: Option<&Path>) -> Result<(), String> {
+        let mut failed: Vec<String> = self.disconnect(backups).err().into_iter().collect();
+        if self.harness == Harness::Claude {
+            // Ours for any `atl`: the one connected may have moved since.
+            let ours = matches!(self.registered(Path::new("")), Ok(Hooked::Stale | Hooked::Yes));
+            match program {
+                Some(program) if ours => {
+                    failed.extend(self.claude(program, &["mcp", "remove", "--scope", "user", server::NAME]).err());
+                }
+                None if ours => failed.push(format!(
+                    "Claude Code was not found where your shell looks, so its `atelier` server stays in {}",
+                    self.claude_json().display()
+                )),
+                _ => {}
+            }
+        }
+        if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
+    }
+
+    /// Where a file's backup is kept: named after the harness and the folder (and the server's
+    /// file, after them).
+    fn record(&self, piece: Piece, backups: &Path) -> PathBuf {
         let folder: String =
             self.folder.to_string_lossy().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
-        backups.join(format!("{}{folder}.json", self.harness.name()))
+        let piece = if piece == Piece::Server { "-server" } else { "" };
+        backups.join(format!("{}{folder}{piece}.json", self.harness.name()))
+    }
+}
+
+/// How several files stand together: connected only if all are, not if none is.
+fn together(states: Vec<Hooked>) -> Hooked {
+    match () {
+        _ if states.iter().all(|state| *state == Hooked::Yes) => Hooked::Yes,
+        _ if states.iter().all(|state| *state == Hooked::No) => Hooked::No,
+        _ => Hooked::Stale,
+    }
+}
+
+/// A file's text; `None` when there is none.
+fn read_text(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
     }
 }
 
@@ -737,13 +990,20 @@ mod tests {
 
     #[test]
     fn the_agents_tab_lists_each_hook_and_names_each_profile() {
+        let line = |left: &str, right: &str| (left.to_string(), right.to_string());
         let claude = described(Harness::Claude);
-        assert_eq!(claude[0], ("UserPromptSubmit".to_string(), "working"));
-        assert!(claude.contains(&("PreToolUse \u{b7} Bash".to_string(), "running")));
+        assert_eq!(claude[0], line("UserPromptSubmit", "atl status working"));
+        assert!(claude.contains(&line("PreToolUse \u{b7} Bash", "atl status running")));
         // A prompt is a wait the moment it shows; after any tool (an approved edit), it works again.
-        assert!(claude.contains(&("PermissionRequest".to_string(), "waiting")));
-        assert!(claude.contains(&("PostToolUse".to_string(), "working")));
-        assert_eq!(described(Harness::Pi)[1], ("agent_settled".to_string(), "done"));
+        assert!(claude.contains(&line("PermissionRequest", "atl status waiting")));
+        assert!(claude.contains(&line("PostToolUse", "atl status working")));
+        // Its tools, and their trust.
+        assert!(claude.contains(&line("mcp server atelier", "atl mcp")));
+        assert!(claude.contains(&line("permissions.allow", "mcp__atelier")));
+        assert!(described(Harness::Codex).contains(&line("tools approval", "approve")));
+        let pi = described(Harness::Pi);
+        assert_eq!(pi[1], line("agent_settled", "atl status done"));
+        assert_eq!(pi.last(), Some(&line("mcp server atelier", "atl mcp")), "pi asks no permissions");
         let profile = |harness, folder: &str| Profile { harness, folder: PathBuf::from(folder) };
         assert_eq!(profile(Harness::Claude, "/Users/me/.claude").label(), None);
         assert_eq!(profile(Harness::Claude, "/Users/me/.claude-personal").label().as_deref(), Some("personal"));
@@ -801,7 +1061,7 @@ mod tests {
             Json::Object(fields) => fields.iter().map(|(key, _)| key.as_str()).collect(),
             _ => panic!(),
         };
-        assert_eq!(keys, ["model", "hooks", "env"]);
+        assert_eq!(keys, ["model", "hooks", "env", "permissions"], "yours in order, a new one of ours after");
         let stop = config.get("hooks").unwrap().get("Stop").unwrap().as_array().unwrap();
         assert_eq!(stop.len(), 2, "yours first, then ours");
         assert_eq!(stop[0], json(r#"{ "hooks": [ { "type": "command", "command": "say done" } ] }"#));
@@ -835,6 +1095,24 @@ mod tests {
         let now = add_hooks(Some(&older), atl(), Harness::Claude).unwrap();
         assert_eq!(hooked(Some(&now), atl(), Harness::Claude), Hooked::Yes);
         assert_eq!(json(&now), json(&add_hooks(Some(r#"{"model": "opus"}"#), atl(), Harness::Claude).unwrap()));
+    }
+
+    #[test]
+    fn claude_trusts_atelier_s_tools_beside_yours_and_forgets_only_that() {
+        let yours = r#"{"permissions": {"allow": ["Bash(git status)"], "defaultMode": "auto"}}"#;
+        let added = add_hooks(Some(yours), atl(), Harness::Claude).unwrap();
+        let allow = json(&added).get("permissions").and_then(|p| p.get("allow")).cloned().unwrap();
+        assert_eq!(allow, Json::strs(["Bash(git status)", "mcp__atelier"]));
+        assert_eq!(add_hooks(Some(&added), atl(), Harness::Claude).unwrap(), added, "once");
+        assert_eq!(json(&remove_hooks(&added).unwrap()), json(yours), "yours kept, ours out");
+        // Hooked, but not trusting the tools: an older Atelier's, to connect again.
+        let mut fields = super::fields(Some(&added)).unwrap();
+        fields.retain(|(key, _)| key != "permissions");
+        assert_eq!(hooked(Some(&written(fields)), atl(), Harness::Claude), Hooked::Stale);
+        // Codex trusts them in its own config.toml table: none here.
+        let codex = add_hooks(None, atl(), Harness::Codex).unwrap();
+        assert!(json(&codex).get("permissions").is_none());
+        assert_eq!(hooked(Some(&codex), atl(), Harness::Codex), Hooked::Yes);
     }
 
     #[test]

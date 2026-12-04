@@ -71,6 +71,20 @@ fn an_agent_in_a_task_s_pane_moves_its_task_to_review_over_mcp() {
 }
 
 #[test]
+fn an_empty_atelier_vault_is_no_vault_said() {
+    let home = Vault::new();
+    fs::create_dir_all(&home.0).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+        .args(["board", "list"])
+        .env("ATELIER_VAULT", "")
+        .env("HOME", &home.0)
+        .output()
+        .unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains(&format!("no vault at {}", home.0.join("Atelier").display())), "{err}");
+}
+
+#[test]
 fn a_board_and_a_task_from_start_to_finish() {
     let vault = Vault::new();
     assert_eq!(
