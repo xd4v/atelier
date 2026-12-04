@@ -14,6 +14,7 @@ pub mod connect;
 pub mod date;
 pub mod delete;
 pub mod distil;
+pub mod drafts;
 pub mod fs;
 pub mod fuzzy;
 pub mod git;
