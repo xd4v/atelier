@@ -269,7 +269,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | New Claude Code tab | ⌥⌘T |
   | Open a file in a tab | ⌘O |
   | Tab 1 to 9 | ⌃1 to ⌃9 |
-  | In a terminal, the caret a word back / forward, to the line's start / end (as Terminal.app, cmux and VS Code send them: `ESC b` / `ESC f`, `⌃A` / `⌃E`) | ⌥← / ⌥→, ⌘← / ⌘→ |
+  | In a terminal, the caret a word back / forward, to the line's start / end; delete a word, to the line's start (as Terminal.app, cmux and VS Code send them: `ESC b` / `ESC f`, `⌃A` / `⌃E`, `ESC DEL`, `⌃U`) | ⌥← / ⌥→, ⌘← / ⌘→, ⌥⌫, ⌘⌫ |
   | Move tab left / right in its strip | ⌥⇧⌘[ / ⌥⇧⌘] |
   | Move tab to the pane left / right / up / down | ⌥⇧⌘ + arrow |
   | Focus left / right (through tabs, then panes) / up / down | ⌥⌘← / ⌥⌘→ / ⌥⌘↑ / ⌥⌘↓ |

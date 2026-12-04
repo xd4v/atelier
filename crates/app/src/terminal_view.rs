@@ -1545,8 +1545,8 @@ fn blinks(focused: bool, window_active: bool, reduce_motion: bool, running: bool
 }
 
 /// The terminal key a keystroke names, if any. Command combinations are the app's shortcuts.
-/// ⌥← / ⌥→ and ⌘← / ⌘→ move the caret as they do in any Mac terminal (`keys::caret`), with only
-/// that modifier held: ⌥⌘← / ⌥⌘→ stay the space's (focus a pane).
+/// ⌥← / ⌥→ and ⌘← / ⌘→ move the caret and ⌘⌫ deletes to the line's start, as in any Mac terminal
+/// (`keys::caret`), with only that modifier held: ⌥⌘← / ⌥⌘→ stay the space's (focus a pane).
 fn caret_key(keystroke: &Keystroke) -> Option<&'static [u8]> {
     let held = keystroke.modifiers;
     if held.shift || held.control || held.function {
@@ -1555,6 +1555,7 @@ fn caret_key(keystroke: &Keystroke) -> Option<&'static [u8]> {
     let key = match keystroke.key.as_str() {
         "left" => Key::Left,
         "right" => Key::Right,
+        "backspace" => Key::Backspace,
         _ => return None,
     };
     keys::caret(key, held.alt, held.platform)
@@ -1905,6 +1906,14 @@ mod tests {
         cx.simulate_keystrokes("alt-left alt-right cmd-left cmd-right enter");
         // `cat -v` says each byte it read: ESC b, ESC f, ⌃A, ⌃E.
         assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains("^[b^[f^A^E")), "{}", screen(&view, cx));
+        // ⌘⌫ is ⌃U, which deletes the line typed so far: here the PTY's own line editing does, so
+        // `cat` only ever reads what came after it.
+        cx.simulate_input("gone");
+        cx.simulate_keystrokes("cmd-backspace");
+        cx.simulate_input("kept");
+        cx.simulate_keystrokes("enter");
+        assert!(wait_for(&view, cx, |view, cx| screen(view, cx).matches("kept").count() == 2), "{}", screen(&view, cx));
+        assert!(!screen(&view, cx).contains("gonekept"), "{}", screen(&view, cx));
     }
 
     #[gpui::test]
@@ -2067,6 +2076,7 @@ mod tests {
         assert_eq!(caret("alt-right"), Some(&b"\x1bf"[..]));
         assert_eq!(caret("cmd-left"), Some(&b"\x01"[..]));
         assert_eq!(caret("cmd-right"), Some(&b"\x05"[..]));
+        assert_eq!(caret("cmd-backspace"), Some(&b"\x15"[..]));
         for others in ["alt-cmd-left", "shift-alt-left", "ctrl-alt-left", "left", "alt-up"] {
             assert_eq!(caret(others), None, "{others}");
         }
