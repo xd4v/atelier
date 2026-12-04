@@ -70,6 +70,7 @@ fn ten_thousand_tasks_search_within_budget() {
     use atelier_core::search::{cards, read, search};
     const READ_BUDGET: Duration = Duration::from_millis(200);
     const SEARCH_BUDGET: Duration = Duration::from_millis(30);
+    const CARDS_BUDGET: Duration = Duration::from_millis(4);
     let dir = TempDir::new();
     for board in 0..BOARDS {
         dir.file(&format!("boards/board-{board}/board.yml"), "columns: [todo, in-progress, review, done]\n");
@@ -109,10 +110,22 @@ fn ten_thousand_tasks_search_within_budget() {
         println!("search {query:?}: median {took:?}");
         slowest = slowest.max(took);
     }
+    // Taken on the UI thread as the panel opens: under a frame.
+    let carding = median(
+        (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                std::hint::black_box(atelier_core::search::cards(&vault));
+                start.elapsed()
+            })
+            .collect(),
+    );
+    println!("10,000 tasks' cards: median {carding:?}");
     println!("10,000 tasks read for search: median {reading:?} (budget {READ_BUDGET:?})");
     if !cfg!(debug_assertions) {
         let factor: f64 = std::env::var("ATELIER_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
         assert!(reading < READ_BUDGET.mul_f64(factor), "reading {reading:?}");
         assert!(slowest < SEARCH_BUDGET.mul_f64(factor), "a search {slowest:?}");
+        assert!(carding < CARDS_BUDGET.mul_f64(factor), "the cards, on the UI thread: {carding:?}");
     }
 }
