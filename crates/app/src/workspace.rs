@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use atelier_core::delete;
 use atelier_core::history::History;
 use atelier_core::space::PaneId;
 use atelier_core::space_file::{self, SavedSpace};
@@ -24,7 +25,7 @@ use crate::board::{BoardView, NewTaskIn, OpenTask};
 use crate::new_task::{NewTaskSheet, SheetEvent};
 use crate::space_view::{Rang, SpaceView, Store};
 use crate::theme::layout;
-use crate::vault_model::{Entered, VaultChanged, VaultModel};
+use crate::vault_model::{Entered, TaskRemoved, VaultChanged, VaultModel};
 
 actions!(
     workspace,
@@ -89,6 +90,14 @@ pub struct Folder {
     pub errors: Vec<String>,
 }
 
+/// What the status bar says of the last delete: done (`export-md.md is in the Trash · its folder
+/// stays at ...`), or failed, with retry (`atelier-task-delete-failed`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeleteNote {
+    Done(String),
+    Failed { task: TaskId, file: String, why: String },
+}
+
 pub struct Workspace {
     model: Entity<VaultModel>,
     board: Entity<BoardView>,
@@ -112,6 +121,8 @@ pub struct Workspace {
     /// A pane to give the keyboard to once its space has started (⇧⌘U to a space not yet open).
     focus_on_start: Option<(TaskId, PaneId)>,
     trouble: Option<SharedString>,
+    /// What the last delete came to, for the status bar.
+    delete_note: Option<DeleteNote>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -152,6 +163,7 @@ impl Workspace {
                 workspace.leave_if_gone(window, cx)
             }),
             cx.subscribe(&model, |workspace, _, entered: &Entered, cx| workspace.entered(entered, cx)),
+            cx.subscribe(&model, |workspace, _, removed: &TaskRemoved, cx| workspace.forget_task(&removed.0, cx)),
         ];
         let mut workspace = Workspace {
             model,
@@ -168,6 +180,7 @@ impl Workspace {
             sheet: None,
             focus_on_start: None,
             trouble: None,
+            delete_note: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -527,6 +540,86 @@ impl Workspace {
 
     /// A space whose task is gone (deleted, renamed by hand) gives way to its board; the space
     /// itself stays alive, in case the task comes back (a checkout).
+    /// What the last delete came to, for the status bar.
+    pub fn delete_note(&self) -> Option<&DeleteNote> {
+        self.delete_note.as_ref()
+    }
+
+    /// Deletes a task (⌘⌫, its menu): its file to the Trash first, off the UI thread; once it is
+    /// there, the task leaves the board and its space goes, ending its programs; then its layout
+    /// and its log follow it. A refusal leaves everything as it was, and says so with retry.
+    pub fn delete_task(&mut self, task: &TaskId, _: &mut Window, cx: &mut Context<Self>) {
+        let vault = self.model.read(cx).vault();
+        let Some(board) = vault.board_of(task).map(String::from) else { return };
+        let relative = task_path(&board, task);
+        let root = self.model.read(cx).root().to_path_buf();
+        let (work, trash, task) = (self.machine.work.clone(), crate::trash::call(cx), task.clone());
+        let first = cx.background_executor().spawn({
+            let (root, relative, task, trash) = (root.clone(), relative.clone(), task.clone(), trash.clone());
+            async move {
+                let facts = delete::facts(&root, &work, &board, &task);
+                let plan = delete::plan(root.join(&relative), facts);
+                let sent = delete::run(plan.file(), |path| trash(path));
+                (plan, sent)
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let (plan, sent) = first.await;
+            let rest = this.update(cx, |workspace, cx| {
+                if let Err(failed) = sent {
+                    let why = delete::why(&failed.error);
+                    workspace.delete_note = Some(DeleteNote::Failed { task, file: plan.file_name(), why });
+                    cx.notify();
+                    return None;
+                }
+                // Gone: off the board in this frame, and its space with its programs.
+                workspace.model.update(cx, |model, cx| model.removed(relative, cx));
+                let rest = plan.rest().to_vec();
+                Some(cx.background_executor().spawn(async move { (delete::run(&rest, |path| trash(path)), plan) }))
+            });
+            let Ok(Some(rest)) = rest else { return };
+            let (sent, plan) = rest.await;
+            let _ = this.update(cx, |workspace, cx| {
+                let done = plan.done(std::env::home_dir().as_deref());
+                let said = match sent {
+                    Ok(()) => done,
+                    Err(failed) => {
+                        let name =
+                            failed.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                        format!("{done} \u{b7} {name} stayed in .atelier: {}", delete::why(&failed.error))
+                    }
+                };
+                workspace.delete_note = Some(DeleteNote::Done(said));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Tries the delete that failed again (the status bar's retry).
+    pub fn retry_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(DeleteNote::Failed { task, .. }) = self.delete_note.take() {
+            self.delete_task(&task, window, cx);
+        }
+    }
+
+    /// A task is gone: its space goes with it, ending its programs and so its agents; nothing of
+    /// it is kept. (Only unreadable, it keeps them: see `TaskRemoved`.)
+    fn forget_task(&mut self, task: &TaskId, cx: &mut Context<Self>) {
+        self.spaces.remove(task);
+        self.starting.remove(task);
+        self.folders.remove(task);
+        self.hooks_next.remove(task);
+        // Agents waiting for its space hear it is gone.
+        for answer in self.opening.remove(task).unwrap_or_default() {
+            answer(Err(atelier_core::protocol::Refusal::failed(format!("task {task} was deleted"))));
+        }
+        if self.rang.remove(task) {
+            self.board.update(cx, |board, cx| board.set_rang(self.rang.clone(), cx));
+        }
+        cx.notify();
+    }
+
     fn leave_if_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Location::Space(task) = self.current().clone() else { return };
         if self.model.read(cx).vault().find(&task).is_err() {
@@ -539,6 +632,10 @@ impl Workspace {
 
     /// Shows where the window is: the board, or a space (started if it has not been).
     fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A delete done is said until you go elsewhere; one that failed stays, with retry.
+        if matches!(self.delete_note, Some(DeleteNote::Done(_))) {
+            self.delete_note = None;
+        }
         match self.current().clone() {
             Location::Board(board) => {
                 self.board.update(cx, |view, cx| view.open(&board, cx));
@@ -1298,6 +1395,131 @@ mod tests {
         cx.simulate_keystrokes("cmd-[");
         settle(cx);
         assert!(!meta(&workspace, cx, "drag-cards").contains("bell"), "seen: the mark is gone");
+    }
+
+    /// A Trash of the test's own: files moved into `trash`, or refused while `refuse` holds.
+    fn fake_trash(
+        cx: &mut VisualTestContext,
+        trash: PathBuf,
+        refuse: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>> {
+        std::fs::create_dir_all(&trash).unwrap();
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = sent.clone();
+        let call: crate::trash::Call = std::sync::Arc::new(move |path: &Path| {
+            if refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+            }
+            std::fs::rename(path, trash.join(path.file_name().unwrap()))?;
+            record.lock().unwrap().push(path.to_path_buf());
+            Ok(())
+        });
+        cx.update(|_, cx| cx.set_global(crate::trash::Trash(call)));
+        sent
+    }
+
+    fn note(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<DeleteNote> {
+        workspace.read_with(cx, |w, _| w.delete_note.clone())
+    }
+
+    #[gpui::test]
+    fn a_task_with_no_agent_goes_to_the_trash_at_once_and_its_folder_stays(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let folder = vault.0.join("work/b/export-md/api");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(".git"), "gitdir: /elsewhere\n").unwrap();
+        let layout = atelier_core::space_file::path(&vault.0, &task("export-md"));
+        std::fs::create_dir_all(layout.parent().unwrap()).unwrap();
+        std::fs::write(&layout, "{}").unwrap();
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let sent = fake_trash(cx, vault.0.join("../trash-of-the-test"), Default::default());
+        workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
+        let gone = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.model.read(cx).vault().find(&task("export-md")).is_err())
+        };
+        assert!((0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            gone(cx)
+        }));
+        let file = vault.0.join("boards/b/export-md.md");
+        assert!((0..300).any(|_| {
+            settle(cx);
+            sent.lock().unwrap().len() == 2
+        }));
+        assert_eq!(*sent.lock().unwrap(), [file, layout], "the file first, then its layout");
+        assert!(folder.join(".git").exists(), "its worktree stays");
+        let said = note(&workspace, cx);
+        let expected = format!(
+            "export-md.md is in the Trash \u{b7} its folder stays at {}",
+            vault.0.join("work/b/export-md").display()
+        );
+        assert_eq!(said, Some(DeleteNote::Done(expected)));
+    }
+
+    #[gpui::test]
+    fn a_trash_that_refuses_leaves_the_task_says_why_and_retry_deletes(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let refuse = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let sent = fake_trash(cx, vault.0.join("../trash-of-the-test"), refuse.clone());
+        workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
+        assert!((0..300).any(|_| {
+            settle(cx);
+            note(&workspace, cx).is_some()
+        }));
+        let failed = DeleteNote::Failed {
+            task: task("export-md"),
+            file: "export-md.md".into(),
+            why: "permission denied".into(),
+        };
+        assert_eq!(note(&workspace, cx), Some(failed));
+        assert!(
+            workspace.read_with(cx, |w, cx| w.model.read(cx).vault().find(&task("export-md")).is_ok()),
+            "the row stays"
+        );
+        refuse.store(false, std::sync::atomic::Ordering::SeqCst);
+        workspace.update_in(cx, |w, window, cx| w.retry_delete(window, cx));
+        assert!((0..300).any(|_| {
+            settle(cx);
+            sent.lock().unwrap().len() == 1
+        }));
+        assert!(matches!(note(&workspace, cx), Some(DeleteNote::Done(_))));
+    }
+
+    #[gpui::test]
+    fn a_task_whose_file_goes_takes_its_space_and_its_programs(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("export-md"))));
+        let started = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| {
+                let space = w.space(&task("export-md"))?;
+                space.read(cx).focused_terminal()?.read(cx).pid()
+            })
+        };
+        let mut pid = None;
+        for _ in 0..300 {
+            settle(cx);
+            pid = started(cx);
+            if pid.is_some() {
+                break;
+            }
+        }
+        let pid = pid.expect("its shell runs");
+        let alive =
+            |pid: u32| std::process::Command::new("kill").args(["-0", &pid.to_string()]).status().unwrap().success();
+        assert!(alive(pid));
+        let model = workspace.read_with(cx, |w, _| w.model.clone());
+        model.update(cx, |model, cx| model.removed("boards/b/export-md.md".into(), cx));
+        settle(cx);
+        assert!(workspace.read_with(cx, |w, _| w.space(&task("export-md")).is_none()), "its space is let go");
+        // Hung up at once; killed after a grace if anything lingers.
+        let ended = (0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            !alive(pid)
+        });
+        assert!(ended, "and its programs end with it");
     }
 
     #[gpui::test]

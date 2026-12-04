@@ -16,12 +16,13 @@ gpui.workspace = true
 gpui_platform.workspace = true
 gpui-base.workspace = true
 
-# The Dock icon at launch (`dock_icon.rs`). The same version and features GPUI's macOS platform
-# already builds: nothing new compiles.
+# The Dock icon at launch (`dock_icon.rs`), and the Trash (`trash.rs`). The same version GPUI's
+# macOS platform already builds, with its features but one: NSFileManager, for the Trash, one
+# more generated module of a crate already built.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSImage", "NSResponder"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData", "NSError", "NSFileManager", "NSString", "NSURL"] }
 
 [dev-dependencies]
 # Headless windows for layout tests: GPUI measures the chrome against the mockup's numbers.

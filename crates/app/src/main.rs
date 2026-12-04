@@ -24,6 +24,7 @@ mod terminal_view;
 #[cfg(test)]
 mod test_support;
 mod theme;
+mod trash;
 mod vault_model;
 mod window;
 mod workspace;

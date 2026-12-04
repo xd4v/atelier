@@ -17,7 +17,7 @@ use crate::dot::{DotState, dot};
 use crate::first_run::{FirstRun, VaultReady};
 use crate::theme::{colour, layout, text};
 use crate::vault_model::VaultModel;
-use crate::workspace::{Folder, Workspace};
+use crate::workspace::{DeleteNote, Folder, Workspace};
 use atelier_core::agents::Lit;
 
 /// A window on the vault at `root`, where it last was (a board or a space) or on the first board;
@@ -119,7 +119,9 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             .flatten()
             .chain(folder_errors);
         let repos = folder.map(|(task, folder)| repo_lines(&workspace, &task, &folder)).unwrap_or_default();
+        let deleted = workspace.read(cx).delete_note().cloned().map(|note| delete_note(note, &workspace));
         div()
+            .flex_1()
             .flex()
             .flex_wrap()
             .gap(px(layout::STATUS_BAR_GAP))
@@ -134,6 +136,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .children(said)
                     .children(notes.clone()),
             )
+            .children(deleted)
             .into_any_element()
     });
     Chrome {
@@ -172,6 +175,41 @@ pub fn first_run_window(
     .detach();
     let main: Slot = Box::new(move |_, _| first_run.clone().into_any_element());
     Chrome { main: Some(main), padded: false, bare: true, ..Chrome::default() }
+}
+
+/// What the last delete came to, at the status bar's right (`atelier-task-delete-failed`): done, in
+/// grey; failed, after a coral dot, its reason in coral, with retry.
+fn delete_note(note: DeleteNote, workspace: &Entity<Workspace>) -> gpui::AnyElement {
+    let right = div().ml_auto().flex().items_center().gap(px(layout::STATUS_NOTE_GAP));
+    match note {
+        DeleteNote::Done(said) => right
+            .debug_selector(|| "delete-done".into())
+            .text_color(colour::TEXT_SECONDARY)
+            .child(said)
+            .into_any_element(),
+        DeleteNote::Failed { file, why, .. } => {
+            let workspace = workspace.clone();
+            right
+                .debug_selector(|| "delete-failed".into())
+                .child(div().flex_none().size(px(layout::DOT)).rounded_full().bg(colour::FAILED))
+                .child(
+                    div()
+                        .child(format!("couldn\u{2019}t move {file} to the Trash \u{b7} "))
+                        .child(div().text_color(colour::FAILED).child(why))
+                        .flex(),
+                )
+                .child(
+                    div()
+                        .id("delete-retry")
+                        .debug_selector(|| "delete-retry".into())
+                        .cursor_pointer()
+                        .text_color(colour::YOU)
+                        .on_click(move |_, window, cx| workspace.update(cx, |w, cx| w.retry_delete(window, cx)))
+                        .child("retry"),
+                )
+                .into_any_element()
+        }
+    }
 }
 
 /// A board's agents in the sidebar: a dot each, working ones first (decisions.md §7).

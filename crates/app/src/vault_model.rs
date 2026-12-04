@@ -32,6 +32,8 @@ pub struct VaultModel {
     /// The number of the last read applied, by file; and of the last whole reload.
     applied: HashMap<PathBuf, u64>,
     reloaded: u64,
+    /// Tasks said gone (`TaskRemoved`), each once; one written again is no longer.
+    said_gone: HashSet<TaskId>,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -57,6 +59,13 @@ pub struct Entered {
 }
 
 impl EventEmitter<Entered> for VaultModel {}
+
+/// A task's file is gone (deleted, by Atelier or anyone): not a file that cannot be read, which
+/// keeps its task's space, nor one moved to another board, which keeps its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskRemoved(pub TaskId);
+
+impl EventEmitter<TaskRemoved> for VaultModel {}
 
 impl VaultModel {
     /// Holds `vault`, loaded from `root`, and follows its files from now on.
@@ -102,6 +111,7 @@ impl VaultModel {
             read_after_move: HashSet::new(),
             applied: HashMap::new(),
             reloaded: 0,
+            said_gone: HashSet::new(),
             _watcher: watcher,
             _follow: follow,
         }
@@ -134,6 +144,17 @@ impl VaultModel {
                 let columns_before: Vec<Option<String>> =
                     changes.iter().map(|read| self.vault.column_at(read.path()).map(|(_, _, column)| column)).collect();
                 let paths: Vec<PathBuf> = changes.iter().map(|read| read.path().to_path_buf()).collect();
+                let removed: Vec<TaskId> = changes
+                    .iter()
+                    .filter(|read| matches!(read.change, Change::Removed { .. }))
+                    .filter_map(|read| task_of(read.path()))
+                    .collect();
+                // Back (Put Back from the Trash): it can be said gone again.
+                for read in changes.iter().filter(|read| matches!(read.change, Change::Written { .. })) {
+                    if let Some(id) = task_of(read.path()) {
+                        self.said_gone.remove(&id);
+                    }
+                }
                 let mut boards: Vec<String> =
                     changes.into_iter().filter_map(|read| self.vault.apply(read.change)).collect();
                 for (path, before) in paths.iter().zip(columns_before) {
@@ -144,6 +165,7 @@ impl VaultModel {
                     }
                 }
                 boards.dedup();
+                self.gone_unless_back(removed, cx);
                 self.trouble = unreadable.first().map(|why| why.clone().into());
                 for board in boards {
                     cx.emit(VaultChanged(Some(board)));
@@ -152,6 +174,13 @@ impl VaultModel {
             Update::Reload(Ok(vault), seq) => {
                 self.reloaded = seq;
                 let before = std::mem::replace(&mut self.vault, vault);
+                // Read again whole (the watcher lost count): tasks no longer there may be gone.
+                let removed = before
+                    .boards()
+                    .flat_map(|board| board.tasks().map(|task| task.id.clone()))
+                    .filter(|id| self.vault.find(id).is_err())
+                    .collect();
+                self.gone_unless_back(removed, cx);
                 // A file read after the reload began, or a move still being written, is newer
                 // than the reload: kept as the screen had it.
                 self.applied.retain(|_, read| *read > seq);
@@ -195,6 +224,38 @@ impl VaultModel {
         if !writing {
             self.write_status(id.clone(), path, status.to_string(), cx);
         }
+    }
+
+    /// A task's file Atelier just sent to the Trash: off the board, and said gone, at once.
+    /// `path` is relative to the vault.
+    pub fn removed(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(id) = task_of(&path) else { return };
+        let change = Change::Removed { path };
+        self.apply(Update::Files { changes: vec![Read::now(change)], unreadable: Vec::new() }, cx);
+        self.said_gone.insert(id.clone());
+        cx.emit(TaskRemoved(id));
+    }
+
+    /// Tasks whose files were removed: gone unless they are back (moved to another board) or
+    /// only unreadable once `REMOVED_SETTLE` has gone by. Each is said once.
+    fn gone_unless_back(&mut self, removed: Vec<TaskId>, cx: &mut Context<Self>) {
+        let removed: Vec<TaskId> = removed.into_iter().filter(|id| !self.said_gone.contains(id)).collect();
+        if removed.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(crate::theme::motion::REMOVED_SETTLE).await;
+            let _ = this.update(cx, |model, cx| {
+                for id in removed {
+                    let unreadable =
+                        model.vault.problems().iter().any(|problem| task_of(&problem.path).as_ref() == Some(&id));
+                    if model.vault.find(&id).is_err() && !unreadable && model.said_gone.insert(id.clone()) {
+                        cx.emit(TaskRemoved(id));
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// A task just written by Atelier (the new task sheet): on the board at once, before the
@@ -274,6 +335,17 @@ const MAX_PENDING: usize = 10_000;
 
 /// Adds `events` to those waiting for the UI; past `MAX_PENDING`, one rescan of `root` stands for
 /// them all.
+/// The task a vault path is the file of (`boards/<board>/<id>.md`), if it is one.
+fn task_of(path: &Path) -> Option<TaskId> {
+    let mut parts = path.components().map(|part| part.as_os_str().to_str());
+    let (Some(Some("boards")), Some(Some(_)), Some(Some(file)), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    TaskId::parse(file.strip_suffix(".md")?).ok()
+}
+
 fn gather(pending: &mut Vec<Event>, events: Vec<Event>, root: &Path) {
     let reload = Event { path: root.to_path_buf(), rescan: true };
     if pending.first() == Some(&reload) {
@@ -463,6 +535,45 @@ pub mod tests {
     }
 
     const TASK: &str = "---\nstatus: todo # where it is\nassignee: david\ntags: [a, b]\n---\n\n# One\n\nBody.\n";
+
+    #[gpui::test]
+    fn a_task_whose_file_goes_is_said_gone_one_unreadable_or_moved_is_not(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[("boards/b/one.md", TASK), ("boards/b/two.md", TASK), ("boards/b/three.md", TASK)]);
+        let model = model(cx, &vault);
+        let gone = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = gone.clone();
+        cx.update(|cx| {
+            cx.subscribe(&model, move |_, said: &TaskRemoved, _| heard.borrow_mut().push(said.0.to_string())).detach()
+        });
+        let wait = |cx: &mut TestAppContext| {
+            for _ in 0..30 {
+                cx.run_until_parked();
+                cx.executor().advance_clock(crate::theme::motion::REMOVED_SETTLE);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // Broken by a hand edit: the task drops off the board, but it is not gone.
+        std::fs::write(vault.0.join("boards/b/two.md"), "---\nstatus: [\n").unwrap();
+        assert!(settle_until(cx, |cx| model.read_with(cx, |model, _| model.problems().is_some())));
+        // Moved to another board: removed here, written there.
+        std::fs::create_dir_all(vault.0.join("boards/c")).unwrap();
+        std::fs::rename(vault.0.join("boards/b/three.md"), vault.0.join("boards/c/three.md")).unwrap();
+        wait(cx);
+        assert!(gone.borrow().is_empty(), "{:?}", gone.borrow());
+        std::fs::remove_file(vault.0.join("boards/b/one.md")).unwrap();
+        assert!(settle_until(cx, |cx| {
+            cx.executor().advance_clock(crate::theme::motion::REMOVED_SETTLE);
+            !gone.borrow().is_empty()
+        }));
+        assert_eq!(*gone.borrow(), ["one"]);
+        // Atelier's own delete: off the board and said at once, before the watcher.
+        model.update(cx, |model, cx| model.removed("boards/c/three.md".into(), cx));
+        assert_eq!(*gone.borrow(), ["one", "three"]);
+        assert!(model.read_with(cx, |model, _| model.vault().find(&TaskId::parse("three").unwrap()).is_err()));
+        wait(cx);
+        assert_eq!(gone.borrow().len(), 2, "said once");
+    }
 
     #[gpui::test]
     fn a_move_shows_at_once_and_changes_one_line_on_disk(cx: &mut TestAppContext) {

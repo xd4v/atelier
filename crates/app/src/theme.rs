@@ -140,6 +140,9 @@ pub mod layout {
     pub const STATUS_BAR_GAP: f32 = S16;
     /// Between a dot and its words in the status bar (`gap: 8px`).
     pub const STATUS_DOT_GAP: f32 = S8;
+    /// Between the parts of a note at the status bar's right (a failed delete: its dot, what
+    /// happened, retry; `gap: 12px`).
+    pub const STATUS_NOTE_GAP: f32 = 12.0;
     /// Between dots side by side (a board's agents in the sidebar, `gap: 4px`).
     pub const DOT_GAP: f32 = S4;
     /// Between a sidebar entry's name and its dots.
@@ -358,6 +361,10 @@ pub mod motion {
     /// How long a space's layout holds still before it is saved: a drag or a run of key presses
     /// costs one write.
     pub const SAVE_SETTLE: Duration = Duration::from_millis(500);
+    /// How long a task's file stays gone before its task is: a file moved to another board in
+    /// Finder is a removal then a write, perhaps reported apart. Its space, agents included,
+    /// goes with it, so this errs long.
+    pub const REMOVED_SETTLE: Duration = Duration::from_millis(2000);
     /// How often a board says its rows' ages again (`2m ago`).
     pub const AGES: Duration = Duration::from_secs(60);
 }
