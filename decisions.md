@@ -111,10 +111,8 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 - **The status bar counts the current vault**; the others reach you through the switcher's dot.
 - **Vaults are separate** (David, 4 December 2026). Everything acts on the current vault only: ⌘1 to ⌘9 (its boards), ⇧⌘U, go to, search, commands, notifications and the Dock badge. Only switching crosses vaults: the menu, ⌃⌘1 to ⌃⌘9 (in the menu's order), and the switcher's dot and the menu's counts that say where to switch. Ids are unique within a vault, not across vaults.
 - Which vaults this Mac holds is per-machine state (`settings.json`), never in a vault.
-
-### Open
-- [ ] Rename…: the menu item is drawn, not what it opens. Recommended: the name edits in place in its row, Return or clicking away keeps it, Escape leaves it, as ⌘R does for a tab; only the name changes, never the folder.
-- [ ] Removing the current vault, and the last one: not drawn. Recommended: the window switches to the next vault in the menu first; the last vault cannot be removed (the item is dimmed).
+- **Rename…** edits the name in place in its menu row: Return or clicking away keeps it, Escape leaves it, as ⌘R does for a tab. Only the name changes, never the folder (David, 4 December 2026).
+- **Removing the vault you are in** switches the window to the next vault in the menu first. **The last vault cannot be removed:** its item is dimmed (David, 4 December 2026).
 
 ---
 

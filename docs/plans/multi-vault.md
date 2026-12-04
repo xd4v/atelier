@@ -1,7 +1,7 @@
 # Several vaults (M4.5): plan
 
 - **Status:** PLAN FIRST. Drawn and the calls made (David, 4 December 2026); the approach below
-  wants a nod before code. Removing a vault is drawn; what Rename… opens is not (recommendation below).
+  wants a nod before code. Every call is made; nothing is left to draw.
   Nothing blocks it: every milestone it touches is built.
 - **Spec:** decisions.md §4 "Several vaults". Screens, each with its PNG in `screenshots/`:
   - [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html)
@@ -77,9 +77,10 @@
    stops its watcher, auto-commit and sync, and a window showing it switches to the next vault.
    A row with nothing to say is left out. Pure and tested: what the sheet says, which vault comes
    next.
-9. **Not drawn, recommended:** Rename… edits the name in place in its row (Return or clicking
-   away keeps it, Escape leaves it), as ⌘R does for a tab; only the name changes. The last vault
-   cannot be removed: its item is dimmed.
+9. **Rename… edits in place** in its row (Return or clicking away keeps it, Escape leaves it), as
+   ⌘R does for a tab; only the name changes, in `settings.json`. **Removing the current vault**
+   switches its windows to the next vault in the menu first; **the last vault** cannot be removed,
+   its item dimmed.
 
 ## Decided (David, 4 December 2026)
 
@@ -91,7 +92,8 @@
    never be reached. ⌃1 to ⌃9 stay tabs'.
 3. **What tells you to switch** is the switcher's blue dot and the menu's counts, as drawn.
 4. **Ids** are unique within a vault, not across vaults.
-5. **The Dock icon** stays as it is (decisions.md §2); its following agents' state is an idea
+5. **Rename… edits in place; removing the current vault switches first; the last one stays.**
+6. **The Dock icon** stays as it is (decisions.md §2); its following agents' state is an idea
    (`docs/ideas.md`), not planned.
 
 ## Milestone
