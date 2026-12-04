@@ -300,9 +300,11 @@ regression is a number, not a feeling.
   URL and an OSC 8 link each does the right thing (scripted, against a real shell in a temp
   folder); hovering never stalls a frame; the reader matches its mockup by screenshot.
 
-### M2.7 The task menu · DESIGN FIRST · §6 Board, §18 item 13
+### M2.7 The task menu · PLAN FIRST (drawn: `atelier-task-menu`, `-delete`, `-delete-failed`) · §6 Board, §18 item 13
 - Right-click a task row: Open, Move to ▸ (writes the `status:` line through M2.2's path), Delete
-  task. Drawn first, after the column menu.
+  task. Plan: `docs/plans/task-menu.md`.
+- A selected task on the board (David): arrows move it, ↵ opens it, ⌘⌫ deletes it, ⌥← / ⌥→ move
+  it; drawn as the menu's ringed row.
 - Delete in `core`, pure where it can be: which files go (the task file to the Trash, its
   `.atelier/spaces/` state), which stay (task folder, worktrees, branches), whether to confirm
   (live agents). The Trash call and the file removal run off the UI thread; a failure shows in
