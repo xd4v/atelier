@@ -1,13 +1,17 @@
 # Several vaults (M4.5): plan
 
 - **Status:** PLAN FIRST. Drawn and the calls made (David, 4 December 2026); the approach below
-  wants a nod before code. Removing and renaming a vault: designs coming.
+  wants a nod before code. Removing a vault is drawn; what Rename… opens is not (recommendation below).
   Nothing blocks it: every milestone it touches is built.
 - **Spec:** decisions.md §4 "Several vaults". Screens, each with its PNG in `screenshots/`:
   - [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html)
     ([png](../../screenshots/atelier-vault-menu.png)): the switcher open.
   - [`atelier-vault-add`](../../mockups/atelier-vault-add.html)
     ([png](../../screenshots/atelier-vault-add.png)): adding a vault.
+  - [`atelier-vault-remove-menu`](../../mockups/atelier-vault-remove-menu.html)
+    ([png](../../screenshots/atelier-vault-remove-menu.png)): a vault's right-click menu.
+  - [`atelier-vault-remove`](../../mockups/atelier-vault-remove.html)
+    ([png](../../screenshots/atelier-vault-remove.png)): removing a vault.
   - [`atelier-board`](../../mockups/atelier-board.html)
     ([png](../../screenshots/atelier-board.png)): the switcher closed, at the top of the sidebar,
     as on every screen with a sidebar (the board and its menus, new view, new task, go to, search,
@@ -65,8 +69,17 @@
    gains its vault, saved once for the app (Application Support), so a relaunch reopens each
    window on its own vault.
 6. **The switcher, its menu and Add vault** in `app`, from the mockups, keys in the M1.4 keymap.
-7. **Removing a vault from the list** (never its folder) and renaming one: not drawn. Until they
-   are, `settings.json` is edited by hand.
+7. **A vault's menu** (right-click a row): Switch to (its ⌃⌘ key), Show in Finder, Rename…, Remove
+   from Atelier….
+8. **Removing a vault** forgets it in `settings.json`, never touches its folder: what the sheet
+   lists is worked out off the UI thread (its live agents from the rollup, commits not pushed from
+   its sync, M4.2); `push first` pushes now and the row updates; Remove vault ends its agents,
+   stops its watcher, auto-commit and sync, and a window showing it switches to the next vault.
+   A row with nothing to say is left out. Pure and tested: what the sheet says, which vault comes
+   next.
+9. **Not drawn, recommended:** Rename… edits the name in place in its row (Return or clicking
+   away keeps it, Escape leaves it), as ⌘R does for a tab; only the name changes. The last vault
+   cannot be removed: its item is dimmed.
 
 ## Decided (David, 4 December 2026)
 

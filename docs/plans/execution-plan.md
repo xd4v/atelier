@@ -48,6 +48,8 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | [`atelier-sync-states`](../../mockups/atelier-sync-states.html) | [png](../../screenshots/atelier-sync-states.png) | the status bar's sync states | M4.2 |
 | [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html) | [png](../../screenshots/atelier-vault-menu.png) | the vault switcher open | M4.5 |
 | [`atelier-vault-add`](../../mockups/atelier-vault-add.html) | [png](../../screenshots/atelier-vault-add.png) | adding a vault | M4.5 |
+| [`atelier-vault-remove-menu`](../../mockups/atelier-vault-remove-menu.html) | [png](../../screenshots/atelier-vault-remove-menu.png) | a vault's right-click menu | M4.5 |
+| [`atelier-vault-remove`](../../mockups/atelier-vault-remove.html) | [png](../../screenshots/atelier-vault-remove.png) | removing a vault | M4.5 |
 | [`atelier-go-to`](../../mockups/atelier-go-to.html) | [png](../../screenshots/atelier-go-to.png) | ⌘P go to | M5.1 |
 | [`atelier-commands`](../../mockups/atelier-commands.html) | [png](../../screenshots/atelier-commands.png) | ⇧⌘P commands | M5.1 |
 | [`atelier-board-views-menu`](../../mockups/atelier-board-views-menu.html) | [png](../../screenshots/atelier-board-views-menu.png) | the views menu | M5.2 |
@@ -459,19 +461,25 @@ regression is a number, not a feeling.
   ([png](../../screenshots/atelier-vault-menu.png)), the switcher open;
   [`atelier-vault-add`](../../mockups/atelier-vault-add.html)
   ([png](../../screenshots/atelier-vault-add.png)), adding a vault;
+  [`atelier-vault-remove-menu`](../../mockups/atelier-vault-remove-menu.html)
+  ([png](../../screenshots/atelier-vault-remove-menu.png)), a vault's right-click menu;
+  [`atelier-vault-remove`](../../mockups/atelier-vault-remove.html)
+  ([png](../../screenshots/atelier-vault-remove.png)), removing one;
   [`atelier-board`](../../mockups/atelier-board.html)
   ([png](../../screenshots/atelier-board.png)), the switcher closed on top of the sidebar, as on
   every screen with one.
 - This Mac's vaults in `core::settings` (a list; a schema 1 file is one vault); one `VaultModel`
-  per vault, all live from launch; the rollup gains a vault level (M3.2); windows remember their
-  vault; the switcher, its menu, Add vault (the first run's clone and create, plus Open folder) and
-  Show in Finder.
+  per vault, all live from launch; the rollup stops at the vault (M3.2); windows remember their
+  vault; the switcher, its menu, Add vault (the first run's clone and create, plus Open folder),
+  Show in Finder, and a vault's own menu: switch to, rename, remove from Atelier (never its
+  folder).
 - Panes already carry their `ATELIER_VAULT`, and task folders, spaces, auto-commit and sync are
   per vault already: `atl`, the MCP tools and the socket need no change.
 - **Plan first because:** it changes `settings.json` and how the app holds its vaults. The calls
   are made (David, 4 December 2026): vaults are separate, only switching crosses them, on ⌃⌘1
   to ⌃⌘9; the approach in `multi-vault.md` wants a nod.
-- **Done when:** the switcher, menu and sheet match their mockups by screenshot; an agent waiting
+- **Done when:** the switcher, both menus and both sheets match their mockups by screenshot;
+  removing a vault leaves its folder byte for byte as it was; an agent waiting
   in another vault turns the switcher's dot blue within a frame of `atl status waiting`; a schema 1
   `settings.json` reopens as before; adding and switching to a vault never reloads the first.
 

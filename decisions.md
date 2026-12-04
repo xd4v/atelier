@@ -101,17 +101,20 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 - Tasks reference code repos by **remote URL** (paths differ per machine; resolved locally, §5).
 - Why: avoids the branch trap (status changes invisible until merged), supports cross-repo and non-code tasks, keeps card-move commits out of code history, one sync for all boards.
 
-### Several vaults (drawn: `atelier-vault-menu`, `atelier-vault-add`; plan `docs/plans/multi-vault.md`, M4.5)
+### Several vaults (drawn: `atelier-vault-menu`, `atelier-vault-add`, `atelier-vault-remove-menu`, `atelier-vault-remove`; plan `docs/plans/multi-vault.md`, M4.5)
 - **A Mac can hold several vaults** (`personal`, a team's `whimsical`, `oss`), each the vault above: its own folder, boards, git and sync. A window shows one at a time.
 - **The switcher** tops the sidebar on every screen that has one: the current vault's name and a chevron, in grey, and a blue dot when another vault has something waiting on you.
 - **Its menu:** one row per vault, name over folder (`· git` when it syncs), its agents working and waiting on you on the right, a check on the current one; then **Add vault…** and **Show in Finder**.
+- **Right-click a vault in the menu** for its own menu: **Switch to** (with its ⌃⌘ key), **Show in Finder**, **Rename…**, a hairline, **Remove from Atelier…**.
+- **Removing a vault** asks first: "Remove whimsical from Atelier?" Atelier forgets it and deletes nothing; it comes back with Add vault › Open folder. The sheet says what stays on disk (its folder, with git), the agents that will be stopped (`1 waiting on you · it will be stopped`), and changes not pushed (`2 changes · push first`, which pushes now). Cancel (esc) or **Remove vault** (⌘⌫).
 - **Add a vault:** **Clone** a team's vault from git, **Open folder** (one already on this Mac) or **New vault** (an empty folder, with git), then its name and folder; **Add vault** (⌘↵).
 - **The status bar counts the current vault**; the others reach you through the switcher's dot.
 - **Vaults are separate** (David, 4 December 2026). Everything acts on the current vault only: ⌘1 to ⌘9 (its boards), ⇧⌘U, go to, search, commands, notifications and the Dock badge. Only switching crosses vaults: the menu, ⌃⌘1 to ⌃⌘9 (in the menu's order), and the switcher's dot and the menu's counts that say where to switch. Ids are unique within a vault, not across vaults.
 - Which vaults this Mac holds is per-machine state (`settings.json`), never in a vault.
 
 ### Open
-- [ ] Removing a vault from the list, and renaming one: designs coming (David).
+- [ ] Rename…: the menu item is drawn, not what it opens. Recommended: the name edits in place in its row, Return or clicking away keeps it, Escape leaves it, as ⌘R does for a tab; only the name changes, never the folder.
+- [ ] Removing the current vault, and the last one: not drawn. Recommended: the window switches to the next vault in the menu first; the last vault cannot be removed (the item is dimmed).
 
 ---
 
@@ -573,7 +576,7 @@ Refined into one-conversation TDD milestones in `docs/plans/execution-plan.md`, 
 
 ## 18. Screens still to design
 
-Drawn so far: board (+ app, column and views menus, new view, the vault switcher and adding a vault), space (+ a long run, `atelier-space-run`), new task, go to, search, commands, sign-off (+ failed), sync states, task states, notifications, settings (agents, shortcuts, theme), first run, type and colour.
+Drawn so far: board (+ app, column and views menus, new view, the vault switcher, adding and removing a vault), space (+ a long run, `atelier-space-run`), new task, go to, search, commands, sign-off (+ failed), sync states, task states, notifications, settings (agents, shortcuts, theme), first run, type and colour.
 
 Still to draw:
 1. **Board settings** (Settings → Boards): `board.yml`, columns and their hooks.
@@ -611,6 +614,8 @@ All in this folder. Each HTML file has a matching PNG in `screenshots/`. The HTM
 | `atelier-board` | the board: the vault switcher, sidebar with live dots, four columns, task rows, status bar |
 | `atelier-vault-menu` | the vault switcher open: each vault's agents, Add vault, Show in Finder |
 | `atelier-vault-add` | adding a vault: clone, open folder, or new |
+| `atelier-vault-remove-menu` | a vault's right-click menu: switch to, show in Finder, rename, remove |
+| `atelier-vault-remove` | removing a vault: what stays, the agents stopped, changes not pushed |
 | `atelier-board-app-menu` | app menu |
 | `atelier-board-column-menu` | column `···` menu, incl. "when a task lands here" hooks |
 | `atelier-board-views-menu` | views: all, needs me, mine, new view |
