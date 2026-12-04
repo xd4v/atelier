@@ -1,6 +1,6 @@
 # Connecting an agent also gives it Atelier's tools (M3.4 follow-up): plan
 
-- **Status:** proposed, waiting on David (it writes your real agent config: PLAN FIRST).
+- **Status:** built (David: yes, and connect trusts the tools).
 - **Spec:** decisions.md §6 Settings › Agents, §10; `docs/plans/connecting-agents.md` (the
   backup and exact undo this reuses).
 
@@ -10,8 +10,9 @@
 hooks it has today (the dot), and `atl mcp` as one of its MCP servers, named `atelier` (the tools:
 create and move tasks, log work, move to review with a summary). **Disconnect** takes both out.
 
-The connected row says it plainly: "tells Atelier when it works, waits on you, or is done, and
-can manage its tasks"; **show hooks** also lists the server entry and the file it is in.
+The connected row says it plainly: "its dot follows it everywhere, and it can manage its tasks", in
+its profile's folder; **show details** lists the hooks, the server, how its tools are trusted, and
+the files written.
 
 ## Per agent
 
@@ -42,7 +43,24 @@ Checked on this Mac (Claude Code 2.1.336, pi 1.7.0, Codex 0.173), read-only.
    = "approve"` in its block; Claude: `mcp__atelier` in `permissions.allow` of the `settings.json`
    Atelier already merges into; both taken out on disconnect.
 
-## How it is built and checked
+## As built and checked
+
+Each run used a throwaway profile; your own were not touched.
+
+- **Claude Code 2.1.336:** `claude mcp add-json --scope user` on a throwaway `CLAUDE_CONFIG_DIR`
+  wrote only that profile's `.claude.json`; `claude mcp list` then said `atelier: … ✔ Connected`;
+  disconnect's `claude mcp remove` took it out. Default profile: no `CLAUDE_CONFIG_DIR` at all.
+- **pi 1.7.0** puts an MCP server's tools behind its `codemode` tool by default, so its model never
+  saw them: pi's entry says `"exposure": "direct"`, and pi then declared all eight to its model,
+  which moved its pane's own task to review (pi passes the pane's environment, `TASK_ID` with it).
+- **Codex 0.173:** the table `link` appends worked with no approval stop; disconnect gave
+  `config.toml` back byte for byte.
+- A server entry is "connected" only exactly as Atelier writes it now; an older one reads "out of
+  date" and connecting again rewrites it (found when pi's older entry was kept as it was).
+- Partly connected (Claude Code's hooks in, its tools not, because `claude` was not found) reads
+  "out of date" with why, not "not connected".
+
+## How it was to be built and checked
 
 - The pure parts in core with fixtures, red first: the Codex block (add, recognise, remove
   exactly, a file edited around it), the pi entry merge, the Claude permission merge.
