@@ -94,7 +94,7 @@ impl NewTaskSheet {
             form::textarea(
                 TextareaState::new(window, cx)
                     .rows(layout::TEXTAREA_ROWS)
-                    .placeholder("Describe what needs to be done"),
+                    .placeholder("What done looks like. Markdown."),
             )
         });
         let subscriptions = vec![
