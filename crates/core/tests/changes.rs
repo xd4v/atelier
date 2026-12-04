@@ -52,6 +52,7 @@ fn a_worktree_s_commits_and_files_since_its_branch_left_main() {
 
     let changes = read(&worktree).unwrap();
     assert_eq!((changes.branch.as_str(), changes.commits, changes.uncommitted), ("task/x", 2, false));
+    assert_eq!((changes.behind, changes.base.as_str()), (1, "main"), "main's commit since: one behind");
     let file =
         |path: &str, added, removed| FileChange { path: path.into(), added: Some(added), removed: Some(removed) };
     assert_eq!(changes.files, [file("a.rs", 2, 1), file("b.rs", 1, 0)]);

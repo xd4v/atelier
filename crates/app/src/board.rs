@@ -10,6 +10,7 @@ use std::time::SystemTime;
 
 use atelier_core::agents::Agents;
 use atelier_core::board_view::{self, ColumnView, RowState, RowView, Side};
+use atelier_core::code_state;
 use atelier_core::selection::{self, Arrow};
 use atelier_core::task::TaskId;
 use gpui::{
@@ -20,6 +21,7 @@ use gpui::{
 };
 
 use crate::agents_model::AgentsHandle;
+use crate::code_model::CodeHandle;
 use crate::dot::{DotState, dot};
 use crate::keymap::{self, Command};
 use crate::menu;
@@ -77,6 +79,7 @@ pub struct BoardView {
     _changed: Subscription,
     /// The agents' states, which light the rows' dots.
     _agents: Option<Subscription>,
+    _code: Option<Subscription>,
     _ages: Task<()>,
 }
 
@@ -91,6 +94,9 @@ impl BoardView {
         });
         let agents = cx.try_global::<AgentsHandle>().map(|handle| handle.0.clone());
         let agents = agents.map(|agents| cx.observe(&agents, |view, _, cx| view.refresh(cx)));
+        // A task's code changing (a commit, an edit in its worktree) says itself on its card.
+        let code = cx.try_global::<CodeHandle>().map(|handle| handle.0.clone());
+        let code = code.map(|code| cx.observe(&code, |view, _, cx| view.refresh(cx)));
         let ages = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(motion::AGES).await;
@@ -117,6 +123,7 @@ impl BoardView {
             pointer: None,
             _changed: changed,
             _agents: agents,
+            _code: code,
             _ages: ages,
         };
         view.refresh(cx);
@@ -315,8 +322,10 @@ impl BoardView {
         let name = shown.map(|board| board.name().to_string());
         let none = Agents::default();
         let agents = cx.try_global::<AgentsHandle>().map_or(&none, |handle| handle.0.read(cx).agents());
-        let columns: Vec<ColumnView> =
-            shown.map_or(Vec::new(), |board| board_view::columns(board, SystemTime::now(), &self.rang, agents));
+        let code = cx.try_global::<CodeHandle>().map(|handle| handle.0.read(cx));
+        let code_words = |task: &TaskId| code.and_then(|code| code_state::card_words(code.of(task)));
+        let columns: Vec<ColumnView> = shown
+            .map_or(Vec::new(), |board| board_view::columns(board, SystemTime::now(), &self.rang, agents, &code_words));
         if name != self.board {
             self.board = name;
             self.lists.clear();

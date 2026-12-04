@@ -19,7 +19,12 @@ pub struct FileChange {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Changes {
     pub branch: String,
+    /// The default branch it is measured against, as named locally (`main`).
+    pub base: String,
+    /// Commits on it since it left `base`: how far ahead it is.
     pub commits: u64,
+    /// Commits on `base` since: how far behind.
+    pub behind: u64,
     pub files: Vec<FileChange>,
     /// Work not committed yet (edits, new files): part of what is signed.
     pub uncommitted: bool,
@@ -71,7 +76,11 @@ pub fn read(dir: &Path) -> Result<Changes, String> {
     // From where it left, to the files as they are: committed or not, it is what is signed.
     let files = parse_numstat(&git::run(dir, &["diff", "--numstat", &base])?);
     let uncommitted = !git::run(dir, &["status", "--porcelain"])?.is_empty();
-    Ok(Changes { branch, commits, files, uncommitted })
+    let behind = git::run(dir, &["rev-list", "--count", &format!("HEAD..{default}")])?;
+    let behind = behind.parse().map_err(|_| format!("git counted `{behind}` commits"))?;
+    // Named as you know it: `main`, whether it was read locally or as `origin/main`.
+    let base = default.strip_prefix("origin/").unwrap_or(&default).to_string();
+    Ok(Changes { branch, base, commits, behind, files, uncommitted })
 }
 
 /// The repo's default branch: what `origin/HEAD` names, else `main`, else `master`.
@@ -104,7 +113,8 @@ mod tests {
                 file("src/{old.rs => new.rs}", Some(3), Some(1)),
             ]
         );
-        let changes = Changes { branch: "task/x".into(), commits: 4, files, uncommitted: false };
+        let changes =
+            Changes { branch: "task/x".into(), base: "main".into(), commits: 4, behind: 0, files, uncommitted: false };
         assert_eq!(changes.totals(), (160, 5), "binary files count no lines");
     }
 

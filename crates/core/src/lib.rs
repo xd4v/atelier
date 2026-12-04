@@ -7,6 +7,7 @@ pub mod autocommit;
 pub mod board;
 pub mod board_view;
 pub mod changes;
+pub mod code_state;
 pub mod command_log;
 pub mod connect;
 pub mod date;

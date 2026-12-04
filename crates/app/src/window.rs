@@ -19,6 +19,7 @@ use crate::theme::{colour, layout, text};
 use crate::vault_model::VaultModel;
 use crate::workspace::{Folder, Note, Workspace};
 use atelier_core::agents::Lit;
+use atelier_core::code_state;
 use atelier_core::sync::{self, Said};
 
 /// A window on the vault at `root`, where it last was (a board or a space) or on the first board;
@@ -51,6 +52,10 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     })
     .detach();
     let machine = crate::workspace::Machine::here(root);
+    // Tasks' code, followed from their worktrees: made before the board, which shows it.
+    let code = cx.new(|cx| crate::code_model::CodeModel::new(machine.work.clone(), machine.clones.clone(), cx));
+    cx.set_global(crate::code_model::CodeHandle(code.clone()));
+    cx.observe(&code, |_, _, cx| cx.notify()).detach();
     let workspace = cx.new(|cx| Workspace::new(model.clone(), machine, start, window, cx));
     // What agents ask of their tasks' spaces over the socket comes to this window.
     Workspace::answer_live(window.window_handle(), workspace.downgrade(), cx);
@@ -132,6 +137,12 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         let repos = folder.map(|(task, folder)| repo_lines(&workspace, &task, &folder)).unwrap_or_default();
         let noted = workspace.read(cx).note().cloned().map(|note| note_element(note, &workspace));
         let synced = committer.read(cx).said().map(|said| sync_element(said, &workspace));
+        // In a space: its worktrees' branches, and how they stand (`task/x · 2 ahead · 1 behind main`).
+        let here = workspace.read(cx).current().task().cloned();
+        let code_lines =
+            here.map(|task| code_state::status_words(code.read(cx).of(&task))).unwrap_or_default().into_iter().map(
+                |words| div().debug_selector(|| "code-state".into()).text_color(colour::TEXT_SECONDARY).child(words),
+            );
         div()
             .flex_1()
             .flex()
@@ -148,8 +159,17 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .children(said)
                     .children(notes.clone()),
             )
-            .children(synced)
-            .children(noted)
+            // At its right, together: the space's code, the sync, what was just done.
+            .child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap(px(layout::STATUS_BAR_GAP))
+                    .children(code_lines)
+                    .children(synced)
+                    .children(noted),
+            )
             .into_any_element()
     });
     Chrome {

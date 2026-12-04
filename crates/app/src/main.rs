@@ -4,6 +4,7 @@ mod agents_model;
 mod assets;
 mod board;
 mod chrome;
+mod code_model;
 mod delete_sheet;
 mod dock_icon;
 mod dot;

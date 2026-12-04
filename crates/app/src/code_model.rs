@@ -1,0 +1,271 @@
+//! Each task's code, read only (decisions.md §12 Code): its worktrees' branches, ahead and behind,
+//! and what they changed, for its card and its space's status bar. Read off the UI thread at
+//! launch, then again from file events (the task folders, the clones' refs), never polled.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use atelier_core::code_state::{self, Affected, RepoCode};
+use atelier_core::task::TaskId;
+use atelier_core::task_folder;
+use atelier_core::watch::Watcher;
+use atelier_terminal::wakeup::Wakeup;
+use gpui::{Context, Entity, Global, Task};
+
+pub struct CodeModel {
+    work: PathBuf,
+    code: HashMap<TaskId, Vec<RepoCode>>,
+    /// Each task's folder holding worktrees, as last found.
+    folders: HashMap<TaskId, PathBuf>,
+    /// What waits to be read: these tasks, or every task folder found again (`all`).
+    dirty: HashSet<TaskId>,
+    all: bool,
+    /// The first and last event of the burst waiting, and whether a read is running.
+    burst: Option<(Instant, Instant)>,
+    reading: bool,
+    _timer: Option<Task<()>>,
+    _follow: Option<Task<()>>,
+    _watchers: Vec<Watcher>,
+}
+
+/// The app's one model of tasks' code.
+pub struct CodeHandle(pub Entity<CodeModel>);
+
+impl Global for CodeHandle {}
+
+impl CodeModel {
+    /// Follows the worktrees under `work`, and the refs of the clones in `clones` (repos.json).
+    pub fn new(work: PathBuf, clones: PathBuf, cx: &mut Context<Self>) -> CodeModel {
+        // Watched from launch, even before its first task folder.
+        let _ = std::fs::create_dir_all(&work);
+        // The real paths, as file events name them.
+        let work = work.canonicalize().unwrap_or(work);
+        let gits: Vec<PathBuf> = task_folder::load_clones(&clones)
+            .unwrap_or_default()
+            .into_values()
+            .map(|clone| clone.join(".git"))
+            .filter(|git| git.is_dir())
+            .filter_map(|git| git.canonicalize().ok())
+            .collect();
+        // Events are told apart on the watcher's thread; the UI hears of those that matter, once a
+        // batch, however many came.
+        let pending = Arc::new(Mutex::new(Vec::new()));
+        let woken = Wakeup::new();
+        let watch = |root: &PathBuf| {
+            let (pending, woken, work, gits) = (pending.clone(), woken.clone(), work.clone(), gits.clone());
+            Watcher::new(root, move |events| {
+                let affected: Vec<Affected> = events
+                    .iter()
+                    .map(|event| match event.rescan {
+                        true => Affected::Clone(event.path.clone()),
+                        false => code_state::affected(&event.path, &work, &gits),
+                    })
+                    .filter(|affected| *affected != Affected::Nothing)
+                    .collect();
+                if !affected.is_empty() {
+                    pending.lock().unwrap_or_else(|e| e.into_inner()).extend(affected);
+                    woken.signal();
+                }
+            })
+            .ok()
+        };
+        let watchers: Vec<Watcher> = std::iter::once(&work).chain(&gits).filter_map(watch).collect();
+        let follow = cx.spawn(async move |this, cx| {
+            while woken.wait().await {
+                let affected = std::mem::take(&mut *pending.lock().unwrap_or_else(|e| e.into_inner()));
+                if this.update(cx, |model, cx| model.touched(affected, cx)).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut model = CodeModel {
+            work,
+            code: HashMap::new(),
+            folders: HashMap::new(),
+            dirty: HashSet::new(),
+            all: true,
+            burst: None,
+            reading: false,
+            _timer: None,
+            _follow: Some(follow),
+            _watchers: watchers,
+        };
+        model.read(cx);
+        model
+    }
+
+    /// Files changed: what they concern is read once they hold still.
+    fn touched(&mut self, affected: Vec<Affected>, cx: &mut Context<Self>) {
+        for affected in affected {
+            match affected {
+                Affected::Task(task) if self.folders.contains_key(&task) => {
+                    self.dirty.insert(task);
+                }
+                // A task folder new since, or a clone's base moving: every task, found again.
+                Affected::Task(_) | Affected::Clone(_) => self.all = true,
+                Affected::Nothing => {}
+            }
+        }
+        let now = cx.background_executor().now();
+        let first = self.burst.map_or(now, |(first, _)| first);
+        self.burst = Some((first, now));
+        self.arm(cx);
+    }
+
+    fn arm(&mut self, cx: &mut Context<Self>) {
+        let Some((first, last)) = self.burst else { return };
+        let now = cx.background_executor().now();
+        let wait = code_state::wait(now.saturating_duration_since(first), now.saturating_duration_since(last));
+        self._timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |model, cx| model.due(cx));
+        }));
+    }
+
+    fn due(&mut self, cx: &mut Context<Self>) {
+        let Some((first, last)) = self.burst else { return };
+        let now = cx.background_executor().now();
+        if code_state::wait(now.saturating_duration_since(first), now.saturating_duration_since(last)) > Duration::ZERO
+        {
+            return self.arm(cx);
+        }
+        self.read(cx);
+    }
+
+    /// Reads what waits, off the UI thread; one read at a time, what comes meanwhile after it.
+    fn read(&mut self, cx: &mut Context<Self>) {
+        if self.reading {
+            return;
+        }
+        self.burst = None;
+        let all = std::mem::take(&mut self.all);
+        let dirty: Vec<(TaskId, PathBuf)> = std::mem::take(&mut self.dirty)
+            .into_iter()
+            .filter_map(|task| self.folders.get(&task).map(|folder| (task, folder.clone())))
+            .collect();
+        if !all && dirty.is_empty() {
+            return;
+        }
+        self.reading = true;
+        let work = self.work.clone();
+        let reading = cx.background_executor().spawn(async move {
+            let folders = all.then(|| code_state::task_folders(&work));
+            let read = folders.as_ref().map_or(dirty.as_slice(), Vec::as_slice);
+            let code: Vec<(TaskId, Vec<RepoCode>)> =
+                read.iter().map(|(task, folder)| (task.clone(), code_state::read_task(folder))).collect();
+            (folders, code)
+        });
+        cx.spawn(async move |this, cx| {
+            let (folders, code) = reading.await;
+            let _ = this.update(cx, |model, cx| {
+                model.reading = false;
+                if let Some(folders) = folders {
+                    model.folders = folders.into_iter().collect();
+                    model.code.retain(|task, _| model.folders.contains_key(task));
+                }
+                let mut changed = false;
+                for (task, read) in code {
+                    changed |= model.code.get(&task) != Some(&read);
+                    model.code.insert(task, read);
+                }
+                if changed {
+                    cx.notify();
+                }
+                // What came while it read.
+                if model.all || !model.dirty.is_empty() {
+                    model.read(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A task's worktrees, by repo name.
+    pub fn of(&self, task: &TaskId) -> &[RepoCode] {
+        self.code.get(task).map_or(&[], Vec::as_slice)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+    use atelier_core::code_state::{card_words, status_words};
+    use gpui::{AppContext, TestAppContext};
+    use std::path::Path;
+    use std::time::Duration;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+                "-c",
+                "user.name=D",
+                "-c",
+                "user.email=d@x",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// A clone known to this Mac (repos.json), and a task's worktree of it under the work folder.
+    fn worktree() -> (TempDir, PathBuf, PathBuf, PathBuf) {
+        let dir = TempDir::new();
+        let clone = dir.0.join("code/api");
+        std::fs::create_dir_all(&clone).unwrap();
+        git(&clone, &["init", "-q"]);
+        std::fs::write(clone.join("a.rs"), "one\n").unwrap();
+        git(&clone, &["add", "."]);
+        git(&clone, &["commit", "-q", "-m", "base"]);
+        let work = dir.0.join("vault/work");
+        let tree = work.join("b/drag-cards/api");
+        std::fs::create_dir_all(tree.parent().unwrap()).unwrap();
+        git(&clone, &["worktree", "add", "-q", "-b", "task/drag-cards", tree.to_str().unwrap()]);
+        let clones = dir.0.join("repos.json");
+        let known = [("github.com/o/api".to_string(), clone.clone())].into();
+        atelier_core::task_folder::save_clones(&clones, &known).unwrap();
+        (dir, clone, work, tree)
+    }
+
+    fn until(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) -> bool {
+        (0..400).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            done(cx)
+        })
+    }
+
+    #[gpui::test]
+    fn a_commit_in_a_worktree_and_main_moving_show_without_a_refresh(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (dir, clone, work, tree) = worktree();
+        let clones = dir.0.join("repos.json");
+        let model = cx.new(|cx| CodeModel::new(work, clones, cx));
+        let task = TaskId::parse("drag-cards").unwrap();
+        let words = |cx: &mut TestAppContext| model.read_with(cx, |model, _| status_words(model.of(&task)));
+        let card = |cx: &mut TestAppContext| model.read_with(cx, |model, _| card_words(model.of(&task)));
+        assert!(until(cx, |cx| words(cx) == ["task/drag-cards"]), "read at launch: {:?}", words(cx));
+        std::fs::write(tree.join("a.rs"), "one\ntwo\n").unwrap();
+        assert!(until(cx, |cx| card(cx).as_deref() == Some("+1")), "an edit not committed yet counts");
+        git(&tree, &["commit", "-q", "-am", "two"]);
+        assert!(until(cx, |cx| words(cx) == ["task/drag-cards \u{b7} 1 ahead"]), "{:?}", words(cx));
+        std::fs::write(clone.join("c.rs"), "main's\n").unwrap();
+        git(&clone, &["add", "."]);
+        git(&clone, &["commit", "-q", "-m", "main moves"]);
+        assert!(
+            until(cx, |cx| words(cx) == ["task/drag-cards \u{b7} 1 ahead \u{b7} 1 behind main"]),
+            "{:?}",
+            words(cx)
+        );
+    }
+}
