@@ -61,3 +61,58 @@ fn ten_thousand_tasks_load_within_budget() {
         assert!(median < limit, "median {median:?} is over {limit:?} ({factor}x the {BUDGET:?} budget)");
     }
 }
+
+/// Search (⇧⌘F) over the same vault: reading every task as the panel opens, then each keystroke.
+/// Both run off the UI thread; a keystroke's search is what you wait on as you type.
+#[test]
+#[ignore = "a benchmark: run with --release, see the module docs"]
+fn ten_thousand_tasks_search_within_budget() {
+    use atelier_core::search::{cards, read, search};
+    const READ_BUDGET: Duration = Duration::from_millis(200);
+    const SEARCH_BUDGET: Duration = Duration::from_millis(30);
+    let dir = TempDir::new();
+    for board in 0..BOARDS {
+        dir.file(&format!("boards/board-{board}/board.yml"), "columns: [todo, in-progress, review, done]\n");
+        for t in 0..TASKS_PER_BOARD {
+            let n = board * TASKS_PER_BOARD + t;
+            dir.file(&format!("boards/board-{board}/task-{n}.md"), &task(n));
+        }
+    }
+    let vault = Vault::load(&dir.0).unwrap();
+    let cards = cards(&vault);
+    let docs = read(&dir.0, &cards); // warms the file cache
+    let median = |mut runs: Vec<Duration>| {
+        runs.sort();
+        runs[runs.len() / 2]
+    };
+    let reading = median(
+        (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                assert_eq!(read(&dir.0, &cards).len(), BOARDS * TASKS_PER_BOARD);
+                start.elapsed()
+            })
+            .collect(),
+    );
+    // A letter matching every task, a word in each, one task's own words, and nothing.
+    let mut slowest = Duration::ZERO;
+    for query in ["e", "simpler", "task number 9999:", "zzzz"] {
+        let took = median(
+            (0..5)
+                .map(|_| {
+                    let start = Instant::now();
+                    std::hint::black_box(search(&docs, query));
+                    start.elapsed()
+                })
+                .collect(),
+        );
+        println!("search {query:?}: median {took:?}");
+        slowest = slowest.max(took);
+    }
+    println!("10,000 tasks read for search: median {reading:?} (budget {READ_BUDGET:?})");
+    if !cfg!(debug_assertions) {
+        let factor: f64 = std::env::var("ATELIER_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
+        assert!(reading < READ_BUDGET.mul_f64(factor), "reading {reading:?}");
+        assert!(slowest < SEARCH_BUDGET.mul_f64(factor), "a search {slowest:?}");
+    }
+}

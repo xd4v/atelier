@@ -202,12 +202,19 @@ fn parse_in_parallel(root: &Path, files: &[PathBuf]) -> Vec<Parsed> {
             Err(e) => unreadable(path, &e),
         }
     };
+    in_parallel(files, read)
+}
+
+/// `each` of `items`, in order, on as many threads as the Mac has (a few dozen items stay on one):
+/// reading thousands of small files is waiting on the disk, not on one core.
+pub(crate) fn in_parallel<T: Sync, R: Send>(items: &[T], each: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let chunk = files.len().div_ceil(threads).max(64);
+    let chunk = items.len().div_ceil(threads).max(64);
+    let each = &each;
     std::thread::scope(|scope| {
         let workers: Vec<_> =
-            files.chunks(chunk).map(|chunk| scope.spawn(move || chunk.iter().map(read).collect::<Vec<_>>())).collect();
-        workers.into_iter().flat_map(|worker| worker.join().expect("parsing a file never panics")).collect()
+            items.chunks(chunk).map(|chunk| scope.spawn(move || chunk.iter().map(each).collect::<Vec<_>>())).collect();
+        workers.into_iter().flat_map(|worker| worker.join().expect("reading a file never panics")).collect()
     })
 }
 

@@ -31,6 +31,7 @@ pub mod quote;
 pub mod redact;
 pub mod results;
 pub mod runs;
+pub mod search;
 pub mod selection;
 pub mod settings;
 pub mod signoff;

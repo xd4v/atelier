@@ -7,6 +7,7 @@ mod body;
 mod frontmatter;
 mod id;
 
+use std::ops::Range;
 use std::path::Path;
 use std::{fmt, io};
 
@@ -17,6 +18,15 @@ pub use id::{InvalidId, TaskId, is_slug};
 use crate::fs::write_atomic;
 use body::Body;
 use frontmatter::Frontmatter;
+
+/// Where a task file's parts are, as byte ranges of its text: its body's start, its `# title`
+/// line, each section's `##` line, and the `## Commands` list.
+pub(crate) struct Parts {
+    pub body_start: usize,
+    pub title: Option<Range<usize>>,
+    pub headings: Vec<Range<usize>>,
+    pub commands: Option<Range<usize>>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task {
@@ -101,6 +111,16 @@ impl Task {
             write_atomic(path, task.raw.as_bytes()).map_err(FileError::Io)?;
         }
         Ok(task)
+    }
+
+    /// Where its parts are in its text.
+    pub(crate) fn parts(&self) -> Parts {
+        Parts {
+            body_start: self.frontmatter.body_start,
+            title: self.body.title.as_ref().map(|title| title.line.clone()),
+            headings: self.body.sections.iter().map(|span| span.heading.clone()).collect(),
+            commands: self.body.section(Section::Commands).map(|span| span.content.clone()),
+        }
     }
 
     /// The file's exact text.
