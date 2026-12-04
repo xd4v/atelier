@@ -1,8 +1,7 @@
 # Several vaults (M4.5): plan
 
-- **Status:** PLAN FIRST. Drawn and the calls made (David, 4 December 2026); the approach below
-  wants a nod before code. Every call is made; nothing is left to draw.
-  Nothing blocks it: every milestone it touches is built.
+- **Status:** building (David's nod, 4 December 2026: "simple, elegant", the approach below under
+  "How it is built"). Every call is made; nothing is left to draw.
 - **Spec:** decisions.md §4 "Several vaults". Screens, each with its PNG in `screenshots/`:
   - [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html)
     ([png](../../screenshots/atelier-vault-menu.png)): the switcher open.
@@ -81,6 +80,25 @@
    ⌘R does for a tab; only the name changes, in `settings.json`. **Removing the current vault**
    switches its windows to the next vault in the menu first; **the last vault** cannot be removed,
    its item dimmed.
+
+## How it is built (the approach David nodded to)
+
+- **A vault the app has open is one thing**, `app::vaults::Open`: its `VaultModel` (files,
+  watcher), its agents, its git (auto-commit and sync), its code state, and its `Workspace` once a
+  window has shown it. The app holds the list, `Vaults`, opened from `settings.json` at launch, so
+  a vault you are not looking at still follows its files, commits, syncs and hears its agents.
+  This replaces the per-app globals (the agents, the code, the git, the socket's one window).
+- **An agent is found by vault, then task, then pane.** Every request a pane sends names its vault
+  (`ATELIER_VAULT`, which every pane and `atl mcp` already carry): the socket hands it to that
+  vault's agents or workspace. A request naming no vault (an `atl` from before) goes to the one
+  vault open, or is refused when there are several.
+- **The rollup stops at the vault on its own:** each vault's agents are its own, so the status
+  bar, ⇧⌘U, go to and commands read the current one, and the switcher's dot and the menu's counts
+  read each.
+- **Switching** shows another vault's workspace in the window: its spaces and agents keep running
+  behind, nothing is reloaded.
+- **Settings** go from one `vault` to a list (name, folder) and the current one; a schema 1 file
+  reads as one vault named after its folder. `atl` with no `--vault` uses the current one.
 
 ## Decided (David, 4 December 2026)
 
