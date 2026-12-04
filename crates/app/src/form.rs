@@ -3,9 +3,9 @@
 //! of the screen's main action.
 
 use gpui::{
-    App, Context, Div, Edges, ElementId, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, deferred,
-    div, prelude::FluentBuilder, px, relative,
+    App, Context, Div, Edges, ElementId, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Window, deferred, div, prelude::FluentBuilder, px, relative,
 };
 
 use gpui_base::input::{InputEditorStyle, InputState, TextareaState};
@@ -196,11 +196,14 @@ pub fn text_button(id: &'static str, label: &'static str) -> Stateful<Div> {
         .child(label)
 }
 
-/// A choice among a few options, in a field's box with a `▾`; its list opens under it. With the
-/// keyboard: ↑ and ↓ change the choice, Space or Return opens and closes the list, Escape closes it.
+/// A choice among a few options, in a field's box with a `▾`; its list opens under it, drawn as a
+/// menu, with what can be done beside choosing (`actions`) below a hairline. With the keyboard: ↑
+/// and ↓ change the choice, Space or Return opens and closes the list, Escape closes it.
 pub struct Select {
-    id: ElementId,
+    /// Its name, for tests: `select-<name>`, its list, each option and action.
+    name: SharedString,
     options: Vec<SharedString>,
+    actions: Vec<SharedString>,
     selected: usize,
     open: bool,
     focus: FocusHandle,
@@ -208,18 +211,25 @@ pub struct Select {
 
 impl Select {
     pub fn new(
-        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
         options: Vec<SharedString>,
         selected: usize,
         cx: &mut Context<Self>,
     ) -> Select {
         Select {
-            id: id.into(),
+            name: name.into(),
             selected: selected.min(options.len().saturating_sub(1)),
             options,
+            actions: Vec::new(),
             open: false,
             focus: cx.focus_handle().tab_stop(true),
         }
+    }
+
+    /// What its list offers below its options: each, chosen, is said (`SelectAction`), never chosen.
+    pub fn with_actions(mut self, actions: Vec<SharedString>) -> Select {
+        self.actions = actions;
+        self
     }
 
     pub fn selected(&self) -> usize {
@@ -259,6 +269,11 @@ impl Select {
     }
 }
 
+/// An action of a select's list chosen, by its place among them.
+pub struct SelectAction(pub usize);
+
+impl EventEmitter<SelectAction> for Select {}
+
 impl Focusable for Select {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -269,48 +284,49 @@ impl Render for Select {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window) || self.open;
         let current = self.options.get(self.selected).cloned().unwrap_or_default();
+        let name = self.name.clone();
         let list = self.open.then(|| {
+            // Drawn as every menu is (`menu::panel`), the choice marked as Move to marks a task's
+            // own column: lit, and `current`.
             let items = self.options.iter().enumerate().map(|(index, option)| {
-                div()
-                    .id(index)
-                    .py(px(layout::MENU_ITEM_PAD.0))
-                    .px(px(layout::MENU_ITEM_PAD.1))
-                    .rounded(px(layout::RADIUS))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colour::HOVER))
-                    .text_color(if index == self.selected { colour::TEXT } else { colour::TEXT_SECONDARY })
+                let chosen = index == self.selected;
+                crate::menu::item(format!("select-{name}-{index}"), option.clone(), "", true, chosen)
                     .on_click(cx.listener(move |select, _, _, cx| select.choose(index, cx)))
-                    .child(option.clone())
             });
+            let actions = self.actions.iter().enumerate().map(|(index, action)| {
+                crate::menu::item(format!("select-{name}-action-{index}"), action.clone(), "", true, false).on_click(
+                    cx.listener(move |select, _, _, cx| {
+                        select.open = false;
+                        cx.emit(SelectAction(index));
+                        cx.notify();
+                    }),
+                )
+            });
+            let actions: Vec<_> = actions.collect();
+            let list_name = format!("select-{name}-list");
             deferred(
-                div()
+                crate::menu::panel(0.0)
                     .id("options")
+                    .debug_selector(move || list_name)
                     .absolute()
                     .top(px(layout::FIELD_HEIGHT + space::S4))
                     .left_0()
                     .w_full()
                     .max_h(px(layout::MENU_MAX_HEIGHT))
                     .overflow_y_scroll()
-                    .p(px(space::S4))
-                    .bg(colour::SHEET)
-                    .border(px(layout::HAIRLINE))
-                    .border_color(colour::BORDER)
-                    .rounded(px(layout::RADIUS))
-                    .occlude()
-                    .flex()
-                    .flex_col()
-                    .text_size(px(text::BODY))
-                    .line_height(relative(text::LINE_HEIGHT))
                     .on_mouse_down_out(cx.listener(|select, _, _, cx| {
                         select.open = false;
                         cx.notify();
                     }))
-                    .children(items),
+                    .children(items)
+                    .when(!actions.is_empty(), |list| list.child(crate::menu::rule()).children(actions)),
             )
             .with_priority(2)
         });
+        let selector = format!("select-{}", self.name);
         div()
-            .id(self.id.clone())
+            .id(ElementId::Name(self.name.clone()))
+            .debug_selector(move || selector)
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
