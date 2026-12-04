@@ -90,10 +90,16 @@ pub fn columns(
                         .collect();
                 parts.join(" \u{b7} ")
             },
-            to_sign: column == "review",
+            to_sign: to_sign(column),
         });
     }
     columns
+}
+
+/// Whether a task in `column` is to sign off: its card offers it, and an agent that finished it
+/// there says so away from the window (§9).
+pub fn to_sign(column: &str) -> bool {
+    column == "review"
 }
 
 /// A task's dot, wherever it shows (its row, go to): its agents' while any shows, else quiet,

@@ -624,6 +624,11 @@ impl Agents {
     }
 
     /// A task's agents: a range of the map, never a walk of all of it.
+    /// Every agent heard from, by its task and pane, in task order.
+    pub fn each(&self) -> impl Iterator<Item = (&TaskId, PaneId, &Agent)> {
+        self.panes.iter().map(|((task, pane), agent)| (task, *pane, agent))
+    }
+
     fn task_range<'a>(&'a self, task: &TaskId) -> impl Iterator<Item = (PaneId, &'a Agent)> + 'a {
         let range = (task.clone(), PaneId(0))..=(task.clone(), PaneId(u64::MAX));
         self.panes.range(range).map(|((_, pane), agent)| (*pane, agent))
