@@ -102,6 +102,19 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 - Tasks reference code repos by **remote URL** (paths differ per machine; resolved locally, §5).
 - Why: avoids the branch trap (status changes invisible until merged), supports cross-repo and non-code tasks, keeps card-move commits out of code history, one sync for all boards.
 
+### Several vaults (drawn: `atelier-vault-menu`, `atelier-vault-add`; plan `docs/plans/multi-vault.md`, M4.5)
+- **A Mac can hold several vaults** (`personal`, a team's `whimsical`, `oss`), each the vault above: its own folder, boards, git and sync. A window shows one at a time.
+- **The switcher** tops the sidebar on every screen that has one: the current vault's name and a chevron, in grey, and a blue dot when another vault has something waiting on you.
+- **Its menu:** one row per vault, name over folder (`· git` when it syncs), its agents working and waiting on you on the right, a check on the current one; then **Add vault…** and **Show in Finder**.
+- **Add a vault:** **Clone** a team's vault from git, **Open folder** (one already on this Mac) or **New vault** (an empty folder, with git), then its name and folder; **Add vault** (⌘↵).
+- **The status bar counts the current vault**; the others reach you through the switcher's dot.
+- Which vaults this Mac holds is per-machine state (`settings.json`), never in a vault.
+
+### Open
+- [ ] Keys to switch vaults: the menu draws ⌃1 ⌃2 ⌃3, which §6 gives to tabs. Recommended ⌃⌘1 to ⌃⌘9 (`docs/plans/multi-vault.md`, call 1).
+- [ ] Across vaults or the current one: ⇧⌘U, notifications and the Dock badge (recommended across), go to and search (recommended current first), ⌘1 to ⌘9 (recommended current). Calls 2 to 5 of the plan.
+- [ ] Removing a vault from the list, and renaming one: not drawn.
+
 ---
 
 ## 5. Repos and worktrees: Decided
@@ -559,7 +572,7 @@ Refined into one-conversation TDD milestones in `docs/plans/execution-plan.md`, 
 
 ## 18. Screens still to design
 
-Drawn so far: board (+ app, column and views menus, new view), space (+ a long run, `atelier-space-run`), new task, go to, search, commands, sign-off (+ failed), sync states, task states, notifications, settings (agents, shortcuts, theme), first run, type and colour.
+Drawn so far: board (+ app, column and views menus, new view, the vault switcher and adding a vault), space (+ a long run, `atelier-space-run`), new task, go to, search, commands, sign-off (+ failed), sync states, task states, notifications, settings (agents, shortcuts, theme), first run, type and colour.
 
 Still to draw:
 1. **Board settings** (Settings → Boards): `board.yml`, columns and their hooks.
@@ -594,7 +607,9 @@ All in this folder. Each HTML file has a matching PNG in `screenshots/`. The HTM
 
 | File | Screen |
 |---|---|
-| `atelier-board` | the board: sidebar with live dots, four columns, task rows, status bar |
+| `atelier-board` | the board: the vault switcher, sidebar with live dots, four columns, task rows, status bar |
+| `atelier-vault-menu` | the vault switcher open: each vault's agents, Add vault, Show in Finder |
+| `atelier-vault-add` | adding a vault: clone, open folder, or new |
 | `atelier-board-app-menu` | app menu |
 | `atelier-board-column-menu` | column `···` menu, incl. "when a task lands here" hooks |
 | `atelier-board-views-menu` | views: all, needs me, mine, new view |
@@ -603,12 +618,19 @@ All in this folder. Each HTML file has a matching PNG in `screenshots/`. The HTM
 | `atelier-go-to` | ⌘P go to |
 | `atelier-search` | ⇧⌘F search the vault |
 | `atelier-commands` | ⇧⌘P commands |
-| `atelier-space` | a space: two agent panes, the task's markdown, a shell |
+| `atelier-space` | a space: panes of tabs, agents, the task's markdown, a shell, a file |
+| `atelier-space-run` | a long run popped into view beside its agent |
+| `atelier-tabs` | tabs in a pane: the strip, its menu, dragging |
+| `atelier-file-reader` | a file opened with ⌘-click |
+| `atelier-task-menu` | a task row's right-click menu |
+| `atelier-task-delete` | deleting a task with live agents |
+| `atelier-task-delete-failed` | a delete that could not finish |
 | `atelier-sign-off` | ready to sign off |
 | `atelier-sign-off-failed` | sign-off stopped by a failing hook |
 | `atelier-sync-states` | the status bar's six sync states |
 | `atelier-task-states` | the four dots |
 | `atelier-notifications` | macOS banners for what waits on you, light and dark, and their rules |
+| `atelier-notification-desktop` | a banner while you are in another app, with the Dock |
 | `atelier-settings-agents` | connecting Claude Code, pi, Codex, any CLI agent |
 | `atelier-settings-shortcuts` | shortcuts |
 | `atelier-settings-theme` | theme |

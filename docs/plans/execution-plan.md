@@ -22,6 +22,44 @@
 "Matches its mockup by screenshot" means loyal to it, not pixel for pixel: same layout, spacing,
 colours and states. David launches the build and confirms.
 
+## Screens: every mockup and the milestone that builds it
+
+Open the HTML for exact values (colours, sizes, spacing: map each to a theme token), the PNG to see
+it. Every screen with a sidebar draws the vault switcher at its top (M4.5); until M4.5 is built, a
+milestone builds the rest of its screen and leaves that slot to M4.5.
+
+| Mockup | Picture | Screen | Milestone |
+|---|---|---|---|
+| [`atelier-type-and-colour`](../../mockups/atelier-type-and-colour.html) | [png](../../screenshots/atelier-type-and-colour.png) | the type and colour sheet | M1.1 |
+| [`atelier-task-states`](../../mockups/atelier-task-states.html) | [png](../../screenshots/atelier-task-states.png) | the four dots | M1.1 |
+| [`atelier-tabs`](../../mockups/atelier-tabs.html) | [png](../../screenshots/atelier-tabs.png) | tabs in a pane: the strip, its menu, dragging | M1.8 |
+| [`atelier-board`](../../mockups/atelier-board.html) | [png](../../screenshots/atelier-board.png) | the board, the vault switcher on top of the sidebar | M2.1, M4.5 |
+| [`atelier-space`](../../mockups/atelier-space.html) | [png](../../screenshots/atelier-space.png) | a space: panes of tabs, agents, the task file, a file | M2.3, M1.8 |
+| [`atelier-new-task`](../../mockups/atelier-new-task.html) | [png](../../screenshots/atelier-new-task.png) | the new task sheet | M2.5 |
+| [`atelier-first-run`](../../mockups/atelier-first-run.html) | [png](../../screenshots/atelier-first-run.png) | choosing or cloning the first vault | M2.5 |
+| [`atelier-file-reader`](../../mockups/atelier-file-reader.html) | [png](../../screenshots/atelier-file-reader.png) | a file opened with ⌘-click | M2.6 |
+| [`atelier-task-menu`](../../mockups/atelier-task-menu.html) | [png](../../screenshots/atelier-task-menu.png) | a task row's right-click menu | M2.7 |
+| [`atelier-task-delete`](../../mockups/atelier-task-delete.html) | [png](../../screenshots/atelier-task-delete.png) | deleting a task with live agents | M2.7 |
+| [`atelier-task-delete-failed`](../../mockups/atelier-task-delete-failed.html) | [png](../../screenshots/atelier-task-delete-failed.png) | a delete that could not finish | M2.7 |
+| [`atelier-settings-agents`](../../mockups/atelier-settings-agents.html) | [png](../../screenshots/atelier-settings-agents.png) | connecting agents | M3.3 |
+| [`atelier-space-run`](../../mockups/atelier-space-run.html) | [png](../../screenshots/atelier-space-run.png) | a long run popped into view | M3.5 |
+| [`atelier-sign-off`](../../mockups/atelier-sign-off.html) | [png](../../screenshots/atelier-sign-off.png) | ready to sign off | M3.8 |
+| [`atelier-sign-off-failed`](../../mockups/atelier-sign-off-failed.html) | [png](../../screenshots/atelier-sign-off-failed.png) | sign-off stopped by a hook | M3.8 |
+| [`atelier-sync-states`](../../mockups/atelier-sync-states.html) | [png](../../screenshots/atelier-sync-states.png) | the status bar's sync states | M4.2 |
+| [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html) | [png](../../screenshots/atelier-vault-menu.png) | the vault switcher open | M4.5 |
+| [`atelier-vault-add`](../../mockups/atelier-vault-add.html) | [png](../../screenshots/atelier-vault-add.png) | adding a vault | M4.5 |
+| [`atelier-go-to`](../../mockups/atelier-go-to.html) | [png](../../screenshots/atelier-go-to.png) | ⌘P go to | M5.1 |
+| [`atelier-commands`](../../mockups/atelier-commands.html) | [png](../../screenshots/atelier-commands.png) | ⇧⌘P commands | M5.1 |
+| [`atelier-board-views-menu`](../../mockups/atelier-board-views-menu.html) | [png](../../screenshots/atelier-board-views-menu.png) | the views menu | M5.2 |
+| [`atelier-new-view`](../../mockups/atelier-new-view.html) | [png](../../screenshots/atelier-new-view.png) | a new view and its filter query | M5.2 |
+| [`atelier-search`](../../mockups/atelier-search.html) | [png](../../screenshots/atelier-search.png) | ⇧⌘F search | M5.3 |
+| [`atelier-board-column-menu`](../../mockups/atelier-board-column-menu.html) | [png](../../screenshots/atelier-board-column-menu.png) | a column's `···` menu | M5.4 |
+| [`atelier-board-app-menu`](../../mockups/atelier-board-app-menu.html) | [png](../../screenshots/atelier-board-app-menu.png) | the app menu | M5.5 |
+| [`atelier-settings-shortcuts`](../../mockups/atelier-settings-shortcuts.html) | [png](../../screenshots/atelier-settings-shortcuts.png) | settings, shortcuts | M5.5 |
+| [`atelier-settings-theme`](../../mockups/atelier-settings-theme.html) | [png](../../screenshots/atelier-settings-theme.png) | settings, theme | M5.5 |
+| [`atelier-notifications`](../../mockups/atelier-notifications.html) | [png](../../screenshots/atelier-notifications.png) | banners, light and dark, and their rules | M5.6 |
+| [`atelier-notification-desktop`](../../mockups/atelier-notification-desktop.html) | [png](../../screenshots/atelier-notification-desktop.png) | a banner while you are in another app, with the Dock | M5.6 |
+
 ## What changed from §17's build order, and why
 
 - **`atl` moves up to Phase 0.** File-only commands need just `core`, they make `core`'s API real
@@ -415,6 +453,26 @@ regression is a number, not a feeling.
 - Branch, ahead/behind, diff stats per repo, on cards and in the status bar; refreshed from
   watcher events on `.git`, not polled.
 - **Done when:** a commit in a worktree shows on its card without a manual refresh.
+
+### M4.5 Several vaults · PLAN FIRST · §4 Several vaults · [plan](multi-vault.md)
+- Screens: [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html)
+  ([png](../../screenshots/atelier-vault-menu.png)), the switcher open;
+  [`atelier-vault-add`](../../mockups/atelier-vault-add.html)
+  ([png](../../screenshots/atelier-vault-add.png)), adding a vault;
+  [`atelier-board`](../../mockups/atelier-board.html)
+  ([png](../../screenshots/atelier-board.png)), the switcher closed on top of the sidebar, as on
+  every screen with one.
+- This Mac's vaults in `core::settings` (a list; a schema 1 file is one vault); one `VaultModel`
+  per vault, all live from launch; the rollup gains a vault level (M3.2); windows remember their
+  vault; the switcher, its menu, Add vault (the first run's clone and create, plus Open folder) and
+  Show in Finder.
+- Panes already carry their `ATELIER_VAULT`, and task folders, spaces, auto-commit and sync are
+  per vault already: `atl`, the MCP tools and the socket need no change.
+- **Plan first because:** six calls (`multi-vault.md`), first of all the keys: the menu draws ⌃1
+  to ⌃3, which tabs own (§6).
+- **Done when:** the switcher, menu and sheet match their mockups by screenshot; an agent waiting
+  in another vault turns the switcher's dot blue within a frame of `atl status waiting`; a schema 1
+  `settings.json` reopens as before; adding and switching to a vault never reloads the first.
 
 ---
 

@@ -1,0 +1,92 @@
+# Several vaults (M4.5): plan
+
+- **Status:** PLAN FIRST. Drawn (David, 4 December 2026); the calls below need a nod before code.
+  Nothing blocks it: every milestone it touches is built.
+- **Spec:** decisions.md §4 "Several vaults". Screens, each with its PNG in `screenshots/`:
+  - [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html)
+    ([png](../../screenshots/atelier-vault-menu.png)): the switcher open.
+  - [`atelier-vault-add`](../../mockups/atelier-vault-add.html)
+    ([png](../../screenshots/atelier-vault-add.png)): adding a vault.
+  - [`atelier-board`](../../mockups/atelier-board.html)
+    ([png](../../screenshots/atelier-board.png)): the switcher closed, at the top of the sidebar,
+    as on every screen with a sidebar (the board and its menus, new view, new task, go to, search,
+    commands, space, sign-off, the task menu and delete).
+  - [`atelier-notification-desktop`](../../mockups/atelier-notification-desktop.html)
+    ([png](../../screenshots/atelier-notification-desktop.png)): a banner while you are in
+    another app, with the Dock.
+
+## What the mockups decide
+
+- **A vault is a set of boards with its own folder and its own git**, as §4 describes one; a Mac
+  can hold several (`personal` in `~/Atelier`, `whimsical` cloned from the team's remote, `oss`).
+  The window shows one at a time.
+- **The switcher** sits at the top of the sidebar, above the boards: the current vault's name and
+  a chevron, in grey. A blue dot beside it says another vault has something waiting on you
+  (its title names it: `whimsical: 1 waiting on you`).
+- **Its menu** (`vaults`): one row per vault, the name over its folder (`~/Work/whimsical-vault ·
+  git` when it syncs), on the right its agents working (lime dot, count) and waiting on you (blue
+  dot, count), and a check on the current one. Then a hairline, **Add vault…** and **Show in
+  Finder**, a hairline, and the hint `⌃1 ⌃2 ⌃3 to switch`.
+- **Add a vault** is a sheet like the first run's: **Clone** a team's vault from git (the remote),
+  **Open folder** (a vault already on this Mac), or **New vault** (an empty folder, with git);
+  then its **name**, with the folder it will use beside it (`whimsical`, `~/Work/whimsical-vault`).
+  Cancel, or **Add vault** (⌘↵).
+- **The status bar counts the current vault** (`3 agents working · 4 waiting on you` match
+  `personal`'s row); other vaults reach you through the switcher's dot.
+- **Away from the window** nothing changes: a banner per task, `board · task` on its second line.
+
+## What already holds
+
+- Every pane carries `ATELIER_VAULT`, its own vault (`workspace.rs`), and `atl mcp` passes it on
+  (`connect/server.rs`): `atl status`, `atl` and the MCP tools already act on the pane's vault.
+- Task folders (`<vault>/work`), spaces and the command log (`<vault>/.atelier/`), auto-commit and
+  sync (M4.1, M4.2) are all per vault already: a second vault is a second instance of each.
+- The first run already clones and creates a vault (M2.5): Add vault reuses it and adds Open
+  folder.
+
+## What changes
+
+1. **This Mac's vaults, in `core::settings`.** `settings.json` goes from one `vault` to a list:
+   name, folder, in the menu's order, and the current one. Schema up; a schema 1 file reads as one
+   vault named after its folder. Pure and tested. `ATELIER_VAULT` still opens that vault, as the
+   only one, for that launch.
+2. **The app holds several vaults.** One `VaultModel` (watcher, auto-commit, sync) per vault, all
+   following their files from launch, so the counts and dots of a vault you are not looking at are
+   live. Switching a window's vault swaps what it shows; nothing is reloaded.
+3. **The rollup gains a level** (M3.2): pane, task, board, vault, app. The menu's counts and the
+   switcher's dot read the vault level; the status bar reads the current vault. One function still.
+4. **The socket** stays one per app. A status names its pane; the app knows each pane's vault.
+5. **Windows** (`.atelier/windows.json`, M1.5) are saved per vault today; each window's location
+   gains its vault, saved once for the app (Application Support), so a relaunch reopens each
+   window on its own vault.
+6. **The switcher, its menu and Add vault** in `app`, from the mockups, keys in the M1.4 keymap.
+7. **Removing a vault from the list** (never its folder) and renaming one: not drawn. Until they
+   are, `settings.json` is edited by hand.
+
+## Calls to make (David)
+
+1. **⌃1 ⌃2 ⌃3 is taken.** §6 gives ⌃1 to ⌃9 to tabs (cmux's binding, built in M1.8). Recommended:
+   vaults on ⌃⌘1 to ⌃⌘9 (free; ⌃⌘0 is text reset, a different key), and the menu's hint says so.
+   Or vaults keep ⌃1 to ⌃9 and tabs move.
+2. **⇧⌘U across vaults?** Recommended yes: "waiting on you" is the loop, wherever it is; the
+   window switches to that vault and opens the task.
+3. **Notifications and the Dock badge across vaults?** Recommended yes for both; the banner's
+   second line gains the vault only when there is more than one (`whimsical · monom-core ·
+   drag-cards`). The desktop mockup's caption also turns the Dock's lens blue: that is §2 Open
+   (the Dock following agent state), still undecided.
+4. **Go to (⌘P) and search (⇧⌘F):** the current vault only, or all? Recommended the current one,
+   with other vaults' matches after it, named.
+5. **Board numbers ⌘1 to ⌘9** count the current vault's boards (recommended).
+6. **Ids** stay unique within a vault, not across them (recommended): two vaults are two
+   unrelated sets of files, possibly two teams.
+
+## Milestone
+
+- In `core`, pure and tested: the vault list (read, write, migrate), the rollup's vault level,
+  which vault a pane, a window and a status belong to.
+- In `app`: one model per vault; the switcher and its menu; Add vault; Show in Finder; the keys;
+  windows reopening on their vaults.
+- **Done when:** the switcher, menu and sheet match their mockups by screenshot; an agent waiting
+  in a vault you are not looking at turns the switcher's dot blue and its menu row's count within
+  a frame of `atl status waiting`; a schema 1 `settings.json` reopens as before; adding a cloned
+  vault and switching to it never reloads the first.
