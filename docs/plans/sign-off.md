@@ -1,7 +1,9 @@
 # Sign-off (M3.8): plan
 
-- **Status:** building (GO: David took every recommendation below, 12-04; `open log` and
-  `open diff` wait for their screens, §18, M5.7).
+- **Status:** built (M3.8), as decisions.md §8 and §9 say under "As built". David took every
+  recommendation below (12-04); `open log` and `open diff` wait for their screens (§18, M5.7).
+  One change in building: signing writes `## Commands` and the status in one edit of the file,
+  not two, so no crash can land between them.
 - **Spec:**
   - decisions.md §9 (the screen and its failed state), §8 (the command log and `## Commands`),
     §3 (the task file);
