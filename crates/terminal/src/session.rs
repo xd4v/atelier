@@ -474,6 +474,12 @@ impl Session {
         screen::text_line(&self.term.lock(), line)
     }
 
+    /// When the command running at the prompt started, if one is: what tells a new one, without
+    /// copying its line.
+    pub fn running_since(&self) -> Option<Instant> {
+        lock(&self.state).running.as_ref().map(|(_, started)| *started)
+    }
+
     /// The command running at the prompt, as shell integration says, and when output last came.
     pub fn running(&self) -> Option<Running> {
         let state = lock(&self.state);

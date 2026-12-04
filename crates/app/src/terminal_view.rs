@@ -224,8 +224,7 @@ impl TerminalView {
                             cx.emit(Bell);
                         }
                         // Read as output comes, drawn or not: a run kept out of view starts and ends too.
-                        let started =
-                            view.session.as_ref().ok().and_then(Session::running).map(|running| running.started);
+                        let started = view.session.as_ref().ok().and_then(Session::running_since);
                         if started.is_some() && started != view.last_start {
                             let cwd = view.session.as_ref().ok().and_then(Session::shell_cwd);
                             cx.emit(CommandStarted(cwd));
