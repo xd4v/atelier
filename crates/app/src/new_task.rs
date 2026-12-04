@@ -4,6 +4,7 @@
 //! (⌘↵) into its space. Start an agent comes with agents (M3.3): no control before what it does.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 
 use atelier_core::date;
 use atelier_core::ops::{self, NewTask};
@@ -17,13 +18,16 @@ use gpui::{
 };
 use gpui_base::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 
-use crate::form::{self, Cancel, Confirm, NextField, PreviousField, Select};
+use crate::form::{self, Cancel, Confirm, NextField, PreviousField, Select, SelectAction};
 use crate::keymap::{self, Command};
 use crate::theme::{colour, layout, space, text};
 use crate::vault_model::VaultModel;
 
 /// The repo choice that adds none.
 const NO_REPO: &str = "no repo";
+/// What the repo picker offers below its repos: one on this Mac, or one named by its address.
+const A_FOLDER: &str = "A folder on this Mac\u{2026}";
+const BY_ADDRESS: &str = "By its address\u{2026}";
 
 /// What the sheet asks of the workspace.
 pub enum SheetEvent {
@@ -41,6 +45,10 @@ pub struct NewTaskSheet {
     columns: Vec<String>,
     /// The repos offered after "no repo", by name.
     repos: Vec<String>,
+    /// This Mac's clones (`repos.json`): a folder chosen here is linked in it.
+    clones_file: PathBuf,
+    /// The repo's address being typed, in the picker's place.
+    address: Option<(Entity<InputState>, Subscription)>,
     title: Entity<InputState>,
     column: Entity<Select>,
     repo: Entity<Select>,
@@ -67,6 +75,7 @@ impl NewTaskSheet {
         board: String,
         column: Option<String>,
         clones: &[String],
+        clones_file: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> NewTaskSheet {
@@ -75,7 +84,10 @@ impl NewTaskSheet {
         let chosen = column.and_then(|column| columns.iter().position(|c| *c == column)).unwrap_or(0);
         let (repos, repo_chosen) = repo_choices(vault, &board, clones);
         let column = cx.new(|cx| Select::new("column", options(&columns), chosen, cx));
-        let repo = cx.new(|cx| Select::new("repo", repo_options(&repos), repo_chosen.map_or(0, |i| i + 1), cx));
+        let repo = cx.new(|cx| {
+            Select::new("repo", repo_options(&repos), repo_chosen.map_or(0, |i| i + 1), cx)
+                .with_actions(vec![A_FOLDER.into(), BY_ADDRESS.into()])
+        });
         let title = cx.new(|cx| form::input(InputState::new(window, cx)));
         let branch = cx.new(|cx| form::input(InputState::new(window, cx)));
         let spec = cx.new(|cx| {
@@ -86,6 +98,10 @@ impl NewTaskSheet {
             )
         });
         let subscriptions = vec![
+            cx.subscribe_in(&repo, window, |sheet, _, action: &SelectAction, window, cx| match action.0 {
+                0 => sheet.choose_folder(window, cx),
+                _ => sheet.type_address(window, cx),
+            }),
             cx.subscribe_in(&title, window, |sheet, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     sheet.follow_title(window, cx);
@@ -110,6 +126,8 @@ impl NewTaskSheet {
             board,
             columns,
             repos,
+            clones_file,
+            address: None,
             title,
             column,
             repo,
@@ -168,6 +186,71 @@ impl NewTaskSheet {
         let chosen = current.and_then(|current| repos.iter().position(|r| *r == current)).map_or(0, |i| i + 1);
         self.repo.update(cx, |select, cx| select.set_options(repo_options(&repos), chosen, cx));
         self.repos = repos;
+    }
+
+    /// A folder on this Mac…: the folder chooser, then the repo its origin names, linked as this
+    /// Mac's clone (git, off the UI thread) and chosen. One that is no repo is said.
+    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
+        let asked = cx.prompt_for_paths(options);
+        let clones_file = self.clones_file.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            // Cancelled: the choice stays as it was.
+            let Ok(Ok(Some(paths))) = asked.await else { return };
+            let Some(folder) = paths.into_iter().next() else { return };
+            let linking = cx.background_spawn(async move { task_folder::link_folder(&clones_file, &folder) });
+            let linked = linking.await;
+            let _ = this.update(cx, |sheet, cx| match linked {
+                Ok(repo) => sheet.offer(repo, cx),
+                Err(why) => sheet.say(why, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// By its address…: the picker becomes a field to type it in. Return takes it, Escape goes back.
+    fn type_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = cx.new(|cx| form::input(InputState::new(window, cx).placeholder("github.com/org/repo")));
+        let typed = cx.subscribe_in(&field, window, |sheet, field, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                let typed = field.read(cx).value().trim().to_string();
+                sheet.take_address(typed, window, cx);
+            }
+        });
+        window.focus(&field.read(cx).focus_handle(cx), cx);
+        self.address = Some((field, typed));
+        cx.notify();
+    }
+
+    /// An address typed: the repo it names, chosen, the picker back; one that is no address, said.
+    fn take_address(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
+        match task_folder::normalize(&typed) {
+            Some(repo) => {
+                self.leave_address(window, cx);
+                self.offer(repo, cx);
+            }
+            None => self.say(format!("`{typed}` is not a repo's address, like github.com/org/repo"), cx),
+        }
+    }
+
+    /// Back to the picker, its choice as it was.
+    fn leave_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.address.take().is_some() {
+            window.focus(&self.repo.focus_handle(cx), cx);
+            cx.notify();
+        }
+    }
+
+    /// `repo` offered, and chosen; what was said goes.
+    fn offer(&mut self, repo: String, cx: &mut Context<Self>) {
+        if !self.repos.contains(&repo) {
+            self.repos.push(repo.clone());
+            self.repos.sort();
+        }
+        let chosen = self.repos.iter().position(|known| *known == repo).map_or(0, |at| at + 1);
+        self.repo.update(cx, |select, cx| select.set_options(repo_options(&self.repos), chosen, cx));
+        self.error = None;
+        cx.notify();
     }
 
     /// Says something in the sheet's footer, where what went wrong is said.
@@ -320,7 +403,21 @@ impl Render for NewTaskSheet {
                     .flex()
                     .gap(px(layout::SHEET_GAP))
                     .child(half().child(form::field("column", self.column.clone())))
-                    .child(half().child(form::field("repo", self.repo.clone()))),
+                    .child(
+                        half().child(match &self.address {
+                            // Escape here leaves the address, not the sheet.
+                            Some((field, _)) => form::field(
+                                "repo",
+                                div()
+                                    .debug_selector(|| "repo-address".into())
+                                    .on_action(
+                                        cx.listener(|sheet, _: &Cancel, window, cx| sheet.leave_address(window, cx)),
+                                    )
+                                    .child(form::field_box(true).child(div().flex_1().child(Input::new(field)))),
+                            ),
+                            None => form::field("repo", self.repo.clone()),
+                        }),
+                    ),
             )
             .child(
                 div()

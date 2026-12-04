@@ -559,7 +559,8 @@ impl Workspace {
         }
         let Some(board) = self.board.read(cx).board().map(String::from) else { return };
         let model = self.model.clone();
-        let sheet = cx.new(|cx| NewTaskSheet::new(model, board, column, &[], window, cx));
+        let clones_file = self.machine.clones.clone();
+        let sheet = cx.new(|cx| NewTaskSheet::new(model, board, column, &[], clones_file, window, cx));
         let subscription = cx.subscribe_in(&sheet, window, |workspace, _, event: &SheetEvent, window, cx| {
             workspace.close_sheet(window, cx);
             if let SheetEvent::Created { task, open: true } = event {
@@ -1546,6 +1547,90 @@ mod tests {
         cx.simulate_input("T");
         settle(cx);
         assert_eq!(field_text(&workspace, cx, "title"), "T", "back in the title");
+    }
+
+    /// A click on what the sheet shows as `selector`.
+    fn click_on(cx: &mut VisualTestContext, selector: &'static str) {
+        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("no `{selector}`")).center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        settle(cx);
+    }
+
+    /// The task file written for `id` on board `b`, once it is.
+    fn written_task(vault: &TempDir, id: &str, cx: &mut VisualTestContext) -> String {
+        let file = vault.0.join(format!("boards/b/{id}.md"));
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                file.exists()
+            }),
+            "{id} written"
+        );
+        std::fs::read_to_string(file).unwrap()
+    }
+
+    #[gpui::test]
+    fn a_folder_on_this_mac_is_a_repo_to_choose_from_the_sheet(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let folder = vault.0.join("src/atelier");
+        std::fs::create_dir_all(&folder).unwrap();
+        git(&folder, &["init", "-q"]);
+        git(&folder, &["remote", "add", "origin", "git@github.com:xd4v/atelier.git"]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_input("Try it");
+        settle(cx);
+        click_on(cx, "select-repo");
+        assert!(cx.debug_bounds("select-repo-list").is_some(), "the list, a menu");
+        click_on(cx, "select-repo-action-0");
+        assert!(cx.did_prompt_for_paths(), "the folder chooser");
+        cx.simulate_path_prompt_response(|_| Some(vec![folder.clone()]));
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                field_text(&workspace, cx, "repo") == "github.com/xd4v/atelier"
+            }),
+            "its origin, chosen: {}",
+            field_text(&workspace, cx, "repo")
+        );
+        let clones = task_folder::load_clones(&vault.0.join("clones.json")).unwrap();
+        assert_eq!(clones.get("github.com/xd4v/atelier"), Some(&folder), "known to this Mac from now");
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(written_task(&vault, "try-it", cx).contains("repos: [github.com/xd4v/atelier]"));
+    }
+
+    #[gpui::test]
+    fn a_repo_not_on_this_mac_is_named_by_its_address(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_input("Web side");
+        settle(cx);
+        click_on(cx, "select-repo");
+        click_on(cx, "select-repo-action-1");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert!(
+            cx.debug_bounds("repo-address").is_none() && sheet_is_open(&workspace, cx),
+            "escape: the picker, not out"
+        );
+        click_on(cx, "select-repo");
+        click_on(cx, "select-repo-action-1");
+        assert!(cx.debug_bounds("repo-address").is_some(), "the picker is a field to type it in");
+        cx.simulate_input("not an address");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        let said = workspace.read_with(cx, |w, cx| w.sheet().unwrap().read(cx).error());
+        assert_eq!(said.as_deref(), Some("`not an address` is not a repo's address, like github.com/org/repo"));
+        assert!(cx.debug_bounds("repo-address").is_some(), "kept to fix");
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input("https://github.com/org/web.git");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert_eq!(field_text(&workspace, cx, "repo"), "github.com/org/web");
+        assert!(cx.debug_bounds("repo-address").is_none(), "the picker again");
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(written_task(&vault, "web-side", cx).contains("repos: [github.com/org/web]"));
     }
 
     #[gpui::test]
