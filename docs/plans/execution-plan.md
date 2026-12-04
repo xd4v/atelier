@@ -218,6 +218,8 @@ regression is a number, not a feeling.
   location. Agent panes store their session id; resuming them lands in M3.3.
 - **Done when:** serialize/restore round-trips in tests, and a schema version is written so later
   changes can migrate.
+- *Shifted:* ⇧⌘N (a second window) is not built: Atelier has one window for now. It waits for
+  windows, with "Move pane to a new window" (M5.1 leaves it out of the commands).
 
 ### M1.6 OSC 133 and shell integration · PLAN FIRST · §8
 - Pure OSC 133 parser over byte slices: prompt start, command start, command end with exit code;
@@ -440,10 +442,17 @@ regression is a number, not a feeling.
 - Debounced commits on meaningful events, structured messages, agent author, `Task-Id` trailer.
 - **Done when:** a burst of 20 moves makes one commit; the vault never has a half-written file
   committed.
+- *Built:* what changed under `boards/` only, found by `git status` (hand edits and changes made
+  while the app was closed included), once the vault has held still 5 s or 60 s into a burst, and
+  at quit. An agent's edits through its MCP tools are its own commit (`Request::Wrote`), authored
+  by its harness with your email. [Plan](auto-commit.md).
 
 ### M4.2 Pull, push, sync states · GO · §12, `atelier-sync-states`
 - Interval and focus-triggered pull/push, never prompting; the six status bar states.
 - **Done when:** each state is reproduced in an integration test against a local bare remote.
+- *Built:* at launch, on window focus (at most once in 30 s), every 5 minutes, after each commit,
+  and "Sync now" (M5.1); merge, never rebase. A pull's own writes commit nothing and fetch nothing
+  more. A pull's or a clash's note stays until the window has been in front 10 s. [Plan](sync.md).
 
 ### M4.3 A clash keeps yours, and says so · GO · §12
 - Atelier is a solo product that uses git with good defaults; multiplayer is what git gives as a
@@ -460,8 +469,11 @@ regression is a number, not a feeling.
 - Branch, ahead/behind, diff stats per repo, on cards and in the status bar; refreshed from
   watcher events on `.git`, not polled.
 - **Done when:** a commit in a worktree shows on its card without a manual refresh.
+- *Built:* the card says `+184 −22` (committed or not, all its worktrees); a space's status bar
+  says `task/x · 2 ahead · 1 behind main` per worktree. Followed from file events on the work folder
+  and each known clone's `.git`; a clone's base moving reads only that clone's tasks again.
 
-### M4.5 Several vaults · PLAN FIRST · §4 Several vaults · [plan](multi-vault.md)
+### M4.5 Several vaults · built · §4 Several vaults · [plan](multi-vault.md)
 - Screens: [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html)
   ([png](../../screenshots/atelier-vault-menu.png)), the switcher open;
   [`atelier-vault-add`](../../mockups/atelier-vault-add.html)
@@ -478,11 +490,12 @@ regression is a number, not a feeling.
   vault; the switcher, its menu, Add vault (the first run's clone and create, plus Open folder),
   Show in Finder, and a vault's own menu: switch to, rename, remove from Atelier (never its
   folder).
-- Panes already carry their `ATELIER_VAULT`, and task folders, spaces, auto-commit and sync are
-  per vault already: `atl`, the MCP tools and the socket need no change.
-- **Plan first because:** it changes `settings.json` and how the app holds its vaults. The calls
-  are made (David, 4 December 2026): vaults are separate, only switching crosses them, on ⌃⌘1
-  to ⌃⌘9; the approach in `multi-vault.md` wants a nod.
+- *Shifted:* the socket did need a change. Task ids and pane numbers repeat across vaults, so
+  every request now names its vault (`ATELIER_VAULT`, which `atl status` and `atl mcp` send), and
+  an agent is found by vault, then task, then pane. Each open vault is one thing in the app (its
+  files, agents, git, code state, workspace), which replaced the per-app globals. The calls were
+  David's (vaults are separate, ⌃⌘1 to ⌃⌘9); the approach got his nod. Known gap: removing a vault
+  with a task's space open loses that task file's unsaved edits.
 - **Done when:** the switcher, both menus and both sheets match their mockups by screenshot;
   removing a vault leaves its folder byte for byte as it was; an agent waiting
   in another vault turns the switcher's dot blue within a frame of `atl status waiting`; a schema 1
@@ -506,13 +519,16 @@ regression is a number, not a feeling.
 
 Each matches its mockup by screenshot.
 
-- [ ] **M5.1 Go to (⌘P) and commands (⇧⌘P)** · GO · `atelier-go-to`, `atelier-commands`; among
-  the first commands, Show task file (the space's task markdown pane, M2.3)
+- [x] **M5.1 Go to (⌘P) and commands (⇧⌘P)** · GO · `atelier-go-to`, `atelier-commands`; among
+  the first commands, Show task file (the space's task markdown pane, M2.3). *Built:* the
+  mockup's "Close pane" and "Rename pane" are "Close tab" and "Rename tab" since tabs; "Delete
+  selected task" is not a command by name (destructive, a typo away in a fuzzy list); `views`
+  waits for M5.2. [Plan](go-to-and-commands.md).
 - [ ] **M5.2 Views and the filter query**, New view on ⌘F from a board · PLAN FIRST (the query grammar) · `atelier-board-views-menu`, `atelier-new-view`
 - [ ] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu`
-- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 32 first (§18 item 10); rebinding edits the M1.4 keymap
-- [ ] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · blocked on M3.2, M2.3 and a signed bundle: `docs/plans/notifications.md`
+- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 40 first (§18 item 10); rebinding edits the M1.4 keymap
+- [ ] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · blocked on a signed bundle (M6.1): `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, diff, General, light theme** · DESIGN FIRST (§18)
 
 ## Phase 6: Ship
