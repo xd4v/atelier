@@ -28,5 +28,4 @@
 - Settings' connected profiles point at the `atl` of the build that connected them; run from the
   bundle, Settings asks to reconnect once (they read "out of date") so its hooks run the bundle's
   `atl`. Keep to one bundle (debug or release) so that stays put.
-- Whether an ad-hoc signed bundle gets banners on this macOS is the first thing M5.6 checks. If it
-  does not, M5.6 waits on M6.1's signing after all.
+- An ad-hoc signed bundle gets banners: checked on David's Mac (macOS 26, 4 December 2026).
