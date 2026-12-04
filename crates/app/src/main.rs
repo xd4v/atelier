@@ -132,6 +132,15 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         SignOffMain => Box::new(sign_off::SignOffMain),
         SendBack => Box::new(sign_off::SendBack),
         GoTo => Box::new(workspace::GoTo),
+        Vault1 => Box::new(workspace::SwitchVault1),
+        Vault2 => Box::new(workspace::SwitchVault2),
+        Vault3 => Box::new(workspace::SwitchVault3),
+        Vault4 => Box::new(workspace::SwitchVault4),
+        Vault5 => Box::new(workspace::SwitchVault5),
+        Vault6 => Box::new(workspace::SwitchVault6),
+        Vault7 => Box::new(workspace::SwitchVault7),
+        Vault8 => Box::new(workspace::SwitchVault8),
+        Vault9 => Box::new(workspace::SwitchVault9),
         ShowCommands => Box::new(workspace::ShowCommands),
         SyncNow => Box::new(vault_git::SyncNow),
         ShowTaskFile => Box::new(space_view::ShowTaskFile),
@@ -209,22 +218,30 @@ fn main() {
             let home = std::env::home_dir();
             let settings_file = home.as_deref().map(|home| settings::support_dir(home).join("settings.json"));
             let mut notes: Vec<String> = shell_note.into_iter().chain(socket_note).collect();
-            let remembered = match settings_file.as_deref().map(settings::load) {
-                Some(Ok(settings)) => settings.current().map(std::path::PathBuf::from),
+            let (remembered, known) = match settings_file.as_deref().map(settings::load) {
+                Some(Ok(settings)) => (settings.current().map(std::path::PathBuf::from), settings.vaults),
                 Some(Err(e)) => {
                     notes.push(format!("this Mac's Atelier settings are unreadable: {e}"));
-                    None
+                    (None, Vec::new())
                 }
-                None => None,
+                None => (None, Vec::new()),
             };
-            let vault = settings::locate_vault(
-                std::env::var("ATELIER_VAULT").ok().as_deref(),
-                remembered.as_deref(),
-                home.as_deref(),
-            );
+            let overridden = std::env::var("ATELIER_VAULT").ok().filter(|vault| !vault.is_empty());
+            let vault = settings::locate_vault(overridden.as_deref(), remembered.as_deref(), home.as_deref());
+            // This Mac's vaults (§4 Several vaults); ATELIER_VAULT is that vault alone, for this
+            // launch, and switching is not remembered.
+            match overridden {
+                Some(_) => vaults::know(Vec::new(), None, cx),
+                None => vaults::know(known, settings_file.clone(), cx),
+            }
             let note = (!notes.is_empty()).then(|| notes.join(" \u{b7} "));
             match vault.as_ref().filter(|vault| vault::is_vault(vault)) {
-                Some(vault) => cx.new(|cx| window::board_window(vault, note, window, cx)),
+                Some(vault) => {
+                    let chrome = cx.new(|cx| window::board_window(vault, note, window, cx));
+                    // The others behind it, read off the UI thread.
+                    vaults::open_others(cx);
+                    chrome
+                }
                 None => cx.new(|cx| {
                     window::first_run_window(vault.unwrap_or_default(), settings_file, home, note, window, cx)
                 }),

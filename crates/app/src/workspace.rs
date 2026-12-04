@@ -36,6 +36,15 @@ actions!(
     [
         GoTo,
         ShowCommands,
+        SwitchVault1,
+        SwitchVault2,
+        SwitchVault3,
+        SwitchVault4,
+        SwitchVault5,
+        SwitchVault6,
+        SwitchVault7,
+        SwitchVault8,
+        SwitchVault9,
         GoBack,
         GoForward,
         NewTask,
@@ -314,8 +323,10 @@ impl Workspace {
     /// screen while the window is active. A turn over in one is seen, like a message read.
     fn look(&self, window: &Window, cx: &mut Context<Self>) {
         let agents = self.model.read(cx).agents().clone();
+        // A vault the window does not show is looked at by no one.
+        let hidden = crate::vaults::is_hidden(self.model.read(cx).root(), cx);
         let looking = match self.current() {
-            Location::Space(task) if window.is_window_active() => {
+            Location::Space(task) if window.is_window_active() && !hidden => {
                 self.spaces.get(task).map(|space| (task.clone(), space.read(cx).shown_panes()))
             }
             _ => None,
@@ -1179,6 +1190,15 @@ impl Render for Workspace {
             .key_context("Workspace")
             .track_focus(&self.focus)
             .on_action(cx.listener(|w, _: &GoTo, window, cx| w.open_palette(Mode::GoTo, window, cx)))
+            .on_action(|_: &SwitchVault1, window, cx| crate::vaults::switch_to_nth(0, window, cx))
+            .on_action(|_: &SwitchVault2, window, cx| crate::vaults::switch_to_nth(1, window, cx))
+            .on_action(|_: &SwitchVault3, window, cx| crate::vaults::switch_to_nth(2, window, cx))
+            .on_action(|_: &SwitchVault4, window, cx| crate::vaults::switch_to_nth(3, window, cx))
+            .on_action(|_: &SwitchVault5, window, cx| crate::vaults::switch_to_nth(4, window, cx))
+            .on_action(|_: &SwitchVault6, window, cx| crate::vaults::switch_to_nth(5, window, cx))
+            .on_action(|_: &SwitchVault7, window, cx| crate::vaults::switch_to_nth(6, window, cx))
+            .on_action(|_: &SwitchVault8, window, cx| crate::vaults::switch_to_nth(7, window, cx))
+            .on_action(|_: &SwitchVault9, window, cx| crate::vaults::switch_to_nth(8, window, cx))
             .on_action(cx.listener(|w, _: &crate::vault_git::SyncNow, _, cx| {
                 if let Some(git) = crate::vaults::git(w.model.read(cx).root(), cx) {
                     git.update(cx, |git, cx| git.sync_now(cx));

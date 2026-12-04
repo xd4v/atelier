@@ -27,6 +27,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     let mut notes: Vec<SharedString> = note.into_iter().map(SharedString::from).collect();
     // The vault, opened once for the app (several vaults): its files, agents, git and code.
     let index = crate::vaults::open(root, cx);
+    crate::vaults::showing(index, cx);
     let open = &cx.global::<crate::vaults::Vaults>().all()[index];
     let (model, committer, code, machine) =
         (open.model.clone(), open.git.clone(), open.code.clone(), open.machine.clone());
@@ -137,6 +138,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             workspace.read(cx).trouble(),
             committer.read(cx).trouble(),
             code.read(cx).trouble(),
+            crate::vaults::trouble(cx),
         ]
         .into_iter()
         .chain([space.and_then(|space| space.read(cx).trouble(cx))])
@@ -693,6 +695,91 @@ mod tests {
         cx.simulate_keystrokes("cmd-[");
         redraw(cx);
         assert!(bounds(cx, "row-dot-two-working").is_some(), "the task's row");
+    }
+
+    #[gpui::test]
+    fn the_vaults_not_shown_open_behind_their_files_read_off_the_ui_thread(cx: &mut TestAppContext) {
+        use atelier_core::settings::KnownVault;
+        let (personal, work) = (TempDir::vault(FILES), TempDir::vault(FILES));
+        let gone = personal.0.join("not-a-vault");
+        cx.update(|cx| {
+            let known = [personal.0.clone(), work.0.clone(), gone].map(|path| KnownVault { name: "v".into(), path });
+            crate::vaults::know(known.to_vec(), None, cx);
+        });
+        let cx = open(cx, &personal);
+        cx.update(|_, cx| crate::vaults::open_others(cx));
+        let opened = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2
+        });
+        assert!(opened, "the other vault open; a folder that is not a vault is not");
+        let boards =
+            cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[1].model.read(cx).vault().boards().count());
+        assert_eq!(boards, 2, "its files read");
+    }
+
+    #[gpui::test]
+    fn ctrl_cmd_digits_switch_vaults_and_a_vault_comes_back_as_it_was(cx: &mut TestAppContext) {
+        use atelier_core::agents::Report;
+        use atelier_core::settings::KnownVault;
+        use atelier_core::space::PaneId;
+        let personal = TempDir::vault(FILES);
+        let work = TempDir::vault(&[("boards/team/x.md", "---\nstatus: todo\n---\n# X\n")]);
+        let settings = personal.0.join("settings-of-this-mac.json");
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+            let known = [&personal, &work].map(|vault| KnownVault { name: "v".into(), path: vault.0.clone() });
+            crate::vaults::know(known.to_vec(), Some(settings.clone()), cx);
+        });
+        let cx = open(cx, &personal);
+        assert!(bounds(cx, "crumb-alpha").is_some(), "the first vault's board");
+        let first = cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[0].workspace.clone().unwrap().1);
+        // You look at a task's space in the first vault, the window in front.
+        cx.update(|window, _| window.activate_window());
+        let one = TaskId::parse("one").unwrap();
+        first.update_in(cx, |w, window, cx| w.open_task(&one, window, cx));
+        let started = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            first.read_with(cx, |w, _| w.space(&one).is_some())
+        });
+        assert!(started);
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "the second vault's board");
+        assert_eq!(
+            atelier_core::settings::load(&settings).ok().and_then(|s| s.current().map(PathBuf::from)),
+            Some(work.0.clone()),
+            "remembered for the next launch"
+        );
+        // An agent of the vault switched away from finishes a turn: not seen, it waits on you; and
+        // again once the window has been behind another app and back.
+        let agents = first.read_with(cx, |w, cx| w.model().read(cx).agents().clone());
+        let turn = |cx: &mut VisualTestContext| {
+            agents.update(cx, |agents, cx| {
+                for report in [Report::Working, Report::Done] {
+                    agents.report(&one, PaneId(0), report, std::time::SystemTime::now(), cx).unwrap();
+                }
+            });
+            redraw(cx);
+            agents.read_with(cx, |a, _| a.agents().counts())
+        };
+        assert_eq!(turn(cx), (0, 1), "just switched away: not seen");
+        cx.deactivate_window();
+        cx.update(|window, _| window.activate_window());
+        redraw(cx);
+        assert_eq!(turn(cx), (0, 1), "a vault not shown sees nothing");
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-alpha").is_some(), "back");
+        let again = cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[0].workspace.clone().unwrap().1);
+        assert_eq!(again.entity_id(), first.entity_id(), "the same workspace: nothing reloaded");
+        cx.simulate_keystrokes("ctrl-cmd-9");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-alpha").is_some(), "no ninth vault: nothing moves");
     }
 
     #[gpui::test]

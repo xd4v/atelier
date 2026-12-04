@@ -192,8 +192,7 @@ pub fn serve(socket: &AppSocket, cx: &mut App) {
                 let named = asked.vault().map(|vault| vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf()));
                 let found = cx.update(|cx| {
                     let vaults = cx.try_global::<Vaults>()?;
-                    let roots: Vec<_> =
-                        vaults.all().iter().map(|open| open.model.read(cx).root().to_path_buf()).collect();
+                    let roots: Vec<_> = vaults.all().iter().map(|open| open.root.clone()).collect();
                     Some(vaults::route(&roots, named.as_deref()).map(|index| {
                         let open = &vaults.all()[index];
                         (open.model.read(cx).agents().clone(), open.workspace.clone())
