@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-use atelier_core::agents::{Agents, Detail, Report, Running};
+use atelier_core::agents::{Agents, Detail, Finished, Report, Reported, Running};
 use atelier_core::protocol::{Code, Refusal, Reply, Request, Response};
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
@@ -12,6 +12,15 @@ use gpui::{App, AppContext, Context, Entity, Global};
 
 use crate::socket_server::AppSocket;
 use crate::workspace::Live;
+
+/// An agent's own command began or ended, as its hooks said: for the command log of its task's
+/// space.
+pub enum AgentCommand {
+    Started { task: TaskId, pane: PaneId, cwd: Option<String> },
+    Finished { task: TaskId, pane: PaneId, finished: Finished },
+}
+
+impl gpui::EventEmitter<AgentCommand> for AgentsModel {}
 
 #[derive(Default)]
 pub struct AgentsModel {
@@ -45,7 +54,20 @@ impl AgentsModel {
 
     /// You answered the permission prompt in a pane (Enter): its agent works again.
     pub fn answered(&mut self, task: &TaskId, pane: PaneId, at: SystemTime, cx: &mut Context<Self>) {
-        if self.agents.answered(task, pane, at) {
+        let reported = self.agents.answered(task, pane, at);
+        self.tell(task, pane, reported, cx);
+    }
+
+    /// Says what a report started and ended of an agent's own commands (the command log), and
+    /// draws again if anything shown changed.
+    fn tell(&mut self, task: &TaskId, pane: PaneId, reported: Reported, cx: &mut Context<Self>) {
+        if let Some(cwd) = reported.started {
+            cx.emit(AgentCommand::Started { task: task.clone(), pane, cwd });
+        }
+        for finished in reported.finished {
+            cx.emit(AgentCommand::Finished { task: task.clone(), pane, finished });
+        }
+        if reported.changed {
             cx.notify();
         }
     }
@@ -83,9 +105,8 @@ impl AgentsModel {
         if !self.live.contains(&(task.clone(), pane)) {
             return Err(Refusal::failed(format!("no pane {} of {task} is open in this Atelier", pane.0)));
         }
-        if self.agents.report_with(task, pane, report, detail, at) {
-            cx.notify();
-        }
+        let reported = self.agents.report_with(task, pane, report, detail, at);
+        self.tell(task, pane, reported, cx);
         Ok(Reply::Noted)
     }
 

@@ -15,7 +15,7 @@ use crate::task::TaskId;
 pub const MAX_COMMAND: usize = 4 * 1024;
 
 /// Who ran a command: you at a prompt, or an agent (its own shell tool, or MCP `run`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     Shell,
     Agent,

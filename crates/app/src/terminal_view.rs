@@ -45,11 +45,17 @@ pub struct RunningChanged(pub Option<Running>);
 
 impl EventEmitter<RunningChanged> for TerminalView {}
 
-/// A command the shell ran in the pane ended, with its exit code when the shell said one (shell
-/// integration). Told whether or not the pane is drawn: a run kept out of view ends all the same.
-pub struct CommandEnded(pub Option<i32>);
+/// A command the shell ran in the pane ended (shell integration): its line, folder, exit code when
+/// the shell said one, and how long it took. Told whether or not the pane is drawn: a run kept out
+/// of view ends all the same.
+pub struct CommandEnded(pub atelier_terminal::marks::Command);
 
 impl EventEmitter<CommandEnded> for TerminalView {}
+
+/// A command started at the pane's prompt, in this folder (the shell's, as it said last).
+pub struct CommandStarted(pub Option<PathBuf>);
+
+impl EventEmitter<CommandStarted> for TerminalView {}
 
 /// You pressed Ctrl-C in the pane.
 pub struct Interrupted;
@@ -117,6 +123,8 @@ pub struct TerminalView {
     run: Option<atelier_core::runs::Run>,
     /// Draws a running run's time again each second, while it runs.
     _run_tick: Option<Task<()>>,
+    /// When the command last seen starting started: each start is told once.
+    last_start: Option<Instant>,
     /// The command running, as shown and told: its start and last output as the session clocks
     /// them (to tell a change), and as shown.
     running: Option<(Instant, Instant, Running)>,
@@ -215,10 +223,17 @@ impl TerminalView {
                         if view.session.as_ref().is_ok_and(Session::take_bell) {
                             cx.emit(Bell);
                         }
-                        // Read as output comes, drawn or not: a run kept out of view ends too.
+                        // Read as output comes, drawn or not: a run kept out of view starts and ends too.
+                        let started =
+                            view.session.as_ref().ok().and_then(Session::running).map(|running| running.started);
+                        if started.is_some() && started != view.last_start {
+                            let cwd = view.session.as_ref().ok().and_then(Session::shell_cwd);
+                            cx.emit(CommandStarted(cwd));
+                        }
+                        view.last_start = started.or(view.last_start);
                         let ended = view.session.as_ref().map(Session::take_commands).unwrap_or_default();
                         for command in ended {
-                            cx.emit(CommandEnded(command.exit));
+                            cx.emit(CommandEnded(command));
                         }
                         cx.notify();
                     });
@@ -282,6 +297,7 @@ impl TerminalView {
             _agent_tick: None,
             run: None,
             _run_tick: None,
+            last_start: None,
             running: None,
             _running_tick: None,
             #[cfg(test)]
@@ -1651,7 +1667,7 @@ mod tests {
         let interrupted = std::rc::Rc::new(std::cell::Cell::new(0));
         let (heard, ctrl_c) = (ended.clone(), interrupted.clone());
         cx.update(|_, cx| {
-            cx.subscribe(&view, move |_, ended: &CommandEnded, _| heard.borrow_mut().push(ended.0)).detach();
+            cx.subscribe(&view, move |_, ended: &CommandEnded, _| heard.borrow_mut().push(ended.0.exit)).detach();
             cx.subscribe(&view, move |_, _: &Interrupted, _| ctrl_c.set(ctrl_c.get() + 1)).detach();
         });
         view.update(cx, |view, _| view.type_into("exit 3\r"));

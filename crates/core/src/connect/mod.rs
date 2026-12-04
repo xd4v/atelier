@@ -33,6 +33,8 @@ fn hooks(harness: Harness) -> &'static [(&'static str, Option<&'static str>, &'s
             ("PreToolUse", Some("Bash"), "running"),
             // After any tool, not only the shell: an approved edit is working again.
             ("PostToolUse", None, "working"),
+            // A command that failed: it ends too, with its exit code.
+            ("PostToolUseFailure", None, "working"),
         ],
         // Codex's shell tool is not matched by name: `atl` reads a command from any tool's payload,
         // and a tool without one is only working.
@@ -296,11 +298,17 @@ export default function (pi: any) {{
   }};
   pi.on("agent_start", (_event: any, ctx: any) => status("working", ctx));
   pi.on("agent_settled", (_event: any, ctx: any) => status("done", ctx));
+  // Where it runs, and how a command ended: for Atelier's command log.
+  const where = (ctx: any) => (ctx?.cwd ? ["--cwd", String(ctx.cwd)] : []);
   pi.on("tool_execution_start", (event: any, ctx: any) => {{
-    if (event.toolName === "bash") status("running", ctx, ["--command", String(event.args?.command ?? "")]);
+    if (event.toolName === "bash") status("running", ctx, ["--command", String(event.args?.command ?? ""), ...where(ctx)]);
   }});
   pi.on("tool_execution_end", (event: any, ctx: any) => {{
-    if (event.toolName === "bash") status("working", ctx);
+    if (event.toolName !== "bash") return;
+    const code = event.result?.structuredContent?.exit_code;
+    const exit = typeof code === "number" ? ["--exit", String(code)] : [];
+    const took = typeof event.durationMs === "number" ? ["--duration-ms", String(Math.round(event.durationMs))] : [];
+    status("working", ctx, [...where(ctx), ...exit, ...took]);
   }});
 }}
 "#
@@ -1012,6 +1020,8 @@ mod tests {
         // A prompt is a wait the moment it shows; after any tool (an approved edit), it works again.
         assert!(claude.contains(&line("PermissionRequest", "atl status waiting")));
         assert!(claude.contains(&line("PostToolUse", "atl status working")));
+        // A command that failed ends too, with its exit code.
+        assert!(claude.contains(&line("PostToolUseFailure", "atl status working")));
         // Its tools, and their trust.
         assert!(claude.contains(&line("mcp server atelier", "atl mcp")));
         assert!(claude.contains(&line("asks you first", "run, open_pane, close_pane, open_space")));
@@ -1176,5 +1186,10 @@ mod tests {
         // One at a time, in pi's order: separate processes would arrive in any order.
         assert!(extension.contains("queue = queue.then("), "{extension}");
         assert!(extension.contains("on(\"exit\", done)"));
+        // What a command did, for the command log: where, how it ended, how long it took.
+        for flag in ["--cwd", "--exit", "--duration-ms"] {
+            assert!(extension.contains(flag), "{flag}");
+        }
+        assert!(extension.contains("exit_code") && extension.contains("durationMs") && extension.contains("ctx?.cwd"));
     }
 }

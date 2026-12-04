@@ -67,6 +67,6 @@ impl Drop for SocketDir {
 }
 
 /// A stand-in for a shell with Atelier's integration: each line typed runs, between the marks the
-/// integration prints (`133;C` a command runs, `133;D;<code>` it is done). Ctrl-C stops what runs,
+/// integration prints (`133;C` a command runs, with its line; `133;D;<code>` it is done). Ctrl-C stops what runs,
 /// not the stand-in, as with a shell's job control.
-pub const MARKING_SHELL: &str = r#"trap : INT; printf 'ready\n'; while IFS= read -r line; do printf '\033]133;C\007'; sh -c "$line"; printf '\033]133;D;%s\007' $?; done"#;
+pub const MARKING_SHELL: &str = r#"trap : INT; printf 'ready\n'; while IFS= read -r line; do printf '\033]133;C;cmdline_url=%s\007' "${line//;/%3B}"; sh -c "$line"; printf '\033]133;D;%s\007' $?; done"#;

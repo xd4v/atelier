@@ -283,6 +283,12 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
     // pi's extension says it with flags.
     let pi = ["running", "--harness", "pi", "--session", "01a2", "--command", "echo hi"];
     assert_eq!(status_with_input(&env, &pi, Some("")).0, 0);
+    // How its command ended: pi says it with flags, Claude Code in its payload.
+    let ended =
+        ["working", "--harness", "pi", "--ended", "echo hi", "--exit", "2", "--duration-ms", "1200", "--cwd", "/w"];
+    assert_eq!(status_with_input(&env, &ended, Some("")).0, 0);
+    let failed = r#"{"hook_event_name":"PostToolUseFailure","cwd":"/c","tool_input":{"command":"cargo test"},"error":"Exit code 101\nfailed","duration_ms":913}"#;
+    assert_eq!(status_with_input(&env, &["working", "--harness", "claude"], Some(failed)).0, 0);
     // A stdin held open and never written: the hook is not held up.
     let (code, took) = status_with_input(&env, &["done"], None);
     assert_eq!(code, 0);
@@ -290,7 +296,7 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
 
     let _ = socket::call(&path, &Request::Ping, std::time::Duration::from_secs(2));
     let heard = app.join().unwrap();
-    assert_eq!(heard.len(), 4, "{heard:?}");
+    assert_eq!(heard.len(), 6, "{heard:?}");
     let detail = |request: &Request| match request {
         Request::Status { report, detail, .. } => (*report, detail.clone()),
         other => panic!("{other:?}"),
@@ -304,7 +310,7 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
                 session: Some("5f1c".into()),
                 profile: Some("/Users/me/.claude-personal".into()),
                 message: Some("Claude needs your permission to use Bash".into()),
-                command: None,
+                ..Detail::default()
             }
         )
     );
@@ -312,7 +318,13 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
     assert_eq!(detail(&heard[1]).1.command.as_deref(), Some("cargo test"));
     assert_eq!(detail(&heard[2]).1.session.as_deref(), Some("01a2"));
     assert_eq!(detail(&heard[2]).1.command.as_deref(), Some("echo hi"));
-    assert_eq!(detail(&heard[3]).0, Report::Done);
+    let ended = detail(&heard[3]).1;
+    assert_eq!((ended.exit, ended.duration_ms, ended.cwd.as_deref()), (Some(2), Some(1200), Some("/w")));
+    assert_eq!(ended.ended.as_deref(), Some("echo hi"));
+    let failed = detail(&heard[4]).1;
+    assert_eq!((failed.exit, failed.duration_ms, failed.cwd.as_deref()), (Some(101), Some(913), Some("/c")));
+    assert_eq!((failed.ended.as_deref(), failed.command), (Some("cargo test"), None), "which ended, none starting");
+    assert_eq!(detail(&heard[5]).0, Report::Done);
     let _ = fs::remove_dir_all(dir);
 }
 

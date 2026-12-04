@@ -130,7 +130,37 @@ pub struct Detail {
     pub profile: Option<String>,
     pub message: Option<String>,
     pub command: Option<String>,
+    /// Where it works (its shell tool's folder).
+    pub cwd: Option<String>,
+    /// How the command it ran ended, when it says (`PostToolUse`, `PostToolUseFailure`).
+    pub exit: Option<i32>,
+    /// How long the command it ran took, when it says.
+    pub duration_ms: Option<u64>,
+    /// The command that ended (`PostToolUse`), so commands run at once each end as their own.
+    pub ended: Option<String>,
 }
+
+/// An agent's own command that ended: what the command log keeps of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finished {
+    pub line: String,
+    pub cwd: Option<String>,
+    /// `None` when the agent did not say.
+    pub exit: Option<i32>,
+    pub duration: Duration,
+}
+
+/// What a report did: whether anything shown changed, the command it started (with where), and
+/// the commands it ended, for the command log.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reported {
+    pub changed: bool,
+    pub started: Option<Option<String>>,
+    pub finished: Vec<Finished>,
+}
+
+/// The most of an agent's commands followed at once: past it, the oldest ends, said unknown.
+pub const MAX_RUNNING: usize = 8;
 
 /// What an agent's hook payload (the JSON Claude Code and Codex send on stdin) says: its
 /// session, its message (`Notification`), and the command a shell tool runs (`PreToolUse`).
@@ -150,7 +180,39 @@ pub fn from_payload(payload: &Json) -> Detail {
     // A permission prompt says so even when its agent's payload has no words (Codex).
     let asked = said("hook_event_name").as_deref() == Some("PermissionRequest");
     let message = said("message").or_else(|| asked.then(|| "needs your permission".into()));
-    Detail { harness: None, session: said("session_id"), profile: None, message, command }
+    // An end says which command ended, how and in how long; a tool that runs none (an edit)
+    // ends none.
+    let event = said("hook_event_name");
+    let ended = command.clone().filter(|_| matches!(event.as_deref(), Some("PostToolUse" | "PostToolUseFailure")));
+    let said_of_command = |value: Option<i64>| value.filter(|_| command.is_some());
+    Detail {
+        session: said("session_id"),
+        message,
+        cwd: said("cwd"),
+        exit: exit_of(payload).filter(|_| command.is_some()),
+        duration_ms: said_of_command(payload.get("duration_ms").and_then(Json::as_i64))
+            .and_then(|ms| u64::try_from(ms).ok()),
+        ended,
+        command,
+        ..Detail::default()
+    }
+}
+
+/// How a finished command ended, as Claude Code says it: `PostToolUse` is one that succeeded
+/// (unless you stopped it), `PostToolUseFailure` says `Exit code N`. Codex says neither.
+fn exit_of(payload: &Json) -> Option<i32> {
+    match payload.get("hook_event_name").and_then(Json::as_str)? {
+        "PostToolUse" => {
+            let response = payload.get("tool_response")?;
+            let stopped = response.get("interrupted") == Some(&Json::Bool(true));
+            (matches!(response, Json::Object(_)) && !stopped).then_some(0)
+        }
+        "PostToolUseFailure" => {
+            let said = payload.get("error").and_then(Json::as_str)?;
+            said.strip_prefix("Exit code ")?.split(|c: char| !c.is_ascii_digit() && c != '-').next()?.parse().ok()
+        }
+        _ => None,
+    }
 }
 
 /// The notifications that wait on you (Claude Code's `notification_type`): a permission, a
@@ -170,6 +232,22 @@ pub fn waits_on_you(payload: &Json) -> bool {
         Some(kind) => WAITS.contains(&kind),
         None => true,
     }
+}
+
+/// A command starts for `agent`, the latest of its running ones; past `MAX_RUNNING`, the oldest
+/// ends, how unknown.
+fn start(agent: &mut Agent, line: String, at: SystemTime) -> Option<Finished> {
+    agent.commands.push((line, at));
+    let dropped = (agent.commands.len() > MAX_RUNNING).then(|| {
+        let (line, started) = agent.commands.remove(0);
+        Finished { line, cwd: agent.cwd.clone(), exit: None, duration: since(started, at) }
+    });
+    agent.command = agent.commands.last().cloned();
+    dropped
+}
+
+fn since(started: SystemTime, at: SystemTime) -> Duration {
+    at.duration_since(started).unwrap_or_default()
 }
 
 /// A lit dot: an agent working (lime), or one waiting on you (blue).
@@ -194,6 +272,11 @@ pub struct Agent {
     pub command: Option<(String, SystemTime)>,
     /// The command it asks permission to run, while it asks.
     pub asked: Option<String>,
+    /// Where it works, as it last said.
+    pub cwd: Option<String>,
+    /// Its commands running now, oldest first, each since when: several at once when it runs
+    /// them in parallel. `command` is the latest.
+    pub commands: Vec<(String, SystemTime)>,
 }
 
 impl Agent {
@@ -337,12 +420,19 @@ pub struct Agents {
 impl Agents {
     /// An agent's report; its `since` moves only when what it says changes. Whether anything did.
     pub fn report(&mut self, task: &TaskId, pane: PaneId, report: Report, at: SystemTime) -> bool {
-        self.report_with(task, pane, report, Detail::default(), at)
+        self.report_with(task, pane, report, Detail::default(), at).changed
     }
 
     /// An agent's report with what its hook said: who it is (kept until said otherwise), why it
     /// waits, what it runs. Whether anything shown changed.
-    pub fn report_with(&mut self, task: &TaskId, pane: PaneId, report: Report, detail: Detail, at: SystemTime) -> bool {
+    pub fn report_with(
+        &mut self,
+        task: &TaskId,
+        pane: PaneId,
+        report: Report,
+        detail: Detail,
+        at: SystemTime,
+    ) -> Reported {
         let key = (task.clone(), pane);
         let before = self.panes.get(&key);
         let mut agent = before.cloned().unwrap_or(Agent {
@@ -354,38 +444,79 @@ impl Agents {
             message: None,
             command: None,
             asked: None,
+            cwd: None,
+            commands: Vec::new(),
         });
-        // What it ran when it stopped to ask: what an answer lets it run (said again, it is kept).
-        let ran = agent.command.as_ref().map(|(line, _)| line.clone());
-        agent.asked = (report == Report::NeedsYou).then(|| ran.or(agent.asked.take())).flatten();
+        let mut reported = Reported::default();
         if agent.report != report {
             (agent.report, agent.since) = (report, at);
         }
-        agent.harness = detail.harness.or(agent.harness);
-        agent.session = detail.session.or(agent.session);
-        agent.profile = detail.profile.or(agent.profile);
-        agent.message = detail.message.filter(|_| report == Report::NeedsYou);
-        agent.command = match (detail.command, agent.command) {
-            // The same command still running keeps its start.
-            (Some(line), Some((same, started))) if line == same => Some((same, started)),
-            (Some(line), _) if report == Report::Working => Some((line, at)),
-            _ => None,
-        };
-        let changed = before != Some(&agent);
+        agent.harness = detail.harness.clone().or(agent.harness);
+        agent.session = detail.session.clone().or(agent.session);
+        agent.profile = detail.profile.clone().or(agent.profile);
+        agent.cwd = detail.cwd.clone().or(agent.cwd);
+        agent.message = detail.message.clone().filter(|_| report == Report::NeedsYou);
+        // What ended: the command the end names, else (an end naming none, an older hook) the latest.
+        let named =
+            detail.ended.as_ref().and_then(|line| agent.commands.iter().position(|(running, _)| running == line));
+        let unnamed = detail.ended.is_none()
+            && detail.command.is_none()
+            && (detail.exit.is_some() || detail.duration_ms.is_some());
+        let ended = named.or_else(|| agent.commands.len().checked_sub(1).filter(|_| unnamed));
+        if let Some(at_index) = ended {
+            let (line, started) = agent.commands.remove(at_index);
+            let duration = detail.duration_ms.map_or_else(|| since(started, at), Duration::from_millis);
+            reported.finished.push(Finished { line, cwd: agent.cwd.clone(), exit: detail.exit, duration });
+        }
+        match report {
+            Report::Working => {
+                if let Some(line) =
+                    detail.command.filter(|line| !agent.commands.iter().any(|(running, _)| running == line))
+                {
+                    reported.finished.extend(start(&mut agent, line, at));
+                    reported.started = Some(agent.cwd.clone());
+                }
+                agent.asked = None;
+            }
+            // What it ran when it stopped to ask has not run: kept as what an answer lets it run
+            // (said again, it is kept).
+            Report::NeedsYou => {
+                let ran = agent.commands.pop().map(|(line, _)| line);
+                agent.asked = ran.or(agent.asked.take());
+            }
+            // Its turn is over: what never said it ended ended with it, how unknown.
+            Report::Done => {
+                for (line, started) in agent.commands.drain(..) {
+                    reported.finished.push(Finished {
+                        line,
+                        cwd: agent.cwd.clone(),
+                        exit: None,
+                        duration: since(started, at),
+                    });
+                }
+                agent.asked = None;
+            }
+        }
+        agent.command = agent.commands.last().cloned();
+        reported.changed = before != Some(&agent);
         self.panes.insert(key, agent);
-        changed
+        reported
     }
 
     /// You answered an agent's permission prompt (Enter in its pane): it works again, running what
     /// it asked to, from now. No agent says so until its tool ends. Whether that changed anything.
-    pub fn answered(&mut self, task: &TaskId, pane: PaneId, at: SystemTime) -> bool {
-        let Some(agent) = self.panes.get_mut(&(task.clone(), pane)) else { return false };
+    pub fn answered(&mut self, task: &TaskId, pane: PaneId, at: SystemTime) -> Reported {
+        let Some(agent) = self.panes.get_mut(&(task.clone(), pane)) else { return Reported::default() };
         if agent.report != Report::NeedsYou || !agent.asks_permission() {
-            return false;
+            return Reported::default();
         }
         (agent.report, agent.since, agent.message) = (Report::Working, at, None);
-        agent.command = agent.asked.take().map(|line| (line, at));
-        true
+        let mut reported = Reported { changed: true, ..Reported::default() };
+        if let Some(line) = agent.asked.take() {
+            reported.finished.extend(start(agent, line, at));
+            reported.started = Some(agent.cwd.clone());
+        }
+        reported
     }
 
     /// A pane closed, or its program ended: its agent goes. Whether there was one.
@@ -531,8 +662,117 @@ mod tests {
             message: asked.message,
             command: None,
             asked: None,
+            cwd: None,
+            commands: Vec::new(),
         };
         assert_eq!(agent.words(), "needs permission");
+    }
+
+    #[test]
+    fn a_finished_command_says_how_it_ended_as_each_agent_tells_it() {
+        let read = |text: &str| from_payload(&Json::parse(text).unwrap());
+        // Claude Code: PostToolUse is a command that succeeded, PostToolUseFailure one that did not.
+        let ok = read(
+            r#"{"hook_event_name":"PostToolUse","cwd":"/w","tool_input":{"command":"ls"},"tool_response":{"stdout":"a","interrupted":false},"duration_ms":916}"#,
+        );
+        assert_eq!((ok.exit, ok.duration_ms, ok.cwd.as_deref()), (Some(0), Some(916), Some("/w")));
+        let failed = read(
+            r#"{"hook_event_name":"PostToolUseFailure","cwd":"/w","tool_input":{"command":"cargo test"},"error":"Exit code 101\nerror: tests failed","is_interrupt":false,"duration_ms":913}"#,
+        );
+        assert_eq!(failed.exit, Some(101));
+        let stopped = read(
+            r#"{"hook_event_name":"PostToolUseFailure","tool_input":{"command":"sleep 9"},"error":"Interrupted","is_interrupt":true}"#,
+        );
+        assert_eq!(stopped.exit, None, "stopped, not an exit code");
+        let interrupted = read(
+            r#"{"hook_event_name":"PostToolUse","tool_input":{"command":"sleep 9"},"tool_response":{"interrupted":true}}"#,
+        );
+        assert_eq!(interrupted.exit, None);
+        // A tool that runs no command (an edit) ends no command.
+        let edit = read(
+            r#"{"hook_event_name":"PostToolUse","tool_input":{"file_path":"a.rs"},"tool_response":{"ok":true},"duration_ms":3}"#,
+        );
+        assert_eq!((edit.exit, edit.duration_ms, edit.ended), (None, None, None));
+        assert_eq!(ok.ended.as_deref(), Some("ls"), "which command ended");
+        // Codex says its output, never its exit code.
+        let codex = read(r#"{"hook_event_name":"PostToolUse","cwd":"/w","tool_response":"ls: no such file\n"}"#);
+        assert_eq!((codex.exit, codex.duration_ms, codex.cwd.as_deref()), (None, None, Some("/w")));
+    }
+
+    /// Reports for an agent in pane 0 of `a`, each at its second: what each started and finished.
+    fn reported(reports: &[(Report, Detail)]) -> Vec<Reported> {
+        let mut agents = Agents::default();
+        reports
+            .iter()
+            .enumerate()
+            .map(|(second, (report, detail))| {
+                agents.report_with(&task("a"), PaneId(0), *report, detail.clone(), at(second as u64))
+            })
+            .collect()
+    }
+
+    fn runs(line: &str) -> Detail {
+        Detail { command: Some(line.into()), cwd: Some("/w".into()), ..Detail::default() }
+    }
+
+    fn ends(line: &str, exit: Option<i32>) -> Detail {
+        Detail { ended: Some(line.into()), exit, ..Detail::default() }
+    }
+
+    fn finished(reported: &[Reported]) -> Vec<(String, Option<i32>, u64)> {
+        reported.iter().flat_map(|r| &r.finished).map(|f| (f.line.clone(), f.exit, f.duration.as_secs())).collect()
+    }
+
+    #[test]
+    fn an_agent_s_command_ends_once_with_its_own_time_and_exit() {
+        let said = reported(&[(Report::Working, runs("cargo test")), (Report::Working, ends("cargo test", Some(0)))]);
+        assert_eq!(said[0].started, Some(Some("/w".into())), "started, where");
+        assert_eq!(finished(&said), [("cargo test".to_string(), Some(0), 1)]);
+        let told = Detail { duration_ms: Some(4_200), ..ends("cargo test", Some(0)) };
+        let said = reported(&[(Report::Working, runs("cargo test")), (Report::Working, told)]);
+        assert_eq!(said[1].finished[0].duration, Duration::from_millis(4_200), "its own word for how long");
+    }
+
+    #[test]
+    fn commands_run_at_once_end_each_as_its_own() {
+        // As Claude Code runs them: two started, the second ending first.
+        let said = reported(&[
+            (Report::Working, runs("ls /w")),
+            (Report::Working, runs("ls /nope")),
+            (Report::Working, ends("ls /nope", Some(1))),
+            (Report::Working, ends("ls /w", Some(0))),
+        ]);
+        assert_eq!(finished(&said), [("ls /nope".to_string(), Some(1), 1), ("ls /w".to_string(), Some(0), 3)]);
+    }
+
+    #[test]
+    fn a_command_waiting_on_your_permission_has_not_run_until_you_answer() {
+        let mut agents = Agents::default();
+        let (a, pane) = (task("a"), PaneId(0));
+        agents.report_with(&a, pane, Report::Working, runs("rm -r target"), at(20));
+        let asks = Detail { message: Some("needs your permission".into()), ..Detail::default() };
+        let waiting = agents.report_with(&a, pane, Report::NeedsYou, asks, at(21));
+        assert!(waiting.finished.is_empty(), "waiting on you is not its end");
+        let answered = agents.answered(&a, pane, at(25));
+        assert!(answered.started.is_some(), "it starts when you answer");
+        let ended = agents.report_with(&a, pane, Report::Working, ends("rm -r target", None), at(30));
+        assert_eq!(finished(&[ended]), [("rm -r target".to_string(), None, 5)], "its time from the answer");
+    }
+
+    #[test]
+    fn what_never_said_it_ended_ends_with_the_turn_and_an_unnamed_end_ends_the_latest() {
+        let said = reported(&[
+            (Report::Working, runs("cargo build")),
+            (Report::Working, runs("cargo test")),
+            // An end that names no command (an older hook): the latest one.
+            (Report::Working, Detail { exit: Some(0), ..Detail::default() }),
+            (Report::Done, Detail::default()),
+        ]);
+        assert_eq!(finished(&said), [("cargo test".to_string(), Some(0), 1), ("cargo build".to_string(), None, 3)]);
+        // A tool that is not a command (an edit) ending ends nothing.
+        let said = reported(&[(Report::Working, runs("cargo test")), (Report::Working, Detail::default())]);
+        assert!(finished(&said).is_empty());
+        assert_eq!(said[0].started.is_some(), said[0].changed);
     }
 
     #[test]
@@ -590,9 +830,9 @@ mod tests {
             profile: Some("/Users/me/.claude-personal".into()),
             ..Detail::default()
         };
-        assert!(agents.report_with(&t, pane, Report::Working, who, at(1)));
+        assert!(agents.report_with(&t, pane, Report::Working, who, at(1)).changed);
         let runs = Detail { command: Some("cargo test".into()), ..Detail::default() };
-        assert!(agents.report_with(&t, pane, Report::Working, runs, at(2)), "a command starting is a change");
+        assert!(agents.report_with(&t, pane, Report::Working, runs, at(2)).changed, "a command starting is a change");
         let agent = agents.of_pane(&t, pane).unwrap();
         assert_eq!((agent.harness.as_deref(), agent.session.as_deref()), (Some("claude"), Some("5f1c")), "kept");
         assert_eq!(agent.since, at(1), "still working since it began");
@@ -747,20 +987,20 @@ mod tests {
         agents.report_with(&a, pane, Report::Working, said(Some("cargo test"), None), at(10));
         agents.report_with(&a, pane, Report::NeedsYou, said(None, Some("needs your permission")), at(11));
         assert_eq!(agents.of_pane(&a, pane).unwrap().words(), "needs permission");
-        assert!(agents.answered(&a, pane, at(15)));
+        assert!(agents.answered(&a, pane, at(15)).changed);
         let agent = agents.of_pane(&a, pane).unwrap();
         assert_eq!(agent.report, Report::Working);
         assert_eq!(agent.command, Some(("cargo test".to_string(), at(15))), "running from the answer");
-        assert!(!agents.answered(&a, pane, at(16)), "once");
+        assert!(!agents.answered(&a, pane, at(16)).changed, "once");
         // Enter anywhere else answers nothing: a question, a turn done, an agent working.
         agents.report_with(&a, pane, Report::NeedsYou, said(None, Some("Claude has a question")), at(20));
-        assert!(!agents.answered(&a, pane, at(21)));
+        assert!(!agents.answered(&a, pane, at(21)).changed);
         agents.report(&a, pane, Report::Done, at(30));
-        assert!(!agents.answered(&a, pane, at(31)));
-        assert!(!agents.answered(&task("none"), pane, at(31)));
+        assert!(!agents.answered(&a, pane, at(31)).changed);
+        assert!(!agents.answered(&task("none"), pane, at(31)).changed);
         // Asked for an edit, not a command: working, with nothing running.
         agents.report_with(&a, pane, Report::NeedsYou, said(None, Some("needs your permission")), at(40));
-        assert!(agents.answered(&a, pane, at(41)));
+        assert!(agents.answered(&a, pane, at(41)).changed);
         assert_eq!(agents.of_pane(&a, pane).unwrap().command, None);
     }
 

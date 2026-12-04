@@ -126,17 +126,30 @@ fn status(args: &[String]) {
     let mut said = Detail::default();
     let mut flags = flags.iter();
     while let Some(flag) = flags.next() {
-        let slot = match flag.as_str() {
-            "--harness" => &mut said.harness,
-            "--session" => &mut said.session,
-            "--message" => &mut said.message,
-            "--command" => &mut said.command,
+        let value = flags.next().cloned();
+        let number = || {
+            let read = value.as_deref().and_then(|value| value.parse::<i64>().ok());
+            if read.is_none() {
+                eprintln!("atl status: {flag} takes a number, not {}", value.as_deref().unwrap_or("nothing"));
+            }
+            read
+        };
+        match flag.as_str() {
+            "--harness" => said.harness = value,
+            "--session" => said.session = value,
+            "--message" => said.message = value,
+            "--command" => said.command = value,
+            "--cwd" => said.cwd = value,
+            "--ended" => said.ended = value,
+            "--exit" => said.exit = number().and_then(|exit| i32::try_from(exit).ok()),
+            "--duration-ms" => said.duration_ms = number().and_then(|ms| u64::try_from(ms).ok()),
             other => {
-                eprintln!("atl status: `{other}` is not one of --harness, --session, --message, --command");
+                eprintln!(
+                    "atl status: `{other}` is not one of --harness, --session, --message, --command, --cwd, --ended, --exit, --duration-ms"
+                );
                 return;
             }
-        };
-        *slot = flags.next().cloned();
+        }
     }
     let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     let (Some(task), Some(pane)) = (var("TASK_ID"), var(socket::PANE_ENV)) else { return };
@@ -162,6 +175,10 @@ fn status(args: &[String]) {
         profile,
         message: said.message.or(payload.message),
         command,
+        cwd: said.cwd.or(payload.cwd),
+        ended: said.ended.or(payload.ended),
+        exit: said.exit.or(payload.exit),
+        duration_ms: said.duration_ms.or(payload.duration_ms),
     };
     let request = Request::Status { task, pane: PaneId(pane), report, detail };
     match socket::call(&path, &request, STATUS_TIMEOUT) {

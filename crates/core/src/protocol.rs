@@ -106,6 +106,9 @@ impl Request {
                         fields.push((key, Json::str(value)));
                     }
                 }
+                fields.extend(detail.exit.map(|exit| ("exit", Json::Int(i64::from(exit)))));
+                let duration = detail.duration_ms.and_then(|ms| i64::try_from(ms).ok());
+                fields.extend(duration.map(|ms| ("duration_ms", Json::Int(ms))));
             }
             Request::Run { task, caller, pane, command } => {
                 fields.extend([("kind", Json::str("run")), ("task", Json::str(task.as_str()))]);
@@ -198,6 +201,10 @@ impl Request {
                     profile: said("profile"),
                     message: said("message"),
                     command: said("command"),
+                    cwd: said("cwd"),
+                    ended: said("ended"),
+                    exit: json.get("exit").and_then(Json::as_i64).and_then(|exit| i32::try_from(exit).ok()),
+                    duration_ms: json.get("duration_ms").and_then(Json::as_i64).and_then(|ms| u64::try_from(ms).ok()),
                 };
                 Ok(Request::Status { task, pane, report, detail })
             }
@@ -211,13 +218,15 @@ fn pane_json(pane: PaneId) -> Json {
 }
 
 /// A status's details by the names the protocol writes them under.
-fn detail_fields(detail: &Detail) -> [(&'static str, Option<&str>); 5] {
+fn detail_fields(detail: &Detail) -> [(&'static str, Option<&str>); 7] {
     [
         ("harness", detail.harness.as_deref()),
         ("session", detail.session.as_deref()),
         ("profile", detail.profile.as_deref()),
         ("message", detail.message.as_deref()),
         ("command", detail.command.as_deref()),
+        ("cwd", detail.cwd.as_deref()),
+        ("ended", detail.ended.as_deref()),
     ]
 }
 
@@ -394,6 +403,10 @@ mod tests {
             profile: Some("/Users/me/.claude-personal".into()),
             message: Some("Claude needs your permission to use Bash".into()),
             command: Some("cargo test".into()),
+            cwd: Some("/work/b/fix-auth".into()),
+            exit: Some(101),
+            duration_ms: Some(72_514),
+            ended: Some("cargo test".into()),
         };
         let status = Request::Status { task: task.clone(), pane: PaneId(3), report: Report::Working, detail };
         assert_eq!(Request::from_line(&status.to_line()), Ok(status));

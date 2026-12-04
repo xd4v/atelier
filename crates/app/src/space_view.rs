@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use atelier_core::command_log::{self, Entry, Source};
 use atelier_core::runs::{self, Run};
 use atelier_core::space::{Axis, Direction, Layout, Node, PaneId, SplitId};
 use atelier_core::space_file::{self, AgentSession, SavedPane, SavedSpace};
@@ -20,11 +21,11 @@ use gpui::{
     Window, actions, canvas, deferred, div, prelude::FluentBuilder, px,
 };
 
-use crate::agents_model::AgentsHandle;
+use crate::agents_model::{AgentCommand, AgentsHandle};
 use crate::reader::ReaderView;
 use crate::task_file::TaskFileView;
 use crate::terminal_view::{
-    Answered, Bell, CommandEnded, Exited, Interrupted, OpenFile, Renamed, RunningChanged, TerminalView,
+    Answered, Bell, CommandEnded, CommandStarted, Exited, Interrupted, OpenFile, Renamed, RunningChanged, TerminalView,
 };
 use crate::theme::{colour, layout, motion};
 use crate::vault_model::VaultModel;
@@ -102,6 +103,22 @@ pub struct SpaceView {
     next_waiter: u64,
     /// Each pane's agent's last report: a turn ends when one turns to done.
     reported: HashMap<PaneId, Report>,
+    /// The task's command log, where every command run in the space is written.
+    log: Option<PathBuf>,
+    /// The commit each running command started at, being read (off the UI thread).
+    heads: HashMap<(PaneId, Source), gpui::Task<Option<String>>>,
+    /// The commit each folder was last seen at, for a command whose start went unseen.
+    known_heads: HashMap<PathBuf, String>,
+    /// An agent's own commands, as its hooks say them: for the command log.
+    _agent_commands: Option<Subscription>,
+}
+
+/// What a command that ended did, for the command log.
+struct Ran {
+    command: String,
+    cwd: Option<PathBuf>,
+    exit: Option<i32>,
+    duration: Duration,
 }
 
 /// A run, and whether its pane was made for it (it closes when it folds away) or is a pane it
@@ -148,6 +165,9 @@ struct Saving {
 
 pub use atelier_core::socket::PANE_ENV;
 
+/// The most folders whose commit a space remembers, for commands whose start went unseen.
+const KNOWN_HEADS: usize = 64;
+
 fn no_pane(pane: PaneId) -> Refusal {
     Refusal::failed(format!("there is no pane {} in this space", pane.0))
 }
@@ -183,9 +203,25 @@ impl SpaceView {
         let mut space = SpaceView::empty(program, cx);
         if let Some(agents) = cx.try_global::<AgentsHandle>().map(|handle| handle.0.clone()) {
             space._agents = Some(cx.observe_in(&agents, window, |space, _, window, cx| space.show_agents(window, cx)));
+            space._agent_commands = Some(cx.subscribe(&agents, |space, _, said: &AgentCommand, cx| match said {
+                AgentCommand::Started { task, pane, cwd } if space.task.as_ref() == Some(task) => {
+                    space.command_began(*pane, Source::Agent, cwd.as_deref().map(PathBuf::from), cx);
+                }
+                AgentCommand::Finished { task, pane, finished } if space.task.as_ref() == Some(task) => {
+                    let ran = Ran {
+                        command: finished.line.clone(),
+                        cwd: finished.cwd.as_deref().map(PathBuf::from),
+                        exit: finished.exit,
+                        duration: finished.duration,
+                    };
+                    space.log_command(*pane, Source::Agent, ran, cx);
+                }
+                _ => {}
+            }));
         }
         space.model = Some(model);
         space.env = env;
+        space.log = Some(command_log::path(&store.vault, &task));
         space.task = Some(task);
         match loaded {
             Ok(saved) => {
@@ -387,6 +423,10 @@ impl SpaceView {
             waiters: Vec::new(),
             next_waiter: 0,
             reported: HashMap::new(),
+            log: None,
+            heads: HashMap::new(),
+            known_heads: HashMap::new(),
+            _agent_commands: None,
         }
     }
 
@@ -596,6 +636,68 @@ impl SpaceView {
         cx.notify();
     }
 
+    /// Who runs what runs in `pane`: an agent, if its run goes on there; else you.
+    fn source_of(&self, pane: PaneId) -> Source {
+        match self.runs.get(&pane).is_some_and(|entry| entry.run.ended.is_none()) {
+            true => Source::Agent,
+            false => Source::Shell,
+        }
+    }
+
+    /// A command began in `pane`, in `cwd`: the commit it starts at is read (off the UI thread).
+    fn command_began(&mut self, pane: PaneId, source: Source, cwd: Option<PathBuf>, cx: &mut Context<Self>) {
+        let Some(cwd) = cwd else { return };
+        let head = cx.background_executor().spawn(async move { atelier_core::git::head(&cwd) });
+        self.heads.insert((pane, source), head);
+    }
+
+    /// Writes a command that ended to the task's log, with the commit before and after it, off the
+    /// UI thread; a write that fails is said in the status bar.
+    fn log_command(&mut self, pane: PaneId, source: Source, ran: Ran, cx: &mut Context<Self>) {
+        let Ran { command, cwd, exit, duration } = ran;
+        let Some(path) = self.log.clone() else { return };
+        let before = self.heads.remove(&(pane, source));
+        // A start unseen (it ended in the same moment): the commit its folder was last seen at.
+        let known = cwd.as_ref().and_then(|cwd| self.known_heads.get(cwd).cloned());
+        let at = std::time::SystemTime::now();
+        let writing = cx.background_executor().spawn(async move {
+            let sha_before = match before {
+                Some(reading) => reading.await,
+                None => known,
+            };
+            let sha_after = cwd.as_deref().and_then(atelier_core::git::head);
+            let entry = Entry {
+                at,
+                pane,
+                source,
+                command,
+                cwd: cwd.clone(),
+                exit,
+                duration,
+                sha_before,
+                sha_after: sha_after.clone(),
+            };
+            (command_log::append(&path, &entry), cwd, sha_after)
+        });
+        cx.spawn(async move |this, cx| {
+            let (written, cwd, sha_after) = writing.await;
+            let _ = this.update(cx, |space, cx| {
+                if let (Some(cwd), Some(sha)) = (cwd, sha_after) {
+                    // Folders seen, a few: forgotten all at once past the bound.
+                    if space.known_heads.len() >= KNOWN_HEADS {
+                        space.known_heads.clear();
+                    }
+                    space.known_heads.insert(cwd, sha);
+                }
+                if let Err(e) = written {
+                    space.trouble = Some(format!("a command was not logged: {e}").into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The folder a pane works in now, else the one it opened in.
     fn folder_of(&self, pane: PaneId, cx: &App) -> Option<PathBuf> {
         let now = self.panes.get(&pane).and_then(|terminal| terminal.read(cx).folder());
@@ -778,7 +880,21 @@ impl SpaceView {
                 space.close(pane, window, cx);
             }),
             cx.subscribe(&terminal, |_, _, _: &Bell, cx| cx.emit(Rang)),
-            cx.subscribe(&terminal, move |space, _, ended: &CommandEnded, cx| space.command_ended(pane, ended.0, cx)),
+            cx.subscribe(&terminal, move |space, _, started: &CommandStarted, cx| {
+                let source = space.source_of(pane);
+                space.command_began(pane, source, started.0.clone(), cx);
+            }),
+            cx.subscribe(&terminal, move |space, _, ended: &CommandEnded, cx| {
+                // Whose it was, before its run (if it was one) ends with it.
+                let source = space.source_of(pane);
+                let command = &ended.0;
+                if let Some(line) = command.line.clone() {
+                    let ran =
+                        Ran { command: line, cwd: command.cwd.clone(), exit: command.exit, duration: command.duration };
+                    space.log_command(pane, source, ran, cx);
+                }
+                space.command_ended(pane, command.exit, cx);
+            }),
             cx.subscribe(&terminal, move |space, _, _: &Interrupted, cx| space.interrupted(pane, cx)),
             cx.subscribe(&terminal, move |space, _, changed: &RunningChanged, cx| {
                 if let (Some(task), Some(agents)) = (space.task.clone(), cx.try_global::<AgentsHandle>()) {
@@ -2122,6 +2238,87 @@ mod tests {
         let several =
             space.update_in(cx, |space, window, cx| space.run(None, None, "true\nrm -r x".into(), window, cx));
         assert!(several.is_err_and(|refusal| refusal.message.contains("one line")));
+    }
+
+    /// The task's command log, once it holds `count` lines.
+    fn logged(vault: &TempDir, count: usize, cx: &mut VisualTestContext) -> Vec<atelier_core::command_log::Entry> {
+        let path = atelier_core::command_log::path(&vault.0, &task());
+        for _ in 0..500 {
+            let entries = atelier_core::command_log::read_last(&path, 100).unwrap();
+            if entries.len() >= count {
+                return entries;
+            }
+            settle_quick(cx);
+        }
+        panic!("the log never held {count} lines: {:?}", atelier_core::command_log::read_last(&path, 100));
+    }
+
+    #[gpui::test]
+    fn every_command_in_the_space_is_logged_with_who_ran_it(cx: &mut TestAppContext) {
+        use atelier_core::command_log::Source;
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, agents, cx) = marking_space(&vault, cx);
+        let terminal = space.read_with(cx, |space, _| space.panes[&PaneId(0)].clone());
+        for _ in 0..300 {
+            settle_quick(cx);
+            if terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("ready")) {
+                break;
+            }
+        }
+        // Yours, at the prompt, its secret never written.
+        terminal.update(cx, |terminal, _| terminal.type_into("export API_TOKEN=s3cret; exit 3\r"));
+        let first = logged(&vault, 1, cx);
+        assert_eq!(
+            (first[0].source, first[0].command.as_str(), first[0].exit),
+            (Source::Shell, "export API_TOKEN=***; exit 3", Some(3))
+        );
+        assert_eq!(first[0].pane, PaneId(0));
+        // An agent's run.
+        let run = run_from_agent(&space, "true", cx);
+        let second = logged(&vault, 2, cx);
+        assert_eq!((second[1].source, second[1].command.as_str(), second[1].pane), (Source::Agent, "true", run));
+        // An agent's own command, from its hooks.
+        let said = |cx: &mut VisualTestContext, detail: Detail| {
+            agents
+                .update(cx, |agents, cx| {
+                    agents.report_with(&task(), PaneId(0), Report::Working, detail, SystemTime::now(), cx)
+                })
+                .unwrap();
+        };
+        said(
+            cx,
+            Detail {
+                command: Some("cargo test".into()),
+                cwd: Some(vault.0.display().to_string()),
+                ..Detail::default()
+            },
+        );
+        said(
+            cx,
+            Detail { ended: Some("cargo test".into()), exit: Some(101), duration_ms: Some(1_500), ..Detail::default() },
+        );
+        let third = logged(&vault, 3, cx);
+        assert_eq!(
+            (third[2].source, third[2].command.as_str(), third[2].exit),
+            (Source::Agent, "cargo test", Some(101))
+        );
+        assert_eq!(third[2].duration, Duration::from_millis(1_500));
+        assert_eq!(third[2].cwd.as_deref(), Some(vault.0.as_path()));
+    }
+
+    #[gpui::test]
+    fn a_command_that_cannot_be_logged_is_said_in_the_status_bar(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK), (".atelier/log", "a file where the folder goes")]);
+        let (space, _agents, cx) = marking_space(&vault, cx);
+        run_from_agent(&space, "true", cx);
+        for _ in 0..500 {
+            if space.read_with(cx, |space, cx| space.trouble(cx)).is_some() {
+                break;
+            }
+            settle_quick(cx);
+        }
+        let said = space.read_with(cx, |space, cx| space.trouble(cx)).map(|said| said.to_string());
+        assert!(said.as_deref().is_some_and(|said| said.contains("not logged")), "{said:?}");
     }
 
     #[gpui::test]
