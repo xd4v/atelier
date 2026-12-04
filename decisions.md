@@ -219,6 +219,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ### Search the vault (⇧⌘F)
 - Matches across all boards in **titles · bodies · commands**, each hit with its board · column and the line it matched (`body :8`, `cmd :41`). Footer: "7 matches in 4 tasks · 2 boards".
+- As built (M5.3, `core::search`): the same panel as go to, at the mockup's 720 wide, with the footer. What you type is found as typed (trimmed), letters in any case (accented letters as typed); it is not a fuzzy match: go to finds a task by its name, search by what is written in it. A task is found by its `# title`, its body (not its frontmatter, nor the `##` lines of its sections; a list's marker is dropped from the line shown), and its commands: the `## Commands` list (`cmd :41`, the command without its outcome) and the commands your own log has that the list does not (`log`, the latest first, the last 500 of each task, §8). Line numbers are the file's. Unfinished tasks first, then the latest changed; the first 6 tasks are shown, each with its first 3 lines, a line far in cut to start near its match; the footer counts all, and says `no matches`. Each task's file and log are read off the UI thread as the panel opens (10,000 tasks: 124 ms), then each keystroke is searched off it too (under 3 ms), a newer phrase dropping the search before it. ↵ or a click opens the task. A file changed while the panel is open is found as it was when it opened.
 
 ### Commands (⇧⌘P)
 - A command palette: Split pane right (⌘D), Split pane down (⇧⌘D), Close tab (⌘W), Move pane to a new window, Rename tab, Sync now, …
@@ -243,6 +244,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | **navigate** | |
   | Go to task or board | ⌘P |
   | Commands | ⇧⌘P |
+  | Search the vault | ⇧⌘F |
   | Back / forward | ⌘[ / ⌘] (and a mouse's back and forward buttons, anywhere in the window; not ⌘← / ⌘→, which move to the start and end of a line in text and in the terminal) |
   | Next task waiting on you | ⇧⌘U |
   | Board 1 to 9 (current vault) | ⌘1 to ⌘9 |

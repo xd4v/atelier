@@ -525,9 +525,11 @@ Each matches its mockup by screenshot.
   selected task" is not a command by name (destructive, a typo away in a fuzzy list); `views`
   waits for M5.2. [Plan](go-to-and-commands.md).
 - [ ] **M5.2 Views and the filter query**, New view on ⌘F from a board · PLAN FIRST (the query grammar) · `atelier-board-views-menu`, `atelier-new-view`
-- [ ] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`
+- [x] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`. *Built:*
+  as decisions.md §6 says under "As built": a phrase, letters in any case, not fuzzy; unfinished
+  tasks first; your log's commands as `log`.
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu`
-- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 40 first (§18 item 10); rebinding edits the M1.4 keymap
+- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 41 first (§18 item 10); rebinding edits the M1.4 keymap
 - [ ] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · blocked on a signed bundle (M6.1): `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, diff, General, light theme** · DESIGN FIRST (§18)
 
