@@ -366,6 +366,8 @@ Rules:
       done: ["cargo test", "gh pr create --fill", "git worktree remove"]   # run in order at sign-off, stop at the first failure
   ```
 
+- As built (M3.7, `docs/plans/lifecycle-hooks.md`): a task entering a column runs that column's hooks, whoever moved it, in your login shell with the task's environment and `REPO`, once per repo in its worktree (made first, as opening the task makes it), hook by hook, stopping at the first failure, each stopped with all it started past 10 minutes (a hook is a command that finishes: a server belongs in a pane). Only the last 40 lines of a hook's output are kept. A failure is said in the status bar; passing hooks say nothing. The last column's hooks are sign-off's (§9): a move alone never runs them. A board that says nothing for a column uses the app's `hooks.yml` (Atelier's folder, by hand); `[]` says none. Not yet: hooks on opening or closing a task.
+
 - **No plugin system in v1.** The extension surface is **MCP + CLI (`atl`) + hooks**. Revisit a plugin API only after seeing what users build.
 
 ---

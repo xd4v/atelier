@@ -1,6 +1,6 @@
 # Lifecycle hooks (M3.7): plan
 
-- **Status:** building (GO).
+- **Status:** built (M3.7).
 - **Spec:** decisions.md §11 (hooks per board in `board.yml`, app defaults, once per repo), §9
   (sign-off runs the `done` hooks and stops at the first failure), execution plan M3.7.
 
