@@ -1439,11 +1439,9 @@ impl SpaceView {
         self.change_tabs(|layout| layout.focus(tab), window, cx);
     }
 
+    /// ⌥⌘ + arrow: through the tabs left and right, then to the pane beside; up and down, panes.
     fn focus_toward(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
-        if self.layout.focus_toward(direction) {
-            self.focus_pane(window, cx);
-            cx.notify();
-        }
+        self.change_tabs(|layout| layout.walk(direction), window, cx);
     }
 
     fn nudge(&mut self, direction: Direction, cx: &mut Context<Self>) {
@@ -2391,6 +2389,11 @@ mod tests {
         let d = focused(&space, cx);
         cx.simulate_keystrokes("alt-cmd-left");
         assert_eq!(focused(&space, cx), b, "the left pane shows what it showed");
+        assert_eq!(at("alt-cmd-left", &space, cx), c, "then through its tabs");
+        assert!(has_keyboard(&space, c, cx));
+        assert_eq!(at("alt-cmd-right", &space, cx), b);
+        assert_eq!(at("alt-cmd-right", &space, cx), d, "its last tab: the pane beside");
+        assert_eq!(at("alt-cmd-left", &space, cx), b);
         cx.simulate_keystrokes("alt-shift-cmd-right");
         settle(cx);
         assert_eq!(strips(&space, cx), [vec![a, c], vec![d, b]], "into the pane that way");

@@ -515,6 +515,26 @@ impl Layout {
         }
     }
 
+    /// ⌥⌘ + arrow: left and right step through the focused pane's tabs, then on to the pane beside
+    /// at the strip's end, at the tab it shows; up and down go from pane to pane. Never round.
+    /// `false` if there is nowhere to go.
+    pub fn walk(&mut self, direction: Direction) -> bool {
+        let forward = match direction {
+            Direction::Left => false,
+            Direction::Right => true,
+            Direction::Up | Direction::Down => return self.focus_toward(direction),
+        };
+        if let Some(pane) = self.root.pane_mut(self.focused) {
+            let next = if forward { pane.shown + 1 } else { pane.shown.wrapping_sub(1) };
+            if let Some(&tab) = pane.tabs.get(next) {
+                pane.shown = next;
+                self.focused = tab;
+                return true;
+            }
+        }
+        self.focus_toward(direction)
+    }
+
     /// Moves the nearest divider of the focused pane that runs across `direction`, one `NUDGE` that
     /// way. `false` if the pane has no such divider.
     pub fn nudge(&mut self, direction: Direction) -> bool {
@@ -1100,6 +1120,27 @@ mod tests {
         assert!(layout.focus_toward(Direction::Down));
         assert_eq!(layout.focused(), c);
         assert!(!layout.focus_toward(Direction::Down));
+    }
+
+    #[test]
+    fn left_and_right_walk_a_strip_s_tabs_then_cross_to_the_pane_beside() {
+        let mut layout = Layout::default();
+        let a = layout.focused();
+        let b = layout.split(Axis::Row);
+        let (b2, b3) = (layout.new_tab(), layout.new_tab());
+        layout.focus(b2);
+        let c = layout.split(Axis::Row);
+        layout.focus(a);
+        let mut walked = |direction| layout.walk(direction).then(|| layout.focused());
+        assert_eq!(walked(Direction::Right), Some(b2), "into b's pane at the tab it shows");
+        assert_eq!(walked(Direction::Right), Some(b3));
+        assert_eq!(walked(Direction::Right), Some(c), "its last tab: on to the pane beside");
+        assert_eq!(walked(Direction::Right), None, "nothing further: never round");
+        assert_eq!(walked(Direction::Left), Some(b3), "back at the tab it shows");
+        assert_eq!(walked(Direction::Left), Some(b2));
+        assert_eq!(walked(Direction::Left), Some(b));
+        assert_eq!(walked(Direction::Left), Some(a), "its first tab: on to the pane beside");
+        assert_eq!(walked(Direction::Up), None, "up and down are panes only");
     }
 
     #[test]

@@ -163,7 +163,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ### Space (opening a task)
 - **A terminal pane by default**; panes split right (⌘D) and down (⇧⌘D).
-- Focus moves between panes by direction (⌥⌘ + arrow): the nearest pane on that side, then the one overlapping most. ⌃⇧H / J / K / L move the focused pane's nearest divider that way, 5% of its split a press; ⌃⇧⌘= evens out the splits, nested ones included; ⌘R renames the focused tab in its pane's strip (Return or clicking away keeps the name, Escape leaves it), and the name lives with the tab.
+- Focus moves by direction (⌥⌘ + arrow): left and right step through the focused pane's tabs first, then on to the pane beside at the end of its strip, landing on the tab that pane shows; up and down go from pane to pane. The pane on a side is the nearest, then the one overlapping most. It never wraps round. ⌃⇧H / J / K / L move the focused pane's nearest divider that way, 5% of its split a press; ⌃⇧⌘= evens out the splits, nested ones included; ⌘R renames the focused tab in its pane's strip (Return or clicking away keeps the name, Escape leaves it), and the name lives with the tab.
 - With more than one pane, the focused one is drawn at full strength and the others at 65%, so where you are reads at a glance (the caret alone does not).
 - Panes meet on a 1 px hairline, grabbed across 7 px; no pane gets smaller than 176 × 120 px (about 20 columns and 2 rows). A pane's new size reaches its program once it has held still for 100 ms, so a drag costs one resize. A pane closes when its program exits, except the last, which shows how it ended.
 - **⇧⌘T reopens the tab you last closed** in this space; pressed again, the one before (the last 10, kept while the app runs). It comes back where it was: in its pane at its place in the strip; a pane closed with its last tab comes back beside the same pane at the same ratio while that pane is still there, else split right of the focused one. A shell reopens in its last folder, under its name; an agent pane resumes its session and comes back waiting on you, as on relaunch. Its old output does not come back: its program has ended.
@@ -244,7 +244,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Tab 1 to 9 | ⌃1 to ⌃9 |
   | Move tab left / right in its strip | ⌥⇧⌘[ / ⌥⇧⌘] |
   | Move tab to the pane left / right / up / down | ⌥⇧⌘ + arrow |
-  | Focus pane left / right / up / down | ⌥⌘← / ⌥⌘→ / ⌥⌘↑ / ⌥⌘↓ |
+  | Focus left / right (through tabs, then panes) / up / down | ⌥⌘← / ⌥⌘→ / ⌥⌘↑ / ⌥⌘↓ |
   | Resize pane | ⌃⇧H / J / K / L |
   | Even out splits | ⌃⇧⌘= |
   | Rename tab | ⌘R |
