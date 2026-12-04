@@ -9,6 +9,7 @@ pub mod command_log;
 pub mod connect;
 pub mod date;
 pub mod delete;
+pub mod distil;
 pub mod fs;
 pub mod git;
 pub mod history;

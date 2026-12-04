@@ -1,6 +1,7 @@
 # Sign-off (M3.8): plan
 
-- **Status:** PLAN, waiting for David's nod on the questions at the end.
+- **Status:** building (GO: David took every recommendation below, 12-04; `open log` and
+  `open diff` wait for their screens, §18, M5.7).
 - **Spec:**
   - decisions.md §9 (the screen and its failed state), §8 (the command log and `## Commands`),
     §3 (the task file);
