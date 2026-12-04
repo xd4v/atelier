@@ -1546,19 +1546,13 @@ fn blinks(focused: bool, window_active: bool, reduce_motion: bool, running: bool
 
 /// The terminal key a keystroke names, if any. Command combinations are the app's shortcuts.
 /// ⌥← / ⌥→ and ⌘← / ⌘→ move the caret and ⌘⌫ deletes to the line's start, as in any Mac terminal
-/// (`keys::caret`), with only that modifier held: ⌥⌘← / ⌥⌘→ stay the space's (focus a pane).
+/// (`keys::line_editing`), with only that modifier held: ⌥⌘← / ⌥⌘→ stay the space's (focus a pane).
 fn caret_key(keystroke: &Keystroke) -> Option<&'static [u8]> {
     let held = keystroke.modifiers;
     if held.shift || held.control || held.function {
         return None;
     }
-    let key = match keystroke.key.as_str() {
-        "left" => Key::Left,
-        "right" => Key::Right,
-        "backspace" => Key::Backspace,
-        _ => return None,
-    };
-    keys::caret(key, held.alt, held.platform)
+    keys::line_editing(named_key(&keystroke.key)?, held.alt, held.platform)
 }
 
 fn terminal_key(keystroke: &Keystroke) -> Option<(Key, Mods)> {
@@ -1566,7 +1560,14 @@ fn terminal_key(keystroke: &Keystroke) -> Option<(Key, Mods)> {
     if modifiers.platform {
         return None;
     }
-    let key = match keystroke.key.as_str() {
+    let key = named_key(&keystroke.key)?;
+    Some((key, Mods { shift: modifiers.shift, alt: modifiers.alt, ctrl: modifiers.control }))
+}
+
+/// The terminal key a keystroke's key name stands for (`left`, `f5`, `a`); `None` for one the
+/// terminal does not send.
+fn named_key(name: &str) -> Option<Key> {
+    Some(match name {
         "enter" => Key::Enter,
         "tab" => Key::Tab,
         "backspace" => Key::Backspace,
@@ -1593,8 +1594,7 @@ fn terminal_key(keystroke: &Keystroke) -> Option<(Key, Mods)> {
                 }
             }
         },
-    };
-    Some((key, Mods { shift: modifiers.shift, alt: modifiers.alt, ctrl: modifiers.control }))
+    })
 }
 
 #[cfg(test)]
