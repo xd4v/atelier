@@ -13,7 +13,8 @@ use gpui::{AnyWindowHandle, App, AppContext, Entity, Global, SharedString, Windo
 use crate::code_model::CodeModel;
 use crate::vault_git::Committer;
 use crate::vault_model::VaultModel;
-use crate::workspace::{Machine, Workspace};
+use crate::workspace::Workspace;
+use atelier_core::machine::Machine;
 
 /// A vault the app has open.
 pub struct Open {

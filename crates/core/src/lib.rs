@@ -21,6 +21,7 @@ pub mod goto;
 pub mod history;
 pub mod hooks;
 pub mod json;
+pub mod machine;
 pub mod merge;
 pub mod notify;
 pub mod ops;

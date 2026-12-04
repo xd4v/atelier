@@ -2,13 +2,13 @@
 //! when a task lands in a column, once per repo of the task, hook by hook, stopping at the first
 //! failure. Each runs to its end or its timeout; only the tail of its output is kept.
 
-use std::path::PathBuf;
-
-#[cfg(test)]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::board::BoardConfig;
+use crate::machine::Machine;
+use crate::task::TaskId;
+use crate::task_folder;
 
 /// The longest a hook runs before it is stopped, and fails: a hook is a command that finishes.
 pub const TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -253,6 +253,38 @@ pub fn said(task: &str, status: &str, ran: &[Ran]) -> Option<String> {
         _ => String::new(),
     };
     Some(format!("{task} \u{b7} {status}: {how}{place}"))
+}
+
+/// A column's hooks to run for a task: what was entered, and what to know off the UI thread.
+pub struct Run {
+    pub board: String,
+    pub task: TaskId,
+    pub status: String,
+    pub config: BoardConfig,
+    pub repos: Vec<String>,
+}
+
+/// Runs `run`'s hooks where the task works, with its environment, in this Mac's login shell:
+/// what to say of them, if anything went wrong (decisions.md §11, `docs/plans/lifecycle-hooks.md`).
+pub fn run_for_status(root: &Path, machine: &Machine, run: &Run) -> Option<String> {
+    let defaults = load_defaults(&machine.hook_defaults);
+    let defaults_said = defaults.as_ref().err().map(|why| format!("the app's default hooks are not read: {why}"));
+    let list = hooks_for(&run.config, defaults.ok().flatten().as_ref(), &run.status);
+    if list.is_empty() {
+        return defaults_said;
+    }
+    // Where the task works, made if it is not yet, as opening its space makes it: its folder, and
+    // a worktree per repo this Mac has a clone of.
+    let (plan, _, _) = task_folder::make(root, machine, &run.board, &run.task, &run.repos);
+    let (shell, shell_args) = machine.hooks_shell.split_first()?;
+    let runner = Runner {
+        shell: PathBuf::from(shell),
+        shell_args: shell_args.to_vec(),
+        env: task_folder::env(root, &run.board, &run.task, &plan).into_iter().collect(),
+        timeout: TIMEOUT,
+    };
+    let ran = run_all(steps(&list, &places(&plan)), &runner, |_| {});
+    said(run.task.as_str(), &run.status, &ran).or(defaults_said)
 }
 
 #[cfg(test)]

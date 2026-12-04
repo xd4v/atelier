@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 
 use atelier_core::delete;
 use atelier_core::history::History;
+use atelier_core::hooks;
+use atelier_core::machine::Machine;
 use atelier_core::space::PaneId;
-use atelier_core::space_file::{self, SavedSpace};
-use atelier_core::state::StateFileError;
 use atelier_core::task::TaskId;
-use atelier_core::task_folder;
+use atelier_core::task_folder::{self, Folder};
 use atelier_core::vault::task_path;
 use atelier_core::windows::{self, Location};
 use gpui::{
@@ -68,50 +68,6 @@ actions!(
     ]
 );
 
-/// Where this machine keeps what is its own: task folders, and where its clones are.
-#[derive(Clone, Debug)]
-pub struct Machine {
-    /// Task folders: `ATELIER_WORK`, or `work/` in the vault.
-    pub work: PathBuf,
-    /// The clones this machine knows (`repos.json`).
-    pub clones: PathBuf,
-    /// The shell lifecycle hooks run in, and what it is given before a hook: your login shell, so
-    /// a hook has your PATH.
-    pub hooks_shell: Vec<String>,
-    /// The app's default hooks (`hooks.yml` in Atelier's folder).
-    pub hook_defaults: PathBuf,
-}
-
-impl Machine {
-    /// This machine's, for the vault at `vault`.
-    pub fn here(vault: &Path) -> Machine {
-        let home = std::env::home_dir();
-        let work = task_folder::work_root(vault, std::env::var("ATELIER_WORK").ok().as_deref(), home.as_deref());
-        // With no home folder, the vault's own state folder: never a path relative to wherever
-        // the app was started.
-        let support = match home {
-            Some(home) => atelier_core::settings::support_dir(&home),
-            None => vault.join(atelier_core::state::STATE_DIR),
-        };
-        let shell = std::env::var("SHELL").ok().filter(|shell| !shell.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
-        Machine {
-            work,
-            clones: support.join("repos.json"),
-            hooks_shell: vec![shell, "-l".into(), "-c".into()],
-            hook_defaults: support.join("hooks.yml"),
-        }
-    }
-}
-
-/// How a task's folder stands: repos to link or clone, and what went wrong making it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Folder {
-    pub missing: Vec<String>,
-    /// Repos being cloned, said meanwhile.
-    pub cloning: Vec<String>,
-    pub errors: Vec<String>,
-}
-
 /// What the status bar says at its right of something just done: done, in grey (`export-md.md is
 /// in the Trash · its folder stays at ...`, `signed off pane-layout`), with what failed of it if
 /// anything (in coral); or a delete that failed, with retry (`atelier-task-delete-failed`).
@@ -132,7 +88,7 @@ pub struct Workspace {
     /// Each task's lifecycle hooks running now, off the UI thread: one run at a time per task.
     hook_runs: HashMap<TaskId, Task<()>>,
     /// The column a task entered while its hooks ran: its run is next (the latest move wins).
-    hooks_next: HashMap<TaskId, HookRun>,
+    hooks_next: HashMap<TaskId, hooks::Run>,
     /// Tasks whose pane rang the bell while their space was out of view.
     rang: BTreeSet<TaskId>,
     machine: Machine,
@@ -489,7 +445,7 @@ impl Workspace {
             let task = task.clone();
             async move {
                 task_folder::link(&machine.clones, &repo, &folder)?;
-                Ok(make_folder(&root, &machine, &board, &task, &repos).1)
+                Ok(task_folder::make(&root, &machine, &board, &task, &repos).1)
             }
         });
         self.after_folder_job(task.clone(), job, cx);
@@ -512,7 +468,7 @@ impl Workspace {
             async move {
                 let clone = task_folder::clone_into(&written, &parent)?;
                 task_folder::link(&machine.clones, &repo, &clone)?;
-                Ok(make_folder(&root, &machine, &board, &task, &repos).1)
+                Ok(task_folder::make(&root, &machine, &board, &task, &repos).1)
             }
         });
         self.after_folder_job(task.clone(), job, cx);
@@ -661,7 +617,7 @@ impl Workspace {
             return;
         }
         let repos = vault.find(&entered.task).map(|(_, summary)| summary.repos.clone()).unwrap_or_default();
-        let run = HookRun {
+        let run = hooks::Run {
             board: entered.board.clone(),
             task: entered.task.clone(),
             status: entered.status.clone(),
@@ -676,11 +632,11 @@ impl Workspace {
     }
 
     /// Runs a column's hooks for a task; a failure is said in the status bar.
-    fn run_hooks(&mut self, run: HookRun, cx: &mut Context<Self>) {
+    fn run_hooks(&mut self, run: hooks::Run, cx: &mut Context<Self>) {
         let (root, machine, task) = (self.model.read(cx).root().to_path_buf(), self.machine.clone(), run.task.clone());
         // A thread of its own: a hook may run for minutes, and the background executor's few
         // threads are the disk's and git's.
-        let running = crate::own_thread::spawn("atelier-hooks", move || run_hooks(&root, &machine, &run));
+        let running = crate::own_thread::spawn("atelier-hooks", move || hooks::run_for_status(&root, &machine, &run));
         let after = task.clone();
         let done = cx.spawn(async move |this, cx| {
             let said =
@@ -1203,7 +1159,7 @@ impl Workspace {
         // where they work.
         let load = cx.background_executor().spawn({
             let (root, task) = (root.clone(), task.clone());
-            async move { open_task_folder(&root, &machine, &board, &task, &repos) }
+            async move { task_folder::open(&root, &machine, &board, &task, &repos) }
         });
         cx.spawn_in(window, async move |this, cx| {
             let (loaded, env, folder) = load.await;
@@ -1258,17 +1214,6 @@ impl Workspace {
     }
 }
 
-/// A column's hooks to run for a task: what was entered, and what to know off the UI thread.
-struct HookRun {
-    board: String,
-    task: TaskId,
-    status: String,
-    config: atelier_core::board::BoardConfig,
-    repos: Vec<String>,
-}
-
-/// Runs `run`'s hooks where the task works, with its environment, in this Mac's login shell:
-/// what to say of them, if anything went wrong (decisions.md §11, `docs/plans/lifecycle-hooks.md`).
 /// What a column renamed says: `renamed in-progress to doing, with its 2 tasks`.
 fn renamed_words(from: &str, to: &str, tasks: usize) -> String {
     match tasks {
@@ -1286,28 +1231,6 @@ fn deleted_words(name: &str, hooks: usize) -> String {
     }
 }
 
-fn run_hooks(root: &Path, machine: &Machine, run: &HookRun) -> Option<String> {
-    use atelier_core::hooks;
-    let defaults = hooks::load_defaults(&machine.hook_defaults);
-    let defaults_said = defaults.as_ref().err().map(|why| format!("the app's default hooks are not read: {why}"));
-    let list = hooks::hooks_for(&run.config, defaults.ok().flatten().as_ref(), &run.status);
-    if list.is_empty() {
-        return defaults_said;
-    }
-    // Where the task works, made if it is not yet, as opening its space makes it: its folder, and
-    // a worktree per repo this Mac has a clone of.
-    let (plan, _, _) = make_folder(root, machine, &run.board, &run.task, &run.repos);
-    let (shell, shell_args) = machine.hooks_shell.split_first()?;
-    let runner = hooks::Runner {
-        shell: PathBuf::from(shell),
-        shell_args: shell_args.to_vec(),
-        env: task_env(root, &run.board, &run.task, &plan).into_iter().collect(),
-        timeout: hooks::TIMEOUT,
-    };
-    let ran = hooks::run_all(hooks::steps(&list, &hooks::places(&plan)), &runner, |_| {});
-    hooks::said(run.task.as_str(), &run.status, &ran).or(defaults_said)
-}
-
 /// What a task's sign-off needs, read off the UI thread: its folder made where it is not (git),
 /// its summary and decisions from its file, its log distilled, each worktree's changes, and its
 /// board's last column's hooks planned where it works.
@@ -1320,7 +1243,7 @@ fn load_sign_off(
     config: &atelier_core::board::BoardConfig,
 ) -> crate::sign_off::Loaded {
     use atelier_core::{changes, command_log, distil, hooks, signoff};
-    let (plan, _, _) = make_folder(root, machine, board, task, repos);
+    let (plan, _, _) = task_folder::make(root, machine, board, task, repos);
     let file = atelier_core::task::Task::load(&root.join(task_path(board, task))).ok();
     let log = command_log::read_last(&command_log::path(root, task), SIGN_OFF_LOG).unwrap_or_default();
     let several = plan.worktrees.len() > 1;
@@ -1343,7 +1266,7 @@ fn load_sign_off(
     let runner = machine.hooks_shell.split_first().map(|(shell, args)| hooks::Runner {
         shell: PathBuf::from(shell),
         shell_args: args.to_vec(),
-        env: task_env(root, board, task, &plan).into_iter().collect(),
+        env: task_folder::env(root, board, task, &plan).into_iter().collect(),
         timeout: hooks::TIMEOUT,
     });
     crate::sign_off::Loaded {
@@ -1377,64 +1300,6 @@ fn read_removal(sheet: &Entity<RemoveVaultSheet>, root: PathBuf, cx: &mut App) {
 
 /// The most of a task's log sign-off reads: its last lines.
 const SIGN_OFF_LOG: usize = 10_000;
-
-/// Makes a task's folder and worktrees (git: off the UI thread), and reads its space's layout,
-/// its panes falling back to where the task's work is: the task's environment, and how its folder
-/// stands.
-fn open_task_folder(
-    root: &Path,
-    machine: &Machine,
-    board: &str,
-    task: &TaskId,
-    repos: &[String],
-) -> (Result<SavedSpace, StateFileError>, HashMap<String, String>, Folder) {
-    let (plan, folder, fallback) = make_folder(root, machine, board, task, repos);
-    let env = task_env(root, board, task, &plan);
-    (space_file::load_to_reopen(root, task, &fallback), env, folder)
-}
-
-/// A task's environment, for its panes and its hooks: `TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`,
-/// and the vault it is in, for `atl` and `atl mcp` run there (decisions.md §10).
-fn task_env(root: &Path, board: &str, task: &TaskId, plan: &task_folder::Plan) -> HashMap<String, String> {
-    HashMap::from([
-        ("TASK_ID".to_string(), task.to_string()),
-        ("TASK_FILE".to_string(), root.join(task_path(board, task)).to_string_lossy().into_owned()),
-        ("TASK_DIR".to_string(), plan.dir.to_string_lossy().into_owned()),
-        ("BOARD".to_string(), board.to_string()),
-        ("ATELIER_VAULT".to_string(), root.to_string_lossy().into_owned()),
-    ])
-}
-
-/// Makes a task's folder and its worktrees as this machine's clones allow (git: off the UI thread):
-/// the plan, how the folder stands, and where its panes open.
-fn make_folder(
-    root: &Path,
-    machine: &Machine,
-    board: &str,
-    task: &TaskId,
-    repos: &[String],
-) -> (task_folder::Plan, Folder, PathBuf) {
-    let mut folder = Folder::default();
-    let clones = task_folder::load_clones(&machine.clones).unwrap_or_else(|e| {
-        folder.errors.push(format!("the clones this Mac knows are unreadable: {e}"));
-        task_folder::Clones::new()
-    });
-    let repos: Vec<&str> = repos.iter().map(String::as_str).collect();
-    let plan = task_folder::plan(&machine.work, board, task, &repos, &clones);
-    folder.missing = plan.missing.clone();
-    folder.errors.extend(plan.invalid.iter().map(|repo| format!("`{repo}` in repos: names no repo")));
-    let fallback = match task_folder::check_work_root(&machine.work, root) {
-        Ok(()) => {
-            folder.errors.extend(task_folder::prepare(&machine.work, &plan).errors);
-            plan.open_in.clone()
-        }
-        Err(why) => {
-            folder.errors.push(why);
-            std::env::home_dir().unwrap_or_else(|| "/".into())
-        }
-    };
-    (plan, folder, fallback)
-}
 
 /// Gives the keyboard to a space's focused pane.
 fn focus_space(space: &Entity<SpaceView>, window: &mut Window, cx: &mut App) {

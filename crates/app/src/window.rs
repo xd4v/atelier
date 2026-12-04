@@ -15,10 +15,11 @@ use crate::chrome::{Chrome, Slot};
 use crate::dot::{DotState, dot};
 use crate::first_run::{FirstRun, VaultReady};
 use crate::theme::{colour, layout, text};
-use crate::workspace::{Folder, Note, Workspace};
+use crate::workspace::{Note, Workspace};
 use atelier_core::agents::Lit;
 use atelier_core::code_state;
 use atelier_core::sync::{self, Said};
+use atelier_core::task_folder::Folder;
 
 /// A window on the vault at `root`, where it last was (a board or a space) or on the first board;
 /// `note` (why something is off at launch, like the shell integration) joins the status bar. The

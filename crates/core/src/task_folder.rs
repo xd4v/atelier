@@ -2,11 +2,12 @@
 //! per task, per machine, never versioned; in it one worktree per repo the task names, all on
 //! `task/<task-id>`. What to make is planned here, purely; `prepare` makes it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::git;
 use crate::json::Json;
+use crate::machine::Machine;
 use crate::state::StateFileError;
 use crate::task::TaskId;
 
@@ -318,6 +319,68 @@ pub fn save_clones(path: &Path, clones: &Clones) -> Result<(), StateFileError> {
         std::fs::create_dir_all(folder).map_err(StateFileError::Io)?;
     }
     crate::fs::write_atomic(path, format!("{json}\n").as_bytes()).map_err(StateFileError::Io)
+}
+
+/// How a task's folder stands: repos to link or clone, and what went wrong making it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Folder {
+    pub missing: Vec<String>,
+    /// Repos being cloned, said meanwhile.
+    pub cloning: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+/// Makes a task's folder and its worktrees as this machine's clones allow (git: run it off the UI
+/// thread):
+/// the plan, how the folder stands, and where its panes open.
+pub fn make(root: &Path, machine: &Machine, board: &str, task: &TaskId, repos: &[String]) -> (Plan, Folder, PathBuf) {
+    let mut folder = Folder::default();
+    let clones = load_clones(&machine.clones).unwrap_or_else(|e| {
+        folder.errors.push(format!("the clones this Mac knows are unreadable: {e}"));
+        Clones::new()
+    });
+    let repos: Vec<&str> = repos.iter().map(String::as_str).collect();
+    let plan = plan(&machine.work, board, task, &repos, &clones);
+    folder.missing = plan.missing.clone();
+    folder.errors.extend(plan.invalid.iter().map(|repo| format!("`{repo}` in repos: names no repo")));
+    let fallback = match check_work_root(&machine.work, root) {
+        Ok(()) => {
+            folder.errors.extend(prepare(&machine.work, &plan).errors);
+            plan.open_in.clone()
+        }
+        Err(why) => {
+            folder.errors.push(why);
+            std::env::home_dir().unwrap_or_else(|| "/".into())
+        }
+    };
+    (plan, folder, fallback)
+}
+
+/// A task's environment, for its panes and its hooks: `TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`,
+/// and the vault it is in, for `atl` and `atl mcp` run there (decisions.md §10).
+pub fn env(root: &Path, board: &str, task: &TaskId, plan: &Plan) -> HashMap<String, String> {
+    HashMap::from([
+        ("TASK_ID".to_string(), task.to_string()),
+        ("TASK_FILE".to_string(), root.join(crate::vault::task_path(board, task)).to_string_lossy().into_owned()),
+        ("TASK_DIR".to_string(), plan.dir.to_string_lossy().into_owned()),
+        ("BOARD".to_string(), board.to_string()),
+        ("ATELIER_VAULT".to_string(), root.to_string_lossy().into_owned()),
+    ])
+}
+
+/// Makes a task's folder and worktrees (git: off the UI thread), and reads its space's layout,
+/// its panes falling back to where the task's work is: the task's environment, and how its folder
+/// stands.
+pub fn open(
+    root: &Path,
+    machine: &Machine,
+    board: &str,
+    task: &TaskId,
+    repos: &[String],
+) -> (Result<crate::space_file::SavedSpace, crate::state::StateFileError>, HashMap<String, String>, Folder) {
+    let (plan, folder, fallback) = make(root, machine, board, task, repos);
+    let env = env(root, board, task, &plan);
+    (crate::space_file::load_to_reopen(root, task, &fallback), env, folder)
 }
 
 #[cfg(test)]
