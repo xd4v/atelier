@@ -100,7 +100,7 @@ pub fn distil(entries: &[Entry]) -> Vec<Line> {
         if is_noise(&command) {
             continue;
         }
-        let line = Line { command: command.clone(), exit: entry.exit, result: None, ended: entry.at };
+        let line = Line { command: command.clone(), exit: entry.exit, result: entry.result.clone(), ended: entry.at };
         let effect = is_effect(&command);
         match last.get(&command).filter(|_| !effect) {
             Some(&at) => lines[at] = (line, false),
@@ -188,6 +188,7 @@ mod tests {
             duration: Duration::from_secs(seconds),
             sha_before: None,
             sha_after: None,
+            result: None,
         }
     }
 
@@ -287,10 +288,10 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_s_result_follows_its_outcome() {
-        let mut line = distil(&[ran("cargo test", Some(0), 1, 1)]).remove(0);
-        line.result = Some("41 passed".into());
-        assert_eq!(line_text(&line), "- `cargo test` \u{b7} ok \u{b7} 41 passed");
+    fn a_tool_s_result_follows_its_outcome_from_the_run_kept() {
+        let failed = Entry { result: Some("40 passed, 1 failed".into()), ..ran("cargo test", Some(101), 1, 1) };
+        let passed = Entry { result: Some("41 passed".into()), ..ran("cargo test", Some(0), 2, 1) };
+        assert_eq!(commands(&distil(&[failed, passed])), ["- `cargo test` \u{b7} ok \u{b7} 41 passed"]);
     }
 
     #[test]

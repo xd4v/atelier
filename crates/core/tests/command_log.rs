@@ -23,6 +23,7 @@ fn entry(n: u64) -> Entry {
         duration: Duration::from_millis(n),
         sha_before: None,
         sha_after: None,
+        result: None,
     }
 }
 

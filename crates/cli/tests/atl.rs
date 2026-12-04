@@ -287,7 +287,7 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
     let ended =
         ["working", "--harness", "pi", "--ended", "echo hi", "--exit", "2", "--duration-ms", "1200", "--cwd", "/w"];
     assert_eq!(status_with_input(&env, &ended, Some("")).0, 0);
-    let failed = r#"{"hook_event_name":"PostToolUseFailure","cwd":"/c","tool_input":{"command":"cargo test"},"error":"Exit code 101\nfailed","duration_ms":913}"#;
+    let failed = r#"{"hook_event_name":"PostToolUseFailure","cwd":"/c","tool_input":{"command":"cargo test"},"error":"Exit code 101\ntest result: FAILED. 40 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n","duration_ms":913}"#;
     assert_eq!(status_with_input(&env, &["working", "--harness", "claude"], Some(failed)).0, 0);
     // A stdin held open and never written: the hook is not held up.
     let (code, took) = status_with_input(&env, &["done"], None);
@@ -324,6 +324,7 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
     let failed = detail(&heard[4]).1;
     assert_eq!((failed.exit, failed.duration_ms, failed.cwd.as_deref()), (Some(101), Some(913), Some("/c")));
     assert_eq!((failed.ended.as_deref(), failed.command), (Some("cargo test"), None), "which ended, none starting");
+    assert_eq!(failed.result.as_deref(), Some("40 passed, 1 failed"), "its counts, and nothing else of its output");
     assert_eq!(detail(&heard[5]).0, Report::Done);
     let _ = fs::remove_dir_all(dir);
 }

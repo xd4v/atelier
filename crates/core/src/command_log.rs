@@ -35,6 +35,8 @@ pub struct Entry {
     pub duration: Duration,
     pub sha_before: Option<String>,
     pub sha_after: Option<String>,
+    /// What its tool said of a test run (`41 passed`): only the counts, never its output.
+    pub result: Option<String>,
 }
 
 /// Where a task's log is, in its vault.
@@ -73,6 +75,8 @@ impl Entry {
             ("duration_ms", Json::Int(i64::try_from(self.duration.as_millis()).unwrap_or(i64::MAX))),
             ("git_sha_before", text(self.sha_before.as_deref())),
             ("git_sha_after", text(self.sha_after.as_deref())),
+            // Counts only (`41 passed`), and through redaction like the command.
+            ("result", text(self.result.as_deref().map(crate::redact::redact).as_deref())),
         ]);
         format!("{json}\n")
     }
@@ -92,6 +96,7 @@ impl Entry {
             duration: Duration::from_millis(u64::try_from(number("duration_ms")?).ok()?),
             sha_before: text("git_sha_before"),
             sha_after: text("git_sha_after"),
+            result: text("result"),
         })
     }
 }
@@ -171,6 +176,7 @@ mod tests {
             duration: Duration::from_millis(72_514),
             sha_before: Some("4f1c".repeat(10)),
             sha_after: None,
+            result: Some("41 passed".into()),
         }
     }
 
@@ -193,12 +199,16 @@ mod tests {
         };
         assert_eq!(
             keys,
-            ["ts", "pane", "source", "cmd", "cwd", "exit", "duration_ms", "git_sha_before", "git_sha_after"]
+            ["ts", "pane", "source", "cmd", "cwd", "exit", "duration_ms", "git_sha_before", "git_sha_after", "result"]
         );
+        assert_eq!(text("result").as_deref(), Some("41 passed"));
         let read = Entry::from_line(&line).unwrap();
         assert_eq!(read.command, "export GITHUB_TOKEN=*** && cargo test");
         assert_eq!(read, Entry { command: read.command.clone(), ..entry("") });
         assert_eq!(Entry::from_line("not json"), None);
+        // A line from before results: none said.
+        let before = line.replace(r#","result":"41 passed""#, "");
+        assert_eq!(Entry::from_line(&before).map(|entry| entry.result), Some(None));
     }
 
     #[test]

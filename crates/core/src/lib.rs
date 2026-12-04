@@ -23,6 +23,7 @@ pub mod process;
 pub mod protocol;
 pub mod quote;
 pub mod redact;
+pub mod results;
 pub mod runs;
 pub mod selection;
 pub mod settings;

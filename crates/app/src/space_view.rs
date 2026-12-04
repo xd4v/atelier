@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use atelier_core::command_log::{self, Entry, Source};
+use atelier_core::results;
 use atelier_core::runs::{self, Run};
 use atelier_core::space::{self as layout_tree, Axis, Closed, Direction, Layout, Node, PaneId, SplitId, Tabs};
 use atelier_core::space_file::{self, AgentSession, SavedPane, SavedSpace};
@@ -208,6 +209,8 @@ struct Ran {
     cwd: Option<PathBuf>,
     exit: Option<i32>,
     duration: Duration,
+    /// What its tool said of a test run (`41 passed`).
+    result: Option<String>,
 }
 
 /// A run, and whether its pane was made for it (it closes when it folds away) or is a pane it
@@ -303,6 +306,7 @@ impl SpaceView {
                         cwd: finished.cwd.as_deref().map(PathBuf::from),
                         exit: finished.exit,
                         duration: finished.duration,
+                        result: finished.result.clone(),
                     };
                     space.log_command(*pane, Source::Agent, ran, cx);
                 }
@@ -781,7 +785,7 @@ impl SpaceView {
     /// Writes a command that ended to the task's log, with the commit before and after it, off the
     /// UI thread; a write that fails is said in the status bar.
     fn log_command(&mut self, pane: PaneId, source: Source, ran: Ran, cx: &mut Context<Self>) {
-        let Ran { command, cwd, exit, duration } = ran;
+        let Ran { command, cwd, exit, duration, result } = ran;
         let (Some(vault), Some(task)) = (self.log.clone(), self.task.clone()) else { return };
         let before = self.heads.remove(&(pane, source));
         // A start unseen (it ended in the same moment): the commit its folder was last seen at.
@@ -803,6 +807,7 @@ impl SpaceView {
                 duration,
                 sha_before,
                 sha_after: sha_after.clone(),
+                result,
             };
             (command_log::append(&vault, &task, &entry), cwd, sha_after)
         });
@@ -1042,13 +1047,22 @@ impl SpaceView {
                 let source = space.source_of(pane);
                 space.command_began(pane, source, started.0.clone(), cx);
             }),
-            cx.subscribe(&terminal, move |space, _, ended: &CommandEnded, cx| {
+            cx.subscribe(&terminal, move |space, terminal, ended: &CommandEnded, cx| {
                 // Whose it was, before its run (if it was one) ends with it.
                 let source = space.source_of(pane);
                 let command = &ended.0;
                 if let Some(line) = command.line.clone() {
-                    let ran =
-                        Ran { command: line, cwd: command.cwd.clone(), exit: command.exit, duration: command.duration };
+                    // A test run's counts, from the pane's last lines: read only for one.
+                    let result = results::might_say(&line)
+                        .then(|| terminal.read(cx).tail_text(results::MAX_LINES_READ))
+                        .and_then(|tail| results::summary(&tail));
+                    let ran = Ran {
+                        command: line,
+                        cwd: command.cwd.clone(),
+                        exit: command.exit,
+                        duration: command.duration,
+                        result,
+                    };
                     space.log_command(pane, source, ran, cx);
                 }
                 space.command_ended(pane, command.exit, cx);
@@ -3665,10 +3679,16 @@ mod tests {
             (Source::Shell, "export API_TOKEN=***; exit 3", Some(3))
         );
         assert_eq!(first[0].pane, PaneId(0));
+        // A test run of yours: what its tool said, read from the pane as it ends.
+        terminal.update(cx, |terminal, _| {
+            terminal.type_into("printf 'running 3 tests\\ntest result: ok. 3 passed; 0 failed;\\n' # cargo test\r")
+        });
+        let tested = logged(&vault, 2, cx);
+        assert_eq!(tested[1].result.as_deref(), Some("3 passed"));
         // An agent's run.
         let run = run_from_agent(&space, "true", cx);
-        let second = logged(&vault, 2, cx);
-        assert_eq!((second[1].source, second[1].command.as_str(), second[1].pane), (Source::Agent, "true", run));
+        let second = logged(&vault, 3, cx);
+        assert_eq!((second[2].source, second[2].command.as_str(), second[2].pane), (Source::Agent, "true", run));
         // An agent's own command, from its hooks.
         let said = |cx: &mut VisualTestContext, detail: Detail| {
             agents
@@ -3687,15 +3707,22 @@ mod tests {
         );
         said(
             cx,
-            Detail { ended: Some("cargo test".into()), exit: Some(101), duration_ms: Some(1_500), ..Detail::default() },
+            Detail {
+                ended: Some("cargo test".into()),
+                exit: Some(101),
+                duration_ms: Some(1_500),
+                result: Some("40 passed, 1 failed".into()),
+                ..Detail::default()
+            },
         );
-        let third = logged(&vault, 3, cx);
+        let third = logged(&vault, 4, cx);
+        assert_eq!(third[3].result.as_deref(), Some("40 passed, 1 failed"), "what its tool said of it");
         assert_eq!(
-            (third[2].source, third[2].command.as_str(), third[2].exit),
+            (third[3].source, third[3].command.as_str(), third[3].exit),
             (Source::Agent, "cargo test", Some(101))
         );
-        assert_eq!(third[2].duration, Duration::from_millis(1_500));
-        assert_eq!(third[2].cwd.as_deref(), Some(vault.0.as_path()));
+        assert_eq!(third[3].duration, Duration::from_millis(1_500));
+        assert_eq!(third[3].cwd.as_deref(), Some(vault.0.as_path()));
     }
 
     #[gpui::test]

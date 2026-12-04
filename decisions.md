@@ -305,7 +305,7 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
   2. **Agent hooks** (e.g. Claude Code `PostToolUse` for Bash calls) → structured agent commands.
 - **While working:** every command goes to an append-only **JSONL log on the local machine, gitignored, never synced.**
   Fields: `ts, pane, source (shell|agent), cmd, cwd, exit, duration_ms, git_sha_before, git_sha_after`.
-- **Never store command output** (size + secrets). Redact secrets before writing.
+- **Never store command output** (size + secrets). Redact secrets before writing. One exception (David, M3.8): a test run's counts as its own tool says them (`41 passed`, `40 passed, 1 failed`), read from the end of its output as it ends (cargo test, nextest, pytest, jest, vitest), so `## Commands` can say them; nothing else of the output is kept. For your shell they are read from the pane's last lines (2,000 at most), only for a command whose words name a test runner; for an agent's, `atl status` reads them from its hook's payload and sends only the counts.
 - **Keep only what really matters for the task.** At sign-off, Atelier **distils the log into a short `## Commands` list** in the task's markdown, next to the agent's summary: the commands that mattered (the final passing test run, migrations, the deploy), without repeats or noise, each with its result (`cargo test · ok · 41 passed`).
 - **Only that list is synced**, as part of the task file: small, reviewed by the human at sign-off, through the same secret clean-up.
 - `## Commands` is written by Atelier itself, so unlike Spec or Decisions it has a **fixed structure search can rely on**.

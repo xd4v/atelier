@@ -179,6 +179,7 @@ fn status(args: &[String]) {
         ended: said.ended.or(payload.ended),
         exit: said.exit.or(payload.exit),
         duration_ms: said.duration_ms.or(payload.duration_ms),
+        result: payload.result,
     };
     let request = Request::Status { task, pane: PaneId(pane), report, detail };
     match socket::call(&path, &request, STATUS_TIMEOUT) {

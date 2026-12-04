@@ -138,6 +138,9 @@ pub struct Detail {
     pub duration_ms: Option<u64>,
     /// The command that ended (`PostToolUse`), so commands run at once each end as their own.
     pub ended: Option<String>,
+    /// What its tool said of a test run it ended (`41 passed`), read from the payload's output:
+    /// only the counts travel, never the output.
+    pub result: Option<String>,
 }
 
 /// An agent's own command that ended: what the command log keeps of it.
@@ -148,6 +151,8 @@ pub struct Finished {
     /// `None` when the agent did not say.
     pub exit: Option<i32>,
     pub duration: Duration,
+    /// What its tool said of a test run (`41 passed`).
+    pub result: Option<String>,
 }
 
 /// What a report did: whether anything shown changed, the command it started (with where), and
@@ -188,7 +193,10 @@ pub fn from_payload(payload: &Json) -> Detail {
     let event = said("hook_event_name");
     let ended = command.clone().filter(|_| matches!(event.as_deref(), Some("PostToolUse" | "PostToolUseFailure")));
     let said_of_command = |value: Option<i64>| value.filter(|_| command.is_some());
+    // What a test run that ended said of itself, from its output: only its counts are kept.
+    let result = ended.as_ref().and_then(|_| crate::results::summary(&output_of(payload)));
     Detail {
+        result,
         session: said("session_id"),
         message,
         cwd: said("cwd"),
@@ -199,6 +207,20 @@ pub fn from_payload(payload: &Json) -> Detail {
         command,
         ..Detail::default()
     }
+}
+
+/// A finished command's output as its hook gave it: Codex's `tool_response` text, Claude Code's
+/// `stdout` and `stderr`, a failure's `error`.
+fn output_of(payload: &Json) -> String {
+    let response = payload.get("tool_response");
+    let parts = [
+        response.and_then(Json::as_str),
+        response.and_then(|response| response.get("stdout")).and_then(Json::as_str),
+        response.and_then(|response| response.get("output")).and_then(Json::as_str),
+        response.and_then(|response| response.get("stderr")).and_then(Json::as_str),
+        payload.get("error").and_then(Json::as_str),
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join("\n")
 }
 
 /// The names agents give their shell tool in their hooks' payloads (Claude Code and Codex: `Bash`).
@@ -246,7 +268,7 @@ fn start(agent: &mut Agent, line: String, at: SystemTime) -> Option<Finished> {
     agent.commands.push((line, at));
     let dropped = (agent.commands.len() > MAX_RUNNING).then(|| {
         let (line, started) = agent.commands.remove(0);
-        Finished { line, cwd: agent.cwd.clone(), exit: None, duration: since(started, at) }
+        Finished { line, cwd: agent.cwd.clone(), exit: None, duration: since(started, at), result: None }
     });
     agent.command = agent.commands.last().cloned();
     dropped
@@ -472,7 +494,8 @@ impl Agents {
         if let Some(at_index) = ended {
             let (line, started) = agent.commands.remove(at_index);
             let duration = detail.duration_ms.map_or_else(|| since(started, at), Duration::from_millis);
-            reported.finished.push(Finished { line, cwd: agent.cwd.clone(), exit: detail.exit, duration });
+            let result = detail.result.clone();
+            reported.finished.push(Finished { line, cwd: agent.cwd.clone(), exit: detail.exit, duration, result });
         }
         match report {
             Report::Working => {
@@ -498,6 +521,7 @@ impl Agents {
                         cwd: agent.cwd.clone(),
                         exit: None,
                         duration: since(started, at),
+                        result: None,
                     });
                 }
                 agent.asked = None;
@@ -689,6 +713,29 @@ mod tests {
             commands: Vec::new(),
         };
         assert_eq!(agent.words(), "needs permission");
+    }
+
+    #[test]
+    fn a_finished_test_run_says_its_counts_and_nothing_else_of_its_output() {
+        let read = |text: &str| from_payload(&Json::parse(text).unwrap());
+        let passed = read(
+            r#"{"hook_event_name":"PostToolUse","tool_input":{"command":"cargo test"},"tool_response":{"stdout":"running 41 tests\ntest result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n","stderr":"","interrupted":false}}"#,
+        );
+        assert_eq!(passed.result.as_deref(), Some("41 passed"));
+        let failed = read(
+            r#"{"hook_event_name":"PostToolUseFailure","tool_input":{"command":"cargo test"},"error":"Exit code 101\ntest result: FAILED. 40 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"}"#,
+        );
+        assert_eq!(failed.result.as_deref(), Some("40 passed, 1 failed"));
+        let codex = read(
+            r#"{"hook_event_name":"PostToolUse","tool_input":{"command":"pytest"},"tool_response":"=== 3 passed in 0.1s ===\n"}"#,
+        );
+        assert_eq!(codex.result.as_deref(), Some("3 passed"), "its output as a string");
+        let started = read(r#"{"hook_event_name":"PreToolUse","tool_input":{"command":"cargo test"}}"#);
+        assert_eq!(started.result, None, "nothing ended yet");
+        let build = read(
+            r#"{"hook_event_name":"PostToolUse","tool_input":{"command":"cargo build"},"tool_response":{"stdout":"Finished dev\n"}}"#,
+        );
+        assert_eq!(build.result, None, "no tool's summary, nothing said");
     }
 
     #[test]

@@ -203,6 +203,7 @@ impl Request {
                     command: said("command"),
                     cwd: said("cwd"),
                     ended: said("ended"),
+                    result: said("result"),
                     exit: json.get("exit").and_then(Json::as_i64).and_then(|exit| i32::try_from(exit).ok()),
                     duration_ms: json.get("duration_ms").and_then(Json::as_i64).and_then(|ms| u64::try_from(ms).ok()),
                 };
@@ -218,7 +219,7 @@ fn pane_json(pane: PaneId) -> Json {
 }
 
 /// A status's details by the names the protocol writes them under.
-fn detail_fields(detail: &Detail) -> [(&'static str, Option<&str>); 7] {
+fn detail_fields(detail: &Detail) -> [(&'static str, Option<&str>); 8] {
     [
         ("harness", detail.harness.as_deref()),
         ("session", detail.session.as_deref()),
@@ -227,6 +228,7 @@ fn detail_fields(detail: &Detail) -> [(&'static str, Option<&str>); 7] {
         ("command", detail.command.as_deref()),
         ("cwd", detail.cwd.as_deref()),
         ("ended", detail.ended.as_deref()),
+        ("result", detail.result.as_deref()),
     ]
 }
 
@@ -407,6 +409,7 @@ mod tests {
             exit: Some(101),
             duration_ms: Some(72_514),
             ended: Some("cargo test".into()),
+            result: Some("40 passed, 1 failed".into()),
         };
         let status = Request::Status { task: task.clone(), pane: PaneId(3), report: Report::Working, detail };
         assert_eq!(Request::from_line(&status.to_line()), Ok(status));
