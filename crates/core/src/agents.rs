@@ -166,7 +166,10 @@ pub const MAX_RUNNING: usize = 8;
 /// session, its message (`Notification`), and the command a shell tool runs (`PreToolUse`).
 pub fn from_payload(payload: &Json) -> Detail {
     let said = |key: &str| payload.get(key).and_then(Json::as_str).map(String::from);
-    let input = payload.get("tool_input");
+    // Only a shell runs a command the agent runs: another tool's `command` argument (an MCP
+    // server's, Atelier's own `run`) is not one.
+    let shell = said("tool_name").is_none_or(|tool| SHELL_TOOLS.contains(&tool.as_str()));
+    let input = payload.get("tool_input").filter(|_| shell);
     let command = input.and_then(|input| match input.get("command").or_else(|| input.get("cmd"))? {
         Json::Str(line) => Some(line.clone()),
         // An argv: the script a shell is handed with `-c` / `-lc` is the command; else its words.
@@ -197,6 +200,9 @@ pub fn from_payload(payload: &Json) -> Detail {
         ..Detail::default()
     }
 }
+
+/// The names agents give their shell tool in their hooks' payloads (Claude Code and Codex: `Bash`).
+const SHELL_TOOLS: [&str; 6] = ["Bash", "bash", "shell", "exec_command", "shell_command", "local_shell"];
 
 /// How a finished command ended, as Claude Code says it: `PostToolUse` is one that succeeded
 /// (unless you stopped it), `PostToolUseFailure` says `Exit code N`. Codex says neither.
@@ -688,6 +694,14 @@ mod tests {
             r#"{"hook_event_name":"PostToolUse","tool_input":{"command":"sleep 9"},"tool_response":{"interrupted":true}}"#,
         );
         assert_eq!(interrupted.exit, None);
+        // Only a shell runs a command: another tool's `command` argument (Atelier's own `run`,
+        // which Codex's hooks see too) is not one the agent runs.
+        let mcp = read(
+            r#"{"hook_event_name":"PreToolUse","tool_name":"mcp__atelier__run","tool_input":{"command":"cargo test"}}"#,
+        );
+        assert_eq!(mcp.command, None);
+        let codex_shell = read(r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#);
+        assert_eq!(codex_shell.command.as_deref(), Some("ls"));
         // A tool that runs no command (an edit) ends no command.
         let edit = read(
             r#"{"hook_event_name":"PostToolUse","tool_input":{"file_path":"a.rs"},"tool_response":{"ok":true},"duration_ms":3}"#,
