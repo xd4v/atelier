@@ -17,7 +17,7 @@ use crate::dot::{DotState, dot};
 use crate::first_run::{FirstRun, VaultReady};
 use crate::theme::{colour, layout, text};
 use crate::vault_model::VaultModel;
-use crate::workspace::{DeleteNote, Folder, Workspace};
+use crate::workspace::{Folder, Note, Workspace};
 use atelier_core::agents::Lit;
 
 /// A window on the vault at `root`, where it last was (a board or a space) or on the first board;
@@ -121,7 +121,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             .flatten()
             .chain(folder_errors);
         let repos = folder.map(|(task, folder)| repo_lines(&workspace, &task, &folder)).unwrap_or_default();
-        let deleted = workspace.read(cx).delete_note().cloned().map(|note| delete_note(note, &workspace));
+        let noted = workspace.read(cx).note().cloned().map(|note| note_element(note, &workspace));
         div()
             .flex_1()
             .flex()
@@ -138,7 +138,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .children(said)
                     .children(notes.clone()),
             )
-            .children(deleted)
+            .children(noted)
             .into_any_element()
     });
     Chrome {
@@ -181,16 +181,16 @@ pub fn first_run_window(
 
 /// What the last delete came to, at the status bar's right (`atelier-task-delete-failed`): done, in
 /// grey; failed, after a coral dot, its reason in coral, with retry.
-fn delete_note(note: DeleteNote, workspace: &Entity<Workspace>) -> gpui::AnyElement {
+fn note_element(note: Note, workspace: &Entity<Workspace>) -> gpui::AnyElement {
     let right = div().ml_auto().flex().items_center().gap(px(layout::STATUS_NOTE_GAP));
     match note {
-        DeleteNote::Done { said, failed } => right
+        Note::Done { said, failed } => right
             .debug_selector(|| "delete-done".into())
             .text_color(colour::TEXT_SECONDARY)
             .child(said)
             .children(failed.map(|failed| div().text_color(colour::FAILED).child(failed)))
             .into_any_element(),
-        DeleteNote::Failed { file, why, .. } => {
+        Note::DeleteFailed { file, why, .. } => {
             let workspace = workspace.clone();
             right
                 .debug_selector(|| "delete-failed".into())

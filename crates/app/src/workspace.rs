@@ -92,13 +92,13 @@ pub struct Folder {
     pub errors: Vec<String>,
 }
 
-/// What the status bar says of the last delete: done (`export-md.md is in the Trash · its folder
-/// stays at ...`), with what would not follow the task if anything (in coral), or failed, with
-/// retry (`atelier-task-delete-failed`).
+/// What the status bar says at its right of something just done: done, in grey (`export-md.md is
+/// in the Trash · its folder stays at ...`, `signed off pane-layout`), with what failed of it if
+/// anything (in coral); or a delete that failed, with retry (`atelier-task-delete-failed`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DeleteNote {
+pub enum Note {
     Done { said: String, failed: Option<String> },
-    Failed { task: TaskId, file: String, why: String },
+    DeleteFailed { task: TaskId, file: String, why: String },
 }
 
 pub struct Workspace {
@@ -125,7 +125,7 @@ pub struct Workspace {
     focus_on_start: Option<(TaskId, PaneId)>,
     trouble: Option<SharedString>,
     /// What the last delete came to, for the status bar.
-    delete_note: Option<DeleteNote>,
+    note: Option<Note>,
     /// The dialog asking before a task with live agents is deleted, while it is open.
     delete_sheet: Option<(Entity<DeleteSheet>, Subscription)>,
     /// Each task's sign-off screen once opened: a sign-off running goes on when you leave it.
@@ -197,7 +197,7 @@ impl Workspace {
             sheet: None,
             focus_on_start: None,
             trouble: None,
-            delete_note: None,
+            note: None,
             delete_sheet: None,
             sign_offs: HashMap::new(),
             focus: cx.focus_handle(),
@@ -558,7 +558,7 @@ impl Workspace {
         self.sign_offs.remove(task);
         let board = self.model.read(cx).vault().board_of(task).map(String::from).unwrap_or_default();
         self.go(Location::Board(board), window, cx);
-        self.delete_note = Some(DeleteNote::Done { said: format!("signed off {task}"), failed: None });
+        self.note = Some(Note::Done { said: format!("signed off {task}"), failed: None });
         cx.notify();
     }
 
@@ -637,8 +637,8 @@ impl Workspace {
     /// A space whose task is gone (deleted, renamed by hand) gives way to its board; the space
     /// itself stays alive, in case the task comes back (a checkout).
     /// What the last delete came to, for the status bar.
-    pub fn delete_note(&self) -> Option<&DeleteNote> {
-        self.delete_note.as_ref()
+    pub fn note(&self) -> Option<&Note> {
+        self.note.as_ref()
     }
 
     /// Deletes a task (⌘⌫, its menu): what goes and what stays is planned off the UI thread;
@@ -721,7 +721,7 @@ impl Workspace {
             let rest = this.update(cx, |workspace, cx| {
                 if let Err(failed) = sent {
                     let why = delete::why(&failed.error);
-                    workspace.delete_note = Some(DeleteNote::Failed { task, file: plan.file_name(), why });
+                    workspace.note = Some(Note::DeleteFailed { task, file: plan.file_name(), why });
                     cx.notify();
                     return None;
                 }
@@ -739,7 +739,7 @@ impl Workspace {
                         failed.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
                     format!("{name} stayed in .atelier: {}", delete::why(&failed.error))
                 });
-                workspace.delete_note = Some(DeleteNote::Done { said, failed });
+                workspace.note = Some(Note::Done { said, failed });
                 cx.notify();
             });
         })
@@ -749,7 +749,7 @@ impl Workspace {
     /// Tries the delete that failed again (the status bar's retry).
     pub fn retry_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Asked already, if it had to be.
-        if let Some(DeleteNote::Failed { task, .. }) = self.delete_note.take() {
+        if let Some(Note::DeleteFailed { task, .. }) = self.note.take() {
             self.plan_delete(&task, true, window, cx);
         }
     }
@@ -785,8 +785,8 @@ impl Workspace {
     /// Shows where the window is: the board, or a space (started if it has not been).
     fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A delete done is said until you go elsewhere; one that failed stays, with retry.
-        if matches!(self.delete_note, Some(DeleteNote::Done { .. })) {
-            self.delete_note = None;
+        if matches!(self.note, Some(Note::Done { .. })) {
+            self.note = None;
         }
         match self.current().clone() {
             Location::Board(board) => {
@@ -1640,8 +1640,8 @@ mod tests {
         sent
     }
 
-    fn note(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<DeleteNote> {
-        workspace.read_with(cx, |w, _| w.delete_note.clone())
+    fn note(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Note> {
+        workspace.read_with(cx, |w, _| w.note.clone())
     }
 
     #[gpui::test]
@@ -1676,7 +1676,7 @@ mod tests {
             "export-md.md is in the Trash \u{b7} its folder stays at {}",
             vault.0.join("work/b/export-md").display()
         );
-        assert_eq!(said, Some(DeleteNote::Done { said: expected, failed: None }));
+        assert_eq!(said, Some(Note::Done { said: expected, failed: None }));
     }
 
     #[gpui::test]
@@ -1745,9 +1745,9 @@ mod tests {
         workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
         assert!((0..300).any(|_| {
             settle(cx);
-            matches!(note(&workspace, cx), Some(DeleteNote::Done { .. }))
+            matches!(note(&workspace, cx), Some(Note::Done { .. }))
         }));
-        let expected = DeleteNote::Done {
+        let expected = Note::Done {
             said: "export-md.md is in the Trash".into(),
             failed: Some("export-md.json stayed in .atelier: permission denied".into()),
         };
@@ -1765,7 +1765,7 @@ mod tests {
             settle(cx);
             note(&workspace, cx).is_some()
         }));
-        let failed = DeleteNote::Failed {
+        let failed = Note::DeleteFailed {
             task: task("export-md"),
             file: "export-md.md".into(),
             why: "permission denied".into(),
@@ -1781,7 +1781,7 @@ mod tests {
             settle(cx);
             sent.lock().unwrap().len() == 1
         }));
-        assert!(matches!(note(&workspace, cx), Some(DeleteNote::Done { .. })));
+        assert!(matches!(note(&workspace, cx), Some(Note::Done { .. })));
     }
 
     const IN_REVIEW: &[(&str, &str)] = &[
@@ -1830,8 +1830,8 @@ mod tests {
             settle(cx);
             here(&workspace, cx) == Location::Board("b".into())
         }));
-        let note = workspace.read_with(cx, |w, _| w.delete_note().cloned());
-        assert_eq!(note, Some(DeleteNote::Done { said: "signed off pane-layout".into(), failed: None }));
+        let note = workspace.read_with(cx, |w, _| w.note().cloned());
+        assert_eq!(note, Some(Note::Done { said: "signed off pane-layout".into(), failed: None }));
     }
 
     #[gpui::test]
