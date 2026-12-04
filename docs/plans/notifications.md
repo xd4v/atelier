@@ -2,8 +2,10 @@
 
 - **Status:** built (M5.6), as decisions.md §7 says under "As built". Checked on David's Mac
   (4 December 2026): the ad-hoc signed development bundle asks for permission and gets banners,
-  and a click lands on the pane. Known bug: the banner that brings up macOS's permission prompt
-  is lost, posted before you allow. Settings › Notifications (the badge's switch, the
+  and a click lands on the pane. The banner that brings up macOS's permission prompt is refused
+  while it shows, so the first time this run posts, a thread of its own asks macOS whether it was
+  ever answered and, only if not, waits for the answer: a yes posts again what is shown
+  (`objc2-user-notifications` and `block2`, already in the tree through GPUI, used directly). Settings › Notifications (the badge's switch, the
   soft sound) waits on a drawing. Its needs are met:
   (1) agent states in the app (M3.2, over the socket of M3.1); (2) boards, tasks and spaces, for
   the `board · task` line and for "Open task" to land somewhere (M2.1, M2.3); (3) an `.app` bundle

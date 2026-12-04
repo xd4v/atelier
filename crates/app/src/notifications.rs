@@ -22,6 +22,8 @@ struct Notified {
     badge: usize,
     /// A refresh asked for and not yet run: many changes in a frame make one.
     pending: bool,
+    /// Whether macOS's answer to the permission prompt has been looked for, this run.
+    asked: bool,
     _due: Option<Task<()>>,
     _following: Vec<Subscription>,
 }
@@ -99,6 +101,9 @@ pub fn refresh(cx: &mut App) {
 }
 
 fn apply(changes: Vec<Change>, cx: &mut App) {
+    if changes.iter().any(|change| matches!(change, Change::Post(_))) {
+        ask_once(cx);
+    }
     for change in changes {
         match change {
             Change::Post(banner) => cx.show_system_notification(notification(&banner)),
@@ -139,6 +144,39 @@ pub fn respond(response: SystemNotificationResponse, cx: &mut App) {
     });
 }
 
+/// macOS said yes to the prompt the first banner brought up: what it refused while it asked is
+/// posted again.
+pub fn allowed(cx: &mut App) {
+    let Some(notified) = cx.try_global::<Notified>() else { return };
+    let shown: Vec<SystemNotification> = notified.notifier.shown().map(notification).collect();
+    for notification in shown {
+        cx.show_system_notification(notification);
+    }
+}
+
+/// The first time this run posts, whether macOS has ever been answered: if not, GPUI's post brings
+/// up its prompt and is refused while it shows, so the answer is waited for (on a thread of its
+/// own, as it waits on you) and a yes posts again what is shown. Only in a bundle: outside one,
+/// macOS's notifications framework aborts, and nothing is posted anyway.
+fn ask_once(cx: &mut App) {
+    let asked = std::mem::replace(&mut cx.default_global::<Notified>().asked, true);
+    #[cfg(not(test))]
+    {
+        let woken = atelier_terminal::wakeup::Wakeup::new();
+        if !asked && permission::wait_for_yes(woken.clone()) {
+            cx.spawn(async move |cx| {
+                if woken.wait().await {
+                    cx.update(allowed);
+                }
+            })
+            .detach();
+        }
+    }
+    // Tests have no macOS to ask.
+    #[cfg(test)]
+    let _ = asked;
+}
+
 /// What the Dock's badge counts now: what waits on you in the vault shown.
 #[cfg(test)]
 pub fn badge(cx: &App) -> usize {
@@ -158,4 +196,50 @@ fn dock_badge(count: usize) {
     }
     #[cfg(test)]
     let _ = count;
+}
+
+/// macOS's permission for notifications, asked where GPUI does not let us.
+#[cfg(not(test))]
+mod permission {
+    use std::ptr::NonNull;
+    use std::sync::mpsc;
+
+    use atelier_terminal::wakeup::Wakeup;
+    use block2::RcBlock;
+    use objc2::runtime::Bool;
+    use objc2_foundation::{NSBundle, NSError};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSettings, UNUserNotificationCenter,
+    };
+
+    /// When macOS has never been answered, waits for its answer on a thread of its own and
+    /// signals `yes` if it is yes. Whether it waits: not outside a bundle.
+    pub fn wait_for_yes(yes: Wakeup) -> bool {
+        if NSBundle::mainBundle().bundleIdentifier().is_none() {
+            return false;
+        }
+        let spawned = std::thread::Builder::new().name("notification-permission".into()).spawn(move || {
+            let center = UNUserNotificationCenter::currentNotificationCenter();
+            let (said, heard) = mpsc::channel();
+            let undetermined = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+                // SAFETY: macOS hands a valid settings object for the call's length.
+                let status = unsafe { settings.as_ref() }.authorizationStatus();
+                let _ = said.send(status == UNAuthorizationStatus::NotDetermined);
+            });
+            center.getNotificationSettingsWithCompletionHandler(&undetermined);
+            if heard.recv() != Ok(true) {
+                return;
+            }
+            // The prompt GPUI's post brought up: the same one, answered once.
+            let (said, heard) = mpsc::channel();
+            let answered = RcBlock::new(move |granted: Bool, _: *mut NSError| {
+                let _ = said.send(granted.as_bool());
+            });
+            center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &answered);
+            if heard.recv() == Ok(true) {
+                yes.signal();
+            }
+        });
+        spawned.is_ok()
+    }
 }

@@ -815,6 +815,19 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_banners_refused_while_macos_asked_are_posted_again_once_allowed(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_app_identity("local.atelier.dev", "Atelier"));
+        let vault = TempDir::vault(FILES);
+        let cx = open(cx, &vault);
+        let agents = vault_agents(cx);
+        waits(&agents, cx, "one", "Which one?");
+        assert_eq!(cx.shown_system_notifications().len(), 1);
+        cx.update(|_, cx| crate::notifications::allowed(cx));
+        let shown = cx.shown_system_notifications();
+        assert_eq!(shown.iter().map(|shown| shown.tag.as_ref()).collect::<Vec<_>>(), ["one", "one"], "posted again");
+    }
+
+    #[gpui::test]
     fn a_vault_not_shown_posts_nothing(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_app_identity("local.atelier.dev", "Atelier"));
         let (_personal, _work, _settings, cx) = two_vaults(cx);

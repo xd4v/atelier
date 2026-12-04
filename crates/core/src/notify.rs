@@ -219,6 +219,11 @@ impl Notifier {
         changes
     }
 
+    /// Every banner shown, as last posted.
+    pub fn shown(&self) -> impl Iterator<Item = &Banner> {
+        self.shown.values().map(|(banner, _)| banner)
+    }
+
     /// The banner shown for `task`, as last posted.
     pub fn banner(&self, task: &TaskId) -> Option<&Banner> {
         self.shown.get(task).map(|(banner, _)| banner)
@@ -369,6 +374,7 @@ mod tests {
         assert_eq!(notifier.update(vec![asks.clone()], None, after(0)), [Change::Post(asks.clone())]);
         assert_eq!(notifier.update(vec![asks.clone()], None, after(1)), [], "the same, not again");
         assert_eq!(notifier.banner(&id("drag-cards")), Some(&asks), "what a click on it is about");
+        assert_eq!(notifier.shown().collect::<Vec<_>>(), [&asks]);
         // Its words change 3 s later: held until 10 s after the last post, then the latest posted.
         let again = banner("drag-cards", Kind::Permission, 1, "Allow cargo test --all?");
         assert_eq!(notifier.update(vec![again.clone()], None, after(3)), []);
