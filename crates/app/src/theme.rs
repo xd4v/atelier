@@ -178,6 +178,8 @@ pub mod layout {
     pub const ROW_PAD: f32 = 12.0;
     pub const ROW_GAP: f32 = S4;
     pub const ROW_COLUMN_GAP: f32 = 10.0;
+    /// How far the selected row's grey reaches past its column on each side (`margin: 0 -8px`).
+    pub const ROW_SELECTED_OUTSET: f32 = S8;
     pub const AVATAR: f32 = 18.0;
     /// Rows a list lays out beyond the visible ones, so a fast scroll never shows a gap.
     pub const LIST_OVERDRAW: f32 = 400.0;

@@ -415,6 +415,49 @@ mod tests {
     }
 
     #[gpui::test]
+    fn command_delete_on_the_selected_task_sends_it_to_the_trash_and_a_refusal_offers_retry(cx: &mut TestAppContext) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        let vault = TempDir::vault(FILES);
+        let trash = vault.0.join("../trash-of-the-test");
+        std::fs::create_dir_all(&trash).unwrap();
+        let (refuse, sent) = (Arc::new(AtomicBool::new(true)), Arc::new(Mutex::new(Vec::new())));
+        let (refusing, record) = (refuse.clone(), sent.clone());
+        let call: crate::trash::Call = Arc::new(move |path: &std::path::Path| {
+            if refusing.load(Ordering::SeqCst) {
+                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+            }
+            std::fs::rename(path, trash.join(path.file_name().unwrap()))?;
+            record.lock().unwrap().push(path.to_path_buf());
+            Ok(())
+        });
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+            cx.set_global(crate::trash::Trash(call));
+        });
+        let cx = open(cx, &vault);
+        cx.simulate_keystrokes("down cmd-backspace");
+        let failed = (0..300).any(|_| {
+            redraw(cx);
+            bounds(cx, "delete-retry").is_some()
+        });
+        assert!(failed, "a refusal is said, with retry");
+        assert!(bounds(cx, "delete-failed").is_some() && bounds(cx, "row-one").is_some(), "the row stays");
+        refuse.store(false, Ordering::SeqCst);
+        let retry = bounds(cx, "delete-retry").unwrap().center();
+        cx.simulate_click(retry, gpui::Modifiers::default());
+        let done = (0..300).any(|_| {
+            redraw(cx);
+            bounds(cx, "delete-done").is_some()
+        });
+        assert!(done, "said in grey once done");
+        assert!(bounds(cx, "row-one").is_none(), "its row gone");
+        assert_eq!(*sent.lock().unwrap(), [vault.0.join("boards/alpha/one.md")]);
+    }
+
+    #[gpui::test]
     fn agents_light_the_sidebar_and_the_status_bar_says_them(cx: &mut TestAppContext) {
         use atelier_core::agents::Report;
         let vault = TempDir::vault(FILES);

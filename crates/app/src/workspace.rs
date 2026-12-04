@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use crate::agents_model::AgentsHandle;
-use crate::board::{BoardView, NewTaskIn, OpenTask};
+use crate::board::{BoardView, DeleteTask, NewTaskIn, OpenTask};
 use crate::new_task::{NewTaskSheet, SheetEvent};
 use crate::space_view::{Rang, SpaceView, Store};
 use crate::theme::layout;
@@ -158,6 +158,9 @@ impl Workspace {
             }),
             cx.subscribe_in(&board, window, |workspace, _, event: &NewTaskIn, window, cx| {
                 workspace.new_task(Some(event.0.clone()), window, cx)
+            }),
+            cx.subscribe_in(&board, window, |workspace, _, event: &DeleteTask, window, cx| {
+                workspace.delete_task(&event.0, window, cx)
             }),
             cx.subscribe_in(&model, window, |workspace, _, _: &VaultChanged, window, cx| {
                 workspace.leave_if_gone(window, cx)

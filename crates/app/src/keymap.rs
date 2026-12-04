@@ -17,6 +17,13 @@ pub enum Command {
     GoForward,
     MoveTaskLeft,
     MoveTaskRight,
+    SelectUp,
+    SelectDown,
+    SelectLeft,
+    SelectRight,
+    OpenSelected,
+    DeleteSelected,
+    Deselect,
     Board1,
     Board2,
     Board3,
@@ -125,6 +132,14 @@ pub const DEFAULTS: &[Binding] = &[
     // On a board only: in a terminal ⌥← and ⌥→ move by word.
     bind(Command::MoveTaskLeft, "alt-left", Scope::Board),
     bind(Command::MoveTaskRight, "alt-right", Scope::Board),
+    // The selected task: what ↵ opens and ⌘⌫ deletes.
+    bind(Command::SelectUp, "up", Scope::Board),
+    bind(Command::SelectDown, "down", Scope::Board),
+    bind(Command::SelectLeft, "left", Scope::Board),
+    bind(Command::SelectRight, "right", Scope::Board),
+    bind(Command::OpenSelected, "enter", Scope::Board),
+    bind(Command::DeleteSelected, "cmd-backspace", Scope::Board),
+    bind(Command::Deselect, "escape", Scope::Board),
     bind(Command::Board1, "cmd-1", Scope::App),
     bind(Command::Board2, "cmd-2", Scope::App),
     bind(Command::Board3, "cmd-3", Scope::App),
@@ -235,6 +250,7 @@ pub fn shown(command: Command) -> String {
         "enter" => "\u{21B5}".to_string(),
         "escape" => "esc".to_string(),
         "tab" => "\u{21E5}".to_string(),
+        "backspace" => "\u{232B}".to_string(),
         "left" => "\u{2190}".to_string(),
         "right" => "\u{2192}".to_string(),
         "up" => "\u{2191}".to_string(),
@@ -298,6 +314,14 @@ mod tests {
             (GoForward, "cmd-]", Scope::App),
             (MoveTaskLeft, "alt-left", Scope::Board),
             (MoveTaskRight, "alt-right", Scope::Board),
+            // The selected task (`docs/plans/task-menu.md`).
+            (SelectUp, "up", Scope::Board),
+            (SelectDown, "down", Scope::Board),
+            (SelectLeft, "left", Scope::Board),
+            (SelectRight, "right", Scope::Board),
+            (OpenSelected, "enter", Scope::Board),
+            (DeleteSelected, "cmd-backspace", Scope::Board),
+            (Deselect, "escape", Scope::Board),
             (Board1, "cmd-1", Scope::App),
             (Board2, "cmd-2", Scope::App),
             (Board3, "cmd-3", Scope::App),
@@ -397,6 +421,11 @@ mod tests {
         assert_eq!(shown(Board1), "\u{2318}1");
         assert_eq!(shown(EvenOut), "\u{2303}\u{21E7}\u{2318}=");
         assert_eq!(shown(NewAgentTab), "\u{2325}\u{2318}T", "the + menu writes it");
+        assert_eq!(
+            (shown(OpenSelected), shown(DeleteSelected)),
+            ("\u{21B5}".into(), "\u{2318}\u{232B}".into()),
+            "the task menu writes them"
+        );
         assert_eq!(shown(NewTab), "\u{2318}T");
         assert_eq!(shown(OpenFile), "\u{2318}O");
     }

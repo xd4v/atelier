@@ -4,12 +4,13 @@
 //! ages; nothing is read from disk here.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::SystemTime;
 
 use atelier_core::agents::Agents;
 use atelier_core::board_view::{self, ColumnView, RowState, RowView, Side};
+use atelier_core::selection::{self, Arrow};
 use atelier_core::task::TaskId;
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
@@ -23,7 +24,20 @@ use crate::dot::{DotState, dot};
 use crate::theme::{colour, layout, motion, text};
 use crate::vault_model::{VaultChanged, VaultModel};
 
-actions!(board, [MoveTaskLeft, MoveTaskRight]);
+actions!(
+    board,
+    [
+        MoveTaskLeft,
+        MoveTaskRight,
+        SelectUp,
+        SelectDown,
+        SelectLeft,
+        SelectRight,
+        OpenSelected,
+        DeleteSelected,
+        Deselect
+    ]
+);
 
 pub struct BoardView {
     model: Entity<VaultModel>,
@@ -38,6 +52,12 @@ pub struct BoardView {
     /// The task a key just moved: the keys keep moving it, wherever its row went, until the
     /// pointer moves (else a second ⌥→ would move whatever slid under the pointer).
     held: Option<TaskId>,
+    /// The selected task: what the arrows move, ↵ opens, ⌘⌫ deletes (`docs/plans/task-menu.md`).
+    selected: Option<TaskId>,
+    /// The task last opened from this board, which the first arrow selects.
+    last_opened: Option<TaskId>,
+    /// Each row's middle, as last drawn: an arrow to the side lands nearest the same height.
+    heights: Rc<RefCell<HashMap<TaskId, f32>>>,
     /// Tasks whose pane rang while their space was out of view.
     rang: BTreeSet<TaskId>,
     /// The task being dragged, while it is.
@@ -79,6 +99,9 @@ impl BoardView {
             focus: cx.focus_handle(),
             hovered: None,
             held: None,
+            selected: None,
+            last_opened: None,
+            heights: Rc::default(),
             dragging: None,
             rang: BTreeSet::new(),
             widths: Rc::default(),
@@ -124,9 +147,46 @@ impl BoardView {
         }
     }
 
-    /// Moves the task under the pointer to the column beside it (⌥← / ⌥→).
+    /// The board's tasks, column by column.
+    fn ids(&self) -> Vec<Vec<TaskId>> {
+        self.columns.iter().map(|column| column.rows.iter().map(|row| row.id.clone()).collect()).collect()
+    }
+
+    /// An arrow: the selection moves that way; with none, the first arrow selects the task last
+    /// opened, else the row under the pointer, else the first. The row is scrolled into view.
+    fn select_toward(&mut self, arrow: Arrow, cx: &mut Context<Self>) {
+        let ids = self.ids();
+        let next = match &self.selected {
+            None => selection::first(&ids, self.last_opened.as_ref(), self.hovered.as_ref()),
+            Some(from) => {
+                let heights = self.heights.borrow();
+                selection::step(&ids, from, arrow, |task| heights.get(task).copied())
+            }
+        };
+        let Some(next) = next else { return };
+        let place =
+            ids.iter().enumerate().find_map(|(column, tasks)| Some((column, tasks.iter().position(|t| *t == next)?)));
+        if let Some((column, index)) = place
+            && let Some(list) = self.lists.get(column)
+        {
+            list.scroll_to_reveal_item(index);
+        }
+        self.selected = Some(next);
+        cx.notify();
+    }
+
+    /// Opens a task (a click, or ↵ on the selected one), remembered for the first arrow.
+    fn open_task(&mut self, task: TaskId, cx: &mut Context<Self>) {
+        self.last_opened = Some(task.clone());
+        cx.emit(OpenTask(task));
+    }
+
+    /// Moves the selected task, else the one under the pointer, to the column beside it (⌥← /
+    /// ⌥→). The selection goes with it.
     fn move_hovered(&mut self, side: Side, cx: &mut Context<Self>) {
-        let Some(id) = self.held.clone().or_else(|| self.hovered.clone()) else { return };
+        let Some(id) = self.selected.clone().or_else(|| self.held.clone()).or_else(|| self.hovered.clone()) else {
+            return;
+        };
         self.held = Some(id.clone());
         let vault = self.model.read(cx).vault();
         let to = vault.find(&id).ok().and_then(|(board, _)| board_view::beside(board, &id, side)).map(String::from);
@@ -155,6 +215,15 @@ impl BoardView {
         if name != self.board {
             self.board = name;
             self.lists.clear();
+            // Another board: nothing of this one is selected.
+            self.selected = None;
+            self.heights.borrow_mut().clear();
+        }
+        // The selection follows its task; gone, it goes to the next in its column.
+        if let Some(selected) = &self.selected {
+            let now: Vec<Vec<TaskId>> =
+                columns.iter().map(|column| column.rows.iter().map(|row| row.id.clone()).collect()).collect();
+            self.selected = selection::after_change(&self.ids(), &now, selected);
         }
         if self.lists.len() != columns.len() {
             self.lists = columns
@@ -193,8 +262,10 @@ impl Render for BoardView {
         let dragged = self.dragging.as_ref().map(|dragged| dragged.id.clone());
         // Each column's width, recorded as it is painted: a dragged row's copy keeps it.
         self.widths.borrow_mut().resize(self.columns.len(), px(layout::COLUMN_MIN_WIDTH));
+        let selected = self.selected.clone();
         let columns = self.columns.iter().zip(&self.lists).enumerate().map(|(index, (column, state))| {
             let (rows, this, dragged, widths) = (column.clone(), this.clone(), dragged.clone(), self.widths.clone());
+            let (selected, heights) = (selected.clone(), self.heights.clone());
             let group = SharedString::from(format!("column-group-{index}"));
             let record = self.widths.clone();
             div()
@@ -216,8 +287,11 @@ impl Render for BoardView {
                         let row_view = &rows.rows[ix];
                         let veiled = dragged.as_ref() == Some(&row_view.id);
                         let width = widths.borrow().get(index).copied().unwrap_or(px(layout::COLUMN_MIN_WIDTH));
-                        row(row_view, index, veiled, width, this.clone(), cx.reduce_motion())
+                        let shown = Shown { veiled, selected: selected.as_ref() == Some(&row_view.id), width };
+                        row(row_view, index, shown, heights.clone(), this.clone(), cx.reduce_motion())
                     })
+                    // Wider than its column by the selected row's ring, which a list clips.
+                    .mx(px(-(layout::ROW_SELECTED_OUTSET + layout::HAIRLINE)))
                     .flex_1(),
                 )
                 .child(
@@ -239,11 +313,27 @@ impl Render for BoardView {
             .id("board")
             .key_context("Board")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, window, cx| {
-                // Escape lets go of a drag where it started: nothing moves, nothing is written.
-                if event.keystroke.key == "escape" && cx.has_active_drag() {
+            // Escape lets go of a drag where it started (nothing moves, nothing is written), else
+            // of the selection.
+            .on_action(cx.listener(|view, _: &Deselect, window, cx| {
+                if cx.has_active_drag() {
                     cx.stop_active_drag(window);
-                    cx.stop_propagation();
+                } else if view.selected.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|view, _: &SelectUp, _, cx| view.select_toward(Arrow::Up, cx)))
+            .on_action(cx.listener(|view, _: &SelectDown, _, cx| view.select_toward(Arrow::Down, cx)))
+            .on_action(cx.listener(|view, _: &SelectLeft, _, cx| view.select_toward(Arrow::Left, cx)))
+            .on_action(cx.listener(|view, _: &SelectRight, _, cx| view.select_toward(Arrow::Right, cx)))
+            .on_action(cx.listener(|view, _: &OpenSelected, _, cx| {
+                if let Some(task) = view.selected.clone() {
+                    view.open_task(task, cx);
+                }
+            }))
+            .on_action(cx.listener(|view, _: &DeleteSelected, _, cx| {
+                if let Some(task) = view.selected.clone() {
+                    cx.emit(DeleteTask(task));
                 }
             }))
             .on_mouse_move(cx.listener(|view, event: &gpui::MouseMoveEvent, _, _| {
@@ -267,6 +357,12 @@ impl Render for BoardView {
 pub struct OpenTask(pub TaskId);
 
 impl EventEmitter<OpenTask> for BoardView {}
+
+/// ⌘⌫ on the selected task, or Delete task in its menu: delete it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeleteTask(pub TaskId);
+
+impl EventEmitter<DeleteTask> for BoardView {}
 
 /// A column's `+` was clicked: a new task in that column.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -345,17 +441,27 @@ fn header(
         })
 }
 
-/// A task row in column `column`: it can be hovered (for ⌥← / ⌥→) and dragged; `veiled` while
-/// it is the one being dragged.
+/// How a row is drawn: veiled while it is dragged, ringed while it is selected, its copy as wide
+/// as its column.
+struct Shown {
+    veiled: bool,
+    selected: bool,
+    width: Pixels,
+}
+
+/// A task row in column `column`: it can be hovered (for ⌥← / ⌥→), selected and dragged. Its
+/// middle is recorded as it is drawn, for an arrow to the side.
 fn row(
     row: &RowView,
     column: usize,
-    veiled: bool,
-    width: Pixels,
+    shown: Shown,
+    heights: Rc<RefCell<HashMap<TaskId, f32>>>,
     board: WeakEntity<BoardView>,
     reduce_motion: bool,
 ) -> AnyElement {
+    let Shown { veiled, selected, width } = shown;
     let task = row.id.clone();
+    let measured = row.id.clone();
     let id = row.id.to_string();
     let (selector, veil) = (format!("row-{id}"), format!("veil-{id}"));
     let preview = row.clone();
@@ -377,7 +483,7 @@ fn row(
         .on_click({
             let (board, task) = (on_click_board, row.id.clone());
             move |_, _, cx| {
-                let _ = board.update(cx, |_, cx| cx.emit(OpenTask(task.clone())));
+                let _ = board.update(cx, |board, cx| board.open_task(task.clone(), cx));
             }
         })
         .on_drag(dragged, move |dragged, _, _, cx| {
@@ -397,7 +503,46 @@ fn row(
             .detach();
             copy
         })
-        .child(row_body(row, reduce_motion))
+        .when(selected, |row| {
+            // Behind the row (`atelier-task-menu`): the sheet's grey, ringed outside it, reaching
+            // past the column so the text does not move.
+            let inset = px(layout::HAIRLINE);
+            row.child(
+                div()
+                    .debug_selector(|| "selected-ring".into())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(inset)
+                    .right(inset)
+                    .bg(colour::SHEET)
+                    .rounded(px(layout::RADIUS))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(-inset)
+                            .bottom(-inset)
+                            .left(-inset)
+                            .right(-inset)
+                            .border(inset)
+                            .border_color(colour::BORDER)
+                            .rounded(px(layout::RADIUS + layout::HAIRLINE)),
+                    ),
+            )
+        })
+        .child(div().mx(px(layout::ROW_SELECTED_OUTSET + layout::HAIRLINE)).child(row_body(row, reduce_motion)))
+        .child(
+            canvas(
+                move |bounds, _, _| {
+                    heights.borrow_mut().insert(measured.clone(), f32::from(bounds.center().y));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
         .when(veiled, |row| {
             // A veil of the ground over the whole row, not opacity on each part of it.
             let strength = colour::DRAGGED_ROW_STRENGTH;
@@ -550,7 +695,7 @@ mod tests {
         // Padding, an 18 px title line, the gap, an 18 px meta line, padding, a hairline.
         assert_eq!(row.size.height, px(2. * layout::ROW_PAD + 18. + layout::ROW_GAP + 18. + layout::HAIRLINE));
         let avatar = bounds(cx, "avatar-drag-cards");
-        assert_eq!((avatar.size.width, avatar.right()), (px(layout::AVATAR), row.right()));
+        assert_eq!((avatar.size.width, avatar.right()), (px(layout::AVATAR), progress.right()), "at its column's edge");
     }
 
     fn ids(view: &Entity<BoardView>, cx: &mut VisualTestContext, column: usize) -> Vec<String> {
@@ -681,6 +826,107 @@ mod tests {
         })
     }
 
+    /// A board with the keyboard, and the app's keys bound.
+    fn keyed<'a>(cx: &'a mut TestAppContext, vault: &TempDir) -> (Entity<BoardView>, &'a mut VisualTestContext) {
+        let (view, cx) = board(cx, vault, 1400.);
+        cx.update(|window, cx| {
+            window.focus(&view.focus_handle(cx), cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        (view, cx)
+    }
+
+    fn selected(view: &Entity<BoardView>, cx: &mut VisualTestContext) -> Option<String> {
+        view.read_with(cx, |view, _| view.selected.as_ref().map(|task| task.to_string()))
+    }
+
+    fn drawn(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui::test]
+    fn arrows_select_a_task_drawn_ringed_and_escape_lets_go(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = keyed(cx, &vault);
+        let first = view.read_with(cx, |view, _| view.columns[0].rows[0].id.to_string());
+        let second = view.read_with(cx, |view, _| view.columns[0].rows[1].id.to_string());
+        assert_eq!(selected(&view, cx), None);
+        cx.simulate_keystrokes("down");
+        drawn(cx);
+        assert_eq!(selected(&view, cx).as_deref(), Some(first.as_str()), "the first arrow: the first task");
+        // As the menu's ringed row: 8 px past the column on each side, the text where it was.
+        let ring = cx.debug_bounds("selected-ring").expect("drawn");
+        let column = bounds(cx, "column-0");
+        assert_eq!((ring.left(), ring.right()), (column.left() - px(8.), column.right() + px(8.)));
+        cx.simulate_keystrokes("down");
+        assert_eq!(selected(&view, cx).as_deref(), Some(second.as_str()));
+        cx.simulate_keystrokes("right");
+        assert_eq!(selected(&view, cx).as_deref(), Some("drag-cards"), "the column beside");
+        cx.simulate_keystrokes("right right right");
+        assert_eq!(selected(&view, cx).as_deref(), Some("pty-resize"), "to the last column, and no further");
+        cx.simulate_keystrokes("escape");
+        drawn(cx);
+        assert_eq!(selected(&view, cx), None);
+        assert!(cx.debug_bounds("selected-ring").is_none());
+    }
+
+    #[gpui::test]
+    fn return_opens_command_delete_deletes_and_the_first_arrow_goes_to_what_you_opened(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = keyed(cx, &vault);
+        let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (opened, deleted) = (said.clone(), said.clone());
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, open: &OpenTask, _| opened.borrow_mut().push(format!("open {}", open.0)))
+                .detach();
+            cx.subscribe(&view, move |_, delete: &DeleteTask, _| {
+                deleted.borrow_mut().push(format!("delete {}", delete.0))
+            })
+            .detach();
+        });
+        cx.simulate_keystrokes("enter cmd-backspace");
+        assert!(said.borrow().is_empty(), "nothing selected, nothing done");
+        let row = bounds(cx, "row-pane-layout").center();
+        cx.simulate_click(row, gpui::Modifiers::default());
+        cx.simulate_keystrokes("down");
+        assert_eq!(selected(&view, cx).as_deref(), Some("pane-layout"), "where you were");
+        cx.simulate_keystrokes("enter cmd-backspace");
+        assert_eq!(*said.borrow(), ["open pane-layout", "open pane-layout", "delete pane-layout"]);
+    }
+
+    #[gpui::test]
+    fn option_arrows_move_the_selected_task_and_it_stays_selected(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = keyed(cx, &vault);
+        cx.simulate_keystrokes("down right");
+        assert_eq!(selected(&view, cx).as_deref(), Some("drag-cards"));
+        // Under the pointer is another row: the selection wins.
+        let row = bounds(cx, "row-pane-layout").center();
+        cx.simulate_mouse_move(row, None, gpui::Modifiers::default());
+        cx.simulate_keystrokes("alt-right alt-right");
+        drawn(cx);
+        assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("done"));
+        assert_eq!(status(&view, cx, "pane-layout").as_deref(), Some("review"));
+        assert_eq!(selected(&view, cx).as_deref(), Some("drag-cards"));
+        until(cx, |_| {
+            std::fs::read_to_string(vault.0.join("boards/b/drag-cards.md")).unwrap().contains("status: done")
+        });
+    }
+
+    #[gpui::test]
+    fn a_selected_task_that_goes_hands_the_selection_to_the_next(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = keyed(cx, &vault);
+        cx.simulate_keystrokes("down");
+        let (first, second) =
+            view.read_with(cx, |view, _| (view.columns[0].rows[0].id.clone(), view.columns[0].rows[1].id.clone()));
+        std::fs::remove_file(vault.0.join(format!("boards/b/{first}.md"))).unwrap();
+        until(cx, |cx| selected(&view, cx).as_deref() == Some(second.as_str()));
+        assert_eq!(selected(&view, cx).as_deref(), Some(second.as_str()));
+    }
+
     #[gpui::test]
     fn option_arrows_move_the_task_under_the_pointer(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
@@ -744,8 +990,7 @@ mod tests {
     fn escape_cancels_a_drag(cx: &mut TestAppContext) {
         use gpui::{Modifiers, MouseButton};
         let vault = TempDir::vault(FILES);
-        let (view, cx) = board(cx, &vault, 1400.);
-        cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+        let (view, cx) = keyed(cx, &vault);
         let (from, to) = (bounds(cx, "row-drag-cards").center(), bounds(cx, "column-2").center());
         cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(from + (to - from) * 0.5, MouseButton::Left, Modifiers::default());
