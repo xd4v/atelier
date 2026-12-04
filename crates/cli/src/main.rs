@@ -12,7 +12,7 @@ use atelier_core::actions;
 use atelier_core::agents::{self, Detail, Report};
 use atelier_core::date::today;
 use atelier_core::json::Json;
-use atelier_core::protocol::Request;
+use atelier_core::protocol::{Request, Sent};
 use atelier_core::settings;
 use atelier_core::socket::{self, ClientError};
 use atelier_core::space::PaneId;
@@ -182,7 +182,9 @@ fn status(args: &[String]) {
         result: payload.result,
     };
     let request = Request::Status { task, pane: PaneId(pane), report, detail };
-    match socket::call(&path, &request, STATUS_TIMEOUT) {
+    // Its pane's vault: the app finds the agent there, then its task and pane (several vaults).
+    let sent = Sent { vault: var("ATELIER_VAULT").map(PathBuf::from), request };
+    match socket::call(&path, &sent, STATUS_TIMEOUT) {
         Ok(Ok(_)) | Err(ClientError::NotRunning) => {}
         Ok(Err(refused)) => eprintln!("atl status: {refused}"),
         Err(failed) => eprintln!("atl status: {failed}"),
@@ -197,7 +199,7 @@ fn vault_root(flag: Option<&str>) -> Result<PathBuf, String> {
     let remembered = home
         .as_deref()
         .and_then(|home| settings::load(&settings::support_dir(home).join("settings.json")).ok())
-        .and_then(|settings| settings.vault);
+        .and_then(|settings| settings.current().map(PathBuf::from));
     settings::locate_vault(flag.or(env.as_deref()), remembered.as_deref(), home.as_deref())
         .ok_or_else(|| "cannot find your home folder: pass --vault <path>".to_string())
 }

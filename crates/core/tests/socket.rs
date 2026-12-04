@@ -37,7 +37,7 @@ fn serve_pings(listener: Listener, count: usize) -> thread::JoinHandle<Listener>
         for _ in 0..count {
             let mut stream = listener.accept().unwrap();
             let request = socket::read_request(&mut stream);
-            assert_eq!(request, Ok(Request::Ping));
+            assert_eq!(request, Ok(Request::Ping.into()));
             socket::answer(&mut stream, &Ok(Reply::Pong { version: "test".into(), pid: std::process::id() })).unwrap();
         }
         listener
@@ -45,7 +45,7 @@ fn serve_pings(listener: Listener, count: usize) -> thread::JoinHandle<Listener>
 }
 
 fn ping(path: &Path) -> Result<Reply, String> {
-    match socket::call(path, &Request::Ping, Duration::from_secs(2)) {
+    match socket::call(path, &Request::Ping.into(), Duration::from_secs(2)) {
         Ok(Ok(reply)) => Ok(reply),
         Ok(Err(refusal)) => Err(refusal.to_string()),
         Err(e) => Err(e.to_string()),
@@ -85,7 +85,7 @@ fn a_thread_can_accept_while_the_listener_stays_with_the_app() {
 fn with_no_app_a_call_fails_at_once_and_says_so() {
     let dir = Short::new();
     let start = Instant::now();
-    let failed = socket::call(&dir.0.join("atelier.sock"), &Request::Ping, Duration::from_secs(5));
+    let failed = socket::call(&dir.0.join("atelier.sock"), &Request::Ping.into(), Duration::from_secs(5));
     assert!(matches!(failed, Err(ClientError::NotRunning)), "{failed:?}");
     assert!(start.elapsed() < Duration::from_millis(10), "{:?}", start.elapsed());
     assert!(ClientError::NotRunning.to_string().contains("not running"));
@@ -99,7 +99,7 @@ fn a_crashed_app_s_socket_file_is_recovered() {
     drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
     assert!(path.exists());
     let start = Instant::now();
-    assert!(matches!(socket::call(&path, &Request::Ping, Duration::from_secs(5)), Err(ClientError::NotRunning)));
+    assert!(matches!(socket::call(&path, &Request::Ping.into(), Duration::from_secs(5)), Err(ClientError::NotRunning)));
     assert!(start.elapsed() < Duration::from_millis(10), "refused at once");
     let listener = socket::listen(&path).unwrap();
     assert_eq!(listener.path(), path, "taken over");
@@ -160,7 +160,7 @@ fn an_app_that_does_not_answer_is_given_up_on_at_the_timeout() {
         drop(stream);
     });
     let start = Instant::now();
-    let failed = socket::call(&path, &Request::Ping, Duration::from_millis(100));
+    let failed = socket::call(&path, &Request::Ping.into(), Duration::from_millis(100));
     assert!(matches!(failed, Err(ClientError::NoAnswer)), "{failed:?}");
     assert!(start.elapsed() < Duration::from_millis(300), "{:?}", start.elapsed());
     hung.join().unwrap();
@@ -184,7 +184,7 @@ fn an_over_long_request_is_refused() {
     let _ = client.write_all(long.as_bytes());
     let mut line = String::new();
     BufReader::new(&client).read_line(&mut line).unwrap();
-    let refused: Result<Request, Refusal> = server.join().unwrap();
+    let refused: Result<atelier_core::protocol::Sent, Refusal> = server.join().unwrap();
     assert_eq!(refused.unwrap_err().code, Code::TooLong);
     assert!(line.contains("too_long"), "{line}");
 }

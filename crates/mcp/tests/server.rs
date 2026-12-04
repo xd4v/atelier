@@ -282,11 +282,13 @@ fn fake_app(
         let mut heard = Vec::new();
         loop {
             let mut stream = listener.accept().unwrap();
-            let request = socket::read_request(&mut stream).unwrap();
+            let sent = socket::read_request(&mut stream).unwrap();
+            let request = sent.request;
             if request == Request::Ping {
                 socket::answer(&mut stream, &Ok(atelier_core::protocol::Reply::Noted)).unwrap();
                 return heard;
             }
+            assert!(sent.vault.is_some(), "every request names the vault it serves: {request:?}");
             socket::answer(&mut stream, &answers.next().expect("an answer for each request")).unwrap();
             heard.push(request);
         }
@@ -295,7 +297,11 @@ fn fake_app(
 }
 
 fn done(path: &std::path::Path) {
-    let _ = atelier_core::socket::call(path, &atelier_core::protocol::Request::Ping, std::time::Duration::from_secs(2));
+    let _ = atelier_core::socket::call(
+        path,
+        &atelier_core::protocol::Request::Ping.into(),
+        std::time::Duration::from_secs(2),
+    );
 }
 
 #[test]

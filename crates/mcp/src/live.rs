@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use atelier_core::json::Json;
-use atelier_core::protocol::{Reply, Request};
+use atelier_core::protocol::{Reply, Request, Sent};
 use atelier_core::runs::{MAX_READ_LINES, MAX_WAIT};
 use atelier_core::socket::{self, ClientError};
 use atelier_core::space::PaneId;
@@ -18,6 +18,15 @@ use crate::tools::{TASK, Tool, arg};
 pub struct App {
     pub socket: PathBuf,
     pub pane: Option<PaneId>,
+    /// The vault the server serves, named in every request.
+    pub vault: PathBuf,
+}
+
+impl App {
+    /// Asks the app, naming the vault.
+    fn call(&self, request: Request, wait: Duration) -> Result<atelier_core::protocol::Response, ClientError> {
+        socket::call(&self.socket, &Sent { vault: Some(self.vault.clone()), request }, wait)
+    }
 }
 
 /// Tells the running app the agent wrote `path` of the vault at `root`, so its commit is the
@@ -27,7 +36,7 @@ pub fn wrote(app: Option<&App>, here: Option<&str>, root: &std::path::Path, path
     let (Some(app), Some(task)) = (app, here.and_then(|here| TaskId::parse(here).ok())) else { return };
     let (Some(pane), Ok(path)) = (app.pane, path.strip_prefix(root)) else { return };
     let request = Request::Wrote { task, pane, path: path.to_string_lossy().into_owned() };
-    let _ = socket::call(&app.socket, &request, ANSWER_WAIT);
+    let _ = app.call(request, ANSWER_WAIT);
 }
 
 /// How long a request waits for the app beyond what it asks to wait for: its UI answers within 5 s.
@@ -138,7 +147,7 @@ pub(crate) fn call(name: &str, arguments: &Json, here: Option<&str>, app: Option
         Request::WaitForExit { seconds, .. } => Duration::from_secs(*seconds) + ANSWER_WAIT,
         _ => ANSWER_WAIT,
     };
-    match socket::call(&app.socket, &request, wait) {
+    match app.call(request, wait) {
         Ok(Ok(Reply::Pane { pane })) => Ok(match name {
             "run" => format!(
                 "running in pane {}, beside yours: call wait_for_exit with pane {} to hear how it ends",

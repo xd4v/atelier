@@ -262,17 +262,22 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
         let mut heard = Vec::new();
         loop {
             let mut stream = listener.accept().unwrap();
-            let request = socket::read_request(&mut stream).unwrap();
+            let sent = socket::read_request(&mut stream).unwrap();
             socket::answer(&mut stream, &Ok(Reply::Noted)).unwrap();
-            if request == Request::Ping {
+            if sent.request == Request::Ping {
                 return heard;
             }
-            heard.push(request);
+            heard.push(sent);
         }
     });
     let socket_path = path.to_str().unwrap();
-    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2"), ("ATELIER_SOCKET", socket_path)];
-    let claude = [env[0], env[1], env[2], ("CLAUDE_CONFIG_DIR", "/Users/me/.claude-personal")];
+    let env = [
+        ("TASK_ID", "fix-auth"),
+        ("ATELIER_PANE", "2"),
+        ("ATELIER_SOCKET", socket_path),
+        ("ATELIER_VAULT", "/Users/me/vault"),
+    ];
+    let claude = [env[0], env[1], env[2], env[3], ("CLAUDE_CONFIG_DIR", "/Users/me/.claude-personal")];
     let payload = r#"{"session_id":"5f1c","message":"Claude needs your permission to use Bash"}"#;
     assert_eq!(status_with_input(&claude, &["waiting", "--harness", "claude"], Some(payload)).0, 0);
     // Claude's reminder a minute after a turn already done: nothing new waits, nothing is said.
@@ -294,9 +299,14 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
     assert_eq!(code, 0);
     assert!(took < std::time::Duration::from_millis(500), "{took:?}");
 
-    let _ = socket::call(&path, &Request::Ping, std::time::Duration::from_secs(2));
-    let heard = app.join().unwrap();
-    assert_eq!(heard.len(), 6, "{heard:?}");
+    let _ = socket::call(&path, &Request::Ping.into(), std::time::Duration::from_secs(2));
+    let sent = app.join().unwrap();
+    assert_eq!(sent.len(), 6, "{sent:?}");
+    assert!(
+        sent.iter().all(|sent| sent.vault.as_deref() == Some(std::path::Path::new("/Users/me/vault"))),
+        "its pane's vault"
+    );
+    let heard: Vec<Request> = sent.into_iter().map(|sent| sent.request).collect();
     let detail = |request: &Request| match request {
         Request::Status { report, detail, .. } => (*report, detail.clone()),
         other => panic!("{other:?}"),
@@ -344,7 +354,7 @@ fn status_reaches_the_app_that_owns_the_pane() {
         let mut heard = Vec::new();
         for answer in [Ok(Reply::Noted), Err(Refusal::new(Code::Failed, "no pane 2 in fix-auth"))] {
             let mut stream = listener.accept().unwrap();
-            heard.push(socket::read_request(&mut stream).unwrap());
+            heard.push(socket::read_request(&mut stream).unwrap().request);
             socket::answer(&mut stream, &answer).unwrap();
         }
         heard

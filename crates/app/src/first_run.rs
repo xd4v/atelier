@@ -114,7 +114,7 @@ impl FirstRun {
             let root = job().map_err(|e| e.to_string())?;
             // This Mac remembers it; if it cannot, the vault still opens and the window says so.
             let note = match settings_path {
-                Some(path) => settings::save(&path, &settings::Settings { vault: Some(root.clone()) })
+                Some(path) => settings::remember(&path, &root)
                     .err()
                     .map(|e| format!("this Mac could not remember the vault ({e}): set ATELIER_VAULT")),
                 None => Some("no home folder: this Mac cannot remember the vault, set ATELIER_VAULT".into()),

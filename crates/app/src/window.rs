@@ -677,7 +677,7 @@ mod tests {
                 report: Report::Working,
                 detail: Default::default(),
             };
-            atelier_core::socket::call(&path, &request, std::time::Duration::from_secs(2))
+            atelier_core::socket::call(&path, &request.into(), std::time::Duration::from_secs(2))
         });
         while !hook.is_finished() {
             cx.run_until_parked();
@@ -716,7 +716,7 @@ mod tests {
         let ask = |request: Request| -> Response {
             let path = path.clone();
             let call = std::thread::spawn(move || {
-                atelier_core::socket::call(&path, &request, std::time::Duration::from_secs(70)).unwrap()
+                atelier_core::socket::call(&path, &request.into(), std::time::Duration::from_secs(70)).unwrap()
             });
             while !call.is_finished() {
                 cx.executor().advance_clock(std::time::Duration::from_millis(100));
@@ -780,8 +780,8 @@ mod tests {
         cx.simulate_keystrokes("cmd-enter");
         assert!(wait_for(cx, "crumb-tasks"), "{:?}", bounds(cx, "first-run-error"));
         assert!(atelier_core::vault::is_vault(&vault));
-        let remembered = atelier_core::settings::load(&settings).unwrap().vault;
-        assert_eq!(remembered.as_deref(), Some(vault.as_path()), "this Mac remembers it");
+        let remembered = atelier_core::settings::load(&settings).unwrap();
+        assert_eq!(remembered.current(), Some(vault.as_path()), "this Mac remembers it");
     }
 
     #[gpui::test]

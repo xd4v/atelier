@@ -8,7 +8,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::protocol::{self, Code, MAX_REQUEST, MAX_RESPONSE, Refusal, Request, Response};
+use crate::protocol::{self, Code, MAX_REQUEST, MAX_RESPONSE, Refusal, Request, Response, Sent};
 
 /// The variable that tells a program in a pane which app owns its pane.
 pub const SOCKET_ENV: &str = "ATELIER_SOCKET";
@@ -58,7 +58,7 @@ impl fmt::Display for ClientError {
 
 /// Asks the app at `path` one thing, waiting at most `timeout` for the answer. With no app it
 /// fails at once.
-pub fn call(path: &Path, request: &Request, timeout: Duration) -> Result<Response, ClientError> {
+pub fn call(path: &Path, request: &Sent, timeout: Duration) -> Result<Response, ClientError> {
     let mut stream = match UnixStream::connect(path) {
         Ok(stream) => stream,
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => {
@@ -77,7 +77,7 @@ pub fn call(path: &Path, request: &Request, timeout: Duration) -> Result<Respons
 
 /// Sends `request` on a connection and reads the answer. An app too busy answers before reading
 /// and closes: the request then meets a broken pipe, and its answer is read all the same.
-fn exchange(stream: &mut UnixStream, request: &Request) -> io::Result<Result<Response, ClientError>> {
+fn exchange(stream: &mut UnixStream, request: &Sent) -> io::Result<Result<Response, ClientError>> {
     match stream.write_all(request.to_line().as_bytes()) {
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {}
         written => written?,
@@ -113,7 +113,7 @@ pub fn listen(preferred: &Path) -> io::Result<Listener> {
             // Only a socket nobody answers is taken over: never a file of any other kind,
             // whatever error connecting to it gives.
             let socket_file = std::fs::symlink_metadata(preferred).is_ok_and(|m| m.file_type().is_socket());
-            match call(preferred, &Request::Ping, LOOK_TIMEOUT) {
+            match call(preferred, &Request::Ping.into(), LOOK_TIMEOUT) {
                 Err(ClientError::NotRunning) if socket_file => {
                     std::fs::remove_file(preferred)?;
                     Ok(Listener::made(UnixListener::bind(preferred)?, preferred))
@@ -180,10 +180,10 @@ impl Acceptor {
     }
 }
 
-/// Reads one request from a connection, bounded by `MAX_REQUEST`.
-pub fn read_request(stream: &mut UnixStream) -> Result<Request, Refusal> {
+/// Reads one request, and the vault it comes from, from a connection, bounded by `MAX_REQUEST`.
+pub fn read_request(stream: &mut UnixStream) -> Result<Sent, Refusal> {
     match read_line(stream, MAX_REQUEST) {
-        Ok(Line::Read(line)) => Request::from_line(&line),
+        Ok(Line::Read(line)) => Sent::from_line(&line),
         Ok(Line::Nothing) => Err(Refusal::new(Code::Malformed, "nothing was asked")),
         Ok(Line::TooLong) => {
             Err(Refusal::new(Code::TooLong, format!("a request is at most {} KiB", MAX_REQUEST / 1024)))
@@ -248,7 +248,7 @@ mod tests {
         let busy: Response = Err(Refusal { code: Code::Busy, message: "busy".into() });
         app.write_all(protocol::response_line(&busy).as_bytes()).unwrap();
         drop(app);
-        let answer = exchange(&mut client, &Request::Ping).expect("read, not lost to the broken pipe");
+        let answer = exchange(&mut client, &Request::Ping.into()).expect("read, not lost to the broken pipe");
         assert_eq!(answer.unwrap().unwrap_err().code, Code::Busy);
     }
 }

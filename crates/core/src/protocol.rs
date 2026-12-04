@@ -6,6 +6,7 @@
 //! ignored both ways. Only changing what an existing field means bumps it.
 
 use std::fmt;
+use std::path::PathBuf;
 
 use crate::agents::{Detail, Report};
 use crate::json::Json;
@@ -90,9 +91,47 @@ pub enum Code {
 /// The answer: done, or refused and why.
 pub type Response = Result<Reply, Refusal>;
 
+/// A request, and the vault it comes from: its pane's `ATELIER_VAULT` (decisions.md §4 Several
+/// vaults). An agent is that vault's, its task and pane that vault's; a request naming none (from
+/// an `atl` before several vaults) is the one vault's when only one is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sent {
+    pub vault: Option<PathBuf>,
+    pub request: Request,
+}
+
+impl From<Request> for Sent {
+    /// A request naming no vault: a ping, a request from an `atl` before several vaults.
+    fn from(request: Request) -> Sent {
+        Sent { vault: None, request }
+    }
+}
+
+impl Sent {
+    /// The line to send: the request's, its vault one more field.
+    pub fn to_line(&self) -> String {
+        let mut fields = self.request.fields();
+        if let Some(vault) = &self.vault {
+            fields.push(("vault", Json::str(vault.to_string_lossy())));
+        }
+        format!("{}\n", Json::object(fields))
+    }
+
+    /// What a line asks, and from which vault.
+    pub fn from_line(line: &str) -> Result<Sent, Refusal> {
+        let json = Request::parse(line)?;
+        let vault = json.get("vault").and_then(Json::as_str).map(PathBuf::from);
+        Ok(Sent { vault, request: Request::from_json(&json)? })
+    }
+}
+
 impl Request {
     /// The request as a line to send, its newline included.
     pub fn to_line(&self) -> String {
+        format!("{}\n", Json::object(self.fields()))
+    }
+
+    fn fields(&self) -> Vec<(&'static str, Json)> {
         let mut fields = vec![("v", Json::Int(VERSION))];
         match self {
             Request::Ping => fields.push(("kind", Json::str("ping"))),
@@ -150,13 +189,22 @@ impl Request {
                 fields.extend([("pane", pane_json(*pane)), ("path", Json::str(path))]);
             }
         }
-        format!("{}\n", Json::object(fields))
+        fields
     }
 
     /// A request as read from a line; a refusal to send back if it is not one this app takes.
     pub fn from_line(line: &str) -> Result<Request, Refusal> {
+        Request::from_json(&Request::parse(line)?)
+    }
+
+    /// A line as JSON, or why it is not.
+    fn parse(line: &str) -> Result<Json, Refusal> {
+        Json::parse(line.trim_end())
+            .map_err(|e| Refusal::new(Code::Malformed, format!("not a request Atelier understands: {e}")))
+    }
+
+    fn from_json(json: &Json) -> Result<Request, Refusal> {
         let malformed = |why: &str| Refusal::new(Code::Malformed, format!("not a request Atelier understands: {why}"));
-        let json = Json::parse(line.trim_end()).map_err(|e| malformed(&e.to_string()))?;
         let version = json.get("v").and_then(Json::as_i64).ok_or_else(|| malformed("no version"))?;
         if version > VERSION {
             return Err(Refusal::new(
@@ -330,6 +378,18 @@ impl Code {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_names_its_vault_and_one_from_before_names_none() {
+        let task = TaskId::parse("fix-auth").unwrap();
+        let sent = Sent { vault: Some("/Users/me/vault".into()), request: Request::OpenSpace { task } };
+        let line = sent.to_line();
+        assert!(line.contains("\"vault\":\"/Users/me/vault\""), "{line}");
+        assert_eq!(Sent::from_line(&line), Ok(sent));
+        let before = Request::Ping.to_line();
+        assert_eq!(Sent::from_line(&before), Ok(Sent { vault: None, request: Request::Ping }));
+        assert_eq!(Sent { vault: None, request: Request::Ping }.to_line(), before, "nothing said, nothing written");
+    }
 
     #[test]
     fn a_request_is_one_line_and_reads_back() {

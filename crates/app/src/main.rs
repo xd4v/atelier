@@ -212,7 +212,7 @@ fn main() {
             let settings_file = home.as_deref().map(|home| settings::support_dir(home).join("settings.json"));
             let mut notes: Vec<String> = shell_note.into_iter().chain(socket_note).collect();
             let remembered = match settings_file.as_deref().map(settings::load) {
-                Some(Ok(settings)) => settings.vault,
+                Some(Ok(settings)) => settings.current().map(std::path::PathBuf::from),
                 Some(Err(e)) => {
                     notes.push(format!("this Mac's Atelier settings are unreadable: {e}"));
                     None

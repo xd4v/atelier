@@ -77,7 +77,9 @@ impl Server {
 
     /// Reaches the running app at `socket`, for the live tools, from the agent's `pane`.
     pub fn with_app(self, socket: PathBuf, pane: Option<atelier_core::space::PaneId>) -> Server {
-        Server { app: Some(live::App { socket, pane }), ..self }
+        // Its requests name the vault it serves: the app finds the agent there (several vaults).
+        let vault = self.root.clone();
+        Server { app: Some(live::App { socket, pane, vault }), ..self }
     }
 
     /// Answers one line from the agent: the line to send back, none for a notification.

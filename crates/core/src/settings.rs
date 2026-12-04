@@ -1,5 +1,6 @@
 //! What this machine remembers for Atelier, outside the vault (`settings.json` in Atelier's
-//! Application Support folder): where the vault is, chosen at first run.
+//! Application Support folder): its vaults (decisions.md §4 Several vaults), in the switcher's
+//! order, and the one a window shows.
 
 use std::path::{Path, PathBuf};
 
@@ -7,17 +8,57 @@ use crate::json::Json;
 use crate::state::StateFileError;
 
 /// The version this Atelier writes, and the newest it reads.
-pub const SCHEMA: i64 = 1;
+pub const SCHEMA: i64 = 2;
 
 /// Atelier's folder of per-machine files: its shell scripts, the clones it knows, its settings.
 pub fn support_dir(home: &Path) -> PathBuf {
     home.join("Library/Application Support/Atelier")
 }
 
+/// A vault this Mac knows: its name in the switcher, and its folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownVault {
+    pub name: String,
+    pub path: PathBuf,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
-    /// The vault, as chosen at first run.
-    pub vault: Option<PathBuf>,
+    /// This Mac's vaults, in the switcher's order.
+    pub vaults: Vec<KnownVault>,
+    /// The one a window shows.
+    pub current: Option<PathBuf>,
+}
+
+impl Settings {
+    /// Settings knowing only `path`, the current one, named after its folder.
+    pub fn with(path: &Path) -> Settings {
+        let mut settings = Settings { vaults: Vec::new(), current: Some(path.to_path_buf()) };
+        settings.add(path, None);
+        settings
+    }
+
+    /// The vault a window shows: the current one while it is known, else the first.
+    pub fn current(&self) -> Option<&Path> {
+        let known = |path: &Path| self.vaults.iter().any(|vault| vault.path == path);
+        self.current
+            .as_deref()
+            .filter(|current| known(current))
+            .or(self.vaults.first().map(|vault| vault.path.as_path()))
+    }
+
+    /// Knows `path` too, at the end, named after its folder unless `name` says; once.
+    pub fn add(&mut self, path: &Path, name: Option<&str>) {
+        if !self.vaults.iter().any(|vault| vault.path == path) {
+            let name = name.map_or_else(|| name_of(path), String::from);
+            self.vaults.push(KnownVault { name, path: path.to_path_buf() });
+        }
+    }
+}
+
+/// A vault's name until you rename it: its folder's.
+pub fn name_of(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |name| name.to_string_lossy().into_owned())
 }
 
 /// This machine's settings, at `path`; the defaults when there is no file yet.
@@ -33,17 +74,52 @@ pub fn load(path: &Path) -> Result<Settings, StateFileError> {
     if schema > SCHEMA {
         return Err(StateFileError::Newer(schema));
     }
-    Ok(Settings { vault: json.get("vault").and_then(Json::as_str).map(PathBuf::from) })
+    Ok(read(&json, schema))
+}
+
+/// Settings as a file says them; schema 1 knew one vault.
+fn read(json: &Json, schema: i64) -> Settings {
+    let path = |value: &Json| value.as_str().map(PathBuf::from);
+    if schema < 2 {
+        return json.get("vault").and_then(path).map_or_else(Settings::default, |vault| Settings::with(&vault));
+    }
+    let vaults = json.get("vaults").and_then(Json::as_array).unwrap_or_default().iter().filter_map(|vault| {
+        let path = vault.get("path").and_then(path)?;
+        let name = vault.get("name").and_then(Json::as_str).map_or_else(|| name_of(&path), String::from);
+        Some(KnownVault { name, path })
+    });
+    Settings { vaults: vaults.collect(), current: json.get("current").and_then(path) }
 }
 
 /// Saves this machine's settings, atomically.
 pub fn save(path: &Path, settings: &Settings) -> Result<(), StateFileError> {
-    let vault = settings.vault.as_ref().map(|vault| vault.to_string_lossy().into_owned());
-    let json = Json::object([("schema", Json::Int(SCHEMA)), ("vault", Json::opt_str(vault.as_deref()))]);
+    let json = to_json(settings);
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(StateFileError::Io)?;
     }
     crate::fs::write_atomic(path, format!("{json}\n").as_bytes()).map_err(StateFileError::Io)
+}
+
+/// Remembers `vault` in the settings at `path`: known after the others, and the current one. What
+/// the file knew stays; a file that cannot be read is left alone, and said.
+pub fn remember(path: &Path, vault: &Path) -> Result<(), StateFileError> {
+    let mut settings = load(path)?;
+    settings.add(vault, None);
+    settings.current = Some(vault.to_path_buf());
+    save(path, &settings)
+}
+
+/// Settings as their file holds them.
+fn to_json(settings: &Settings) -> Json {
+    let vaults = settings.vaults.iter().map(|vault| {
+        Json::object([("name", Json::str(&vault.name)), ("path", Json::str(vault.path.to_string_lossy()))])
+    });
+    let current = settings.current.as_ref().map(|current| current.to_string_lossy().into_owned());
+    Json::object([
+        ("schema", Json::Int(SCHEMA)),
+        ("vaults", Json::Array(vaults.collect())),
+        ("current", Json::opt_str(current.as_deref())),
+    ])
 }
 
 /// Where the vault is: `ATELIER_VAULT` if set (a leading `~/` is the home folder), else the one
@@ -70,13 +146,53 @@ mod tests {
     }
 
     #[test]
-    fn settings_are_kept() {
+    fn settings_are_kept_several_vaults_and_the_current_one() {
         let dir = std::env::temp_dir().join(format!("atelier-settings-{}", std::process::id()));
         let path = dir.join("settings.json");
         assert_eq!(load(&path).unwrap(), Settings::default());
-        let settings = Settings { vault: Some("/Users/me/Atelier".into()) };
+        let mut settings = Settings::with(Path::new("/Users/me/Atelier"));
+        settings.add(Path::new("/Users/me/Work/whimsical-vault"), Some("whimsical"));
+        settings.current = Some("/Users/me/Work/whimsical-vault".into());
         save(&path, &settings).unwrap();
         assert_eq!(load(&path).unwrap(), settings);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn remembering_a_vault_keeps_the_others_and_never_writes_over_what_it_cannot_read() {
+        let dir = std::env::temp_dir().join(format!("atelier-remember-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        remember(&path, Path::new("/a/personal")).unwrap();
+        remember(&path, Path::new("/b/whimsical")).unwrap();
+        let settings = load(&path).unwrap();
+        assert_eq!(settings.vaults.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["personal", "whimsical"]);
+        assert_eq!(settings.current(), Some(Path::new("/b/whimsical")));
+        std::fs::write(&path, "not json").unwrap();
+        assert!(remember(&path, Path::new("/c/oss")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json", "left as it was");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_file_from_one_vault_reads_as_one_named_after_its_folder() {
+        let json = Json::parse(r#"{"schema":1,"vault":"/Users/me/vault"}"#).unwrap();
+        let settings = read(&json, 1);
+        assert_eq!(settings.vaults, [KnownVault { name: "vault".into(), path: "/Users/me/vault".into() }]);
+        assert_eq!(settings.current(), Some(Path::new("/Users/me/vault")));
+        assert_eq!(read(&Json::parse(r#"{"schema":1}"#).unwrap(), 1), Settings::default(), "none chosen yet");
+    }
+
+    #[test]
+    fn the_current_vault_is_the_one_chosen_while_known_else_the_first() {
+        let mut settings = Settings::with(Path::new("/a/personal"));
+        settings.add(Path::new("/b/oss"), None);
+        settings.add(Path::new("/a/personal"), Some("again"));
+        assert_eq!(settings.vaults.len(), 2, "known once");
+        assert_eq!(settings.vaults[1].name, "oss", "named after its folder");
+        assert_eq!(settings.current(), Some(Path::new("/a/personal")));
+        settings.current = Some("/gone".into());
+        assert_eq!(settings.current(), Some(Path::new("/a/personal")), "not known: the first");
+        assert_eq!(Settings::default().current(), None);
+        assert_eq!(name_of(Path::new("/Users/me/Atelier")), "Atelier");
     }
 }

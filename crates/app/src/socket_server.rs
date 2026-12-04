@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use atelier_core::protocol::{Code, Refusal, Reply, Request, Response};
+use atelier_core::protocol::{Code, Refusal, Reply, Request, Response, Sent};
 use atelier_core::socket::{self, Acceptor, Listener};
 use atelier_terminal::wakeup::Wakeup;
 
@@ -90,12 +90,18 @@ impl AppSocket {
 /// A request for the UI to answer, and the connection waiting for it.
 pub struct Asked {
     request: Request,
+    /// The vault it comes from (its pane's), when it says.
+    vault: Option<std::path::PathBuf>,
     reply: mpsc::SyncSender<Response>,
 }
 
 impl Asked {
     pub fn request(&self) -> &Request {
         &self.request
+    }
+
+    pub fn vault(&self) -> Option<&std::path::Path> {
+        self.vault.as_deref()
     }
 
     /// Sends the answer to the waiting connection.
@@ -177,13 +183,15 @@ fn wait_for(waits: &Duration) -> Duration {
 
 /// The answer to a request: here if it needs nothing of the app, else from the UI, waited for on
 /// this connection's thread.
-fn answer(request: Request, inbox: &Inbox) -> Response {
+fn answer(sent: Sent, inbox: &Inbox) -> Response {
+    let Sent { vault, request } = sent;
     match request {
         Request::Ping => Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }),
         request => {
             let request_waits = waits(&request);
             let (reply, answered) = mpsc::sync_channel(1);
-            inbox.asked.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(Asked { request, reply });
+            let asked = Asked { request, vault, reply };
+            inbox.asked.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(asked);
             inbox.wakeup.signal();
             answered
                 .recv_timeout(wait_for(&request_waits))
@@ -204,12 +212,12 @@ mod tests {
         let path = dir.socket();
         let mut app = AppSocket::start(&path).unwrap();
         assert_eq!(app.path(), path);
-        let answer = socket::call(&path, &Request::Ping, Duration::from_secs(2)).unwrap();
+        let answer = socket::call(&path, &Request::Ping.into(), Duration::from_secs(2)).unwrap();
         assert_eq!(answer, Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }));
         app.stop();
         assert!(!path.exists());
         assert!(matches!(
-            socket::call(&path, &Request::Ping, Duration::from_secs(2)),
+            socket::call(&path, &Request::Ping.into(), Duration::from_secs(2)),
             Err(socket::ClientError::NotRunning)
         ));
     }
@@ -228,7 +236,7 @@ mod tests {
         let dir = SocketDir::new();
         let app = AppSocket::start(&dir.socket()).unwrap();
         let path = dir.socket();
-        let client = std::thread::spawn(move || socket::call(&path, &status(), Duration::from_secs(2)));
+        let client = std::thread::spawn(move || socket::call(&path, &status().into(), Duration::from_secs(2)));
         // The UI's side: woken, it takes what was asked and answers it.
         let asked = loop {
             let asked = app.take_asked();
@@ -250,7 +258,7 @@ mod tests {
         let dir = SocketDir::new();
         let _app = AppSocket::start(&dir.socket()).unwrap();
         let start = Instant::now();
-        let failed = socket::call(&dir.socket(), &status(), Duration::from_millis(100));
+        let failed = socket::call(&dir.socket(), &status().into(), Duration::from_millis(100));
         assert!(matches!(failed, Err(socket::ClientError::NoAnswer)), "{failed:?}");
         assert!(start.elapsed() < Duration::from_millis(300));
     }
@@ -274,12 +282,12 @@ mod tests {
         let held: Vec<UnixStream> = (0..MAX_CONNECTIONS).map(|_| UnixStream::connect(&path).unwrap()).collect();
         std::thread::sleep(Duration::from_millis(100));
         let start = Instant::now();
-        let answer = socket::call(&path, &Request::Ping, Duration::from_secs(2)).unwrap();
+        let answer = socket::call(&path, &Request::Ping.into(), Duration::from_secs(2)).unwrap();
         assert_eq!(answer.unwrap_err().code, Code::Busy);
         assert!(start.elapsed() < Duration::from_millis(100), "{:?}", start.elapsed());
         drop(held);
         std::thread::sleep(Duration::from_millis(100));
-        let answer = socket::call(&path, &Request::Ping, Duration::from_secs(2)).unwrap();
+        let answer = socket::call(&path, &Request::Ping.into(), Duration::from_secs(2)).unwrap();
         assert!(answer.is_ok(), "free again once they go");
     }
 }
