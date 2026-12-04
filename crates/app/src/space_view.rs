@@ -1852,12 +1852,14 @@ impl SpaceView {
                 )
             })
             .on_hover(cx.listener(move |space, hovered: &bool, _, cx| {
-                if *hovered {
-                    space.hovered_tab = Some(tab);
-                } else if space.hovered_tab == Some(tab) {
-                    space.hovered_tab = None;
+                let now = match *hovered {
+                    true => Some(tab),
+                    false => space.hovered_tab.filter(|was| *was != tab),
+                };
+                if now != space.hovered_tab {
+                    space.hovered_tab = now;
+                    cx.notify();
                 }
-                cx.notify();
             }))
             .on_click(cx.listener(move |space, _, window, cx| space.pick_tab(tab, window, cx)))
             .on_drag(DraggedTab(tab), move |_, _, _, cx| {
@@ -2947,6 +2949,38 @@ mod tests {
             }
         }
         assert_eq!(line(cx).as_deref(), Some("cargo test"), "its task knows what runs");
+    }
+
+    #[gpui::test]
+    fn a_command_running_in_a_hidden_tab_reaches_its_task(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        // The shell's tab behind the task file's, never drawn.
+        let mut layout = Layout::default();
+        let file = layout.new_tab();
+        let panes = [(file, SavedPane { task_file: true, ..SavedPane::default() })].into();
+        space_file::save(&vault.0, &task(), &SavedSpace { layout, panes }).unwrap();
+        with_keymap(cx);
+        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
+        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
+        let script = "printf '\\033]133;C;cmdline_url=cargo%%20test\\007'; sleep 5";
+        let program = Some(("/bin/sh".to_string(), vec!["-c".into(), script.into()]));
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let model = model(cx, &vault.0);
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+        });
+        assert_eq!(space.read_with(cx, |space, _| space.layout.shown()), [file], "the shell is hidden");
+        let line = |cx: &mut VisualTestContext| {
+            agents.read_with(cx, |agents, _| agents.agents().running(&task()).and_then(|running| running.line.clone()))
+        };
+        for _ in 0..300 {
+            settle_quick(cx);
+            if line(cx).is_some() {
+                break;
+            }
+        }
+        assert_eq!(line(cx).as_deref(), Some("cargo test"), "drawn or not, its task knows what runs");
     }
 
     #[gpui::test]
