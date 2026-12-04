@@ -72,13 +72,22 @@ pub fn call(path: &Path, request: &Request, timeout: Duration) -> Result<Respons
         false => ClientError::Failed(format!("talking to Atelier: {e}")),
     };
     stream.set_read_timeout(Some(timeout)).and_then(|()| stream.set_write_timeout(Some(timeout))).map_err(failed)?;
-    stream.write_all(request.to_line().as_bytes()).map_err(failed)?;
-    let line = read_line(&stream, MAX_RESPONSE).map_err(failed)?;
-    match line {
+    exchange(&mut stream, request).map_err(failed)?
+}
+
+/// Sends `request` on a connection and reads the answer. An app too busy answers before reading
+/// and closes: the request then meets a broken pipe, and its answer is read all the same.
+fn exchange(stream: &mut UnixStream, request: &Request) -> io::Result<Result<Response, ClientError>> {
+    match stream.write_all(request.to_line().as_bytes()) {
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {}
+        written => written?,
+    }
+    let line = read_line(stream, MAX_RESPONSE)?;
+    Ok(match line {
         Line::Read(line) => protocol::response_from_line(&line).map_err(ClientError::Failed),
         Line::Nothing => Err(ClientError::Failed("Atelier closed the connection without answering".into())),
         Line::TooLong => Err(ClientError::Failed("Atelier's answer was too long to read".into())),
-    }
+    })
 }
 
 /// The app's listening socket; its file is removed when it goes, if it is still its own.
@@ -224,5 +233,22 @@ mod peer {
         let asked = unsafe { getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
         // SAFETY: no arguments; it cannot fail.
         asked == 0 && uid == unsafe { getuid() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{Code, Refusal};
+
+    #[test]
+    fn an_answer_given_before_the_request_was_sent_is_still_read() {
+        // A busy app answers at once and closes: the request then meets a closed socket.
+        let (mut client, mut app) = UnixStream::pair().unwrap();
+        let busy: Response = Err(Refusal { code: Code::Busy, message: "busy".into() });
+        app.write_all(protocol::response_line(&busy).as_bytes()).unwrap();
+        drop(app);
+        let answer = exchange(&mut client, &Request::Ping).expect("read, not lost to the broken pipe");
+        assert_eq!(answer.unwrap().unwrap_err().code, Code::Busy);
     }
 }
