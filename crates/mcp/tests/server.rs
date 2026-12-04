@@ -379,3 +379,17 @@ fn the_live_tools_need_the_app_and_a_pane_and_say_so() {
     let (failed, said) = call(&mut outside, "run", r#"{"command":"ls"}"#);
     assert!(failed && said.contains("Atelier pane"), "{said}");
 }
+
+#[test]
+fn every_tool_is_either_trusted_or_asks_and_none_is_both() {
+    use atelier_core::connect::server::{ASKS, TRUSTED};
+    let vault = Vault::new();
+    let mut server = vault.server(None);
+    let answer = ask(&mut server, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    let tools = answer.get("result").and_then(|r| r.get("tools")).and_then(Json::as_array).unwrap().to_vec();
+    let mut names: Vec<&str> = tools.iter().filter_map(|t| t.get("name").and_then(Json::as_str)).collect();
+    let mut said: Vec<&str> = TRUSTED.iter().chain(ASKS.iter()).copied().collect();
+    names.sort();
+    said.sort();
+    assert_eq!(names, said, "connect's trust names exactly the server's tools");
+}

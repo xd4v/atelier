@@ -70,10 +70,10 @@ pub fn described(harness: Harness) -> Vec<(String, String)> {
             .collect(),
     };
     lines.push(said("mcp server atelier", "atl mcp".into()));
-    match harness {
-        Harness::Claude => lines.push(said("permissions.allow", TRUST.into())),
-        Harness::Codex => lines.push(said("tools approval", "approve".into())),
-        Harness::Pi => {}
+    // pi asks no permissions: its tools, like its own bash, run unasked.
+    if harness != Harness::Pi {
+        lines.push(said("trusted", "its task tools, wait_for_exit, read_pane".into()));
+        lines.push(said("asks you first", server::ASKS.join(", ")));
     }
     lines
 }
@@ -103,13 +103,25 @@ fn fields(text: Option<&str>) -> Result<Vec<(String, Json)>, String> {
     }
 }
 
-/// Claude's permission for Atelier's own tools (David: trusted, they only change task files).
-const TRUST: &str = "mcp__atelier";
+/// Claude's permissions for Atelier's tools it trusts (`server::TRUSTED`), one rule each: never the
+/// whole server, whose `run` asks as Claude's own Bash does.
+fn trust_rules() -> impl Iterator<Item = String> {
+    server::TRUSTED.iter().map(|tool| format!("mcp__{}__{tool}", server::NAME))
+}
 
-/// Whether a config's `permissions.allow` trusts Atelier's tools.
+/// The rule an older Atelier wrote, trusting the whole server: taken out, and read as out of date.
+const LEGACY_TRUST: &str = "mcp__atelier";
+
+/// Whether a rule in `permissions.allow` is one of Atelier's.
+fn ours_rule(rule: &Json) -> bool {
+    rule.as_str().is_some_and(|rule| rule == LEGACY_TRUST || trust_rules().any(|ours| ours == rule))
+}
+
+/// Whether a config's `permissions.allow` trusts Atelier's tools as it does now.
 fn trusts(fields: &[(String, Json)]) -> bool {
     let allow = fields.iter().find(|(key, _)| key == "permissions").and_then(|(_, p)| p.get("allow"));
-    allow.and_then(Json::as_array).is_some_and(|allow| allow.iter().any(|rule| rule.as_str() == Some(TRUST)))
+    let rules: Vec<&str> = allow.and_then(Json::as_array).unwrap_or_default().iter().filter_map(Json::as_str).collect();
+    !rules.contains(&LEGACY_TRUST) && trust_rules().all(|ours| rules.contains(&ours.as_str()))
 }
 
 /// Takes the trust in Atelier's tools out, with the `allow` and `permissions` it leaves empty.
@@ -119,7 +131,7 @@ fn distrust(fields: &mut Vec<(String, Json)>) {
     let Some(allow_at) = permissions.iter().position(|(key, _)| key == "allow") else { return };
     let Json::Array(allow) = &mut permissions[allow_at].1 else { return };
     let had = allow.len();
-    allow.retain(|rule| rule.as_str() != Some(TRUST));
+    allow.retain(|rule| !ours_rule(rule));
     if allow.is_empty() && had > 0 {
         permissions.remove(allow_at);
         if permissions.is_empty() {
@@ -142,8 +154,11 @@ fn trust(fields: &mut Vec<(String, Json)>) -> Result<(), String> {
     let Some((_, Json::Array(allow))) = permissions.iter_mut().find(|(key, _)| key == "allow") else {
         return Err("its `permissions.allow` is not a JSON list".into());
     };
-    if !allow.iter().any(|rule| rule.as_str() == Some(TRUST)) {
-        allow.push(Json::str(TRUST));
+    allow.retain(|rule| rule.as_str() != Some(LEGACY_TRUST));
+    for rule in trust_rules() {
+        if !allow.iter().any(|known| known.as_str() == Some(&rule)) {
+            allow.push(Json::str(rule));
+        }
     }
     Ok(())
 }
@@ -999,8 +1014,8 @@ mod tests {
         assert!(claude.contains(&line("PostToolUse", "atl status working")));
         // Its tools, and their trust.
         assert!(claude.contains(&line("mcp server atelier", "atl mcp")));
-        assert!(claude.contains(&line("permissions.allow", "mcp__atelier")));
-        assert!(described(Harness::Codex).contains(&line("tools approval", "approve")));
+        assert!(claude.contains(&line("asks you first", "run, open_pane, close_pane, open_space")));
+        assert!(described(Harness::Codex).contains(&line("asks you first", "run, open_pane, close_pane, open_space")));
         let pi = described(Harness::Pi);
         assert_eq!(pi[1], line("agent_settled", "atl status done"));
         assert_eq!(pi.last(), Some(&line("mcp server atelier", "atl mcp")), "pi asks no permissions");
@@ -1102,7 +1117,20 @@ mod tests {
         let yours = r#"{"permissions": {"allow": ["Bash(git status)"], "defaultMode": "auto"}}"#;
         let added = add_hooks(Some(yours), atl(), Harness::Claude).unwrap();
         let allow = json(&added).get("permissions").and_then(|p| p.get("allow")).cloned().unwrap();
-        assert_eq!(allow, Json::strs(["Bash(git status)", "mcp__atelier"]));
+        let rules: Vec<&str> = allow.as_array().unwrap().iter().filter_map(Json::as_str).collect();
+        assert_eq!(rules[0], "Bash(git status)", "yours first");
+        assert!(rules.contains(&"mcp__atelier__update_task") && rules.contains(&"mcp__atelier__read_pane"));
+        assert!(!rules.contains(&"mcp__atelier__run"), "a command asks, as Claude's own Bash does");
+        assert!(!rules.contains(&"mcp__atelier"), "never the whole server");
+        // An older Atelier trusted the whole server: out of date, and replaced.
+        let legacy = r#"{"permissions": {"allow": ["mcp__atelier"]}}"#;
+        let legacy = add_hooks(Some(legacy), atl(), Harness::Claude)
+            .unwrap()
+            .replace("mcp__atelier__list_boards", "mcp__atelier");
+        assert_eq!(hooked(Some(&legacy), atl(), Harness::Claude), Hooked::Stale);
+        let mended = add_hooks(Some(&legacy), atl(), Harness::Claude).unwrap();
+        assert!(!mended.contains("\"mcp__atelier\""), "{mended}");
+        assert_eq!(hooked(Some(&mended), atl(), Harness::Claude), Hooked::Yes);
         assert_eq!(add_hooks(Some(&added), atl(), Harness::Claude).unwrap(), added, "once");
         assert_eq!(json(&remove_hooks(&added).unwrap()), json(yours), "yours kept, ours out");
         // Hooked, but not trusting the tools: an older Atelier's, to connect again.

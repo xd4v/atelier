@@ -14,6 +14,25 @@ pub const NAME: &str = "atelier";
 /// the vault it is in, the pane itself and the app it is in (the live tools).
 pub const PASSED: [&str; 4] = ["TASK_ID", "ATELIER_VAULT", "ATELIER_PANE", "ATELIER_SOCKET"];
 
+/// Atelier's tools an agent may use without asking you (David: they change task files, which git
+/// keeps, or only read).
+pub const TRUSTED: [&str; 10] = [
+    "list_boards",
+    "create_board",
+    "list_tasks",
+    "get_task",
+    "create_task",
+    "update_task",
+    "append_log",
+    "add_decision",
+    "wait_for_exit",
+    "read_pane",
+];
+
+/// Atelier's tools an agent asks you for first, as for a shell command of its own: they run
+/// commands, open and close panes, start a space (its agents resume).
+pub const ASKS: [&str; 4] = ["run", "open_pane", "close_pane", "open_space"];
+
 /// Said when an `atelier` server is not ours.
 pub const NOT_OURS: &str = "a server named `atelier` that is not Atelier's is there: Atelier left it as it is";
 
@@ -98,11 +117,16 @@ const MARK: &str =
 /// passes), and its tools trusted (David: they only change task files, which git keeps).
 fn table(atl: &Path) -> String {
     let passed: Vec<String> = PASSED.iter().map(|name| toml_str(name)).collect();
-    format!(
+    let mut table = format!(
         "{MARK}\n[mcp_servers.{NAME}]\ncommand = {}\nargs = [\"mcp\"]\nenv_vars = [{}]\ndefault_tools_approval_mode = \"approve\"\n",
         toml_str(&atl.to_string_lossy()),
         passed.join(", ")
-    )
+    );
+    // What runs commands asks, as the agent's own shell commands do.
+    for tool in ASKS {
+        table.push_str(&format!("[mcp_servers.{NAME}.tools.{tool}]\napproval_mode = \"prompt\"\n"));
+    }
+    table
 }
 
 /// A TOML basic string.
@@ -133,7 +157,11 @@ fn table_span(text: &str) -> Option<std::ops::Range<usize>> {
             None if content == MARK => start = Some(at),
             None => {}
             Some(_) if !past_header => past_header = true,
-            Some(begun) if content.trim().is_empty() || content.starts_with('[') => {
+            // Its own tables (`.tools.run`) are part of it; any other ends it.
+            Some(begun)
+                if content.trim().is_empty()
+                    || (content.starts_with('[') && !content.starts_with("[mcp_servers.atelier.tools.")) =>
+            {
                 return Some(with_blank_before(text, begun)..at);
             }
             Some(_) => {}
@@ -152,6 +180,7 @@ fn with_blank_before(text: &str, start: usize) -> usize {
 fn names_another(text: &str) -> bool {
     text.lines().map(str::trim).any(|line| {
         line.starts_with("[mcp_servers.atelier]")
+            || line.starts_with("[mcp_servers.atelier.")
             || line.starts_with("[mcp_servers.\"atelier\"]")
             || line.starts_with("mcp_servers.atelier")
     })
@@ -259,6 +288,10 @@ mod tests {
             "the pane's task, vault, pane and app reach it"
         );
         assert!(ours.contains("default_tools_approval_mode = \"approve\"\n"), "trusted (David)");
+        for asks in ASKS {
+            let table = format!("[mcp_servers.atelier.tools.{asks}]\napproval_mode = \"prompt\"\n");
+            assert!(ours.contains(&table), "{asks} asks, as a command of its own would: {ours}");
+        }
         assert_eq!(toml_state(Some(&added), atl()), Ok(Hooked::Yes));
         assert_eq!(add_toml(Some(&added), atl()).unwrap(), added, "twice is once");
         assert_eq!(remove_toml(&added), yours, "byte for byte");
