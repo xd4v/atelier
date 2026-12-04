@@ -81,6 +81,9 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     let adding = workspace.clone();
     cx.subscribe_in(&switcher, window, move |_, _, event: &crate::switcher::SwitcherEvent, window, cx| match event {
         crate::switcher::SwitcherEvent::AddVault => adding.update(cx, |w, cx| w.open_add_vault(window, cx)),
+        crate::switcher::SwitcherEvent::Remove(path) => {
+            adding.update(cx, |w, cx| w.open_remove_vault(path, window, cx))
+        }
     })
     .detach();
     let sidebar: Slot = {
@@ -753,6 +756,152 @@ mod tests {
         assert_eq!(remembered.vaults.last().map(|v| (v.name.as_str(), v.path.clone())), Some(("oss", folder.clone())));
         assert_eq!(remembered.current(), Some(folder.as_path()), "and current");
         assert_eq!(cx.update(|_, cx| crate::vaults::known(cx).len()), 2, "in the switcher");
+    }
+
+    /// Two vaults this Mac knows, `personal` shown and `work` open behind, and where they are
+    /// remembered.
+    fn two_vaults(cx: &mut TestAppContext) -> (TempDir, TempDir, PathBuf, &mut VisualTestContext) {
+        use atelier_core::settings::KnownVault;
+        let personal = TempDir::vault(FILES);
+        let work = TempDir::vault(&[("boards/team/x.md", "---\nstatus: todo\n---\n# X\n")]);
+        let settings = TempDir::new().0.join("settings.json");
+        for vault in [&personal, &work] {
+            atelier_core::settings::remember(&settings, &vault.0, None).unwrap();
+        }
+        atelier_core::settings::remember(&settings, &personal.0, None).unwrap();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+            let known = [("personal", &personal), ("work", &work)]
+                .map(|(name, vault)| KnownVault { name: name.into(), path: vault.0.clone() });
+            crate::vaults::know(known.to_vec(), Some(settings.clone()), cx);
+        });
+        let cx = open(cx, &personal);
+        cx.update(|_, cx| crate::vaults::open_others(cx));
+        assert!((0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2
+        }));
+        (personal, work, settings, cx)
+    }
+
+    /// Right-clicks a vault's row in the switcher's menu: its own menu.
+    fn vault_menu(cx: &mut VisualTestContext, row: usize) {
+        if bounds(cx, "vault-menu").is_none() {
+            let switcher = bounds(cx, "vault-switcher").unwrap().center();
+            cx.simulate_click(switcher, Modifiers::default());
+            redraw(cx);
+        }
+        let selector: &'static str = Box::leak(format!("vault-row-{row}").into_boxed_str());
+        let at = bounds(cx, selector).expect("its row").center();
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "vault-row-menu").is_some(), "its own menu");
+    }
+
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+        let at = bounds(cx, selector).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
+        cx.simulate_click(at, Modifiers::default());
+        redraw(cx);
+    }
+
+    #[gpui::test]
+    fn removing_a_vault_forgets_it_and_leaves_its_folder(cx: &mut TestAppContext) {
+        let (_personal, work, settings, cx) = two_vaults(cx);
+        vault_menu(cx, 1);
+        click(cx, "vault-remove");
+        assert!(bounds(cx, "remove-vault").is_some(), "it asks first");
+        assert!(bounds(cx, "remove-vault-unpushed").is_none(), "no remote: nothing said of pushing");
+        cx.simulate_keystrokes("cmd-backspace");
+        redraw(cx);
+        assert!(bounds(cx, "remove-vault").is_none());
+        assert_eq!(cx.update(|_, cx| crate::vaults::known(cx).len()), 1, "forgotten here");
+        assert_eq!(cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()), 1, "and let go");
+        assert!(atelier_core::vault::is_vault(&work.0), "its folder stays");
+        assert!(
+            (0..300).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                redraw(cx);
+                atelier_core::settings::load(&settings).unwrap().vaults.len() == 1
+            }),
+            "and on this Mac"
+        );
+        vault_menu(cx, 0);
+        click(cx, "vault-remove");
+        assert!(bounds(cx, "remove-vault").is_none(), "the last vault stays");
+        // Its own menu, out past the switcher's now that it has one row, still takes clicks.
+        click(cx, "vault-rename");
+        assert!(bounds(cx, "vault-rename-field").is_some(), "its items work wherever the menu falls");
+    }
+
+    #[gpui::test]
+    fn removing_the_vault_shown_switches_to_the_next_first(cx: &mut TestAppContext) {
+        let (personal, _work, _settings, cx) = two_vaults(cx);
+        vault_menu(cx, 0);
+        click(cx, "vault-remove");
+        cx.simulate_keystrokes("cmd-backspace");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "the next vault shown");
+        assert!(atelier_core::vault::is_vault(&personal.0));
+    }
+
+    #[gpui::test]
+    fn a_vault_is_renamed_in_its_row(cx: &mut TestAppContext) {
+        let (_personal, _work, settings, cx) = two_vaults(cx);
+        vault_menu(cx, 1);
+        click(cx, "vault-rename");
+        assert!(bounds(cx, "vault-rename-field").is_some(), "its name, a field in its row");
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input("team");
+        cx.simulate_keystrokes("enter");
+        redraw(cx);
+        assert_eq!(cx.update(|_, cx| crate::vaults::known(cx)[1].name.clone()), "team");
+        assert!(
+            (0..300).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                redraw(cx);
+                atelier_core::settings::load(&settings).unwrap().vaults[1].name == "team"
+            }),
+            "kept on this Mac"
+        );
+    }
+
+    #[gpui::test]
+    fn push_first_pushes_and_the_line_goes(cx: &mut TestAppContext) {
+        let (_personal, work, _settings, cx) = two_vaults(cx);
+        let remote = TempDir::new();
+        git(&remote.0, &["init", "-q", "--bare"]);
+        for args in [
+            &["init", "-q"][..],
+            &["-c", "user.name=W", "-c", "user.email=w@x", "-c", "commit.gpgsign=false", "add", "boards"],
+            &["-c", "user.name=W", "-c", "user.email=w@x", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "first"],
+            &["remote", "add", "origin", remote.0.to_str().unwrap()],
+        ] {
+            git(&work.0, args);
+        }
+        vault_menu(cx, 1);
+        click(cx, "vault-remove");
+        assert!(
+            (0..300).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                redraw(cx);
+                bounds(cx, "remove-vault-unpushed").is_some()
+            }),
+            "its commit, not pushed"
+        );
+        click(cx, "remove-vault-push");
+        assert!(
+            (0..500).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                redraw(cx);
+                let mut said = |selector| bounds(cx, selector).is_some();
+                !said("remove-vault-unpushed") && !said("remove-vault-pushing") && said("remove-vault")
+            }),
+            "pushed, counted again: nothing left to say"
+        );
     }
 
     #[gpui::test]

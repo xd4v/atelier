@@ -19,6 +19,7 @@ mod own_thread;
 mod palette;
 mod pane;
 mod reader;
+mod remove_vault;
 mod settings_view;
 mod shell;
 mod sign_off;

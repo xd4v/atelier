@@ -56,7 +56,6 @@ impl Focusable for DeleteSheet {
 impl Render for DeleteSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
-        let width = layout::DIALOG_WIDTH.min(f32::from(viewport.width) - 2.0 * layout::SHEET_MARGIN).max(0.0);
         let (title, sentence, goes, stays) = self.words();
         let state = if self.working { DotState::Thinking } else { DotState::Waiting };
         let said = div()
@@ -68,57 +67,20 @@ impl Render for DeleteSheet {
             .text_color(colour::TEXT_SECONDARY)
             .child(dot(state, "delete-sheet-dot", cx.reduce_motion()))
             .child(sentence);
-        let line = |label: &'static str, value: String| {
-            div()
-                .flex()
-                .child(
-                    div().flex_none().w(px(layout::DIALOG_LABEL_WIDTH)).text_color(colour::TEXT_SECONDARY).child(label),
-                )
-                .child(div().flex_1().min_w_0().child(value))
-        };
-        let lines = div()
-            .flex()
-            .flex_col()
-            .gap(px(layout::ROW_GAP))
-            .py(px(layout::DIALOG_LINES_PAD))
-            .border_t(px(layout::HAIRLINE))
-            .border_b(px(layout::HAIRLINE))
-            .border_color(colour::HAIRLINE)
-            .text_size(px(text::META))
-            .child(line("to the Trash", goes))
-            .children(stays.map(|stays| line("stays", stays)));
-        let cancel = div()
-            .id("delete-cancel")
-            .debug_selector(|| "delete-cancel".into())
-            .h(px(layout::BUTTON_HEIGHT))
-            .px(px(layout::TEXT_BUTTON_PAD_X))
-            .flex()
-            .items_center()
-            .gap(px(layout::DIALOG_KEY_GAP))
-            .text_color(colour::TEXT_SECONDARY)
-            .cursor_pointer()
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(DeleteChoice::Cancel)))
-            .child("Cancel")
-            .child(div().text_size(px(text::META)).child(keymap::shown(Command::Cancel)));
+        let lines = form::dialog_lines()
+            .child(form::dialog_line("to the Trash", goes))
+            .children(stays.map(|stays| form::dialog_line("stays", stays)));
+        let cancel =
+            form::cancel_button("delete-cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(DeleteChoice::Cancel)));
         let delete =
             form::solid_button("delete-confirm", "Stop agents and delete", Some(keymap::shown(Command::ConfirmDelete)))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DeleteChoice::Delete)));
-        let (pad_y, pad_x) = layout::DIALOG_PAD;
-        let dialog = form::sheet()
+        let dialog = form::dialog(viewport)
             .id("delete-sheet")
             .debug_selector(|| "delete-sheet".into())
             .key_context(Scope::Dialog.context().unwrap_or_default())
             .track_focus(&self.focus)
             .on_action(cx.listener(|_, _: &ConfirmDelete, _, cx| cx.emit(DeleteChoice::Delete)))
-            .absolute()
-            .top(px(layout::DIALOG_TOP))
-            .left(px(((f32::from(viewport.width) - width) / 2.0).max(0.0)))
-            .w(px(width))
-            .py(px(pad_y))
-            .px(px(pad_x))
-            .flex()
-            .flex_col()
-            .gap(px(layout::SHEET_GAP))
             .child(div().font_weight(text::SEMIBOLD).child(SharedString::from(title)))
             .child(said)
             .child(lines)

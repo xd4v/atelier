@@ -103,6 +103,11 @@ impl Committer {
         self.trouble.clone()
     }
 
+    /// Whether a commit or a sync is under way.
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+
     /// Whether the vault syncs with a remote, as its last sync found.
     pub fn syncs(&self) -> bool {
         self.syncs

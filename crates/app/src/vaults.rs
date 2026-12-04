@@ -132,6 +132,79 @@ pub fn added(root: &Path, name: &str, window: &mut Window, cx: &mut App) {
     switch(root, window, cx);
 }
 
+/// Removes the vault at `path` (as settings name it) from Atelier: forgotten, its folder left
+/// where it is. Everything live about it goes, its spaces' programs hung up as a closed pane's
+/// are; shown, the window shows the next vault first. The last vault stays.
+pub fn remove(path: &Path, window: &mut Window, cx: &mut App) {
+    let Some(vaults) = cx.try_global::<Vaults>() else { return };
+    let Some(at) = vaults.known.iter().position(|vault| vault.path == path) else { return };
+    let Some(next) = next_after(vaults.known.len(), at).map(|next| vaults.known[next].path.clone()) else { return };
+    let real = vaults.real[at].clone();
+    if vaults.shown().is_some_and(|shown| shown.root == real) {
+        switch(&next, window, cx);
+    }
+    let vaults = cx.default_global::<Vaults>();
+    vaults.known.remove(at);
+    vaults.real.remove(at);
+    if let Some(open) = vaults.find(&real) {
+        // What the window shows is found again by its folder once it has switched.
+        vaults.shown =
+            vaults.shown.filter(|shown| *shown != open).map(|shown| if shown > open { shown - 1 } else { shown });
+        vaults.open.remove(open);
+    }
+    if let Some(settings) = vaults.settings.clone() {
+        let forgotten = path.to_path_buf();
+        let writing =
+            cx.background_executor().spawn(async move { atelier_core::settings::forget(&settings, &forgotten) });
+        cx.spawn(async move |cx| {
+            if let Err(e) = writing.await {
+                cx.update(|cx| say(format!("this Mac could not forget the vault: {e}"), cx));
+            }
+        })
+        .detach();
+    }
+}
+
+/// Renames the vault at `path`: in the switcher at once, in settings off the UI thread.
+pub fn rename(path: &Path, name: &str, cx: &mut App) {
+    let name = name.trim();
+    let vaults = cx.default_global::<Vaults>();
+    let Some(known) = vaults.known.iter_mut().find(|vault| vault.path == path) else { return };
+    if name.is_empty() || known.name == name {
+        return;
+    }
+    known.name = name.to_string();
+    if let Some(settings) = vaults.settings.clone() {
+        let (renamed, name) = (path.to_path_buf(), name.to_string());
+        let writing =
+            cx.background_executor().spawn(async move { atelier_core::settings::rename(&settings, &renamed, &name) });
+        cx.spawn(async move |cx| {
+            if let Err(e) = writing.await {
+                cx.update(|cx| say(format!("this Mac could not keep the vault's new name: {e}"), cx));
+            }
+        })
+        .detach();
+    }
+}
+
+/// What removing a vault needs: its name, its real path, and its agents and git when it is open.
+pub struct Removing {
+    pub name: String,
+    pub real: PathBuf,
+    pub agents: Option<Entity<crate::agents_model::AgentsModel>>,
+    pub git: Option<Entity<Committer>>,
+}
+
+/// What removing the vault at `path` (as settings name it) needs.
+pub fn removing(path: &Path, cx: &App) -> Option<Removing> {
+    let vaults = cx.try_global::<Vaults>()?;
+    let at = vaults.known.iter().position(|vault| vault.path == path)?;
+    let real = vaults.real[at].clone();
+    let open = vaults.find(&real).and_then(|open| vaults.get(open));
+    let agents = open.map(|open| open.model.read(cx).agents().clone());
+    Some(Removing { name: vaults.known[at].name.clone(), real, agents, git: open.map(|open| open.git.clone()) })
+}
+
 /// A known vault's real path, from its path as settings name it.
 pub fn real_of(path: &Path, cx: &App) -> Option<PathBuf> {
     let vaults = cx.try_global::<Vaults>()?;
@@ -300,6 +373,15 @@ pub fn switch_hint(count: usize) -> Option<String> {
     (count > 1).then(|| format!("{} to switch", shown.join(" ")))
 }
 
+/// The vault shown once the one at `removed` of this Mac's (in the switcher's order) is removed:
+/// the next, else the one before; none when it was the last.
+pub fn next_after(count: usize, removed: usize) -> Option<usize> {
+    match removed + 1 < count {
+        true => Some(removed + 1),
+        false => removed.checked_sub(1),
+    }
+}
+
 /// Which of the open vaults (by folder) a request is for: the one it names; naming none (an `atl`
 /// from before several vaults), the one open, else it cannot be told.
 pub fn route(open: &[PathBuf], named: Option<&Path>) -> Result<usize, Refusal> {
@@ -345,6 +427,14 @@ mod tests {
         assert_eq!(switch_hint(3).as_deref(), Some("\u{2303}\u{2318}1 \u{2303}\u{2318}2 \u{2303}\u{2318}3 to switch"));
         assert_eq!(switch_hint(1), None, "one vault: nothing to switch to");
         assert_eq!(switch_hint(12).map(|hint| hint.matches('\u{2318}').count()), Some(9), "nine keys at most");
+    }
+
+    #[test]
+    fn removing_the_vault_shown_shows_the_next_else_the_one_before() {
+        assert_eq!(next_after(3, 0), Some(1), "the next");
+        assert_eq!(next_after(3, 1), Some(2));
+        assert_eq!(next_after(3, 2), Some(1), "the last: the one before");
+        assert_eq!(next_after(1, 0), None, "the only one stays");
     }
 
     #[test]

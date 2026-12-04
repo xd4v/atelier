@@ -101,6 +101,60 @@ pub fn backdrop(id: &'static str, viewport: gpui::Size<gpui::Pixels>) -> Statefu
     div().id(id).debug_selector(move || id.into()).w(viewport.width).h(viewport.height).bg(colour::BACKDROP).occlude()
 }
 
+/// A dialog that asks before something is done (`atelier-task-delete`, `atelier-vault-remove`):
+/// the sheet, placed in `viewport` and padded, its parts to add in a column.
+pub fn dialog(viewport: gpui::Size<gpui::Pixels>) -> Div {
+    let width = layout::DIALOG_WIDTH.min(f32::from(viewport.width) - 2.0 * layout::SHEET_MARGIN).max(0.0);
+    let (pad_y, pad_x) = layout::DIALOG_PAD;
+    sheet()
+        .absolute()
+        .top(px(layout::DIALOG_TOP))
+        .left(px(((f32::from(viewport.width) - width) / 2.0).max(0.0)))
+        .w(px(width))
+        .py(px(pad_y))
+        .px(px(pad_x))
+        .flex()
+        .flex_col()
+        .gap(px(layout::SHEET_GAP))
+}
+
+/// A dialog's lines, between hairlines: what it does and what it leaves (`dialog_line`).
+pub fn dialog_lines() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(layout::ROW_GAP))
+        .py(px(layout::DIALOG_LINES_PAD))
+        .border_t(px(layout::HAIRLINE))
+        .border_b(px(layout::HAIRLINE))
+        .border_color(colour::HAIRLINE)
+        .text_size(px(text::META))
+}
+
+/// One of a dialog's lines: its label in grey, in a column of its own, then what it says.
+pub fn dialog_line(label: &'static str, value: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .child(div().flex_none().w(px(layout::DIALOG_LABEL_WIDTH)).text_color(colour::TEXT_SECONDARY).child(label))
+        .child(div().flex_1().min_w_0().child(value))
+}
+
+/// Cancel, with its key after it, in grey: a dialog's way out.
+pub fn cancel_button(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .h(px(layout::BUTTON_HEIGHT))
+        .px(px(layout::TEXT_BUTTON_PAD_X))
+        .flex()
+        .items_center()
+        .gap(px(layout::DIALOG_KEY_GAP))
+        .text_color(colour::TEXT_SECONDARY)
+        .cursor_pointer()
+        .child("Cancel")
+        .child(div().text_size(px(text::META)).child(crate::keymap::shown(crate::keymap::Command::Cancel)))
+}
+
 /// The screen's main action: solid blue, its shortcut after it.
 pub fn solid_button(id: &'static str, label: &'static str, shortcut: Option<String>) -> Stateful<Div> {
     div()

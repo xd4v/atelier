@@ -26,6 +26,7 @@ use crate::delete_sheet::{DeleteChoice, DeleteSheet};
 use crate::keymap::Scope;
 use crate::new_task::{NewTaskSheet, SheetEvent};
 use crate::palette::{Choice, Mode, Palette, PaletteEvent};
+use crate::remove_vault::{RemoveChoice, RemoveVaultSheet};
 use crate::sign_off::{SignOffEvent, SignOffView};
 use crate::space_view::{Rang, SpaceView, Store};
 use crate::theme::layout;
@@ -144,6 +145,8 @@ pub struct Workspace {
     delete_sheet: Option<(Entity<DeleteSheet>, Subscription)>,
     /// Adding a vault (decisions.md §4 Several vaults), while its sheet is open.
     add_vault: Option<(Entity<AddVaultSheet>, Subscription)>,
+    /// Removing a vault, while its sheet is open, and its push being followed.
+    remove_vault: Option<(Entity<RemoveVaultSheet>, Vec<Subscription>)>,
     /// Go to or commands, while open, and where the keyboard was before it.
     palette: Option<(Entity<Palette>, Subscription, Option<FocusHandle>)>,
     /// The tasks you opened, latest first (go to's `recent`), kept in `.atelier/recent.json`.
@@ -223,6 +226,7 @@ impl Workspace {
             delete_sheet: None,
             palette: None,
             add_vault: None,
+            remove_vault: None,
             recent: Vec::new(),
             sign_offs: HashMap::new(),
             focus: cx.focus_handle(),
@@ -268,6 +272,59 @@ impl Workspace {
         sheet.update(cx, |sheet, cx| sheet.focus(window, cx));
         self.add_vault = Some((sheet, subscription));
         cx.notify();
+    }
+
+    /// Remove from Atelier… (a vault's own menu): its sheet over the window, what it says read off
+    /// the UI thread. Removing forgets the vault; push first syncs it, then counts again.
+    pub fn open_remove_vault(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet.is_some() || self.delete_sheet.is_some() || self.remove_vault.is_some() {
+            return;
+        }
+        let Some(crate::vaults::Removing { name, real, agents, git }) = crate::vaults::removing(path, cx) else {
+            return;
+        };
+        let agents = agents.unwrap_or_else(|| cx.new(|_| crate::agents_model::AgentsModel::default()));
+        let sheet = cx.new(|cx| RemoveVaultSheet::new(name, agents, cx));
+        let path = path.to_path_buf();
+        let chosen = cx.subscribe_in(&sheet, window, {
+            let (path, git) = (path.clone(), git.clone());
+            move |workspace, sheet, choice: &RemoveChoice, window, cx| match choice {
+                RemoveChoice::Remove => {
+                    workspace.remove_vault = None;
+                    cx.notify();
+                    crate::vaults::remove(&path, window, cx);
+                }
+                RemoveChoice::Cancel => {
+                    workspace.remove_vault = None;
+                    window.focus(&workspace.focus, cx);
+                    cx.notify();
+                }
+                RemoveChoice::PushFirst => {
+                    let Some(git) = git.clone() else { return };
+                    sheet.update(cx, |sheet, cx| sheet.pushing(cx));
+                    git.update(cx, |git, cx| git.sync_now(cx));
+                    // Counted again once its sync is done.
+                    let (sheet, real) = (sheet.clone(), workspace.removed_root(&path, cx));
+                    let followed = cx.observe(&git, move |_, git, cx| {
+                        if !git.read(cx).is_busy() {
+                            read_removal(&sheet, real.clone(), cx);
+                        }
+                    });
+                    if let Some((_, subscriptions)) = workspace.remove_vault.as_mut() {
+                        subscriptions.push(followed);
+                    }
+                }
+            }
+        });
+        read_removal(&sheet, real, cx);
+        window.focus(&sheet.focus_handle(cx), cx);
+        self.remove_vault = Some((sheet, vec![chosen]));
+        cx.notify();
+    }
+
+    /// The real path of the vault at `path`, for what follows its removal.
+    fn removed_root(&self, path: &Path, cx: &App) -> PathBuf {
+        crate::vaults::real_of(path, cx).unwrap_or_else(|| path.to_path_buf())
     }
 
     #[cfg(test)]
@@ -1124,6 +1181,22 @@ fn load_sign_off(
     }
 }
 
+/// Reads, off the UI thread, what the removal sheet says of a vault: what stays on disk (with git
+/// or not) and what it has not pushed.
+fn read_removal(sheet: &Entity<RemoveVaultSheet>, root: PathBuf, cx: &mut App) {
+    let home = std::env::home_dir();
+    let reading = cx.background_executor().spawn(async move {
+        let stays = crate::remove_vault::stays_words(&root, home.as_deref(), root.join(".git").exists());
+        (stays, atelier_core::sync::unpushed(&root))
+    });
+    let sheet = sheet.downgrade();
+    cx.spawn(async move |cx| {
+        let (stays, unpushed) = reading.await;
+        let _ = sheet.update(cx, |sheet, cx| sheet.read(stays, unpushed, cx));
+    })
+    .detach();
+}
+
 /// The most of a task's log sign-off reads: its last lines.
 const SIGN_OFF_LOG: usize = 10_000;
 
@@ -1261,6 +1334,10 @@ impl Render for Workspace {
                 deferred(corner.child(sheet.clone())).with_priority(1)
             }))
             .children(self.add_vault.as_ref().map(|(sheet, _)| {
+                let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
+                deferred(corner.child(sheet.clone())).with_priority(1)
+            }))
+            .children(self.remove_vault.as_ref().map(|(sheet, _)| {
                 let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
                 deferred(corner.child(sheet.clone())).with_priority(1)
             }))

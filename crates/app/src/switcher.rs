@@ -5,16 +5,22 @@
 use std::path::{Path, PathBuf};
 
 use gpui::prelude::*;
-use gpui::{Context, FocusHandle, SharedString, Subscription, Window, deferred, div, px, svg};
+use gpui::{
+    Context, Entity, FocusHandle, MouseButton, Pixels, Point, SharedString, Subscription, Window, deferred, div, px,
+    svg,
+};
+use gpui_base::input::{Input, InputEvent, InputState};
 
 use crate::dot::{DotState, dot};
 use crate::menu;
 use crate::theme::{colour, layout, text};
 use crate::vaults::{self, Live, Vaults};
 
-/// What the switcher asks of its window: Add vault… opens its sheet over the window.
+/// What the switcher asks of its window: Add vault… and Remove from Atelier… open their sheets
+/// over the window.
 pub enum SwitcherEvent {
     AddVault,
+    Remove(PathBuf),
 }
 
 impl gpui::EventEmitter<SwitcherEvent> for Switcher {}
@@ -22,6 +28,10 @@ impl gpui::EventEmitter<SwitcherEvent> for Switcher {}
 pub struct Switcher {
     open: bool,
     focus: FocusHandle,
+    /// A vault's own menu (right-click its row): which row, and where the click was.
+    row_menu: Option<(usize, Point<Pixels>)>,
+    /// A vault being renamed in its row: its folder, its field.
+    renaming: Option<(PathBuf, Entity<InputState>, Subscription)>,
     /// Every open vault's agents, followed: the dot is about the vaults not shown.
     _agents: Vec<Subscription>,
     _vaults: Subscription,
@@ -34,7 +44,14 @@ impl Switcher {
             switcher.follow(cx);
             cx.notify();
         });
-        let mut switcher = Switcher { open: false, focus: cx.focus_handle(), _agents: Vec::new(), _vaults: vaults };
+        let mut switcher = Switcher {
+            open: false,
+            focus: cx.focus_handle(),
+            row_menu: None,
+            renaming: None,
+            _agents: Vec::new(),
+            _vaults: vaults,
+        };
         switcher.follow(cx);
         switcher
     }
@@ -56,8 +73,35 @@ impl Switcher {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        if self.open {
-            self.open = false;
+        if self.open || self.row_menu.is_some() {
+            (self.open, self.row_menu) = (false, None);
+            cx.notify();
+        }
+    }
+
+    /// Rename…: the row's name becomes its field. Return or clicking away keeps it, Escape leaves
+    /// it as it was.
+    fn rename(&mut self, path: PathBuf, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.row_menu = None;
+        let field = cx.new(|cx| {
+            let mut input = crate::form::input(InputState::new(window, cx));
+            input.set_value(name, window, cx);
+            input
+        });
+        let kept = cx.subscribe(&field, |switcher, field, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let name = field.read(cx).value().to_string();
+                switcher.keep_name(name, cx);
+            }
+        });
+        window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
+        self.renaming = Some((path, field, kept));
+        cx.notify();
+    }
+
+    fn keep_name(&mut self, name: String, cx: &mut Context<Self>) {
+        if let Some((path, _, _)) = self.renaming.take() {
+            vaults::rename(&path, &name, cx);
             cx.notify();
         }
     }
@@ -124,10 +168,12 @@ impl Render for Switcher {
                     reduce_motion,
                 ))
             }));
+        // The menu's rows, read once for the menu and a row's own menu.
+        let home = std::env::home_dir();
+        let current_path = current.map(|vault| vault.path.clone());
+        let all_rows = vaults::menu_rows(&known, &said, current_path.as_deref(), home.as_deref());
         let menu = self.open.then(|| {
-            let home = std::env::home_dir();
-            let current_path = current.map(|vault| vault.path.clone());
-            let rows = vaults::menu_rows(&known, &said, current_path.as_deref(), home.as_deref());
+            let rows = all_rows.clone();
             let row_count = rows.len();
             let rows = rows.into_iter().enumerate().map(|(at, row)| {
                 let selector = format!("vault-row-{at}");
@@ -145,6 +191,26 @@ impl Render for Switcher {
                     })
                 };
                 let path = row.path.clone();
+                let renaming = self.renaming.as_ref().filter(|(renamed, _, _)| *renamed == row.path);
+                let name: gpui::AnyElement = match renaming {
+                    Some((_, field, _)) => div()
+                        .debug_selector(|| "vault-rename-field".into())
+                        .text_size(px(text::BODY))
+                        .on_key_down(cx.listener(|switcher, event: &gpui::KeyDownEvent, _, cx| {
+                            if event.keystroke.key == "escape" {
+                                switcher.renaming = None;
+                                cx.notify();
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .child(Input::new(field))
+                        .into_any_element(),
+                    None => div()
+                        .text_size(px(text::BODY))
+                        .text_color(colour::TEXT)
+                        .child(row.name.clone())
+                        .into_any_element(),
+                };
                 div()
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector)
@@ -158,23 +224,22 @@ impl Render for Switcher {
                     .when(row.current, |row| row.bg(colour::HOVER))
                     .hover(|row| row.bg(colour::HOVER))
                     .on_click(cx.listener(move |switcher, _, window, cx| {
-                        switcher.close(cx);
-                        vaults::switch(&path, window, cx);
+                        if switcher.renaming.is_none() {
+                            switcher.close(cx);
+                            vaults::switch(&path, window, cx);
+                        }
                     }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_size(px(text::BODY)).text_color(colour::TEXT).child(row.name.clone()))
-                            .child(
-                                div()
-                                    .text_size(px(text::META))
-                                    .text_color(colour::TEXT_SECONDARY)
-                                    .child(row.folder.clone()),
-                            ),
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |switcher, event: &gpui::MouseDownEvent, _, cx| {
+                            switcher.row_menu = Some((at, event.position));
+                            cx.notify();
+                            cx.stop_propagation();
+                        }),
                     )
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(name).child(
+                        div().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child(row.folder.clone()),
+                    ))
                     .child(
                         div()
                             .flex()
@@ -221,7 +286,13 @@ impl Render for Switcher {
                         cx.stop_propagation();
                     }
                 }))
-                .on_mouse_down_out(cx.listener(|switcher, _, _, cx| switcher.close(cx)))
+                // A vault's own menu open over it takes its clicks, wherever it falls: it closes
+                // first, as a menu over a menu does.
+                .on_mouse_down_out(cx.listener(|switcher, _, _, cx| {
+                    if switcher.row_menu.is_none() {
+                        switcher.close(cx);
+                    }
+                }))
                 .child(menu::label("vaults"))
                 .children(rows)
                 .child(menu::rule())
@@ -233,7 +304,80 @@ impl Render for Switcher {
             deferred(gpui::anchored().offset(below).snap_to_window_with_margin(px(layout::MENU_BELOW)).child(panel))
                 .with_priority(2)
         });
-        div().relative().flex().child(button).children(menu.map(|menu| div().absolute().top_0().left_0().child(menu)))
+        let row_menu = self.row_menu.filter(|_| self.open).and_then(|(at, position)| {
+            let row = all_rows.get(at)?.clone();
+            Some(self.row_menu_element(at, row, all_rows.len(), position, cx))
+        });
+        div()
+            .relative()
+            .flex()
+            .child(button)
+            .children(menu.map(|menu| div().absolute().top_0().left_0().child(menu)))
+            .children(row_menu)
+    }
+}
+
+impl Switcher {
+    /// A vault's own menu, where its row was right-clicked (`atelier-vault-remove-menu`).
+    fn row_menu_element(
+        &self,
+        at: usize,
+        row: vaults::MenuRow,
+        count: usize,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        use crate::keymap::Command::*;
+        let keys = [Vault1, Vault2, Vault3, Vault4, Vault5, Vault6, Vault7, Vault8, Vault9];
+        let key = keys.get(at).map(|key| crate::keymap::shown(*key)).unwrap_or_default();
+        let dimmed = |item: gpui::Stateful<gpui::Div>, enabled: bool| match enabled {
+            true => item,
+            false => item.text_color(colour::TEXT_SECONDARY),
+        };
+        let (switch_to, reveal, renamed, removed) =
+            (row.path.clone(), row.path.clone(), row.path.clone(), row.path.clone());
+        let name = row.name.clone();
+        let switch = dimmed(menu::item("vault-switch-to".into(), "Switch to", key, !row.current, false), !row.current)
+            .when(!row.current, |item| {
+                item.on_click(cx.listener(move |switcher, _, window, cx| {
+                    switcher.close(cx);
+                    vaults::switch(&switch_to, window, cx);
+                }))
+            });
+        let finder = menu::item("vault-show".into(), "Show in Finder", "", true, false).on_click(cx.listener(
+            move |switcher, _, _, cx| {
+                switcher.close(cx);
+                reveal_in_finder(reveal.clone(), cx);
+            },
+        ));
+        let rename = menu::item("vault-rename".into(), "Rename\u{2026}", "", true, false).on_click(
+            cx.listener(move |switcher, _, window, cx| switcher.rename(renamed.clone(), name.clone(), window, cx)),
+        );
+        // The last vault stays: there is always one to show.
+        let removable = count > 1;
+        let remove =
+            dimmed(menu::item("vault-remove".into(), "Remove from Atelier\u{2026}", "", removable, false), removable)
+                .when(removable, |item| {
+                    item.on_click(cx.listener(move |switcher, _, _, cx| {
+                        switcher.close(cx);
+                        cx.emit(SwitcherEvent::Remove(removed.clone()));
+                    }))
+                });
+        let panel = menu::panel(layout::VAULT_ROW_MENU_WIDTH)
+            .debug_selector(|| "vault-row-menu".into())
+            .on_mouse_down_out(cx.listener(|switcher, _, _, cx| {
+                switcher.row_menu = None;
+                cx.notify();
+            }))
+            .child(switch)
+            .child(finder)
+            .child(rename)
+            .child(menu::rule())
+            .child(remove);
+        let corner = gpui::anchored().position_mode(gpui::AnchoredPositionMode::Window).position(position);
+        deferred(corner.snap_to_window_with_margin(px(layout::MENU_BELOW)).child(panel))
+            .with_priority(3)
+            .into_any_element()
     }
 }
 

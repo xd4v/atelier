@@ -323,6 +323,8 @@ pub mod layout {
     /// Its menu: width; below the button.
     pub const VAULT_MENU_WIDTH: f32 = 300.0;
     pub const VAULT_MENU_BELOW: f32 = 2.0;
+    /// A vault's own menu (right-click its row).
+    pub const VAULT_ROW_MENU_WIDTH: f32 = 240.0;
     /// A vault's row: the gap between its name and its counts; between a count's dot and the
     /// next; before the check.
     pub const VAULT_ROW_GAP: f32 = 12.0;
