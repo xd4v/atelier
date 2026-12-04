@@ -1,7 +1,7 @@
 # Sign-off (M3.8): plan
 
 - **Status:** built (M3.8), as decisions.md §8 and §9 say under "As built". David took every
-  recommendation below (12-04); `open log` and `open diff` wait for their screens (§18, M5.7).
+  recommendation below (12-04); `open log` and `open diff` wait for their screens (§18, M5.7 and M5.8).
   One change in building: signing writes `## Commands` and the status in one edit of the file,
   not two, so no crash can land between them.
 - **Spec:**
@@ -65,7 +65,7 @@
 
 **Not drawn until their screens are designed** (§6 Board: no control that does nothing):
 - `open log`: the full log, §18 (M5.7);
-- `open diff`: the diff, M5.7;
+- `open diff`: the diff, M5.8;
 - the status bar's `task/pane-layout · 4 ahead of main`: M4.4.
 
 **Load.** Everything on the screen is read off the UI thread: the task file, the log (bounded:

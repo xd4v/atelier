@@ -529,7 +529,27 @@ Each matches its mockup by screenshot.
 - [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 42 first (§18 item 10); rebinding edits the M1.4 keymap
 - [x] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · needs an app bundle: the development one (`cargo xtask bundle`, [plan](dev-bundle.md)), once it
   is checked to get banners; else M6.1's signing: `docs/plans/notifications.md`
-- [ ] **M5.7 Board settings, new board, empty states, full log, diff, General, light theme** · DESIGN FIRST (§18)
+- [ ] **M5.7 Board settings, new board, empty states, full log, General, light theme** · DESIGN FIRST (§18)
+- [ ] **M5.8 The diff** · DESIGN FIRST (§18 item 5, its brief) · §9, §12 Code · out of M5.7 (David,
+  4 December 2026): it makes the sign-off trustworthy, so it does not wait on light theme. A view
+  of its own, read only, side by side against where the task's branch left the default branch,
+  every file or one; a tab in a space (live as an agent works) and a place from sign-off (⌘[ back).
+  In order:
+  1. **Untracked files in the changes** (a bug, test first): `core::changes::read` counts
+     `git diff --numstat <base>`, which leaves out files never `git add`ed, so a new file an agent
+     wrote is missing from the card's and sign-off's `+/−` while `uncommitted` still says so. Read
+     them too (`git ls-files --others --exclude-standard`), each counted as wholly added.
+  2. **The diff, parsed and paired** in `core`, pure: unified diff text (`git diff -U3 <base>`)
+     to files and hunks, then side-by-side rows (context on both sides; a run of removals beside
+     the additions after it, the shorter side padded); the change inside a line by our own small
+     diff over words; binary, renamed and deleted files said, not drawn.
+  3. **Draw `atelier-diff`** (§18 item 5): both scopes, the file list, a window too narrow for two
+     sides, a long line, a large or generated file folded, the tones of added and removed lines.
+  4. **The view**: only visible rows laid out (a 5,000-line diff opens at once), both sides in one
+     row so they scroll as one, read off the UI thread, followed from M4.4's file events, never
+     polled; keys between files and hunks.
+  5. **Its ways in**: a tab in a space (the `+` menu, go to), and from sign-off `open diff` (every
+     file), a file's row (that file) and a key (not ⌘D, split right).
 
 ## Phase 6: Ship
 
