@@ -13,11 +13,12 @@ use atelier_core::code_state;
 use atelier_core::selection::{self, Arrow};
 use atelier_core::task::TaskId;
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement,
-    IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, SharedString,
+    AnyElement, App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
+    InteractiveElement, IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, actions, canvas, div, list,
     prelude::FluentBuilder, px, relative,
 };
+use gpui_base::input::{Input, InputEvent, InputState};
 
 use crate::dot::{DotState, dot};
 use crate::keymap::{self, Command};
@@ -61,6 +62,12 @@ pub struct BoardView {
     selected: Option<TaskId>,
     /// The selected task's menu, open where it was right-clicked.
     menu: Option<TaskMenu>,
+    /// The column whose menu is open, by index (`atelier-board-column-menu`).
+    column_menu: Option<usize>,
+    /// The column whose name is a field (Rename…), by index.
+    renaming: Option<(usize, Entity<InputState>, Subscription)>,
+    /// A rename asked and not yet in the files: its header says the new name meanwhile.
+    renamed: Option<(String, String)>,
     /// The task last opened from this board, which the first arrow selects.
     last_opened: Option<TaskId>,
     /// Each row's middle, as last drawn: an arrow to the side lands nearest the same height.
@@ -69,8 +76,9 @@ pub struct BoardView {
     rang: BTreeSet<TaskId>,
     /// The task being dragged, while it is.
     dragging: Option<DraggedTask>,
-    /// Each column's width as last painted.
-    widths: Rc<RefCell<Vec<Pixels>>>,
+    /// Each column's place as last painted: a dragged row's copy keeps its width, its menu sits
+    /// under its `···`.
+    placed: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// Where the pointer was last seen, to tell a real move from a row moving under it.
     pointer: Option<gpui::Point<gpui::Pixels>>,
     _changed: Subscription,
@@ -112,11 +120,14 @@ impl BoardView {
             held: None,
             selected: None,
             menu: None,
+            column_menu: None,
+            renaming: None,
+            renamed: None,
             last_opened: None,
             heights: Rc::default(),
             dragging: None,
             rang: BTreeSet::new(),
-            widths: Rc::default(),
+            placed: Rc::default(),
             pointer: None,
             _changed: changed,
             _agents: agents,
@@ -284,6 +295,102 @@ impl BoardView {
         gpui::deferred(corner.child(both)).with_priority(2).into_any_element()
     }
 
+    /// A column's menu (`atelier-board-column-menu`) under its `···`, its right edge on the
+    /// column's: Rename, and Delete column, which only an empty column can be (a column with tasks
+    /// says how many) and the last one, where tasks are done, does not offer.
+    fn column_menu_element(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let column = self.columns.get(index)?;
+        let placed = *self.placed.borrow().get(index)?;
+        let name = column.name.clone();
+        let last = index + 1 == self.columns.len();
+        let count = column.rows.len();
+        let tasks = match count {
+            0 => String::new(),
+            1 => "1 task".into(),
+            count => format!("{count} tasks"),
+        };
+        let delete = (!last).then(|| {
+            let item = menu::item("column-menu-Delete column".into(), "Delete column", tasks, count == 0, false);
+            match count {
+                0 => item.on_click(cx.listener(move |view, _, _, cx| {
+                    view.close_column_menu(cx);
+                    cx.emit(DeleteColumn(name.clone()));
+                })),
+                _ => item.text_color(colour::TEXT_SECONDARY),
+            }
+        });
+        let panel = menu::panel(layout::COLUMN_MENU_WIDTH)
+            .debug_selector(|| "column-menu".into())
+            .on_mouse_down_out(cx.listener(|view, _, _, cx| view.close_column_menu(cx)))
+            .child(
+                menu::item("column-menu-Rename".into(), "Rename", "", true, false)
+                    .on_click(cx.listener(move |view, _, window, cx| view.rename(index, window, cx))),
+            )
+            .when_some(delete, |panel, delete| panel.child(menu::rule()).child(delete));
+        let corner = gpui::anchored()
+            .anchor(gpui::Anchor::TopRight)
+            .position(gpui::point(placed.right(), placed.top() + px(layout::COLUMN_MENU_TOP)))
+            .snap_to_window_with_margin(px(layout::MENU_BELOW));
+        Some(gpui::deferred(corner.child(panel)).with_priority(2).into_any_element())
+    }
+
+    fn close_column_menu(&mut self, cx: &mut Context<Self>) {
+        if self.column_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Rename: the column's name is a field in its header. Return or clicking away keeps it,
+    /// Escape leaves it, as for a tab or a vault.
+    fn rename(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_column_menu(cx);
+        let Some(name) = self.columns.get(index).map(|column| column.name.clone()) else { return };
+        let field = cx.new(|cx| {
+            let mut input = crate::form::input(InputState::new(window, cx));
+            input.set_value(name, window, cx);
+            input
+        });
+        let kept = cx.subscribe_in(&field, window, |view, field, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let name = field.read(cx).value().to_string();
+                view.keep_name(name, window, cx);
+            }
+        });
+        window.focus(&field.read(cx).focus_handle(cx), cx);
+        self.renaming = Some((index, field, kept));
+        cx.notify();
+    }
+
+    /// The name typed kept: asked of the workspace, and said in the header at once.
+    fn keep_name(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((index, _, _)) = self.renaming.take() else { return };
+        let (Some(from), to) = (self.columns.get(index).map(|column| column.name.clone()), name.trim().to_string())
+        else {
+            return;
+        };
+        if !to.is_empty() && to != from {
+            self.renamed = Some((from.clone(), to.clone()));
+            cx.emit(RenameColumn { from, to });
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Escape in the field: the name stays as it was.
+    fn leave_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.renaming.take().is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// The rename asked could not be written: the column says its name again.
+    pub fn rename_failed(&mut self, cx: &mut Context<Self>) {
+        if self.renamed.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// Opens a task (a click, or ↵ on the selected one), remembered for the first arrow.
     fn open_task(&mut self, task: TaskId, cx: &mut Context<Self>) {
         self.last_opened = Some(task.clone());
@@ -323,6 +430,10 @@ impl BoardView {
         let code_words = |task: &TaskId| code.and_then(|code| code_state::card_words(code.of(task)));
         let columns: Vec<ColumnView> = shown
             .map_or(Vec::new(), |board| board_view::columns(board, SystemTime::now(), &self.rang, agents, &code_words));
+        // A rename asked has landed once its old name is gone from the board.
+        if self.renamed.as_ref().is_some_and(|(from, _)| !columns.iter().any(|column| column.name == *from)) {
+            self.renamed = None;
+        }
         if name != self.board {
             self.board = name;
             self.lists.clear();
@@ -369,17 +480,25 @@ impl Focusable for BoardView {
 impl Render for BoardView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let menu = self.menu.clone().map(|menu| self.menu_element(&menu, cx));
+        let column_menu = self.column_menu.and_then(|index| self.column_menu_element(index, cx));
         let this = cx.entity().downgrade();
         let from = self.dragging.as_ref().map(|dragged| dragged.from);
         let dragged = self.dragging.as_ref().map(|dragged| dragged.id.clone());
-        // Each column's width, recorded as it is painted: a dragged row's copy keeps it.
-        self.widths.borrow_mut().resize(self.columns.len(), px(layout::COLUMN_MIN_WIDTH));
+        // Each column's place, recorded as it is painted: a dragged row's copy keeps its width.
+        self.placed.borrow_mut().resize(self.columns.len(), Bounds::default());
         let selected = self.selected.clone();
         let columns = self.columns.iter().zip(&self.lists).enumerate().map(|(index, (column, state))| {
-            let (rows, this, dragged, widths) = (column.clone(), this.clone(), dragged.clone(), self.widths.clone());
+            let (rows, this, dragged, placed) = (column.clone(), this.clone(), dragged.clone(), self.placed.clone());
             let (selected, heights) = (selected.clone(), self.heights.clone());
             let group = SharedString::from(format!("column-group-{index}"));
-            let record = self.widths.clone();
+            let record = self.placed.clone();
+            let field = self.renaming.as_ref().filter(|(at, _, _)| *at == index).map(|(_, field, _)| field.clone());
+            // A rename on its way to the files is said at once.
+            let name = match &self.renamed {
+                Some((from, to)) if *from == column.name => to.clone(),
+                _ => column.name.clone(),
+            };
+            let named = Named { name, field };
             div()
                 .id(("column", index))
                 .debug_selector(move || format!("column-{index}"))
@@ -393,12 +512,23 @@ impl Render for BoardView {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(header(index, column, (from.is_some() && from != Some(index)).then_some(group), this.clone()))
+                .child(header(
+                    index,
+                    column,
+                    named,
+                    (from.is_some() && from != Some(index)).then_some(group),
+                    this.clone(),
+                ))
                 .child(
                     list(state.clone(), move |ix, _, cx| {
                         let row_view = &rows.rows[ix];
                         let veiled = dragged.as_ref() == Some(&row_view.id);
-                        let width = widths.borrow().get(index).copied().unwrap_or(px(layout::COLUMN_MIN_WIDTH));
+                        let width = placed
+                            .borrow()
+                            .get(index)
+                            .map(|placed| placed.size.width)
+                            .filter(|width| *width > px(0.))
+                            .unwrap_or(px(layout::COLUMN_MIN_WIDTH));
                         let shown = Shown { veiled, selected: selected.as_ref() == Some(&row_view.id), width };
                         row(row_view, index, shown, heights.clone(), this.clone(), cx.reduce_motion())
                     })
@@ -411,8 +541,8 @@ impl Render for BoardView {
                 .child(
                     canvas(
                         move |bounds, _, _| {
-                            if let Some(width) = record.borrow_mut().get_mut(index) {
-                                *width = bounds.size.width;
+                            if let Some(placed) = record.borrow_mut().get_mut(index) {
+                                *placed = bounds;
                             }
                         },
                         |_, _, _, _| {},
@@ -438,11 +568,15 @@ impl Render for BoardView {
             .id("board")
             .key_context("Board")
             .track_focus(&self.focus)
-            // Escape lets go of a drag where it started (nothing moves, nothing is written), else
-            // of the selection.
+            // Escape leaves a name as it was, closes a menu, lets go of a drag where it started
+            // (nothing moves, nothing is written), else of the selection.
             .on_action(cx.listener(|view, _: &Deselect, window, cx| {
-                if view.menu.is_some() {
+                if view.renaming.is_some() {
+                    view.leave_name(window, cx);
+                } else if view.menu.is_some() {
                     view.close_menu(cx);
+                } else if view.column_menu.is_some() {
+                    view.close_column_menu(cx);
                 } else if cx.has_active_drag() {
                     cx.stop_active_drag(window);
                 } else if view.selected.take().is_some() {
@@ -486,8 +620,24 @@ impl Render for BoardView {
             .line_height(relative(text::LINE_HEIGHT))
             .child(scroll)
             .children(menu)
+            .children(column_menu)
     }
 }
+
+/// A column renamed in its header: the workspace writes it, its tasks with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenameColumn {
+    pub from: String,
+    pub to: String,
+}
+
+impl EventEmitter<RenameColumn> for BoardView {}
+
+/// An empty column's Delete column chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeleteColumn(pub String);
+
+impl EventEmitter<DeleteColumn> for BoardView {}
 
 /// A task's row was clicked: open its space.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -539,14 +689,29 @@ impl Render for DragPreview {
     }
 }
 
-/// A column's name and count over a hairline; the hairline turns blue while a task dragged from
-/// another column is over this one (`drop_group`), where it can land.
+/// A column's name as its header shows it: a field while it is renamed.
+struct Named {
+    name: String,
+    field: Option<Entity<InputState>>,
+}
+
+/// A column's name and count, its `···` and `+`, over a hairline; the hairline turns blue while a
+/// task dragged from another column is over this one (`drop_group`), where it can land.
 fn header(
     index: usize,
     column: &ColumnView,
+    named: Named,
     drop_group: Option<SharedString>,
     board: WeakEntity<BoardView>,
 ) -> impl IntoElement {
+    let name: AnyElement = match named.field {
+        // Escape is the board's: it leaves the name as it was.
+        Some(field) => {
+            div().debug_selector(|| "column-rename-field".into()).flex_1().child(Input::new(&field)).into_any_element()
+        }
+        None => SharedString::from(named.name).into_any_element(),
+    };
+    let more = board.clone();
     div()
         .debug_selector(move || format!("column-header-{index}"))
         .when_some(drop_group, |header, group| {
@@ -563,9 +728,28 @@ fn header(
                 .flex()
                 .gap(px(layout::COLUMN_HEADER_GAP))
                 .text_color(colour::TEXT_SECONDARY)
-                .child(SharedString::from(column.name.clone()))
+                .child(name)
                 .child(SharedString::from(column.rows.len().to_string())),
         )
+        .child({
+            let (vertical, right) = layout::COLUMN_MORE_MARGIN;
+            crate::chrome::icon_button_sized(
+                ("column-more", index).into(),
+                format!("column-more-{index}"),
+                "icons/more.svg",
+                layout::COLUMN_ICON,
+            )
+            .ml_auto()
+            .my(px(vertical))
+            .mr(px(right))
+            .on_click(move |_, _, cx| {
+                let _ = more.update(cx, |view, cx| {
+                    view.menu = None;
+                    view.column_menu = Some(index);
+                    cx.notify();
+                });
+            })
+        })
         .child({
             let name = column.name.clone();
             let (vertical, right) = layout::COLUMN_PLUS_MARGIN;
@@ -575,7 +759,6 @@ fn header(
                 "icons/plus.svg",
                 layout::COLUMN_ICON,
             )
-            .ml_auto()
             .my(px(vertical))
             .mr(px(right))
             .on_click(move |_, _, cx| {
@@ -1127,6 +1310,84 @@ mod tests {
         assert_eq!(selected(&view, cx).as_deref(), Some("export-md"), "where you were");
         cx.simulate_keystrokes("enter cmd-backspace");
         assert_eq!(*said.borrow(), ["open export-md", "open export-md", "delete export-md"]);
+    }
+
+    /// A board with an empty column (`qa`), its keys bound and text fields working, and what it
+    /// asks of the workspace, said.
+    fn with_qa<'a>(
+        cx: &'a mut TestAppContext,
+        vault: &TempDir,
+    ) -> (Entity<BoardView>, Rc<RefCell<Vec<String>>>, &'a mut VisualTestContext) {
+        cx.update(gpui_base::init);
+        std::fs::write(vault.0.join("boards/b/board.yml"), "columns: [todo, in-progress, review, qa, done]\n").unwrap();
+        let (view, cx) = keyed(cx, vault);
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let (renamed, deleted) = (said.clone(), said.clone());
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event: &RenameColumn, _| {
+                renamed.borrow_mut().push(format!("rename {} to {}", event.from, event.to))
+            })
+            .detach();
+            cx.subscribe(&view, move |_, event: &DeleteColumn, _| {
+                deleted.borrow_mut().push(format!("delete {}", event.0))
+            })
+            .detach();
+        });
+        (view, said, cx)
+    }
+
+    #[gpui::test]
+    fn a_column_s_menu_opens_under_its_dots_as_drawn(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (_view, said, cx) = with_qa(cx, &vault);
+        click(cx, "column-more-1");
+        let (menu, column) = (bounds(cx, "column-menu"), bounds(cx, "column-1"));
+        assert_eq!(menu.size.width, px(layout::COLUMN_MENU_WIDTH));
+        assert_eq!((menu.right(), menu.top()), (column.right(), column.top() + px(layout::COLUMN_MENU_TOP)));
+        assert!(cx.debug_bounds("column-menu-Rename").is_some());
+        // A column with a task: deleted once it is moved, not before.
+        click(cx, "column-menu-Delete column");
+        assert!(said.borrow().is_empty(), "dimmed: nothing asked");
+        cx.simulate_keystrokes("escape");
+        drawn(cx);
+        assert!(cx.debug_bounds("column-menu").is_none(), "escape closes it");
+        click(cx, "column-more-4");
+        assert!(cx.debug_bounds("column-menu-Delete column").is_none(), "the last column, where tasks are done, stays");
+        let elsewhere = bounds(cx, "column-header-0").center();
+        cx.simulate_click(elsewhere, gpui::Modifiers::default());
+        drawn(cx);
+        assert!(cx.debug_bounds("column-menu").is_none(), "a click elsewhere closes it");
+        click(cx, "column-more-3");
+        click(cx, "column-menu-Delete column");
+        assert_eq!(*said.borrow(), ["delete qa"]);
+        assert!(cx.debug_bounds("column-menu").is_none(), "a choice closes it");
+    }
+
+    #[gpui::test]
+    fn a_column_is_renamed_in_its_header(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (_view, said, cx) = with_qa(cx, &vault);
+        click(cx, "column-more-1");
+        click(cx, "column-menu-Rename");
+        assert!(cx.debug_bounds("column-rename-field").is_some(), "its name a field, in place");
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input("doing");
+        cx.simulate_keystrokes("escape");
+        drawn(cx);
+        assert!(cx.debug_bounds("column-rename-field").is_none() && said.borrow().is_empty(), "escape leaves it");
+        click(cx, "column-more-1");
+        click(cx, "column-menu-Rename");
+        cx.simulate_keystrokes("enter");
+        drawn(cx);
+        assert!(said.borrow().is_empty(), "its own name kept: nothing to do");
+        click(cx, "column-more-1");
+        click(cx, "column-menu-Rename");
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input("doing");
+        cx.simulate_keystrokes("enter");
+        drawn(cx);
+        assert_eq!(*said.borrow(), ["rename in-progress to doing"]);
+        assert!(cx.debug_bounds("column-rename-field").is_none());
     }
 
     /// A right-click at `at`.

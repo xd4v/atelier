@@ -173,6 +173,12 @@ pub mod layout {
     /// header stays a line of text tall.
     pub const COLUMN_ICON: f32 = 14.0;
     pub const COLUMN_PLUS_MARGIN: (f32, f32) = (-5.0, -6.0);
+    /// A column's `···`: pulled in toward its `+` (vertical, right) as the mockup's margins do.
+    pub const COLUMN_MORE_MARGIN: (f32, f32) = (-5.0, 0.0);
+    /// A column's menu (`atelier-board-column-menu`): its width, and its top below the column's,
+    /// its right edge on the column's.
+    pub const COLUMN_MENU_WIDTH: f32 = 240.0;
+    pub const COLUMN_MENU_TOP: f32 = 30.0;
     /// A task row: padding above and below, between its title and meta lines, and between the dot,
     /// the title and the avatar (10 px in the mockup, off the 4 · 8 scale, kept for the grid).
     pub const ROW_PAD: f32 = 12.0;

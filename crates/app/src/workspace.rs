@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use crate::add_vault::{AddVaultEvent, AddVaultSheet};
-use crate::board::{BoardView, DeleteTask, NewTaskIn, OpenTask, SignOffTask};
+use crate::board::{BoardView, DeleteColumn, DeleteTask, NewTaskIn, OpenTask, RenameColumn, SignOffTask};
 use crate::delete_sheet::{DeleteChoice, DeleteSheet};
 use crate::keymap::Scope;
 use crate::new_task::{NewTaskSheet, SheetEvent};
@@ -32,6 +32,7 @@ use crate::space_view::{Rang, SpaceView, Store};
 use crate::theme::layout;
 use crate::vault_model::{Entered, TaskRemoved, VaultChanged, VaultModel};
 use atelier_core::goto::{self, Place};
+use atelier_core::ops;
 
 actions!(
     workspace,
@@ -200,6 +201,8 @@ impl Workspace {
             cx.subscribe_in(&board, window, |workspace, _, event: &SignOffTask, window, cx| {
                 workspace.open_sign_off(&event.0, window, cx)
             }),
+            cx.subscribe(&board, |workspace, _, event: &RenameColumn, cx| workspace.rename_column(event, cx)),
+            cx.subscribe(&board, |workspace, _, event: &DeleteColumn, cx| workspace.delete_column(&event.0, cx)),
             cx.subscribe_in(&model, window, |workspace, _, _: &VaultChanged, window, cx| {
                 workspace.leave_if_gone(window, cx)
             }),
@@ -964,6 +967,62 @@ impl Workspace {
         .detach();
     }
 
+    /// The board shown, as it is now: what a column's rename or delete works from.
+    fn board_shown(&self, cx: &App) -> Option<atelier_core::vault::Board> {
+        let name = self.board.read(cx).board()?;
+        self.model.read(cx).vault().board(name).cloned()
+    }
+
+    /// A column renamed on the board: written off the UI thread (its tasks' `status:` lines, then
+    /// `board.yml`) and said in the status bar. One that could not be is said in coral, and the
+    /// column says its old name again.
+    fn rename_column(&mut self, event: &RenameColumn, cx: &mut Context<Self>) {
+        let Some(board) = self.board_shown(cx) else { return };
+        let root = self.model.read(cx).root().to_path_buf();
+        let (from, to) = (event.from.clone(), event.to.clone());
+        let writing = cx.background_executor().spawn({
+            let (from, to) = (from.clone(), to.clone());
+            async move { ops::rename_column(&root, &board, &from, &to) }
+        });
+        cx.spawn(async move |this, cx| {
+            let written = writing.await;
+            let _ = this.update(cx, |workspace, cx| {
+                workspace.note = Some(match written {
+                    Ok(count) => Note::Done { said: renamed_words(&from, &to, count), failed: None },
+                    Err(why) => {
+                        workspace.board.update(cx, |board, cx| board.rename_failed(cx));
+                        Note::Done { said: format!("{from} kept its name"), failed: Some(why.to_string()) }
+                    }
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// An empty column deleted on the board: written off the UI thread, its hooks with it, and said.
+    fn delete_column(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(board) = self.board_shown(cx) else { return };
+        let root = self.model.read(cx).root().to_path_buf();
+        let hooks = board.config().hooks_for(name).len();
+        let name = name.to_string();
+        let writing = cx.background_executor().spawn({
+            let name = name.clone();
+            async move { ops::delete_column(&root, &board, &name) }
+        });
+        cx.spawn(async move |this, cx| {
+            let written = writing.await;
+            let _ = this.update(cx, |workspace, cx| {
+                workspace.note = Some(match written {
+                    Ok(()) => Note::Done { said: deleted_words(&name, hooks), failed: None },
+                    Err(why) => Note::Done { said: format!("{name} stays"), failed: Some(why.to_string()) },
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Tries the delete that failed again (the status bar's retry).
     pub fn retry_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Asked already, if it had to be.
@@ -1123,6 +1182,24 @@ struct HookRun {
 
 /// Runs `run`'s hooks where the task works, with its environment, in this Mac's login shell:
 /// what to say of them, if anything went wrong (decisions.md §11, `docs/plans/lifecycle-hooks.md`).
+/// What a column renamed says: `renamed in-progress to doing, with its 2 tasks`.
+fn renamed_words(from: &str, to: &str, tasks: usize) -> String {
+    match tasks {
+        0 => format!("renamed {from} to {to}"),
+        1 => format!("renamed {from} to {to}, with its 1 task"),
+        tasks => format!("renamed {from} to {to}, with its {tasks} tasks"),
+    }
+}
+
+/// What a column deleted says, its hooks with it (git keeps them): `deleted column qa and its hook`.
+fn deleted_words(name: &str, hooks: usize) -> String {
+    match hooks {
+        0 => format!("deleted column {name}"),
+        1 => format!("deleted column {name} and its hook"),
+        hooks => format!("deleted column {name} and its {hooks} hooks"),
+    }
+}
+
 fn run_hooks(root: &Path, machine: &Machine, run: &HookRun) -> Option<String> {
     use atelier_core::hooks;
     let defaults = hooks::load_defaults(&machine.hook_defaults);
@@ -1959,6 +2036,70 @@ mod tests {
         cx.simulate_keystrokes("down enter");
         settle(cx);
         assert!(matches!(here(&workspace, cx), Location::Space(_)), "the second recent task opened");
+    }
+
+    #[test]
+    fn a_column_renamed_or_deleted_says_what_went_with_it() {
+        assert_eq!(renamed_words("qa", "testing", 0), "renamed qa to testing");
+        assert_eq!(renamed_words("doing", "building", 3), "renamed doing to building, with its 3 tasks");
+        assert_eq!(deleted_words("qa", 1), "deleted column qa and its hook");
+        assert_eq!(deleted_words("qa", 2), "deleted column qa and its 2 hooks");
+    }
+
+    /// What the status bar says of something just done, once it says it.
+    fn said_done(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Note> {
+        (0..300).find_map(|_| {
+            settle(cx);
+            workspace.read_with(cx, |w, _| w.note.clone())
+        })
+    }
+
+    #[gpui::test]
+    fn a_column_renamed_on_the_board_is_written_with_its_tasks_and_said(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let board = workspace.read_with(cx, |w, _| w.board.clone());
+        let rename = |from: &str, to: &str| crate::board::RenameColumn { from: from.into(), to: to.into() };
+        board.update(cx, |_, cx| cx.emit(rename("in-progress", "todo")));
+        let refused = Note::Done {
+            said: "in-progress kept its name".into(),
+            failed: Some("this board already has a column `todo`".into()),
+        };
+        assert_eq!(said_done(&workspace, cx), Some(refused), "why, in coral");
+        workspace.update(cx, |w, _| w.note = None);
+        board.update(cx, |_, cx| cx.emit(rename("in-progress", "doing")));
+        let said = Note::Done { said: "renamed in-progress to doing, with its 1 task".into(), failed: None };
+        assert_eq!(said_done(&workspace, cx), Some(said));
+        let file = std::fs::read_to_string(vault.0.join("boards/b/drag-cards.md")).unwrap();
+        assert!(file.contains("status: doing"), "{file}");
+        let config = std::fs::read_to_string(vault.0.join("boards/b/board.yml")).unwrap();
+        assert_eq!(
+            config, "columns: [todo, doing, review, done]\n",
+            "a board on the defaults gets its columns written"
+        );
+        let doing = |cx: &mut VisualTestContext| {
+            board
+                .read_with(cx, |board, _| board.columns().get(1).map(|column| (column.name.clone(), column.rows.len())))
+        };
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                doing(cx) == Some(("doing".into(), 1))
+            }),
+            "the board follows its files: {:?}",
+            doing(cx)
+        );
+    }
+
+    #[gpui::test]
+    fn an_empty_column_deleted_on_the_board_is_written_and_said(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let board = workspace.read_with(cx, |w, _| w.board.clone());
+        board.update(cx, |_, cx| cx.emit(crate::board::DeleteColumn("review".into())));
+        assert_eq!(said_done(&workspace, cx), Some(Note::Done { said: "deleted column review".into(), failed: None }));
+        let config = std::fs::read_to_string(vault.0.join("boards/b/board.yml")).unwrap();
+        assert_eq!(config, "columns: [todo, in-progress, done]\n");
     }
 
     const WRITTEN: &[(&str, &str)] = &[
