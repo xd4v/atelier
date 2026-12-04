@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod agents;
+pub mod autocommit;
 pub mod board;
 pub mod board_view;
 pub mod changes;

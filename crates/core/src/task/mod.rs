@@ -112,6 +112,11 @@ impl Task {
         self.body.title.as_ref().map(|t| t.text.as_str()).filter(|t| !t.is_empty())
     }
 
+    /// Every frontmatter field, in the file's order.
+    pub fn fields(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.frontmatter.entries.iter().map(|entry| (entry.key.as_str(), &entry.value))
+    }
+
     /// A frontmatter value as written, for keys Atelier has no accessor for.
     pub fn field(&self, key: &str) -> Option<&Value> {
         self.frontmatter.get(key).map(|e| &e.value)
