@@ -263,6 +263,10 @@ pub mod layout {
     pub const MENU_SHADOW: (f32, f32, f32) = (S16, 40.0, 0.45);
     pub const MENU_LABEL_PAD: (f32, f32) = (S4, 10.0);
     pub const MENU_RULE_MARGIN: f32 = S4;
+    /// The task menu (`atelier-task-menu`) and its Move to submenu, 4 px beside it.
+    pub const TASK_MENU_WIDTH: f32 = 230.0;
+    pub const TASK_SUBMENU_WIDTH: f32 = 200.0;
+    pub const SUBMENU_GAP: f32 = S4;
 
     // A sheet over the board (`atelier-new-task`).
     pub const SHEET_WIDTH: f32 = 600.0;

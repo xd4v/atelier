@@ -21,6 +21,8 @@ use gpui::{
 
 use crate::agents_model::AgentsHandle;
 use crate::dot::{DotState, dot};
+use crate::keymap::{self, Command};
+use crate::menu;
 use crate::theme::{colour, layout, motion, text};
 use crate::vault_model::{VaultChanged, VaultModel};
 
@@ -54,6 +56,8 @@ pub struct BoardView {
     held: Option<TaskId>,
     /// The selected task: what the arrows move, ↵ opens, ⌘⌫ deletes (`docs/plans/task-menu.md`).
     selected: Option<TaskId>,
+    /// The selected task's menu, open where it was right-clicked.
+    menu: Option<TaskMenu>,
     /// The task last opened from this board, which the first arrow selects.
     last_opened: Option<TaskId>,
     /// Each row's middle, as last drawn: an arrow to the side lands nearest the same height.
@@ -100,6 +104,7 @@ impl BoardView {
             hovered: None,
             held: None,
             selected: None,
+            menu: None,
             last_opened: None,
             heights: Rc::default(),
             dragging: None,
@@ -173,6 +178,98 @@ impl BoardView {
         }
         self.selected = Some(next);
         cx.notify();
+    }
+
+    /// A right-click on a task's row: it is selected, and its menu opens at the pointer.
+    fn open_menu(&mut self, task: TaskId, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        self.selected = Some(task.clone());
+        self.menu = Some(TaskMenu { task, at, submenu: false });
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The task menu (`atelier-task-menu`): Open, Move to and its columns (its own one grey, not
+    /// to be chosen), a hairline, Delete task. Kept in the window.
+    fn menu_element(&self, menu: &TaskMenu, cx: &mut Context<Self>) -> AnyElement {
+        let task = menu.task.clone();
+        let current = self.columns.iter().find(|column| column.rows.iter().any(|row| row.id == task));
+        let current = current.map(|column| column.name.clone()).unwrap_or_default();
+        let submenu_shown = |shown: bool| {
+            cx.listener(move |view: &mut BoardView, hovered: &bool, _, cx| {
+                if let Some(menu) = view.menu.as_mut().filter(|menu| *hovered && menu.submenu != shown) {
+                    menu.submenu = shown;
+                    cx.notify();
+                }
+            })
+        };
+        let (open, delete) = (task.clone(), task.clone());
+        let panel = menu::panel(layout::TASK_MENU_WIDTH)
+            .debug_selector(|| "task-menu".into())
+            .child(
+                menu::item("task-menu-Open".into(), "Open", keymap::shown(Command::OpenSelected), true, false)
+                    .on_hover(submenu_shown(false))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.close_menu(cx);
+                        view.open_task(open.clone(), cx);
+                    })),
+            )
+            .child(
+                menu::item("task-menu-Move to".into(), "Move to", "\u{25B8}", true, menu.submenu)
+                    .on_hover(submenu_shown(true)),
+            )
+            .child(menu::rule())
+            .child(
+                menu::item(
+                    "task-menu-Delete task".into(),
+                    "Delete task",
+                    keymap::shown(Command::DeleteSelected),
+                    true,
+                    false,
+                )
+                .on_hover(submenu_shown(false))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.close_menu(cx);
+                    cx.emit(DeleteTask(delete.clone()));
+                })),
+            );
+        let columns = self.columns.iter().map(|column| {
+            let (name, own) = (column.name.clone(), column.name == current);
+            let selector = format!("task-menu-column-{name}");
+            let item = menu::item(selector, name.clone(), if own { "current" } else { "" }, !own, false);
+            let task = task.clone();
+            match own {
+                true => item.text_color(colour::TEXT_SECONDARY),
+                false => item.on_click(cx.listener(move |view, _, _, cx| {
+                    view.close_menu(cx);
+                    view.model.update(cx, |model, cx| model.move_task(&task, &name, cx));
+                })),
+            }
+        });
+        // Beside the panel, its first item level with Move to, over the panel's border.
+        let level = layout::MENU_ITEM_PAD.0 * 2.0 + text::BODY * text::LINE_HEIGHT;
+        let submenu = menu.submenu.then(|| {
+            menu::panel(layout::TASK_SUBMENU_WIDTH)
+                .debug_selector(|| "task-menu-move".into())
+                .mt(px(level))
+                .ml(px(layout::SUBMENU_GAP - layout::MENU_PAD - layout::HAIRLINE))
+                .children(columns)
+        });
+        let both = div()
+            .flex()
+            .items_start()
+            .on_mouse_down_out(cx.listener(|view, _, _, cx| view.close_menu(cx)))
+            .child(panel)
+            .children(submenu);
+        let corner = gpui::anchored()
+            .position_mode(gpui::AnchoredPositionMode::Window)
+            .position(menu.at)
+            .snap_to_window_with_margin(px(layout::MENU_BELOW));
+        gpui::deferred(corner.child(both)).with_priority(2).into_any_element()
     }
 
     /// Opens a task (a click, or ↵ on the selected one), remembered for the first arrow.
@@ -257,6 +354,7 @@ impl Focusable for BoardView {
 
 impl Render for BoardView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = self.menu.clone().map(|menu| self.menu_element(&menu, cx));
         let this = cx.entity().downgrade();
         let from = self.dragging.as_ref().map(|dragged| dragged.from);
         let dragged = self.dragging.as_ref().map(|dragged| dragged.id.clone());
@@ -316,7 +414,9 @@ impl Render for BoardView {
             // Escape lets go of a drag where it started (nothing moves, nothing is written), else
             // of the selection.
             .on_action(cx.listener(|view, _: &Deselect, window, cx| {
-                if cx.has_active_drag() {
+                if view.menu.is_some() {
+                    view.close_menu(cx);
+                } else if cx.has_active_drag() {
                     cx.stop_active_drag(window);
                 } else if view.selected.take().is_some() {
                     cx.notify();
@@ -349,6 +449,7 @@ impl Render for BoardView {
             .text_size(px(text::META))
             .line_height(relative(text::LINE_HEIGHT))
             .child(div().h_full().min_w_full().flex().gap(px(layout::COLUMN_GAP)).children(columns))
+            .children(menu)
     }
 }
 
@@ -441,6 +542,14 @@ fn header(
         })
 }
 
+/// A task's menu, open at `at` (in the window), its Move to submenu open or not.
+#[derive(Clone, Debug)]
+struct TaskMenu {
+    task: TaskId,
+    at: gpui::Point<Pixels>,
+    submenu: bool,
+}
+
 /// How a row is drawn: veiled while it is dragged, ringed while it is selected, its copy as wide
 /// as its column.
 struct Shown {
@@ -481,9 +590,16 @@ fn row(
             });
         })
         .on_click({
-            let (board, task) = (on_click_board, row.id.clone());
+            let (board, task) = (on_click_board.clone(), row.id.clone());
             move |_, _, cx| {
                 let _ = board.update(cx, |board, cx| board.open_task(task.clone(), cx));
+            }
+        })
+        .on_mouse_down(gpui::MouseButton::Right, {
+            let (board, task) = (on_click_board, row.id.clone());
+            move |event, _, cx| {
+                let _ = board.update(cx, |board, cx| board.open_menu(task.clone(), event.position, cx));
+                cx.stop_propagation();
             }
         })
         .on_drag(dragged, move |dragged, _, _, cx| {
@@ -894,6 +1010,95 @@ mod tests {
         assert_eq!(selected(&view, cx).as_deref(), Some("pane-layout"), "where you were");
         cx.simulate_keystrokes("enter cmd-backspace");
         assert_eq!(*said.borrow(), ["open pane-layout", "open pane-layout", "delete pane-layout"]);
+    }
+
+    /// A right-click at `at`.
+    fn right_click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        drawn(cx);
+    }
+
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+        let at = bounds(cx, selector).center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        drawn(cx);
+    }
+
+    #[gpui::test]
+    fn a_right_click_selects_the_row_and_opens_its_menu_at_the_pointer(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = keyed(cx, &vault);
+        let at = bounds(cx, "row-export-md").center();
+        right_click(cx, at);
+        assert_eq!(selected(&view, cx).as_deref(), Some("export-md"), "the menu's task, ringed");
+        let menu = bounds(cx, "task-menu");
+        // At the pointer, to the pixel (it is placed on whole pixels).
+        let off = (menu.origin.x - at.x).abs().max((menu.origin.y - at.y).abs());
+        assert!(off <= px(1.), "{:?} for a click at {at:?}", menu.origin);
+        assert_eq!(menu.size.width, px(layout::TASK_MENU_WIDTH));
+        assert!(cx.debug_bounds("task-menu-move").is_none(), "Move to opens when the pointer is on it");
+        cx.simulate_keystrokes("escape");
+        drawn(cx);
+        assert!(cx.debug_bounds("task-menu").is_none(), "escape closes it");
+        assert_eq!(selected(&view, cx).as_deref(), Some("export-md"), "and keeps the selection");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(selected(&view, cx), None, "the next one lets go of it");
+        // A click elsewhere closes it too.
+        right_click(cx, at);
+        let elsewhere = bounds(cx, "column-header-3").center();
+        cx.simulate_click(elsewhere, gpui::Modifiers::default());
+        drawn(cx);
+        assert!(cx.debug_bounds("task-menu").is_none());
+    }
+
+    #[gpui::test]
+    fn the_menu_opens_moves_and_deletes_its_task(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = keyed(cx, &vault);
+        let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (opened, deleted) = (said.clone(), said.clone());
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, open: &OpenTask, _| opened.borrow_mut().push(format!("open {}", open.0)))
+                .detach();
+            cx.subscribe(&view, move |_, delete: &DeleteTask, _| {
+                deleted.borrow_mut().push(format!("delete {}", delete.0))
+            })
+            .detach();
+        });
+        let row = bounds(cx, "row-export-md").center();
+        right_click(cx, row);
+        click(cx, "task-menu-Open");
+        assert!(cx.debug_bounds("task-menu").is_none(), "a choice closes it");
+        right_click(cx, row);
+        let move_to = bounds(cx, "task-menu-Move to").center();
+        cx.simulate_mouse_move(move_to, None, gpui::Modifiers::default());
+        drawn(cx);
+        let submenu = bounds(cx, "task-menu-move");
+        let menu = bounds(cx, "task-menu");
+        assert_eq!(submenu.size.width, px(layout::TASK_SUBMENU_WIDTH));
+        assert!(submenu.left() >= menu.right() - px(layout::HAIRLINE), "beside it");
+        assert_eq!(submenu.top(), bounds(cx, "task-menu-Move to").top() - px(layout::MENU_PAD + layout::HAIRLINE));
+        // Its own column cannot be chosen.
+        let current = bounds(cx, "task-menu-column-todo").center();
+        cx.simulate_mouse_move(current, None, gpui::Modifiers::default());
+        cx.simulate_click(current, gpui::Modifiers::default());
+        drawn(cx);
+        assert_eq!(status(&view, cx, "export-md").as_deref(), Some("todo"));
+        let review = bounds(cx, "task-menu-column-review").center();
+        cx.simulate_mouse_move(review, None, gpui::Modifiers::default());
+        cx.simulate_click(review, gpui::Modifiers::default());
+        drawn(cx);
+        assert_eq!(status(&view, cx, "export-md").as_deref(), Some("review"), "moved, one line written");
+        assert!(cx.debug_bounds("task-menu").is_none());
+        assert_eq!(selected(&view, cx).as_deref(), Some("export-md"), "still selected, in its new column");
+        let row = bounds(cx, "row-export-md").center();
+        right_click(cx, row);
+        click(cx, "task-menu-Delete task");
+        assert_eq!(*said.borrow(), ["open export-md", "delete export-md"]);
+        until(cx, |_| {
+            std::fs::read_to_string(vault.0.join("boards/b/export-md.md")).unwrap().contains("status: review")
+        });
     }
 
     #[gpui::test]
