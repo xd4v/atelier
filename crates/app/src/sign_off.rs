@@ -730,8 +730,12 @@ mod tests {
             &["true", "echo 'test result: FAILED. 40 passed; 1 failed'; exit 101", "echo never > never"],
         );
         let said = signed(cx, &view);
+        assert_eq!(view.read_with(cx, |view, _| view.stopped()), None, "ready: nothing to say away");
         cx.simulate_keystrokes("cmd-enter");
         assert!(until(&view, cx, |view| matches!(view.phase, Phase::Stopped(..))));
+        // What the banner says away from the window (§7): what stopped it, as its header does.
+        let stopped = view.read_with(cx, |view, _| view.stopped()).map(|(said, _)| said);
+        assert!(stopped.as_deref().is_some_and(|said| said.ends_with("failed")), "{stopped:?}");
         let rows = view.read_with(cx, |view, _| view.hook_rows());
         assert!(rows[0].1.starts_with("ok \u{b7} "), "{rows:?}");
         assert!(rows[1].1.starts_with("failed \u{b7} exit 101 \u{b7} "), "{rows:?}");

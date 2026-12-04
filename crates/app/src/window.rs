@@ -815,6 +815,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_banner_s_changes_within_ten_seconds_post_once_the_latest_words(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_app_identity("local.atelier.dev", "Atelier"));
+        let vault = TempDir::vault(FILES);
+        let cx = open(cx, &vault);
+        let agents = vault_agents(cx);
+        waits(&agents, cx, "one", "Which one?");
+        cx.executor().advance_clock(std::time::Duration::from_secs(3));
+        waits(&agents, cx, "one", "Which one, the red or the blue?");
+        let bodies = |cx: &mut VisualTestContext| {
+            cx.shown_system_notifications().iter().map(|shown| shown.body.to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(bodies(cx).len(), 1, "held: {:?}", bodies(cx));
+        cx.executor().advance_clock(std::time::Duration::from_secs(7));
+        redraw(cx);
+        assert_eq!(bodies(cx).last().map(String::as_str), Some("alpha \u{b7} one\nWhich one, the red or the blue?"));
+        assert_eq!(bodies(cx).len(), 2, "once, 10 s after the first");
+    }
+
+    #[gpui::test]
     fn the_banners_refused_while_macos_asked_are_posted_again_once_allowed(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_app_identity("local.atelier.dev", "Atelier"));
         let vault = TempDir::vault(FILES);
