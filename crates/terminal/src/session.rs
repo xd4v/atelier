@@ -122,12 +122,22 @@ impl Drop for Tapped {
     /// is out, and what lingers is killed, until it is gone: no pane leaves a shell or an agent
     /// running unseen. On alacritty's reader thread, never the UI's, which would otherwise wait
     /// on `login` for ever.
+    ///
+    /// That thread reads no output while it waits here, so the PTY's output is drained each
+    /// round: a shell writing as it starts would otherwise block on a full terminal, and `login`,
+    /// its session leader, could not finish exiting until that output drained, all of them
+    /// waiting on this thread (seen under load: `login` exiting, its shell stuck, for seconds).
     fn drop(&mut self) {
         let Ok(leader) = libc::pid_t::try_from(self.pty.child().id()) else { return };
         let tty = std::os::fd::AsRawFd::as_raw_fd(self.pty.file());
+        // SAFETY: flags of a descriptor this session holds open; it is being let go.
+        unsafe {
+            libc::fcntl(tty, libc::F_SETFL, libc::fcntl(tty, libc::F_GETFL) | libc::O_NONBLOCK);
+        }
         let started = Instant::now();
         let mut pause = Duration::from_millis(10);
         while !exited(leader) && started.elapsed() < HANG_UP_GIVE_UP {
+            drain(tty);
             let signal = if started.elapsed() < HANG_UP_GRACE { libc::SIGHUP } else { libc::SIGKILL };
             // SAFETY: plain calls on a PTY this session holds open, and signals to the processes
             // it started and their children.
@@ -151,6 +161,24 @@ impl Drop for Tapped {
         }
     }
 }
+
+/// Reads and drops what waits on a non-blocking PTY, at most `DRAIN_MAX` bytes a round, so its
+/// programs never block writing to it.
+fn drain(tty: libc::c_int) {
+    let mut buf = [0u8; 8192];
+    let mut read = 0;
+    while read < DRAIN_MAX {
+        // SAFETY: `buf` is ours, its length given.
+        let got = unsafe { libc::read(tty, buf.as_mut_ptr().cast(), buf.len()) };
+        if got <= 0 {
+            return;
+        }
+        read += got as usize;
+    }
+}
+
+/// The most of a letting-go program's output drained in one round of its hang-up.
+const DRAIN_MAX: usize = 1 << 20;
 
 /// Whether `pid`, a child of this process, has exited (it is not reaped: alacritty does that).
 fn exited(pid: libc::pid_t) -> bool {

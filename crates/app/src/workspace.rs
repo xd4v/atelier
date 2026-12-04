@@ -1923,8 +1923,12 @@ mod tests {
             }
         }
         let pid = pid.expect("its shell runs");
-        let alive =
-            |pid: u32| std::process::Command::new("kill").args(["-0", &pid.to_string()]).status().unwrap().success();
+        // Still there: a process that has ended but is not reaped yet (a zombie) counts as gone.
+        let alive = |pid: u32| {
+            let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+            let stat = String::from_utf8_lossy(&out.stdout);
+            !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+        };
         assert!(alive(pid));
         let model = workspace.read_with(cx, |w, _| w.model.clone());
         model.update(cx, |model, cx| model.removed("boards/b/export-md.md".into(), cx));
