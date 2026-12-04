@@ -29,11 +29,14 @@ fn entry(n: u64) -> Entry {
 #[test]
 fn a_command_is_appended_as_a_line_in_a_log_only_you_can_read() {
     let dir = TempDir::new();
-    let log = path(&dir.0, &TaskId::parse("fix-auth").unwrap());
-    append(&log, &entry(1)).unwrap();
-    append(&log, &entry(2)).unwrap();
+    let task = TaskId::parse("fix-auth").unwrap();
+    let log = path(&dir.0, &task);
+    append(&dir.0, &task, &entry(1)).unwrap();
+    append(&dir.0, &task, &entry(2)).unwrap();
     assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 2);
     assert_eq!(fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
+    // Never in git, even before anything else of Atelier's is in its folder.
+    assert_eq!(fs::read_to_string(dir.0.join(".atelier/.gitignore")).unwrap(), "*\n");
     assert_eq!(read_last(&log, 10).unwrap(), [entry(1), entry(2)], "oldest first");
     assert_eq!(read_last(&log, 1).unwrap(), [entry(2)]);
     assert!(read_last(&dir.0.join("none.jsonl"), 5).unwrap().is_empty(), "no log, no entries");

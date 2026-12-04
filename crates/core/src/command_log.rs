@@ -39,7 +39,12 @@ pub struct Entry {
 
 /// Where a task's log is, in its vault.
 pub fn path(vault: &Path, task: &TaskId) -> PathBuf {
-    vault.join(crate::state::STATE_DIR).join("log").join(format!("{task}.jsonl"))
+    vault.join(crate::state::STATE_DIR).join(relative(task))
+}
+
+/// Where a task's log is in the vault's `.atelier/`.
+fn relative(task: &TaskId) -> PathBuf {
+    Path::new("log").join(format!("{task}.jsonl"))
 }
 
 /// The most of a log read from its end to find the lines asked for.
@@ -104,14 +109,16 @@ impl Source {
     }
 }
 
-/// Appends `entry` to the log at `path`, made (only you can read it) if it is not there.
-pub fn append(path: &Path, entry: &Entry) -> io::Result<()> {
+/// Appends `entry` to `task`'s log in `vault`, made if it is not there: only you can read it, and
+/// git never sees it (`.atelier/` ignores itself).
+pub fn append(vault: &Path, task: &TaskId, entry: &Entry) -> io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let path = crate::state::prepare(vault, &relative(task))?;
     if let Some(folder) = path.parent() {
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
     }
-    let mut log = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(path)?;
+    let mut log = std::fs::OpenOptions::new().append(true).create(true).mode(0o600).open(&path)?;
     // One write of one line: appended whole, whatever the log's size.
     log.write_all(entry.to_line().as_bytes())
 }

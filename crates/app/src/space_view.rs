@@ -103,7 +103,8 @@ pub struct SpaceView {
     next_waiter: u64,
     /// Each pane's agent's last report: a turn ends when one turns to done.
     reported: HashMap<PaneId, Report>,
-    /// The task's command log, where every command run in the space is written.
+    /// The vault whose `.atelier/log/` keeps the task's command log, where every command run in the
+    /// space is written.
     log: Option<PathBuf>,
     /// The commit each running command started at, being read (off the UI thread).
     heads: HashMap<(PaneId, Source), gpui::Task<Option<String>>>,
@@ -221,7 +222,7 @@ impl SpaceView {
         }
         space.model = Some(model);
         space.env = env;
-        space.log = Some(command_log::path(&store.vault, &task));
+        space.log = Some(store.vault.clone());
         space.task = Some(task);
         match loaded {
             Ok(saved) => {
@@ -655,7 +656,7 @@ impl SpaceView {
     /// UI thread; a write that fails is said in the status bar.
     fn log_command(&mut self, pane: PaneId, source: Source, ran: Ran, cx: &mut Context<Self>) {
         let Ran { command, cwd, exit, duration } = ran;
-        let Some(path) = self.log.clone() else { return };
+        let (Some(vault), Some(task)) = (self.log.clone(), self.task.clone()) else { return };
         let before = self.heads.remove(&(pane, source));
         // A start unseen (it ended in the same moment): the commit its folder was last seen at.
         let known = cwd.as_ref().and_then(|cwd| self.known_heads.get(cwd).cloned());
@@ -677,7 +678,7 @@ impl SpaceView {
                 sha_before,
                 sha_after: sha_after.clone(),
             };
-            (command_log::append(&path, &entry), cwd, sha_after)
+            (command_log::append(&vault, &task, &entry), cwd, sha_after)
         });
         cx.spawn(async move |this, cx| {
             let (written, cwd, sha_after) = writing.await;
@@ -1048,6 +1049,7 @@ impl SpaceView {
         }
         self.runs.remove(&pane);
         self.reported.remove(&pane);
+        self.heads.retain(|(of, _), _| *of != pane);
         if let Some(FilePane::Task(view)) = self.files.remove(&pane) {
             // Saved before it goes, unsaved edits included.
             view.update(cx, |view, cx| view.save_in_background(cx)).detach();
