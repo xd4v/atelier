@@ -390,6 +390,8 @@ impl Render for BoardView {
                     })
                     // Wider than its column by the selected row's ring, which a list clips.
                     .mx(px(-(layout::ROW_SELECTED_OUTSET + layout::HAIRLINE)))
+                    // Inside what it clips: a first row's ring, whole, a little below the header.
+                    .pt(px(layout::COLUMN_LIST_PAD_TOP))
                     .flex_1(),
                 )
                 .child(
@@ -818,7 +820,7 @@ mod tests {
         let header = bounds(cx, "column-header-0");
         assert_eq!(header.size.height, px(18. + layout::COLUMN_HEADER_PAD_BOTTOM + layout::HAIRLINE));
         let row = bounds(cx, "row-drag-cards");
-        assert_eq!(row.origin.y, header.bottom());
+        assert_eq!(row.origin.y, header.bottom() + px(layout::COLUMN_LIST_PAD_TOP), "a little air for a ring");
         // Padding, an 18 px title line, the gap, an 18 px meta line, padding, a hairline.
         assert_eq!(row.size.height, px(2. * layout::ROW_PAD + 18. + layout::ROW_GAP + 18. + layout::HAIRLINE));
         let avatar = bounds(cx, "avatar-drag-cards");
@@ -983,6 +985,9 @@ mod tests {
         cx.simulate_keystrokes("down");
         drawn(cx);
         assert_eq!(selected(&view, cx).as_deref(), Some(first.as_str()), "the first arrow: the first task");
+        // The first row's ring is whole, and clear of its column's hairline above it.
+        let (ring, header) = (bounds(cx, "selected-ring"), bounds(cx, "column-header-0"));
+        assert!(ring.top() - px(layout::HAIRLINE) > header.bottom(), "{ring:?} under {header:?}");
         // The first column's ring and the last's are whole: what scrolls sideways (and clips)
         // reaches past the columns by as much as a ring does.
         let scroll = bounds(cx, "board-scroll");

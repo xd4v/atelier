@@ -178,6 +178,9 @@ pub mod layout {
     pub const ROW_PAD: f32 = 12.0;
     pub const ROW_GAP: f32 = S4;
     pub const ROW_COLUMN_GAP: f32 = 10.0;
+    /// Space above a column's first row, under its header's hairline, so a selected first row's
+    /// ring does not sit on that hairline. A feel dial (the mockups have none).
+    pub const COLUMN_LIST_PAD_TOP: f32 = S4;
     /// How far the selected row's grey reaches past its column on each side (`margin: 0 -8px`).
     pub const ROW_SELECTED_OUTSET: f32 = S8;
     pub const AVATAR: f32 = 18.0;
