@@ -19,24 +19,35 @@ pub const CLONE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30
 /// A repo's name everywhere: `host/owner/repo`, as `github.com/org/api`, whatever form its remote
 /// URL takes (`git@github.com:org/api.git`, `https://github.com/org/api`, `ssh://...`).
 pub fn normalize(url: &str) -> Option<String> {
+    normalize_with(url, |_| None)
+}
+
+/// `normalize`, an SSH remote's host first passed through `resolve`: an alias in `~/.ssh/config`
+/// (`github.com-work`, one per account) names the host it stands for.
+pub fn normalize_with(url: &str, resolve: impl Fn(&str) -> Option<String>) -> Option<String> {
     let url = url.trim();
-    let (host, path) = match url.split_once("://") {
+    let (host, path, ssh) = match url.split_once("://") {
         Some((scheme, rest)) => {
-            if !matches!(scheme.to_ascii_lowercase().as_str(), "https" | "http" | "ssh" | "git") {
+            let scheme = scheme.to_ascii_lowercase();
+            if !matches!(scheme.as_str(), "https" | "http" | "ssh" | "git") {
                 return None;
             }
             let (authority, path) = rest.split_once('/')?;
             // Credentials and a port are not the repo's name.
             let host = authority.rsplit('@').next()?.split(':').next()?;
-            (host, path)
+            (host, path, scheme == "ssh")
         }
         None => match url.split_once(':') {
             // scp-like: `git@github.com:org/api.git`.
-            Some((user_host, path)) if !user_host.contains('/') => (user_host.rsplit('@').next()?, path),
-            _ => url.split_once('/')?,
+            Some((user_host, path)) if !user_host.contains('/') => (user_host.rsplit('@').next()?, path, true),
+            _ => {
+                let (host, path) = url.split_once('/')?;
+                (host, path, false)
+            }
         },
     };
-    let host = host.to_ascii_lowercase();
+    let resolved = ssh.then(|| resolve(host)).flatten();
+    let host = resolved.as_deref().unwrap_or(host).to_ascii_lowercase();
     if !host.contains('.') || host.starts_with('.') {
         return None;
     }
@@ -47,6 +58,32 @@ pub fn normalize(url: &str) -> Option<String> {
         return None;
     }
     Some(format!("{host}/{}", segments.join("/")))
+}
+
+/// The host `ssh -G <alias>` says an alias stands for: its `hostname` line.
+fn ssh_hostname(said: &str) -> Option<String> {
+    said.lines().find_map(|line| line.strip_prefix("hostname ")).map(|host| host.trim().to_string())
+}
+
+/// What `host` stands for in this Mac's SSH config, as `ssh -G` reads it (`Include`, `Match` and
+/// wildcards with it); `None` when it is no alias, or ssh cannot say within `git::TIMEOUT`.
+fn ssh_alias(host: &str) -> Option<String> {
+    // An option, not a host: never handed to ssh as one.
+    if host.starts_with('-') {
+        return None;
+    }
+    let mut ssh = std::process::Command::new("ssh");
+    ssh.arg("-G").arg(host);
+    let out = crate::process::output_within(ssh, git::TIMEOUT).ok()??;
+    let real = ssh_hostname(&String::from_utf8_lossy(&out.stdout))?;
+    (out.status.success() && !real.eq_ignore_ascii_case(host)).then_some(real)
+}
+
+/// The repo a clone is of, by its `origin`, an SSH alias read as the host it stands for.
+pub fn origin_of(folder: &Path) -> Result<String, String> {
+    let origin = git::run(folder, &["remote", "get-url", "origin"])
+        .map_err(|e| format!("{} is not a clone with an origin: {e}", folder.display()))?;
+    Ok(normalize_with(&origin, ssh_alias).unwrap_or(origin))
 }
 
 /// Where each repo's clone is on this machine, by normalized URL.
@@ -190,9 +227,7 @@ fn default_base(clone: &Path) -> String {
 
 /// Remembers `folder` as this machine's clone of `repo`, once its `origin` says it is that repo.
 pub fn link(clones_path: &Path, repo: &str, folder: &Path) -> Result<(), String> {
-    let origin = git::run(folder, &["remote", "get-url", "origin"])
-        .map_err(|e| format!("{} is not a clone with an origin: {e}", folder.display()))?;
-    let is = normalize(&origin).unwrap_or(origin);
+    let is = origin_of(folder)?;
     if is != repo {
         return Err(format!("{} is {is}, not {repo}", folder.display()));
     }
@@ -288,6 +323,31 @@ pub fn save_clones(path: &Path, clones: &Clones) -> Result<(), StateFileError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ssh_alias_names_the_host_it_stands_for() {
+        let resolve = |host: &str| match host {
+            "github.com-xd4v" | "gh" => Some("github.com".to_string()),
+            _ => None,
+        };
+        let named = |url: &str| normalize_with(url, resolve);
+        assert_eq!(named("github.com-xd4v:xd4v/atelier.git").as_deref(), Some("github.com/xd4v/atelier"));
+        assert_eq!(named("git@gh:xd4v/atelier.git").as_deref(), Some("github.com/xd4v/atelier"), "dotless too");
+        assert_eq!(named("ssh://git@github.com-xd4v:22/xd4v/atelier").as_deref(), Some("github.com/xd4v/atelier"));
+        assert_eq!(
+            named("https://github.com-xd4v/xd4v/atelier").as_deref(),
+            Some("github.com-xd4v/xd4v/atelier"),
+            "https is no ssh"
+        );
+        assert_eq!(named("git@gitlab.com:org/api.git").as_deref(), Some("gitlab.com/org/api"), "no alias: as it is");
+    }
+
+    #[test]
+    fn ssh_says_the_host_an_alias_stands_for() {
+        let said = "user git\nhostname github.com\nport 22\nidentityfile ~/.ssh/id_xd4v\n";
+        assert_eq!(ssh_hostname(said).as_deref(), Some("github.com"));
+        assert_eq!(ssh_hostname("port 22\n"), None);
+    }
 
     #[test]
     fn every_form_of_a_remote_url_names_one_repo() {
