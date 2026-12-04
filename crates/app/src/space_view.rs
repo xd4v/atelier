@@ -29,7 +29,7 @@ use crate::terminal_view::{
 use crate::theme::{colour, layout, motion};
 use crate::vault_model::VaultModel;
 use atelier_core::agents::{Detail, Report};
-use atelier_core::protocol::{Code, Refusal, Reply, Response};
+use atelier_core::protocol::{Refusal, Reply, Response};
 
 actions!(
     space,
@@ -148,12 +148,8 @@ struct Saving {
 
 pub use atelier_core::socket::PANE_ENV;
 
-fn failed(why: String) -> Refusal {
-    Refusal::new(Code::Failed, why)
-}
-
 fn no_pane(pane: PaneId) -> Refusal {
-    failed(format!("there is no pane {} in this space", pane.0))
+    Refusal::failed(format!("there is no pane {} in this space", pane.0))
 }
 
 /// Where the answer to an agent's request goes (the socket's connection), once there is one.
@@ -504,6 +500,7 @@ impl SpaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Response {
+        runs::check_command(&command).map_err(Refusal::failed)?;
         let caller = caller.filter(|caller| self.panes.contains_key(caller));
         let now = Instant::now();
         if let Some(pane) = pane {
@@ -512,12 +509,17 @@ impl SpaceView {
             let busy =
                 terminal.read(cx).is_running() || self.runs.get(&pane).is_some_and(|entry| entry.run.ended.is_none());
             if busy {
-                return Err(failed(format!("pane {} is running something: wait for it, or run in a new pane", pane.0)));
+                return Err(Refusal::failed(format!(
+                    "pane {} is running something: wait for it, or run in a new pane",
+                    pane.0
+                )));
             }
             let mut run = Run::new(command.clone(), caller, now);
             run.shown = self.layout.panes().contains(&pane);
             terminal.update(cx, |terminal, cx| {
-                terminal.type_into(&format!("{command}\r"));
+                // What you had half typed at its prompt goes first (Ctrl-U, the shell's own kill-line),
+                // never joined to the command.
+                terminal.type_into(&format!("\u{15}{command}\r"));
                 terminal.set_run(Some(run.clone()), cx);
             });
             self.runs.insert(pane, AgentRun { run, made: false });
@@ -552,7 +554,7 @@ impl SpaceView {
                 self.runs.iter().filter(|(_, entry)| entry.made && !entry.run.shown && entry.run.ended.is_some());
             let Some(oldest) = ended_out_of_view.min_by_key(|(_, entry)| entry.run.started).map(|(pane, _)| *pane)
             else {
-                return Err(failed(format!(
+                return Err(Refusal::failed(format!(
                     "{} runs are going in this space: wait for one to end, or close one",
                     runs::MAX_RUNS
                 )));
@@ -604,7 +606,7 @@ impl SpaceView {
     pub fn wait_for_exit(&mut self, pane: PaneId, seconds: u64, answer: Answer, cx: &mut Context<Self>) {
         let Some(entry) = self.runs.get(&pane) else {
             let why = match self.panes.contains_key(&pane) {
-                true => failed(format!("nothing was run in pane {} with run", pane.0)),
+                true => Refusal::failed(format!("nothing was run in pane {} with run", pane.0)),
                 false => no_pane(pane),
             };
             return answer(Err(why));
@@ -646,7 +648,7 @@ impl SpaceView {
         let beside = caller.unwrap_or_else(|| self.layout.focused());
         let axis = if down { Axis::Column } else { Axis::Row };
         if !self.fits_beside(beside, axis) {
-            return Err(failed(format!("no room beside pane {}: close a pane first", beside.0)));
+            return Err(Refusal::failed(format!("no room beside pane {}: close a pane first", beside.0)));
         }
         let pane = self.layout.reserve();
         self.layout.place_beside(beside, pane, axis);
@@ -666,13 +668,13 @@ impl SpaceView {
         cx: &mut Context<Self>,
     ) -> Response {
         if caller == Some(pane) {
-            return Err(failed(format!("pane {} is your own: an agent never closes its own pane", pane.0)));
+            return Err(Refusal::failed(format!("pane {} is your own: an agent never closes its own pane", pane.0)));
         }
         if !self.panes.contains_key(&pane) && !self.files.contains_key(&pane) {
             return Err(no_pane(pane));
         }
         if self.layout.panes() == [pane] {
-            return Err(failed(format!("pane {} is the last in its space: it stays", pane.0)));
+            return Err(Refusal::failed(format!("pane {} is the last in its space: it stays", pane.0)));
         }
         self.close(pane, window, cx);
         Ok(Reply::Said { text: format!("closed pane {}", pane.0) })
@@ -2095,6 +2097,31 @@ mod tests {
         assert!(said(&wait(&space, ok, cx), cx).starts_with("ok"));
         turn_ends(&agents, cx);
         assert!(!space.read_with(cx, |space, _| space.layout.panes().contains(&ok)), "folded away");
+    }
+
+    #[gpui::test]
+    fn a_run_typed_into_a_pane_never_joins_what_you_half_typed(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, _agents, cx) = marking_space(&vault, cx);
+        let opened =
+            space.update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), false, None, window, cx));
+        let Ok(Reply::Pane { pane }) = opened else { panic!("{opened:?}") };
+        let terminal = space.read_with(cx, |space, _| space.panes[&pane].clone());
+        for _ in 0..300 {
+            settle_quick(cx);
+            if terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("ready")) {
+                break;
+            }
+        }
+        terminal.update(cx, |terminal, _| terminal.type_into("echo half"));
+        let ran = space.update_in(cx, |space, window, cx| space.run(None, Some(pane), "echo whole".into(), window, cx));
+        assert_eq!(ran, Ok(Reply::Pane { pane }));
+        assert!(said(&wait(&space, pane, cx), cx).starts_with("ok"));
+        let read = space.read_with(cx, |space, cx| space.read_pane(pane, 1, cx));
+        assert_eq!(read, Ok(Reply::Said { text: "whole".into() }), "not `halfecho whole`");
+        let several =
+            space.update_in(cx, |space, window, cx| space.run(None, None, "true\nrm -r x".into(), window, cx));
+        assert!(several.is_err_and(|refusal| refusal.message.contains("one line")));
     }
 
     #[gpui::test]

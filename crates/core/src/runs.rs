@@ -20,6 +20,22 @@ pub const MAX_READ_LINES: u64 = 1000;
 /// The longest `wait_for_exit` holds an agent's turn: past it, the agent hears the run goes on.
 pub const MAX_WAIT: Duration = Duration::from_secs(60);
 
+/// Whether `command` can be typed at a prompt as one command: one line, with no control
+/// characters (a newline would make it several, the run ending at the first; a Ctrl-D could end the
+/// shell). Why not, in words, if not.
+pub fn check_command(command: &str) -> Result<(), String> {
+    if command.trim().is_empty() {
+        return Err("the command is empty".into());
+    }
+    if command.contains(['\n', '\r']) {
+        return Err("a run is one line: join commands with && or ;".into());
+    }
+    match command.chars().find(|c| c.is_control() && *c != '\t') {
+        Some(c) => Err(format!("a run is typed as is: no control characters (U+{:04X})", c as u32)),
+        None => Ok(()),
+    }
+}
+
 /// How a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ended {
@@ -206,6 +222,16 @@ mod tests {
         let mut failed = Run::new("cargo clippy", None, start);
         failed.end(Some(101), start + secs(6.2));
         assert_eq!(failed.answer(start + secs(9.0), None), "failed \u{b7} exit 101 \u{b7} 6.2s");
+    }
+
+    #[test]
+    fn a_run_is_one_line_typed_as_is() {
+        assert_eq!(check_command("cargo test --workspace 2>&1 | tail -5"), Ok(()));
+        assert_eq!(check_command("echo 'caf\u{e9}'\t# a tab is typed"), Ok(()));
+        assert!(check_command("cargo build\ncargo test").is_err_and(|why| why.contains("one line")));
+        assert!(check_command("ls\r").is_err());
+        assert!(check_command("cat\u{4}").is_err_and(|why| why.contains("control")));
+        assert!(check_command("   ").is_err_and(|why| why.contains("empty")));
     }
 
     #[test]
