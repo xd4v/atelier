@@ -1,6 +1,8 @@
 # Notifications and the Dock: plan
 
-- **Status:** ready, once the development bundle is checked to get banners. Its needs are met:
+- **Status:** built (M5.6), as decisions.md §7 says under "As built"; to be checked on David's Mac
+  that the ad-hoc signed bundle gets banners. Settings › Notifications (the badge's switch, the
+  soft sound) waits on a drawing. Its needs are met:
   (1) agent states in the app (M3.2, over the socket of M3.1); (2) boards, tasks and spaces, for
   the `board · task` line and for "Open task" to land somewhere (M2.1, M2.3); (3) an `.app` bundle
   with a bundle identifier, as macOS delivers `UNUserNotificationCenter` banners only to bundled
