@@ -482,7 +482,7 @@ impl TerminalView {
     pub fn face(&self) -> crate::pane::Face {
         crate::pane::Face {
             label: self.header_name(),
-            dot: self.agent.as_ref().map(|agent| DotState::from(agent.report.lit())),
+            dot: self.agent.as_ref().map(DotState::of_agent),
             unsaved: false,
         }
     }
@@ -995,7 +995,7 @@ impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The pane's agent: its dot before the name, what it said at the right (`thinking`).
         let agent_dot = self.agent.as_ref().map(|agent| {
-            let state = DotState::from(agent.report.lit());
+            let state = DotState::of_agent(agent);
             let id = SharedString::from(format!("pane-agent-{}", cx.entity_id()));
             div().debug_selector(|| "pane-agent".into()).child(dot(state, id, cx.reduce_motion()))
         });

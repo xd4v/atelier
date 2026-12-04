@@ -22,6 +22,8 @@ pub struct AgentSession {
     pub session: String,
     /// Its config folder when not the default, to resume it there (`CLAUDE_CONFIG_DIR`, ...).
     pub profile: Option<String>,
+    /// Its last turn was over and seen: it comes back quiet, not waiting on you.
+    pub seen: bool,
 }
 
 impl AgentSession {
@@ -72,6 +74,9 @@ impl SavedSpace {
                 if let Some(profile) = &agent.profile {
                     said.push(("profile", Json::str(profile)));
                 }
+                if agent.seen {
+                    said.push(("seen", Json::Bool(true)));
+                }
                 fields.push(("agent".into(), Json::object(said)));
             }
             if saved.task_file {
@@ -111,6 +116,7 @@ impl SavedSpace {
                     harness: agent.get("harness")?.as_str()?.to_string(),
                     session: agent.get("session")?.as_str()?.to_string(),
                     profile: agent.get("profile").and_then(Json::as_str).map(String::from),
+                    seen: agent.get("seen") == Some(&Json::Bool(true)),
                 })
             });
             let cwd = entry.get("cwd").and_then(Json::as_str).map(PathBuf::from);
@@ -255,6 +261,7 @@ mod tests {
                     harness: "claude".into(),
                     session: "abc123".into(),
                     profile: Some("/Users/me/.claude-personal".into()),
+                    seen: true,
                 }),
                 task_file: false,
                 file: None,
@@ -350,6 +357,7 @@ mod tests {
     #[test]
     fn a_session_resumes_by_its_harness_s_own_command_in_its_profile() {
         let session = |harness: &str, profile: Option<&str>| AgentSession {
+            seen: false,
             harness: harness.into(),
             session: "5f1c-a2".into(),
             profile: profile.map(String::from),
@@ -366,9 +374,9 @@ mod tests {
             Some("PI_CODING_AGENT_DIR='/Users/me/my agents' pi --session 5f1c-a2"),
             "quoted for the shell"
         );
-        let odd = AgentSession { harness: "claude".into(), session: "x; rm -rf ~".into(), profile: None };
+        let odd = AgentSession { harness: "claude".into(), session: "x; rm -rf ~".into(), profile: None, seen: false };
         assert_eq!(odd.resume_command().as_deref(), Some("claude --resume 'x; rm -rf ~'"), "never run as code");
-        let quote = AgentSession { harness: "codex".into(), session: "it's".into(), profile: None };
+        let quote = AgentSession { harness: "codex".into(), session: "it's".into(), profile: None, seen: false };
         assert_eq!(quote.resume_command().as_deref(), Some("codex resume 'it'\\''s'"));
         assert_eq!(session("aider", None).resume_command(), None);
     }

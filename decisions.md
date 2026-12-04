@@ -277,12 +277,14 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 |---|---|---|
 | idle | hollow grey ring | Queued. No agent yet. |
 | thinking | lime, breathing slowly | An agent is working. |
-| waiting on you | blue | Done or stuck: your move (review, a question, a permission). |
+| waiting on you | blue | Stuck on you (a question, a permission), or its turn over and not seen yet: your move. |
 | signed off | solid dark grey | You signed. It goes quiet. |
 
 - **Lime only where an agent is working. Blue only where you can act.** Coral only for what failed.
 - Agents report their state through **`atl status working | waiting | done`**, called from their own hooks (§6, Settings → Agents). `TASK_ID` in the pane's env tells `atl` which task.
 - **A dot never moves a card.** `done` (Claude Code's `Stop`, which fires after every turn) turns the dot blue and nothing else. Moving a task to review is explicit (§9).
+- **Blue is unread.** A turn over is blue until you have seen it: its pane shown in the space on screen, the window active. Seen, the agent goes quiet, like a message read: its pane header keeps the hollow ring and says `done`, and nothing else shows it (no row dot, no sidebar dot, not in the status bar's count, not ⇧⌘U's). A turn that ends while you watch is seen as it ends. An agent stuck on you (a question, a permission) stays blue until you answer, seen or not. Its next turn over is unread again. A resumed agent comes back quiet if its last turn was seen (the space file keeps `seen`), else blue.
+- **An agent lives as long as the command it runs in.** When its shell is back at its prompt (`/exit`, ⌃D, shell integration's end of command), the agent is gone: its dot, its count and its header go, and it is not resumed on the next launch. The pane stays, a shell, and the next agent started in it is heard.
 - **`atl status` is a fast, silent no-op** (exit 0, no file written) when `TASK_ID` is unset or the app isn't running. The Claude Code hooks are global, so it runs in every Claude session on the machine, inside Atelier or not.
 - A task can have several agents; its meta line says so (`2 agents, 1 needs permission`). The sidebar shows one dot per live agent.
 - The status bar always says it app-wide: **"3 agents working · 4 waiting on you"**.

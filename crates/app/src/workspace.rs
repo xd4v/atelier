@@ -181,6 +181,8 @@ impl Workspace {
             }),
             cx.subscribe(&model, |workspace, _, entered: &Entered, cx| workspace.entered(entered, cx)),
             cx.subscribe(&model, |workspace, _, removed: &TaskRemoved, cx| workspace.forget_task(&removed.0, cx)),
+            // Another app in front, you are not looking; back, you are.
+            cx.observe_window_activation(window, |workspace, window, cx| workspace.look(window, cx)),
         ];
         let mut workspace = Workspace {
             model,
@@ -205,6 +207,19 @@ impl Workspace {
         };
         workspace.show(window, cx);
         workspace
+    }
+
+    /// What you are looking at, for the agents (decisions.md §7): the tabs shown in the space on
+    /// screen while the window is active. A turn over in one is seen, like a message read.
+    fn look(&self, window: &Window, cx: &mut Context<Self>) {
+        let Some(agents) = cx.try_global::<AgentsHandle>().map(|agents| agents.0.clone()) else { return };
+        let looking = match self.current() {
+            Location::Space(task) if window.is_window_active() => {
+                self.spaces.get(task).map(|space| (task.clone(), space.read(cx).shown_panes()))
+            }
+            _ => None,
+        };
+        agents.update(cx, |agents, cx| agents.look(looking, cx));
     }
 
     /// Where the window is.
@@ -820,6 +835,7 @@ impl Workspace {
                 }
             }
         }
+        self.look(window, cx);
         cx.notify();
     }
 
@@ -847,8 +863,11 @@ impl Workspace {
                 let store = Store { vault: root, task: task.clone() };
                 let model = workspace.model.clone();
                 let space = cx.new(|cx| SpaceView::reopen(None, store, model, loaded, env, window, cx));
-                // The status bar reads the space: it draws again when the space changes.
-                workspace._subscriptions.push(cx.observe(&space, |_, _, cx| cx.notify()));
+                // The status bar reads the space, and the agents what it shows: both follow it.
+                workspace._subscriptions.push(cx.observe_in(&space, window, |workspace, _, window, cx| {
+                    workspace.look(window, cx);
+                    cx.notify();
+                }));
                 let rung = task.clone();
                 workspace._subscriptions.push(cx.subscribe(&space, move |workspace, _, _: &Rang, cx| {
                     // Heard while you look at the space: nothing to say.
@@ -1597,6 +1616,42 @@ mod tests {
             let board = w.board().read(cx);
             board.columns().iter().flat_map(|c| c.rows.iter()).find(|r| r.id.as_str() == id).unwrap().meta.clone()
         })
+    }
+
+    #[gpui::test]
+    fn a_turn_over_is_seen_in_the_space_you_look_at_and_waits_while_you_are_away(cx: &mut TestAppContext) {
+        use atelier_core::agents::Report;
+        let vault = TempDir::vault(FILES);
+        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
+        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
+        let (_workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let turn = |cx: &mut VisualTestContext| {
+            agents.update(cx, |agents, cx| {
+                for report in [Report::Working, Report::Done] {
+                    agents.report(&task("drag-cards"), PaneId(0), report, std::time::SystemTime::now(), cx).unwrap();
+                }
+            });
+            settle(cx);
+        };
+        let waiting = |cx: &mut VisualTestContext| agents.read_with(cx, |agents, _| agents.agents().counts().1);
+        // In front, as a window you just opened is.
+        cx.update(|window, _| window.activate_window());
+        settle(cx);
+        turn(cx);
+        assert_eq!(waiting(cx), 0, "ended before your eyes: seen");
+        cx.deactivate_window();
+        turn(cx);
+        assert_eq!(waiting(cx), 1, "another app in front: it waits on you");
+        cx.update(|window, _| window.activate_window());
+        settle(cx);
+        assert_eq!(waiting(cx), 0, "back: seen");
+        cx.simulate_keystrokes("cmd-[");
+        settle(cx);
+        turn(cx);
+        assert_eq!(waiting(cx), 1, "on the board: it waits on you");
+        cx.simulate_keystrokes("cmd-]");
+        settle(cx);
+        assert_eq!(waiting(cx), 0, "its space open again: seen");
     }
 
     #[gpui::test]

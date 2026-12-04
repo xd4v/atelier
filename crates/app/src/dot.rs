@@ -3,7 +3,7 @@
 
 use gpui::{Animation, AnimationExt, AnyElement, ElementId, IntoElement, Rgba, Styled, div, px};
 
-use atelier_core::agents::Lit;
+use atelier_core::agents::{Agent, Lit};
 
 use crate::theme::colour;
 use crate::theme::motion::BREATH_FLOOR;
@@ -15,7 +15,7 @@ pub enum DotState {
     Idle,
     /// An agent is working: lime, breathing slowly.
     Thinking,
-    /// Done or stuck, your move: blue.
+    /// Stuck on you, or its turn over and not seen yet: your move, blue.
     Waiting,
     /// You signed. It goes quiet: solid dark grey.
     Signed,
@@ -28,6 +28,13 @@ impl From<Lit> for DotState {
             Lit::Working => DotState::Thinking,
             Lit::Waiting => DotState::Waiting,
         }
+    }
+}
+
+impl DotState {
+    /// A pane's agent: lit as it says, or, its turn over and seen, the quiet ring.
+    pub fn of_agent(agent: &Agent) -> DotState {
+        agent.lit().map_or(DotState::Idle, DotState::from)
     }
 }
 
@@ -104,6 +111,17 @@ mod tests {
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
+    }
+
+    #[test]
+    fn a_pane_s_agent_seen_done_is_the_quiet_ring() {
+        let mut agents = atelier_core::agents::Agents::default();
+        let (task, pane) = (atelier_core::task::TaskId::parse("a").unwrap(), atelier_core::space::PaneId(0));
+        let state = |agents: &atelier_core::agents::Agents| DotState::of_agent(agents.of_pane(&task, pane).unwrap());
+        agents.report(&task, pane, atelier_core::agents::Report::Done, std::time::SystemTime::now());
+        assert_eq!(state(&agents), DotState::Waiting);
+        agents.look(&task, &[pane]);
+        assert_eq!(state(&agents), DotState::Idle);
     }
 
     #[test]

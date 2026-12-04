@@ -305,6 +305,8 @@ pub struct Agent {
     /// Its commands running now, oldest first, each since when: several at once when it runs
     /// them in parallel. `command` is the latest.
     pub commands: Vec<(String, SystemTime)>,
+    /// Whether you have seen what it last said: its pane on screen since.
+    pub seen: bool,
 }
 
 impl Agent {
@@ -320,6 +322,20 @@ impl Agent {
     /// Whether what it waits on is a permission, as its own words say.
     pub fn asks_permission(&self) -> bool {
         self.report == Report::NeedsYou && self.message.as_deref().is_some_and(|message| message.contains("permission"))
+    }
+
+    /// Its dot: lime while it works, blue while it waits on you: stuck on you until you answer,
+    /// its turn over until you have seen it; then unlit, quiet, like a message read.
+    pub fn lit(&self) -> Option<Lit> {
+        match self.report {
+            Report::Done if self.seen => None,
+            report => Some(report.lit()),
+        }
+    }
+
+    /// Whether it waits on you (blue).
+    pub fn waits(&self) -> bool {
+        self.lit() == Some(Lit::Waiting)
     }
 
     /// Its command, as a running one is said.
@@ -474,10 +490,11 @@ impl Agents {
             asked: None,
             cwd: None,
             commands: Vec::new(),
+            seen: false,
         });
         let mut reported = Reported::default();
         if agent.report != report {
-            (agent.report, agent.since) = (report, at);
+            (agent.report, agent.since, agent.seen) = (report, at, false);
         }
         agent.harness = detail.harness.clone().or(agent.harness);
         agent.session = detail.session.clone().or(agent.session);
@@ -549,6 +566,22 @@ impl Agents {
         reported
     }
 
+    /// You are looking at `panes` of `task`: a turn over in one of them is seen, and goes quiet.
+    /// What stops to ask you stays until you answer. Whether anything shown changed.
+    pub fn look(&mut self, task: &TaskId, panes: &[PaneId]) -> bool {
+        let mut changed = false;
+        for pane in panes {
+            if let Some(agent) = self.panes.get_mut(&(task.clone(), *pane))
+                && agent.report == Report::Done
+                && !agent.seen
+            {
+                agent.seen = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// A pane closed, or its program ended: its agent goes. Whether there was one.
     pub fn forget(&mut self, task: &TaskId, pane: PaneId) -> bool {
         let ran = self.running.remove(&(task.clone(), pane)).is_some();
@@ -604,9 +637,10 @@ impl Agents {
         Some((pane, agent.harness.as_deref(), agent.since))
     }
 
+    /// A task's agents that show: one quiet (its turn over and seen) says nothing on its row.
     pub fn of_task(&self, task: &TaskId) -> TaskAgents {
         let mut counted = TaskAgents::default();
-        for (_, agent) in self.task_range(task) {
+        for (_, agent) in self.task_range(task).filter(|(_, agent)| agent.lit().is_some()) {
             match agent.report {
                 Report::Working => counted.working += 1,
                 Report::NeedsYou => {
@@ -625,8 +659,8 @@ impl Agents {
     pub fn dots_by<K: Ord>(&self, group: impl Fn(&TaskId) -> Option<K>) -> BTreeMap<K, Vec<Lit>> {
         let mut dots: BTreeMap<K, Vec<Lit>> = BTreeMap::new();
         for ((task, _), agent) in &self.panes {
-            if let Some(key) = group(task) {
-                dots.entry(key).or_default().push(agent.report.lit());
+            if let (Some(key), Some(lit)) = (group(task), agent.lit()) {
+                dots.entry(key).or_default().push(lit);
             }
         }
         for lits in dots.values_mut() {
@@ -637,8 +671,8 @@ impl Agents {
 
     /// App-wide: agents working, and agents waiting on you.
     pub fn counts(&self) -> (usize, usize) {
-        let waiting = self.panes.values().filter(|agent| agent.report.waits()).count();
-        (self.panes.len() - waiting, waiting)
+        let count = |lit| self.panes.values().filter(|agent| agent.lit() == Some(lit)).count();
+        (count(Lit::Working), count(Lit::Waiting))
     }
 
     /// The task to go to next for what waits on you (⇧⌘U), and its pane that has waited longest:
@@ -648,7 +682,7 @@ impl Agents {
         // Each task once, by its longest-waiting agent: (since, task, pane).
         let mut longest: BTreeMap<&TaskId, (SystemTime, PaneId)> = BTreeMap::new();
         for ((task, pane), agent) in &self.panes {
-            if agent.report.waits() {
+            if agent.waits() {
                 let entry = longest.entry(task).or_insert((agent.since, *pane));
                 *entry = (*entry).min((agent.since, *pane));
             }
@@ -729,6 +763,7 @@ mod tests {
             asked: None,
             cwd: None,
             commands: Vec::new(),
+            seen: false,
         };
         assert_eq!(agent.words(), "needs permission");
     }
@@ -1098,6 +1133,41 @@ mod tests {
         agents.report_with(&a, pane, Report::NeedsYou, said(None, Some("needs your permission")), at(40));
         assert!(agents.answered(&a, pane, at(41)).changed);
         assert_eq!(agents.of_pane(&a, pane).unwrap().command, None);
+    }
+
+    #[test]
+    fn a_turn_over_you_have_seen_goes_quiet_until_the_next() {
+        let mut agents = Agents::default();
+        let (a, pane) = (task("a"), PaneId(0));
+        agents.report(&a, pane, Report::Done, at(1));
+        agents.report(&task("elsewhere"), PaneId(0), Report::Done, at(2));
+        assert!(!agents.look(&a, &[PaneId(1)]), "another pane: nothing seen");
+        assert_eq!(agents.counts(), (0, 2));
+        assert!(agents.look(&a, &[PaneId(1), pane]));
+        let quiet = agents.of_pane(&a, pane).unwrap();
+        assert_eq!((quiet.lit(), quiet.words()), (None, "done"), "unlit, its header still says it");
+        assert_eq!(agents.counts(), (0, 1), "waits on you no more");
+        assert_eq!((agents.of_task(&a).lit(), agents.of_task(&a).words()), (None, None), "its row goes quiet");
+        assert_eq!(agents.dots_by(|_| Some(())).get(&()).map(Vec::len), Some(1), "only the other's dot");
+        assert_eq!(agents.next_waiting(None), Some((task("elsewhere"), PaneId(0))));
+        assert!(!agents.look(&a, &[pane]), "seen once");
+        agents.report(&a, pane, Report::Done, at(3));
+        assert_eq!(agents.of_pane(&a, pane).unwrap().lit(), None, "said again: nothing new");
+        agents.report(&a, pane, Report::Working, at(4));
+        assert_eq!(agents.of_pane(&a, pane).unwrap().lit(), Some(Lit::Working));
+        assert!(!agents.look(&a, &[pane]), "a working agent is not waiting to be seen");
+        agents.report(&a, pane, Report::Done, at(5));
+        assert_eq!(agents.of_pane(&a, pane).unwrap().lit(), Some(Lit::Waiting), "a new turn over: unseen");
+    }
+
+    #[test]
+    fn what_asks_you_stays_blue_until_answered_seen_or_not() {
+        let mut agents = Agents::default();
+        let a = task("a");
+        agents.report(&a, PaneId(0), Report::NeedsYou, at(1));
+        assert!(!agents.look(&a, &[PaneId(0)]));
+        assert_eq!(agents.of_pane(&a, PaneId(0)).unwrap().lit(), Some(Lit::Waiting));
+        assert_eq!(agents.counts(), (0, 1));
     }
 
     #[test]

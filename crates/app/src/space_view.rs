@@ -1009,6 +1009,11 @@ impl SpaceView {
         }
     }
 
+    /// The terminals in view: each pane's shown tab, when it is one.
+    pub fn shown_panes(&self) -> Vec<PaneId> {
+        self.layout.shown().into_iter().filter(|pane| self.panes.contains_key(pane)).collect()
+    }
+
     /// The focused pane's terminal, which takes the keyboard.
     pub fn focused_terminal(&self) -> Option<&Entity<TerminalView>> {
         self.panes.get(&self.layout.focused())
@@ -1066,6 +1071,13 @@ impl SpaceView {
                     space.log_command(pane, source, ran, cx);
                 }
                 space.command_ended(pane, command.exit, cx);
+                // Its shell is back at its prompt: the agent it ran (`claude`, `pi`) has quit, and
+                // is not brought back. What an agent runs itself never reaches this shell.
+                space.agents.remove(&pane);
+                if let (Some(task), Some(agents)) = (space.task.clone(), cx.try_global::<AgentsHandle>()) {
+                    let agents = agents.0.clone();
+                    agents.update(cx, |agents, cx| agents.quit(&task, pane, cx));
+                }
             }),
             cx.subscribe(&terminal, move |space, _, _: &Interrupted, cx| space.interrupted(pane, cx)),
             cx.subscribe(&terminal, move |space, _, changed: &RunningChanged, cx| {
@@ -1115,8 +1127,13 @@ impl SpaceView {
             if let Some(agent) = &agent
                 && let (Some(harness), Some(session)) = (&agent.harness, &agent.session)
             {
-                let session =
-                    AgentSession { harness: harness.clone(), session: session.clone(), profile: agent.profile.clone() };
+                let session = AgentSession {
+                    harness: harness.clone(),
+                    session: session.clone(),
+                    profile: agent.profile.clone(),
+                    // Its turn over and seen: it comes back quiet.
+                    seen: agent.lit().is_none(),
+                };
                 self.agents.insert(pane, session);
             }
             // Its turn is over: what it ran folds away.
@@ -1175,6 +1192,10 @@ impl SpaceView {
             agents.update(cx, |agents, cx| {
                 // The pane is open: noted.
                 let _ = agents.report_with(&task, pane, Report::Done, detail, std::time::SystemTime::now(), cx);
+                // Nothing new since you saw its turn: it comes back quiet.
+                if agent.seen {
+                    agents.saw(&task, pane, cx);
+                }
             });
         }
     }
@@ -2865,12 +2886,70 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_agent_ends_with_the_command_it_ran_in_and_is_not_resumed(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        with_keymap(cx);
+        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
+        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
+        // A shell running `pi` until it quits, then back at its prompt.
+        let script = "printf '\\033]133;C;cmdline_url=pi\\007'; sleep 0.5; printf '\\033]133;D;0\\007'; sleep 30";
+        let program = Some(("/bin/sh".to_string(), vec!["-c".into(), script.into()]));
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let model = model(cx, &vault.0);
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+        });
+        agents.update(cx, |agents, cx| {
+            let pi = Detail { harness: Some("pi".into()), session: Some("s1".into()), ..Detail::default() };
+            agents.report_with(&task(), PaneId(0), Report::Done, pi, SystemTime::now(), cx).unwrap()
+        });
+        settle_quick(cx);
+        assert!(space.read_with(cx, |space, _| space.agents.contains_key(&PaneId(0))), "kept to resume");
+        let before = panes(&space, cx).len();
+        let gone = |cx: &mut VisualTestContext| {
+            agents.read_with(cx, |agents, _| agents.agents().of_pane(&task(), PaneId(0)).is_none())
+        };
+        for _ in 0..300 {
+            settle_quick(cx);
+            if gone(cx) {
+                break;
+            }
+        }
+        assert!(gone(cx), "pi quit: its agent is gone");
+        assert_eq!(panes(&space, cx).len(), before, "its shell stays");
+        let pi = Detail { harness: Some("pi".into()), ..Detail::default() };
+        let again = agents.update(cx, |agents, cx| {
+            agents.report_with(&task(), PaneId(0), Report::Working, pi, SystemTime::now(), cx)
+        });
+        assert!(again.is_ok(), "the next agent in that shell is heard");
+        assert!(space.read_with(cx, |space, _| !space.agents.contains_key(&PaneId(0))), "nothing to resume");
+    }
+
+    #[gpui::test]
     fn an_agent_comes_back_by_its_own_resume_command_waiting_on_you(cx: &mut TestAppContext) {
+        let (agent, _) = resumed(cx, false);
+        assert_eq!(agent.report, atelier_core::agents::Report::Done, "back blue: your move");
+        assert!(agent.waits());
+        assert_eq!(agent.session.as_deref(), Some("abc123"));
+    }
+
+    #[gpui::test]
+    fn an_agent_whose_turn_you_had_seen_comes_back_quiet_and_stays_so(cx: &mut TestAppContext) {
+        let (agent, kept) = resumed(cx, true);
+        assert_eq!((agent.report, agent.lit()), (atelier_core::agents::Report::Done, None));
+        assert!(kept.is_some_and(|kept| kept.seen), "saved seen again");
+    }
+
+    /// A space reopened with an agent to resume, its last turn seen or not: the agent as it comes
+    /// back, and the session the space keeps for it.
+    fn resumed(cx: &mut TestAppContext, seen: bool) -> (atelier_core::agents::Agent, Option<AgentSession>) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         let agent = AgentSession {
             harness: "claude".into(),
             session: "abc123".into(),
             profile: Some("/Users/me/.claude-personal".into()),
+            seen,
         };
         let pane = SavedPane { agent: Some(agent), ..SavedPane::default() };
         let saved = SavedSpace { layout: Layout::default(), panes: [(PaneId(0), pane)].into() };
@@ -2894,9 +2973,9 @@ mod tests {
         }
         // `cat` shows what was typed into it, as a shell would run it.
         assert!(terminal.read_with(cx, |terminal, _| terminal.screen_text().contains(typed)));
+        settle_quick(cx);
         let agent = agents.read_with(cx, |agents, _| agents.agents().of_pane(&task(), PaneId(0)).cloned()).unwrap();
-        assert_eq!(agent.report, atelier_core::agents::Report::Done, "back blue: your move");
-        assert_eq!(agent.session.as_deref(), Some("abc123"));
+        (agent, space.read_with(cx, |space, _| space.agents.get(&PaneId(0)).cloned()))
     }
 
     #[gpui::test]

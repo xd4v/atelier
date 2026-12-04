@@ -30,6 +30,8 @@ pub struct AgentsModel {
     /// The vault's files agents wrote through their tools, by path, with who: committed under
     /// their name (decisions.md §12), forgotten once committed.
     writes: HashMap<String, String>,
+    /// The panes you are looking at: a space's shown tabs, in the active window.
+    looking: Option<(TaskId, Vec<PaneId>)>,
 }
 
 /// The app's one model of agents.
@@ -62,9 +64,37 @@ impl AgentsModel {
     /// A pane closed or its program ended: its agent goes with it.
     pub fn closed(&mut self, task: &TaskId, pane: PaneId, cx: &mut Context<Self>) {
         self.live.remove(&(task.clone(), pane));
+        self.quit(task, pane, cx);
+    }
+
+    /// The agent in a pane quit (its shell is back at its prompt): it goes; the pane stays open.
+    pub fn quit(&mut self, task: &TaskId, pane: PaneId, cx: &mut Context<Self>) {
         if self.agents.forget(task, pane) {
             cx.notify();
         }
+    }
+
+    /// What you are looking at now (`None`: no space, or the window is not active): a turn over
+    /// in it is seen, now and as it ends.
+    pub fn look(&mut self, looking: Option<(TaskId, Vec<PaneId>)>, cx: &mut Context<Self>) {
+        self.looking = looking;
+        if let Some((task, panes)) = &self.looking
+            && self.agents.look(task, panes)
+        {
+            cx.notify();
+        }
+    }
+
+    /// You saw what `pane`'s agent said last, before (a session resumed).
+    pub fn saw(&mut self, task: &TaskId, pane: PaneId, cx: &mut Context<Self>) {
+        if self.agents.look(task, &[pane]) {
+            cx.notify();
+        }
+    }
+
+    /// Whether you are looking at `pane` of `task`.
+    fn looks_at(&self, task: &TaskId, pane: PaneId) -> bool {
+        self.looking.as_ref().is_some_and(|(looked, panes)| looked == task && panes.contains(&pane))
     }
 
     /// You answered the permission prompt in a pane (Enter): its agent works again.
@@ -120,7 +150,11 @@ impl AgentsModel {
         if !self.live.contains(&(task.clone(), pane)) {
             return Err(Refusal::failed(format!("no pane {} of {task} is open in this Atelier", pane.0)));
         }
-        let reported = self.agents.report_with(task, pane, report, detail, at);
+        let mut reported = self.agents.report_with(task, pane, report, detail, at);
+        // A turn that ends before your eyes is seen as it ends.
+        if self.looks_at(task, pane) {
+            reported.changed |= self.agents.look(task, &[pane]);
+        }
         self.tell(task, pane, reported, cx);
         Ok(Reply::Noted)
     }
@@ -229,6 +263,28 @@ mod tests {
             model.closed(&task(), PaneId(1), cx);
             assert_eq!(model.agents().counts(), (0, 0));
             assert!(model.report(&task(), PaneId(1), Report::Done, now, cx).is_err(), "closed: no longer");
+        });
+    }
+
+    #[gpui::test]
+    fn a_turn_ending_where_you_look_is_seen_and_one_elsewhere_once_you_look(cx: &mut TestAppContext) {
+        let model = cx.new(|_| AgentsModel::default());
+        let now = SystemTime::now();
+        model.update(cx, |model, cx| {
+            for pane in [PaneId(0), PaneId(1)] {
+                model.opened(&task(), pane);
+                model.report(&task(), pane, Report::Working, now, cx).unwrap();
+            }
+            model.look(Some((task(), vec![PaneId(0)])), cx);
+            model.report(&task(), PaneId(0), Report::Done, now, cx).unwrap();
+            model.report(&task(), PaneId(1), Report::Done, now, cx).unwrap();
+            assert_eq!(model.agents().counts(), (0, 1), "the one you watched end is seen");
+            model.look(None, cx);
+            model.report(&task(), PaneId(0), Report::Working, now, cx).unwrap();
+            model.report(&task(), PaneId(0), Report::Done, now, cx).unwrap();
+            assert_eq!(model.agents().counts(), (0, 2), "away: both wait on you");
+            model.look(Some((task(), vec![PaneId(0), PaneId(1)])), cx);
+            assert_eq!(model.agents().counts(), (0, 0), "looked at: seen");
         });
     }
 }
