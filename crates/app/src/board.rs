@@ -407,6 +407,17 @@ impl Render for BoardView {
                     .size_full(),
                 )
         });
+        // What scrolls sideways clips, so it reaches past the columns by as much as a selected
+        // row's ring does, and is padded back in: the first and last columns' rings stay whole.
+        let outset = px(layout::ROW_SELECTED_OUTSET + layout::HAIRLINE);
+        let scroll = div()
+            .id("board-scroll")
+            .debug_selector(|| "board-scroll".into())
+            .flex_1()
+            .h_full()
+            .mx(-outset)
+            .overflow_x_scroll()
+            .child(div().h_full().min_w_full().px(outset).flex().gap(px(layout::COLUMN_GAP)).children(columns));
         div()
             .id("board")
             .key_context("Board")
@@ -445,10 +456,10 @@ impl Render for BoardView {
             .on_action(cx.listener(|view, _: &MoveTaskLeft, _, cx| view.move_hovered(Side::Left, cx)))
             .on_action(cx.listener(|view, _: &MoveTaskRight, _, cx| view.move_hovered(Side::Right, cx)))
             .size_full()
-            .overflow_x_scroll()
+            .flex()
             .text_size(px(text::META))
             .line_height(relative(text::LINE_HEIGHT))
-            .child(div().h_full().min_w_full().flex().gap(px(layout::COLUMN_GAP)).children(columns))
+            .child(scroll)
             .children(menu)
     }
 }
@@ -972,6 +983,14 @@ mod tests {
         cx.simulate_keystrokes("down");
         drawn(cx);
         assert_eq!(selected(&view, cx).as_deref(), Some(first.as_str()), "the first arrow: the first task");
+        // The first column's ring and the last's are whole: what scrolls sideways (and clips)
+        // reaches past the columns by as much as a ring does.
+        let scroll = bounds(cx, "board-scroll");
+        let outset = px(layout::ROW_SELECTED_OUTSET + layout::HAIRLINE);
+        assert!(scroll.left() <= bounds(cx, "column-0").left() - outset, "{scroll:?}");
+        let last = view.read_with(cx, |view, _| view.columns.len() - 1);
+        let last = bounds(cx, Box::leak(format!("column-{last}").into_boxed_str()));
+        assert!(scroll.right() >= last.right() + outset, "{scroll:?} {last:?}");
         // As the menu's ringed row: 8 px past the column on each side, the text where it was.
         let ring = cx.debug_bounds("selected-ring").expect("drawn");
         let column = bounds(cx, "column-0");
