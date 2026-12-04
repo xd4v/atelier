@@ -67,9 +67,6 @@ impl AgentsModel {
         at: SystemTime,
         cx: &mut Context<Self>,
     ) -> Response {
-        if !self.live.contains(&(task.clone(), pane)) {
-            return Err(Refusal::new(Code::Failed, format!("no pane {} of {task} is open in this Atelier", pane.0)));
-        }
         self.report_with(task, pane, report, Detail::default(), at, cx)
     }
 
@@ -84,7 +81,7 @@ impl AgentsModel {
         cx: &mut Context<Self>,
     ) -> Response {
         if !self.live.contains(&(task.clone(), pane)) {
-            return Err(Refusal::new(Code::Failed, format!("no pane {} of {task} is open in this Atelier", pane.0)));
+            return Err(Refusal::failed(format!("no pane {} of {task} is open in this Atelier", pane.0)));
         }
         if self.agents.report_with(task, pane, report, detail, at) {
             cx.notify();
@@ -122,7 +119,7 @@ pub fn serve(socket: &AppSocket, agents: Entity<AgentsModel>, cx: &mut App) {
                         let (request, answer) = asked.into_parts();
                         let live =
                             cx.update(|cx| cx.try_global::<Live>().map(|live| (live.window, live.workspace.clone())));
-                        let no_window = || Err(Refusal::new(Code::Failed, "Atelier has no window open for it"));
+                        let no_window = || Err(Refusal::failed("Atelier has no window open for it"));
                         let Some((window, workspace)) = live else {
                             answer(no_window());
                             continue;

@@ -370,7 +370,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         use atelier_core::protocol::{Code, Refusal, Reply, Request};
-        let failed = |why: String| Err(Refusal::new(Code::Failed, why));
+        let failed = |why: String| Err(Refusal::failed(why));
         let task = match &request {
             Request::Run { task, .. }
             | Request::WaitForExit { task, .. }

@@ -276,6 +276,11 @@ impl Refusal {
     pub fn new(code: Code, message: impl Into<String>) -> Refusal {
         Refusal { code, message: message.into() }
     }
+
+    /// Understood, and could not be done: why, in words a person (or an agent) acts on.
+    pub fn failed(message: impl Into<String>) -> Refusal {
+        Refusal::new(Code::Failed, message)
+    }
 }
 
 impl fmt::Display for Refusal {

@@ -185,9 +185,9 @@ fn answer(request: Request, inbox: &Inbox) -> Response {
             let (reply, answered) = mpsc::sync_channel(1);
             inbox.asked.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(Asked { request, reply });
             inbox.wakeup.signal();
-            answered.recv_timeout(wait_for(&request_waits)).unwrap_or_else(|_| {
-                Err(Refusal::new(Code::Failed, "Atelier did not get to it: its window is busy or stuck"))
-            })
+            answered
+                .recv_timeout(wait_for(&request_waits))
+                .unwrap_or_else(|_| Err(Refusal::failed("Atelier did not get to it: its window is busy or stuck")))
         }
     }
 }
