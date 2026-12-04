@@ -121,8 +121,7 @@ struct Saving {
     last_write: Arc<Mutex<u64>>,
 }
 
-/// The variable that tells a program which pane it runs in (`atl status`).
-pub const PANE_ENV: &str = "ATELIER_PANE";
+pub use atelier_core::socket::PANE_ENV;
 
 /// A program in one of the space's panes rang the bell.
 pub struct Rang;

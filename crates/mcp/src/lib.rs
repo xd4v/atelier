@@ -3,6 +3,7 @@
 //! (no SDK: a handful of methods), and turns each tool call into the same `core::actions::Action`
 //! `atl` runs: an agent and a person get the same vault and the same answers.
 
+mod live;
 mod tools;
 
 use std::io::{self, BufRead, Read, Write};
@@ -18,7 +19,9 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 const INSTRUCTIONS: &str = "Atelier keeps tasks as markdown files on boards (columns such as todo, \
 doing, review, done). Use these tools to read and change them; in an Atelier pane, `task` defaults \
 to the pane's own task. When the task is finished, call update_task with status review and a summary \
-of what you did: it goes to the task's work log for the person to sign off.";
+of what you did: it goes to the task's work log for the person to sign off. For anything that may \
+take more than a few seconds (builds, tests, servers), use run: it runs in a pane the person can \
+see, and wait_for_exit tells you how it ended.";
 
 /// JSON-RPC's error codes.
 const PARSE_ERROR: i64 = -32700;
@@ -63,11 +66,18 @@ pub struct Server {
     today: Box<dyn Fn() -> String>,
     /// The task of the pane the agent runs in (`TASK_ID`): a tool's `task` when it names none.
     here: Option<String>,
+    /// The running app, for the live tools.
+    app: Option<live::App>,
 }
 
 impl Server {
     pub fn new(root: PathBuf, today: impl Fn() -> String + 'static, here: Option<String>) -> Server {
-        Server { root, today: Box::new(today), here }
+        Server { root, today: Box::new(today), here, app: None }
+    }
+
+    /// Reaches the running app at `socket`, for the live tools, from the agent's `pane`.
+    pub fn with_app(self, socket: PathBuf, pane: Option<atelier_core::space::PaneId>) -> Server {
+        Server { app: Some(live::App { socket, pane }), ..self }
     }
 
     /// Answers one line from the agent: the line to send back, none for a notification.
@@ -98,7 +108,7 @@ impl Server {
             "tools/list" => ok(id, tools::list()),
             "tools/call" => {
                 let today = (self.today)();
-                match tools::call(params, &self.root, &today, self.here.as_deref()) {
+                match tools::call(params, &self.root, &today, self.here.as_deref(), self.app.as_ref()) {
                     Ok(result) => ok(id, result),
                     Err((code, why)) => error(id, code, &why),
                 }

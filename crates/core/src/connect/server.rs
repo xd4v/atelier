@@ -11,8 +11,8 @@ use crate::json::Json;
 pub const NAME: &str = "atelier";
 
 /// What a pane's agent passes to the server, which Codex filters out unless told: the pane's task,
-/// and the vault it is in.
-pub const PASSED: [&str; 2] = ["TASK_ID", "ATELIER_VAULT"];
+/// the vault it is in, the pane itself and the app it is in (the live tools).
+pub const PASSED: [&str; 4] = ["TASK_ID", "ATELIER_VAULT", "ATELIER_PANE", "ATELIER_SOCKET"];
 
 /// Said when an `atelier` server is not ours.
 pub const NOT_OURS: &str = "a server named `atelier` that is not Atelier's is there: Atelier left it as it is";
@@ -254,7 +254,10 @@ mod tests {
         assert!(ours.contains("[mcp_servers.atelier]\n"), "{ours}");
         assert!(ours.contains(&format!("command = \"{ATL}\"\n")), "{ours}");
         assert!(ours.contains("args = [\"mcp\"]\n"));
-        assert!(ours.contains("env_vars = [\"TASK_ID\", \"ATELIER_VAULT\"]\n"), "the pane's task and vault reach it");
+        assert!(
+            ours.contains("env_vars = [\"TASK_ID\", \"ATELIER_VAULT\", \"ATELIER_PANE\", \"ATELIER_SOCKET\"]\n"),
+            "the pane's task, vault, pane and app reach it"
+        );
         assert!(ours.contains("default_tools_approval_mode = \"approve\"\n"), "trusted (David)");
         assert_eq!(toml_state(Some(&added), atl()), Ok(Hooked::Yes));
         assert_eq!(add_toml(Some(&added), atl()).unwrap(), added, "twice is once");

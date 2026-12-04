@@ -123,7 +123,13 @@ fn it_lists_the_file_tools_each_with_what_it_takes() {
             "create_task",
             "update_task",
             "append_log",
-            "add_decision"
+            "add_decision",
+            "run",
+            "wait_for_exit",
+            "read_pane",
+            "open_pane",
+            "close_pane",
+            "open_space"
         ]
     );
     for tool in &tools {
@@ -256,4 +262,120 @@ fn it_serves_a_line_each_way_and_a_line_too_long_does_not_stop_it() {
     assert_eq!(lines[0].get("id"), Some(&Json::Int(1)));
     assert_eq!(lines[1].get("error").and_then(|e| e.get("code")).and_then(Json::as_i64), Some(-32600), "too long");
     assert_eq!(lines[2].get("id"), Some(&Json::Int(2)), "and on with the next");
+}
+
+/// A stand-in for the running app on a socket of its own: hears each request, answers it from
+/// `answers` in turn, and gives back what it heard once a ping says the test is done.
+fn fake_app(
+    name: &str,
+    answers: Vec<atelier_core::protocol::Response>,
+) -> (PathBuf, std::thread::JoinHandle<Vec<atelier_core::protocol::Request>>) {
+    use atelier_core::protocol::Request;
+    use atelier_core::socket;
+    let dir = PathBuf::from(format!("/tmp/atl-mcp-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.sock");
+    let listener = socket::listen(&path).unwrap();
+    let heard = std::thread::spawn(move || {
+        let mut answers = answers.into_iter();
+        let mut heard = Vec::new();
+        loop {
+            let mut stream = listener.accept().unwrap();
+            let request = socket::read_request(&mut stream).unwrap();
+            if request == Request::Ping {
+                socket::answer(&mut stream, &Ok(atelier_core::protocol::Reply::Noted)).unwrap();
+                return heard;
+            }
+            socket::answer(&mut stream, &answers.next().expect("an answer for each request")).unwrap();
+            heard.push(request);
+        }
+    });
+    (path, heard)
+}
+
+fn done(path: &std::path::Path) {
+    let _ = atelier_core::socket::call(path, &atelier_core::protocol::Request::Ping, std::time::Duration::from_secs(2));
+}
+
+#[test]
+fn an_agent_runs_a_command_beside_its_pane_and_waits_for_it() {
+    use atelier_core::protocol::{Reply, Request};
+    use atelier_core::space::PaneId;
+    use atelier_core::task::TaskId;
+    let vault = Vault::new();
+    let (path, heard) = fake_app(
+        "run",
+        vec![
+            Ok(Reply::Pane { pane: PaneId(3) }),
+            Ok(Reply::Said { text: "still running \u{b7} 1m 00s".into() }),
+            Ok(Reply::Said { text: "test drag ... ok".into() }),
+        ],
+    );
+    let mut server = vault.server(Some("fix-auth")).with_app(path.clone(), Some(PaneId(0)));
+    let (failed, said) = call(&mut server, "run", r#"{"command":"cargo test"}"#);
+    assert!(!failed && said.contains("pane 3") && said.contains("wait_for_exit"), "{said}");
+    let (failed, said) = call(&mut server, "wait_for_exit", r#"{"pane":3}"#);
+    assert!(!failed && said.starts_with("still running"), "{said}");
+    let (_, said) = call(&mut server, "read_pane", r#"{"pane":3,"lines":20}"#);
+    assert_eq!(said, "test drag ... ok");
+    done(&path);
+    let task = TaskId::parse("fix-auth").unwrap();
+    assert_eq!(
+        heard.join().unwrap(),
+        [
+            Request::Run { task: task.clone(), caller: Some(PaneId(0)), pane: None, command: "cargo test".into() },
+            Request::WaitForExit { task: task.clone(), pane: PaneId(3), seconds: 60 },
+            Request::ReadPane { task, pane: PaneId(3), lines: 20 },
+        ],
+        "its own pane and task, a minute at most, as asked"
+    );
+}
+
+#[test]
+fn the_other_live_tools_name_their_pane_and_the_space() {
+    use atelier_core::protocol::{Code, Refusal, Reply, Request};
+    use atelier_core::space::PaneId;
+    use atelier_core::task::TaskId;
+    let vault = Vault::new();
+    let (path, heard) = fake_app(
+        "panes",
+        vec![
+            Ok(Reply::Pane { pane: PaneId(5) }),
+            Err(Refusal::new(Code::Failed, "pane 0 is your own")),
+            Ok(Reply::Said { text: "pane 0 \u{b7} Claude Code".into() }),
+        ],
+    );
+    let mut server = vault.server(Some("fix-auth")).with_app(path.clone(), Some(PaneId(0)));
+    let (failed, said) = call(&mut server, "open_pane", r#"{"direction":"down","cwd":"/tmp"}"#);
+    assert!(!failed && said.contains("pane 5"), "{said}");
+    let (failed, said) = call(&mut server, "close_pane", r#"{"pane":0}"#);
+    assert!(failed && said.contains("your own"), "a refusal reaches the agent in words: {said}");
+    let (_, said) = call(&mut server, "open_space", "{}");
+    assert!(said.contains("Claude Code"));
+    // Waiting longer than a minute is a minute: its turn comes back to it.
+    let (failed, said) = call(&mut server, "wait_for_exit", r#"{"pane":5,"seconds":600}"#);
+    assert!(failed && said.contains("60"), "{said}");
+    done(&path);
+    let task = TaskId::parse("fix-auth").unwrap();
+    assert_eq!(
+        heard.join().unwrap(),
+        [
+            Request::OpenPane { task: task.clone(), caller: Some(PaneId(0)), down: true, cwd: Some("/tmp".into()) },
+            Request::ClosePane { task: task.clone(), caller: Some(PaneId(0)), pane: PaneId(0) },
+            Request::OpenSpace { task },
+        ]
+    );
+}
+
+#[test]
+fn the_live_tools_need_the_app_and_a_pane_and_say_so() {
+    let vault = Vault::new();
+    let nowhere = PathBuf::from(format!("/tmp/atl-mcp-{}-none.sock", std::process::id()));
+    let mut server = vault.server(Some("fix-auth")).with_app(nowhere, None);
+    let (failed, said) = call(&mut server, "run", r#"{"command":"ls"}"#);
+    assert!(failed && said.contains("Atelier is not running"), "{said}");
+    let mut outside = vault.server(None);
+    let (failed, said) = call(&mut outside, "run", r#"{"command":"ls"}"#);
+    assert!(failed && said.contains("Atelier pane"), "{said}");
 }

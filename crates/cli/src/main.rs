@@ -63,7 +63,9 @@ fn mcp(vault: Option<&str>) -> ExitCode {
         }
     };
     let here = std::env::var("TASK_ID").ok().filter(|task| !task.is_empty());
-    let mut server = atelier_mcp::Server::new(root, today, here);
+    // The agent's pane, for the live tools: what it runs shows beside it.
+    let pane = std::env::var(socket::PANE_ENV).ok().and_then(|pane| pane.parse().ok()).map(PaneId);
+    let mut server = atelier_mcp::Server::new(root, today, here).with_app(app_socket(), pane);
     match atelier_mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &mut server) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -71,6 +73,16 @@ fn mcp(vault: Option<&str>) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Where the app that owns this pane listens: `ATELIER_SOCKET`, else where an app listens by
+/// default.
+fn app_socket() -> PathBuf {
+    std::env::var(socket::SOCKET_ENV).ok().filter(|path| !path.is_empty()).map(PathBuf::from).unwrap_or_else(|| {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let support = home.map_or_else(std::env::temp_dir, |home| settings::support_dir(&home));
+        socket::default_path(&support, &std::env::temp_dir())
+    })
 }
 
 /// The most of a hook's payload `atl status` reads, and how long it waits for it: a hook that
@@ -127,16 +139,12 @@ fn status(args: &[String]) {
         *slot = flags.next().cloned();
     }
     let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    let (Some(task), Some(pane)) = (var("TASK_ID"), var("ATELIER_PANE")) else { return };
+    let (Some(task), Some(pane)) = (var("TASK_ID"), var(socket::PANE_ENV)) else { return };
     let (Ok(task), Ok(pane)) = (TaskId::parse(&task), pane.parse::<u64>()) else {
         eprintln!("atl status: TASK_ID `{task}` and ATELIER_PANE `{pane}` do not name a pane");
         return;
     };
-    let path = var(socket::SOCKET_ENV).map(PathBuf::from).unwrap_or_else(|| {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let support = home.map_or_else(std::env::temp_dir, |home| settings::support_dir(&home));
-        socket::default_path(&support, &std::env::temp_dir())
-    });
+    let path = app_socket();
     // What the hook sent on stdin (Claude Code and Codex send JSON); what was said with flags wins.
     let payload = hook_payload();
     // A notification that does not wait on you (Claude's idle reminder) changes nothing.

@@ -13,6 +13,9 @@ use crate::protocol::{self, Code, MAX_REQUEST, MAX_RESPONSE, Refusal, Request, R
 /// The variable that tells a program in a pane which app owns its pane.
 pub const SOCKET_ENV: &str = "ATELIER_SOCKET";
 
+/// The variable that tells a program which pane it runs in (`atl status`, the live tools).
+pub const PANE_ENV: &str = "ATELIER_PANE";
+
 /// The socket's file name.
 const NAME: &str = "atelier.sock";
 

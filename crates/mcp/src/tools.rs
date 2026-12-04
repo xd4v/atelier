@@ -8,16 +8,17 @@ use atelier_core::json::Json;
 use atelier_core::task::Value;
 
 use crate::INVALID_PARAMS;
+use crate::live::{self, App};
 
 /// A tool: its name, what it does, and what it takes (name, JSON type, what it is, required).
-struct Tool {
-    name: &'static str,
-    description: &'static str,
-    takes: &'static [(&'static str, &'static str, &'static str, bool)],
+pub(crate) struct Tool {
+    pub(crate) name: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) takes: &'static [(&'static str, &'static str, &'static str, bool)],
 }
 
 /// The task a tool acts on: in an Atelier pane, the pane's own when none is named.
-const TASK: (&str, &str, &str, bool) =
+pub(crate) const TASK: (&str, &str, &str, bool) =
     ("task", "string", "The task's id (`fix-auth`) or board/id; defaults to this Atelier pane's task.", false);
 
 const TOOLS: [Tool; 8] = [
@@ -76,9 +77,14 @@ const TOOLS: [Tool; 8] = [
     },
 ];
 
+/// Every tool: the vault's, then the live ones, which need the app.
+fn every() -> impl Iterator<Item = &'static Tool> {
+    TOOLS.iter().chain(live::TOOLS.iter())
+}
+
 /// Every tool, with what it takes.
 pub(crate) fn list() -> Json {
-    let tools = TOOLS.iter().map(|tool| {
+    let tools = every().map(|tool| {
         let properties = tool.takes.iter().map(|(name, kind, description, _)| {
             let mut schema = vec![("type", Json::str(*kind)), ("description", Json::str(*description))];
             if *kind == "array" {
@@ -105,20 +111,29 @@ pub(crate) fn list() -> Json {
 
 /// Calls a tool: its result (a failure the agent can act on is a result too, `isError`), or a
 /// JSON-RPC error for a tool that does not exist.
-pub(crate) fn call(params: Option<&Json>, root: &Path, today: &str, here: Option<&str>) -> Result<Json, (i64, String)> {
+pub(crate) fn call(
+    params: Option<&Json>,
+    root: &Path,
+    today: &str,
+    here: Option<&str>,
+    app: Option<&App>,
+) -> Result<Json, (i64, String)> {
     let name = params.and_then(|params| params.get("name")).and_then(Json::as_str).unwrap_or_default();
-    let Some(tool) = TOOLS.iter().find(|tool| tool.name == name) else {
+    let Some(tool) = every().find(|tool| tool.name == name) else {
         return Err((INVALID_PARAMS, format!("no tool `{name}`")));
     };
     let empty = Json::Object(Vec::new());
     let arguments = params.and_then(|params| params.get("arguments")).unwrap_or(&empty);
-    let done = taken(tool, arguments)
-        .and_then(|()| action(name, arguments, here))
-        .and_then(|action| actions::perform(root, action, true, today));
+    let done = taken(tool, arguments).and_then(|()| match live::TOOLS.iter().any(|live| live.name == name) {
+        true => live::call(name, arguments, here, app).map(|said| (said, None)),
+        false => action(name, arguments, here)
+            .and_then(|action| actions::perform(root, action, true, today))
+            .map(|done| (done.out, done.problems)),
+    });
     Ok(match done {
-        Ok(done) => {
-            let mut content = vec![text(done.out.trim_end())];
-            content.extend(done.problems.map(|problems| text(problems.trim_end())));
+        Ok((out, problems)) => {
+            let mut content = vec![text(out.trim_end())];
+            content.extend(problems.map(|problems| text(problems.trim_end())));
             Json::object([("content", Json::Array(content)), ("isError", Json::Bool(false))])
         }
         Err(why) => Json::object([("content", Json::Array(vec![text(&why)])), ("isError", Json::Bool(true))]),
@@ -142,7 +157,7 @@ fn taken(tool: &Tool, arguments: &Json) -> Result<(), String> {
 }
 
 /// A text argument: `None` if not given (or null), refused if given as anything but a string.
-fn arg(arguments: &Json, key: &str) -> Result<Option<String>, String> {
+pub(crate) fn arg(arguments: &Json, key: &str) -> Result<Option<String>, String> {
     match arguments.get(key) {
         None | Some(Json::Null) => Ok(None),
         Some(Json::Str(text)) => Ok(Some(text.clone())),
