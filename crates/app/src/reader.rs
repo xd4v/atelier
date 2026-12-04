@@ -1,17 +1,21 @@
 //! The file reader (decisions.md §6 Space, §18 item 12, `mockups/atelier-file-reader.html`): a file
-//! ⌘-clicked in a terminal, read-only beside it, at the line asked for, following the file live as
-//! an agent changes it. Agents edit; you read.
+//! ⌘-clicked in a terminal, in a tab beside it, at the line asked for, following the file live as
+//! an agent changes it. Since tabs (`atelier-tabs`) it is editable: `*` until ⌘S saves it, and
+//! never written over an agent's change unless you say so.
 
 use std::path::{Path, PathBuf};
 
 use atelier_core::watch::Watcher;
 use atelier_terminal::wakeup::Wakeup;
+use gpui::Subscription;
 use gpui::{
     App, AppContext, Context, Edges, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
     Pixels, Render, ShapedLine, SharedString, StatefulInteractiveElement, Styled, Task, TextRun, TextStyle, Window,
     div, px,
 };
-use gpui_base::input::{Editor, EditorLineNumberRenderer, EditorState, InputEditorStyle};
+use gpui_base::input::{Editor, EditorLineNumberRenderer, EditorState, InputEditorStyle, InputEvent};
+
+use crate::keymap::{Command, shown};
 
 use crate::pane;
 use crate::theme::{colour, layout, space, terminal, text};
@@ -130,6 +134,17 @@ pub struct ReaderView {
     not_following: Option<String>,
     /// One of two or more tabs in its pane: the strip is its header.
     in_strip: bool,
+    /// Your edits, counted, and the count the disk last matched: unsaved while they differ.
+    version: u64,
+    saved: u64,
+    saving: bool,
+    /// The file changed on disk under your edit: ⌘S writes over it.
+    clash: Option<String>,
+    /// ⌘W was pressed on unsaved changes: the next closes without them.
+    closing: bool,
+    /// Why the last ⌘S did not save.
+    trouble: Option<String>,
+    _edits: Subscription,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -154,6 +169,13 @@ impl ReaderView {
             editor.set_editor_paddings(Edges { top: px(y), bottom: px(y), left: px(x), right: px(x) });
             editor
         });
+        // Only your typing says so: the editor is quiet when a read sets its text.
+        let edits = cx.subscribe(&editor, |reader, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                reader.version += 1;
+                cx.notify();
+            }
+        });
         let mut reader = ReaderView {
             path: PathBuf::new(),
             title: SharedString::default(),
@@ -163,6 +185,13 @@ impl ReaderView {
             reads: Reads::default(),
             not_following: None,
             in_strip: false,
+            version: 0,
+            saved: 0,
+            saving: false,
+            clash: None,
+            closing: false,
+            trouble: None,
+            _edits: edits,
             _watcher: None,
             _follow: None,
         };
@@ -187,21 +216,110 @@ impl ReaderView {
     pub fn face(&self) -> pane::Face {
         let name =
             self.path.file_name().map_or_else(|| self.title.clone(), |name| name.to_string_lossy().into_owned().into());
-        pane::Face { label: name, dot: None, unsaved: false }
+        pane::Face { label: name, dot: None, unsaved: self.unsaved() }
     }
 
-    /// What its header says at the right: read-only, or, when its changes cannot be followed,
-    /// why: an edit would go unseen.
-    pub fn header_right_element(&self) -> gpui::AnyElement {
-        match &self.not_following {
-            None => div().ml_auto().child("read-only").into_any_element(),
-            Some(why) => div()
-                .debug_selector(|| "not-following".into())
-                .ml_auto()
-                .text_color(colour::FAILED)
-                .child(format!("not following changes: {why}"))
-                .into_any_element(),
+    /// Whether you changed it since it was read or saved.
+    pub fn unsaved(&self) -> bool {
+        self.version != self.saved
+    }
+
+    /// What its header says at the right, in coral, the most pressing first: a save that failed,
+    /// unsaved changes ⌘W would lose, an agent's change under yours, changes it cannot follow.
+    /// Nothing when all is well.
+    pub fn header_right_element(&self) -> Option<gpui::AnyElement> {
+        let said = |selector: &'static str, words: String| {
+            div().debug_selector(move || selector.into()).ml_auto().text_color(colour::FAILED).child(words)
+        };
+        let (save, close) = (shown(Command::Save), shown(Command::CloseTab));
+        let said = if let Some(why) = &self.trouble {
+            said("file-trouble", why.clone())
+        } else if self.closing && self.unsaved() {
+            said("unsaved-warning", format!("unsaved: {save} saves, {close} again closes without"))
+        } else if let Some(clash) = &self.clash {
+            said("file-clash", format!("{clash}: {save} writes over it"))
+        } else if let Some(why) = &self.not_following {
+            said("not-following", format!("not following changes: {why}"))
+        } else {
+            return None;
+        };
+        Some(said.into_any_element())
+    }
+
+    /// What changed on disk under your edit, if anything did: said in coral.
+    #[cfg(test)]
+    pub fn clash(&self) -> Option<&str> {
+        self.clash.as_deref()
+    }
+
+    /// Stops following the file, as if its changes went unseen: for tests.
+    #[cfg(test)]
+    pub fn stop_following(&mut self) {
+        self._follow = None;
+        self._watcher = None;
+    }
+
+    /// ⌘W: whether it may close now. With unsaved changes, the first says so and the second closes
+    /// without them.
+    pub fn ask_to_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.unsaved() || self.closing {
+            return true;
         }
+        self.closing = true;
+        cx.notify();
+        false
+    }
+
+    /// ⌘S: writes your text over the file, atomically, off the UI thread; only over what was
+    /// read, unless an agent's change under yours was said, when it writes over that.
+    pub fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(Content::Text(read)) = self.content.clone() else { return };
+        if self.saving || !self.unsaved() {
+            return;
+        }
+        let text = self.editor.read(cx).value().to_string();
+        let (path, version, over) = (self.path.clone(), self.version, self.clash.is_some());
+        self.saving = true;
+        let writing = cx.background_executor().spawn({
+            let path = path.clone();
+            async move {
+                let wrote = match over {
+                    true => atelier_core::fs::write_atomic(&path, text.as_bytes()).map(|()| true),
+                    false => atelier_core::fs::write_if_unchanged(&path, Some(&read), text.as_bytes()),
+                };
+                (wrote, text)
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let (wrote, text) = writing.await;
+            let _ = this.update(cx, |reader, cx| reader.written(&path, wrote, text, version, cx));
+        })
+        .detach();
+    }
+
+    /// What a save of `version` came to: saved, refused (the file changed: said), or failed (said).
+    fn written(
+        &mut self,
+        path: &Path,
+        wrote: std::io::Result<bool>,
+        text: String,
+        version: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.saving = false;
+        if path != self.path {
+            return;
+        }
+        match wrote {
+            Ok(true) => {
+                self.content = Some(Content::Text(text));
+                self.saved = version;
+                (self.clash, self.trouble, self.closing) = (None, None, false);
+            }
+            Ok(false) => self.clash = Some("changed on disk".into()),
+            Err(e) => self.trouble = Some(format!("not saved: {e}")),
+        }
+        cx.notify();
     }
 
     /// What the reader shows, for tests.
@@ -304,6 +422,20 @@ impl ReaderView {
         if path != self.path {
             return;
         }
+        // Under your edit, the text stays yours: a change that is not yours is said, one that is
+        // (your own save, read back) makes it saved.
+        if let (Content::Text(text), true) = (&content, self.unsaved()) {
+            let yours = self.editor.read(cx).value() == text.as_str();
+            if yours {
+                self.saved = self.version;
+                self.content = Some(content);
+            } else if self.content.as_ref() != Some(&content) {
+                self.clash = Some("changed on disk".into());
+            }
+            self.go_to_place(cx);
+            cx.notify();
+            return;
+        }
         if let Content::Text(text) = &content
             && self.content.as_ref() != Some(&content)
         {
@@ -317,18 +449,30 @@ impl ReaderView {
                 editor.set_scroll_offset(scroll, cx);
             });
         }
+        // Text is yours to edit; what is not text is only said.
+        let editable = matches!(content, Content::Text(_));
+        self.editor.update(cx, |editor, cx| editor.set_readonly(!editable, cx));
         self.content = Some(content);
-        // The place asked for, scrolled to with a few lines above it, before the first frame:
-        // the editor's own scrolling needs a layout of the new text, a frame late.
-        if let (Some((line, column)), Some(Content::Text(text))) = (self.place.take(), &self.content) {
-            let at = offset_of(text, line, column);
+        self.go_to_place(cx);
+        cx.notify();
+    }
+
+    /// The place asked for, scrolled to with a few lines above it, before the first frame: the
+    /// editor's own scrolling needs a layout of the new text, a frame late.
+    fn go_to_place(&mut self, cx: &mut Context<Self>) {
+        if let (Some((line, column)), Some(Content::Text(read))) = (self.place, &self.content) {
+            self.place = None;
+            // What is shown: what was read, unless you changed it (a copy, then only).
+            let at = match self.unsaved() {
+                true => offset_of(&self.editor.read(cx).value(), line, column),
+                false => offset_of(read, line, column),
+            };
             let top = scroll_for(line, layout::READER_CONTEXT_LINES, terminal::ROW_HEIGHT);
             self.editor.update(cx, |editor, cx| {
                 editor.set_selected_range(at..at, cx);
                 editor.set_scroll_offset(gpui::point(px(0.), px(-top)), cx);
             });
         }
-        cx.notify();
     }
 }
 
@@ -375,7 +519,7 @@ impl Render for ReaderView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // In a strip of tabs, the strip says all this.
         let header =
-            (!self.in_strip).then(|| pane::header().child(self.title.clone()).child(self.header_right_element()));
+            (!self.in_strip).then(|| pane::header().child(self.title.clone()).children(self.header_right_element()));
         let name = self.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         // What cannot be shown is said, with Finder to take it from there.
         let said = match &self.content {

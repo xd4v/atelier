@@ -1,6 +1,7 @@
 # Tabs in panes, and reopening a closed tab (M1.8, M1.7): plan
 
-- **Status:** building (GO: designed by David in `mockups/atelier-tabs.html`).
+- **Status:** built (M1.8, M1.7), as decisions.md §6 Space says under "As built (M1.8, M1.7)":
+  the strip, its menu, the keys, dragging, ⇧⌘T, and files as editable tabs.
 - **Spec:** `mockups/atelier-tabs.html` (`screenshots/atelier-tabs.png`), decisions.md §6 Space,
   execution plan M1.7 and M1.8.
 

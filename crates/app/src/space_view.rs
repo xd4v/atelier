@@ -224,6 +224,7 @@ struct Waiter {
 }
 
 /// A pane showing a file.
+#[derive(Clone)]
 enum FilePane {
     Task(Entity<TaskFileView>),
     Reader(Entity<ReaderView>),
@@ -903,6 +904,11 @@ impl SpaceView {
         if self.layout.tabs() == [pane] {
             return Err(Refusal::failed(format!("pane {} is the last in its space: it stays", pane.0)));
         }
+        if let Some(FilePane::Reader(view)) = self.files.get(&pane)
+            && view.read(cx).unsaved()
+        {
+            return Err(Refusal::failed(format!("pane {} has changes you have not saved: it stays", pane.0)));
+        }
         self.close(pane, window, cx);
         Ok(Reply::Said { text: format!("closed pane {}", pane.0) })
     }
@@ -1237,7 +1243,27 @@ impl SpaceView {
     }
 
     fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.close(self.layout.focused(), window, cx);
+        self.close_by_you(self.layout.focused(), window, cx);
+    }
+
+    /// Closes a tab you closed (⌘W, its close button): a file with unsaved changes says so first,
+    /// and closes on the second.
+    fn close_by_you(&mut self, tab: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(FilePane::Reader(view)) = self.files.get(&tab).cloned()
+            && !view.update(cx, |view, cx| view.ask_to_close(cx))
+        {
+            return;
+        }
+        self.close(tab, window, cx);
+    }
+
+    /// ⌘S: the focused file is saved (the task file saves itself, now rather than soon).
+    fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
+        match self.files.get(&self.layout.focused()) {
+            Some(FilePane::Reader(view)) => view.update(cx, |view, cx| view.save(cx)),
+            Some(FilePane::Task(view)) => view.update(cx, |view, cx| view.save_in_background(cx)).detach(),
+            None => {}
+        }
     }
 
     /// A shell tab at the end of the focused pane's strip, in the focused tab's folder.
@@ -1547,7 +1573,7 @@ impl SpaceView {
         let right = match (self.panes.get(&shown), self.files.get(&shown)) {
             (Some(terminal), _) => terminal.read(cx).header_right_element(),
             (None, Some(FilePane::Task(view))) => view.update(cx, |view, cx| view.header_right_element(cx)),
-            (None, Some(FilePane::Reader(view))) => Some(view.read(cx).header_right_element()),
+            (None, Some(FilePane::Reader(view))) => view.read(cx).header_right_element(),
             (None, None) => None,
         };
         let plus_group = SharedString::from(format!("tab-plus-group-{}", shown.0));
@@ -1792,7 +1818,7 @@ impl SpaceView {
                 .items_center()
                 .cursor_pointer()
                 .on_click(cx.listener(move |space, _, window, cx| {
-                    space.close(tab, window, cx);
+                    space.close_by_you(tab, window, cx);
                     cx.stop_propagation();
                 }))
                 .child(svg().path("icons/close.svg").size(px(layout::TAB_CLOSE_ICON)).text_color(colour::TEXT))
@@ -1961,6 +1987,7 @@ impl Render for SpaceView {
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::reopen_tab))
             .on_action(cx.listener(Self::choose_file))
+            .on_action(cx.listener(Self::save))
             .on_action(cx.listener(|space, _: &NewAgentTab, window, cx| space.agent_tab(Harness::Claude, window, cx)))
             .on_action(cx.listener(|space, _: &NextTab, window, cx| space.change_tabs(|l| l.step(true), window, cx)))
             .on_action(
@@ -3065,6 +3092,119 @@ mod tests {
         cx.dispatch_action(CloseTab);
         settle(cx);
         assert_eq!(strips(&space, cx), [vec![0], vec![file, tab_b]]);
+    }
+
+    /// A space of one shell with `name` open in a tab beside it, holding `text`, the file focused.
+    fn a_file_open<'a>(
+        cx: &'a mut TestAppContext,
+        vault: &TempDir,
+        name: &str,
+        text: &str,
+    ) -> (Entity<SpaceView>, Entity<ReaderView>, PathBuf, &'a mut VisualTestContext) {
+        vault.write(&format!("work/{name}"), text);
+        let path = vault.0.join(format!("work/{name}"));
+        let (space, cx) = space(cx);
+        let opened = path.clone();
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), opened, None, None, window, cx));
+        assert!(until_read(&space, cx, text));
+        let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
+        (space, reader, path, cx)
+    }
+
+    fn unsaved(space: &Entity<SpaceView>, cx: &mut VisualTestContext) -> bool {
+        let tab = PaneId(focused(space, cx));
+        space.read_with(cx, |space, cx| space.face(tab, cx)).unwrap().unsaved
+    }
+
+    #[gpui::test]
+    fn a_file_is_edited_in_its_tab_and_command_s_saves_it(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let (space, reader, path, cx) = a_file_open(cx, &vault, "drag.rs", "fn drag() {}\n");
+        assert!(!unsaved(&space, cx));
+        cx.simulate_input("// ");
+        settle(cx);
+        assert!(unsaved(&space, cx), "an asterisk, nothing louder");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn drag() {}\n", "not written until you say");
+        cx.simulate_keystrokes("cmd-s");
+        let saved = (0..300).any(|_| {
+            settle_quick(cx);
+            std::fs::read_to_string(&path).unwrap() == "// fn drag() {}\n"
+        });
+        assert!(saved);
+        settle(cx);
+        assert!(!unsaved(&space, cx));
+        // Saved, it follows the disk again.
+        std::fs::write(&path, "fn dragged() {}\n").unwrap();
+        assert!(until_read(&space, cx, "fn dragged() {}\n"));
+        assert!(reader.read_with(cx, |reader, _| reader.clash().is_none()));
+    }
+
+    #[gpui::test]
+    fn an_agent_s_write_under_your_edit_is_said_and_written_over_only_when_you_say(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let (space, reader, path, cx) = a_file_open(cx, &vault, "a.txt", "a\n");
+        cx.simulate_input("mine ");
+        settle(cx);
+        std::fs::write(&path, "theirs\n").unwrap();
+        let said = (0..300).any(|_| {
+            settle_quick(cx);
+            reader.read_with(cx, |reader, _| reader.clash().is_some())
+        });
+        assert!(said, "changed on disk, in coral");
+        assert!(cx.debug_bounds("file-clash").is_some());
+        let text = reader.read_with(cx, |reader, cx| reader.editor().read(cx).value().to_string());
+        assert_eq!(text, "mine a\n", "your edit stays");
+        cx.simulate_keystrokes("cmd-s");
+        let written = (0..300).any(|_| {
+            settle_quick(cx);
+            std::fs::read_to_string(&path).unwrap() == "mine a\n"
+        });
+        assert!(written, "⌘S, with the clash said, writes over it");
+        settle(cx);
+        assert!(!unsaved(&space, cx));
+    }
+
+    #[gpui::test]
+    fn a_write_racing_an_agent_s_is_refused_and_the_second_command_s_writes(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let (_space, reader, path, cx) = a_file_open(cx, &vault, "a.txt", "a\n");
+        cx.simulate_input("mine ");
+        settle(cx);
+        // Written behind the reader's back, unseen yet: as if its watcher had not told it.
+        reader.update(cx, |reader, _| reader.stop_following());
+        std::fs::write(&path, "theirs\n").unwrap();
+        cx.simulate_keystrokes("cmd-s");
+        let refused = (0..300).any(|_| {
+            settle_quick(cx);
+            reader.read_with(cx, |reader, _| reader.clash().is_some())
+        });
+        assert!(refused);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs\n", "never written over unasked");
+        cx.simulate_keystrokes("cmd-s");
+        let written = (0..300).any(|_| {
+            settle_quick(cx);
+            std::fs::read_to_string(&path).unwrap() == "mine a\n"
+        });
+        assert!(written);
+    }
+
+    #[gpui::test]
+    fn command_w_on_unsaved_changes_says_so_and_closes_on_the_second(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let (space, _reader, path, cx) = a_file_open(cx, &vault, "a.txt", "a\n");
+        let tab = focused(&space, cx);
+        cx.simulate_input("x");
+        settle(cx);
+        let agent = space.update_in(cx, |space, window, cx| space.close_pane_for(None, PaneId(tab), window, cx));
+        assert!(agent.is_err(), "an agent never closes your unsaved changes");
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert!(strips(&space, cx).concat().contains(&tab), "still open");
+        assert!(cx.debug_bounds("unsaved-warning").is_some());
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert!(!strips(&space, cx).concat().contains(&tab), "closed without saving");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\n");
     }
 
     #[gpui::test]
