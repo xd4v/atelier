@@ -291,6 +291,22 @@ fn a_rename_that_cannot_finish_puts_back_what_it_did() {
 }
 
 #[test]
+fn a_board_s_file_to_edit_is_there_whatever_it_had() {
+    let dir = a_board_doing_two();
+    let written = read(&dir, "boards/core/board.yml");
+    let path = ops::board_file_to_edit(&dir.0, Vault::load(&dir.0).unwrap().board("core").unwrap()).unwrap();
+    assert_eq!(
+        (path.clone(), read(&dir, "boards/core/board.yml")),
+        (dir.0.join("boards/core/board.yml"), written),
+        "left as it is"
+    );
+    // A board on the defaults: its columns written, so the file says what it does.
+    dir.file("boards/plain/x.md", "---\nstatus: todo\n---\n# X\n");
+    let path = ops::board_file_to_edit(&dir.0, Vault::load(&dir.0).unwrap().board("plain").unwrap()).unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "columns: [todo, in-progress, review, done]\n");
+}
+
+#[test]
 fn only_an_empty_column_is_deleted() {
     let dir = a_board_doing_two();
     let vault = Vault::load(&dir.0).unwrap();

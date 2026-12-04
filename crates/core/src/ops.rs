@@ -123,6 +123,21 @@ pub fn delete_column(root: &Path, board: &Board, name: &str) -> Result<(), OpErr
     crate::fs::write_atomic(&path, deleted.as_bytes()).map_err(OpError::Io)
 }
 
+/// `board`'s `board.yml`, to be edited by hand: a board on the defaults gets them written first, so
+/// there is a file to open, saying what the board already does.
+pub fn board_file_to_edit(root: &Path, board: &Board) -> Result<PathBuf, OpError> {
+    let path = root.join(crate::vault::config_path(board.name()));
+    if path.exists() {
+        return Ok(path);
+    }
+    let raw = format!("columns: {}\n", Value::List(board.config().columns.clone()).to_inline());
+    match write_new(&path, raw.as_bytes()) {
+        // Written meanwhile, by hand or by another: that one is edited.
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(OpError::Io(e)),
+        _ => Ok(path),
+    }
+}
+
 /// A board's `board.yml`: its path and its text, empty when the board is on the defaults.
 fn board_file(root: &Path, board: &Board) -> Result<(PathBuf, String), OpError> {
     let path = root.join(crate::vault::config_path(board.name()));

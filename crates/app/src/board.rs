@@ -295,7 +295,8 @@ impl BoardView {
     }
 
     /// A column's menu (`atelier-board-column-menu`) under its `···`, its right edge on the
-    /// column's: Rename, and Delete column, which only an empty column can be (a column with tasks
+    /// column's: Rename, Edit board.yml… (where the mockup has When a task lands here, with the
+    /// column's hook count), and Delete column, which only an empty column can be (a column with tasks
     /// says how many) and the last one, where tasks are done, does not offer.
     fn column_menu_element(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let column = self.columns.get(index)?;
@@ -321,12 +322,32 @@ impl BoardView {
                 menu::item("column-menu-Rename".into(), "Rename", "", true, false)
                     .on_click(cx.listener(move |view, _, window, cx| view.rename(index, window, cx))),
             )
+            // Its hooks are the board's file, edited by hand: Atelier runs them (§11), never lists them.
+            .child(menu::rule())
+            .child({
+                let hooks = self.hooks_of(index, cx);
+                let said = if hooks == 0 { String::new() } else { atelier_core::words::count(hooks, "hook") };
+                let board = self.board.clone().unwrap_or_default();
+                menu::item("column-menu-Edit board.yml".into(), "Edit board.yml\u{2026}", said, true, false).on_click(
+                    cx.listener(move |view, _, _, cx| {
+                        view.close_column_menu(cx);
+                        cx.emit(EditBoardFile(board.clone()));
+                    }),
+                )
+            })
             .when_some(delete, |panel, delete| panel.child(menu::rule()).child(delete));
         let corner = gpui::anchored()
             .anchor(gpui::Anchor::TopRight)
             .position(gpui::point(placed.right(), placed.top() + px(layout::COLUMN_MENU_TOP)))
             .snap_to_window_with_margin(px(layout::MENU_BELOW));
         Some(gpui::deferred(corner.child(panel)).with_priority(2).into_any_element())
+    }
+
+    /// How many hooks `board.yml` runs when a task lands in column `index`.
+    fn hooks_of(&self, index: usize, cx: &App) -> usize {
+        let (Some(board), Some(column)) = (self.board.as_deref(), self.columns.get(index)) else { return 0 };
+        let vault = self.model.read(cx).vault();
+        vault.board(board).map_or(0, |board| board.config().hooks_for(&column.name).len())
     }
 
     fn close_column_menu(&mut self, cx: &mut Context<Self>) {
@@ -627,6 +648,12 @@ pub struct RenameColumn {
 }
 
 impl EventEmitter<RenameColumn> for BoardView {}
+
+/// Edit board.yml… chosen in a column's menu: the board's file, opened to edit its hooks by hand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditBoardFile(pub String);
+
+impl EventEmitter<EditBoardFile> for BoardView {}
 
 /// An empty column's Delete column chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1314,10 +1341,11 @@ mod tests {
         vault: &TempDir,
     ) -> (Entity<BoardView>, Rc<RefCell<Vec<String>>>, &'a mut VisualTestContext) {
         cx.update(gpui_base::init);
-        std::fs::write(vault.0.join("boards/b/board.yml"), "columns: [todo, in-progress, review, qa, done]\n").unwrap();
+        let config = "columns: [todo, in-progress, review, qa, done]\nhooks:\n  on_status:\n    in-progress: [a, b]\n";
+        std::fs::write(vault.0.join("boards/b/board.yml"), config).unwrap();
         let (view, cx) = keyed(cx, vault);
         let said = Rc::new(RefCell::new(Vec::new()));
-        let (renamed, deleted) = (said.clone(), said.clone());
+        let (renamed, deleted, edited) = (said.clone(), said.clone(), said.clone());
         cx.update(|_, cx| {
             cx.subscribe(&view, move |_, event: &RenameColumn, _| {
                 renamed.borrow_mut().push(format!("rename {} to {}", event.from, event.to))
@@ -1327,6 +1355,10 @@ mod tests {
                 deleted.borrow_mut().push(format!("delete {}", event.0))
             })
             .detach();
+            cx.subscribe(&view, move |_, event: &EditBoardFile, _| {
+                edited.borrow_mut().push(format!("edit {}", event.0))
+            })
+            .detach();
         });
         (view, said, cx)
     }
@@ -1334,12 +1366,16 @@ mod tests {
     #[gpui::test]
     fn a_column_s_menu_opens_under_its_dots_as_drawn(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
-        let (_view, said, cx) = with_qa(cx, &vault);
+        let (view, said, cx) = with_qa(cx, &vault);
         click(cx, "column-more-1");
         let (menu, column) = (bounds(cx, "column-menu"), bounds(cx, "column-1"));
         assert_eq!(menu.size.width, px(layout::COLUMN_MENU_WIDTH));
         assert_eq!((menu.right(), menu.top()), (column.right(), column.top() + px(layout::COLUMN_MENU_TOP)));
         assert!(cx.debug_bounds("column-menu-Rename").is_some());
+        assert_eq!(view.read_with(cx, |view, cx| view.hooks_of(1, cx)), 2, "said at its right: 2 hooks");
+        click(cx, "column-menu-Edit board.yml");
+        assert_eq!(said.borrow_mut().drain(..).collect::<Vec<_>>(), ["edit b"], "its board's file, to edit");
+        click(cx, "column-more-1");
         // A column with a task: deleted once it is moved, not before.
         click(cx, "column-menu-Delete column");
         assert!(said.borrow().is_empty(), "dimmed: nothing asked");

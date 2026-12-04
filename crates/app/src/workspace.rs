@@ -21,7 +21,9 @@ use gpui::{
 };
 
 use crate::add_vault::{AddVaultEvent, AddVaultSheet};
-use crate::board::{BoardView, DeleteColumn, DeleteTask, NewTaskIn, OpenTask, RenameColumn, SignOffTask};
+use crate::board::{
+    BoardView, DeleteColumn, DeleteTask, EditBoardFile, NewTaskIn, OpenTask, RenameColumn, SignOffTask,
+};
 use crate::delete_sheet::{DeleteChoice, DeleteSheet};
 use crate::keymap::Scope;
 use crate::new_task::{NewTaskSheet, SheetEvent};
@@ -77,6 +79,9 @@ pub struct Machine {
     pub hooks_shell: Vec<String>,
     /// The app's default hooks (`hooks.yml` in Atelier's folder).
     pub hook_defaults: PathBuf,
+    /// How a file is opened to be edited by hand, its path given last: macOS's `open`, so in the
+    /// app you chose for it.
+    pub opener: Vec<String>,
 }
 
 impl Machine {
@@ -96,6 +101,7 @@ impl Machine {
             clones: support.join("repos.json"),
             hooks_shell: vec![shell, "-l".into(), "-c".into()],
             hook_defaults: support.join("hooks.yml"),
+            opener: vec!["/usr/bin/open".into()],
         }
     }
 }
@@ -203,6 +209,7 @@ impl Workspace {
             }),
             cx.subscribe(&board, |workspace, _, event: &RenameColumn, cx| workspace.rename_column(event, cx)),
             cx.subscribe(&board, |workspace, _, event: &DeleteColumn, cx| workspace.delete_column(&event.0, cx)),
+            cx.subscribe(&board, |workspace, _, _: &EditBoardFile, cx| workspace.edit_board_file(cx)),
             cx.subscribe_in(&model, window, |workspace, _, _: &VaultChanged, window, cx| {
                 workspace.leave_if_gone(window, cx)
             }),
@@ -1028,6 +1035,37 @@ impl Workspace {
         .detach();
     }
 
+    /// Edit board.yml…: the board's file opened in the app you edit it with (written first for a
+    /// board on the defaults), off the UI thread; one that cannot be is said.
+    fn edit_board_file(&mut self, cx: &mut Context<Self>) {
+        let Some(board) = self.board_shown(cx) else { return };
+        let root = self.model.read(cx).root().to_path_buf();
+        let opener = self.machine.opener.clone();
+        let opening = cx.background_executor().spawn(async move {
+            let path = ops::board_file_to_edit(&root, &board).map_err(|e| e.to_string())?;
+            let (program, args) = opener.split_first().ok_or("no way to open a file is set")?;
+            let opened = std::process::Command::new(program).args(args).arg(&path).output();
+            match opened {
+                Ok(out) if out.status.success() => Ok(()),
+                Ok(out) => {
+                    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    Err(if said.is_empty() { format!("its opener {}", out.status) } else { said })
+                }
+                Err(e) => Err(e.to_string()),
+            }
+            .map_err(|why| format!("{}: {why}", path.display()))
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(why) = opening.await {
+                let _ = this.update(cx, |workspace, cx| {
+                    workspace.note = Some(Note::Done { said: "board.yml not opened".into(), failed: Some(why) });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// An empty column deleted on the board: written off the UI thread, its hooks with it, and said.
     fn delete_column(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(board) = self.board_shown(cx) else { return };
@@ -1500,6 +1538,8 @@ mod tests {
             clones: vault.0.join("clones.json"),
             hooks_shell: vec!["/bin/sh".into(), "-c".into()],
             hook_defaults: vault.0.join("hooks.yml"),
+            // Nothing launched by a test.
+            opener: vec!["/usr/bin/true".into()],
         };
         let (workspace, cx) = cx.add_window_view(|window, cx| Workspace::new(model, machine, start, window, cx));
         settle(cx);
@@ -2134,6 +2174,31 @@ mod tests {
             failed: None,
         };
         assert_eq!(said_done(&workspace, cx), Some(said));
+    }
+
+    #[gpui::test]
+    fn edit_board_yml_opens_the_board_s_file_writing_it_first_on_the_defaults(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let board = workspace.read_with(cx, |w, _| w.board.clone());
+        let file = vault.0.join("boards/b/board.yml");
+        board.update(cx, |_, cx| cx.emit(crate::board::EditBoardFile("b".into())));
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                file.exists()
+            }),
+            "a board on the defaults gets its file"
+        );
+        assert_eq!(workspace.read_with(cx, |w, _| w.note.clone()), None, "opened: nothing to say");
+        workspace.update(cx, |w, _| w.machine.opener = vec!["/usr/bin/false".into()]);
+        board.update(cx, |_, cx| cx.emit(crate::board::EditBoardFile("b".into())));
+        let said = said_done(&workspace, cx);
+        let failed = Some(Note::Done {
+            said: "board.yml not opened".into(),
+            failed: Some(format!("{}: its opener exit status: 1", file.display())),
+        });
+        assert_eq!(said, failed);
     }
 
     #[gpui::test]
