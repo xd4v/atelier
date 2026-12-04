@@ -23,6 +23,7 @@ mod shell;
 mod sign_off;
 mod socket_server;
 mod space_view;
+mod switcher;
 mod tab_menu;
 mod task_file;
 mod terminal_view;

@@ -37,6 +37,8 @@ pub struct Committer {
     last_focus_sync: Option<Instant>,
     /// Whether the window is in front, to see a note.
     active: bool,
+    /// Whether the vault syncs: its last sync found a remote.
+    syncs: bool,
     _timer: Option<Task<()>>,
     _fade: Option<Task<()>>,
     _interval: Task<()>,
@@ -85,6 +87,7 @@ impl Committer {
             phase_shown: false,
             last_focus_sync: None,
             active: true,
+            syncs: false,
             _timer: None,
             _fade: None,
             _interval: interval,
@@ -98,6 +101,11 @@ impl Committer {
     /// Why the last try did not commit, for the status bar.
     pub fn trouble(&self) -> Option<SharedString> {
         self.trouble.clone()
+    }
+
+    /// Whether the vault syncs with a remote, as its last sync found.
+    pub fn syncs(&self) -> bool {
+        self.syncs
     }
 
     /// What the status bar says of the vault's sync, if anything (`atelier-sync-states`).
@@ -244,6 +252,7 @@ impl Committer {
         }
         // No sync this time: what the last one said stands.
         let Some(synced) = synced else { return self.next(cx) };
+        self.syncs = synced != sync::Outcome::NoRemote;
         match Said::after(&synced) {
             // A pull, or a clash, is said until you have seen it for its while.
             note @ Some(Said::Pulled { .. } | Said::Clashed(_)) => {

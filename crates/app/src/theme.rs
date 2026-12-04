@@ -129,8 +129,8 @@ pub mod layout {
     pub const BREADCRUMB_INSET: f32 = S4;
     pub const BREADCRUMB_GAP: f32 = 12.0;
     pub const SIDEBAR_WIDTH: f32 = 200.0;
-    /// Padding of the sidebar's list: top, sides, bottom.
-    pub const SIDEBAR_PAD: (f32, f32, f32) = (S16, S16, 20.0);
+    /// Padding of the sidebar: top (above the vault switcher, `atelier-board`), sides, bottom.
+    pub const SIDEBAR_PAD: (f32, f32, f32) = (12.0, S16, 20.0);
     /// Padding of the sidebar's bottom row: vertical, horizontal.
     pub const SIDEBAR_FOOTER_PAD: (f32, f32) = (3.0, S16);
     /// Padding of the main area: top, sides, bottom.
@@ -312,6 +312,22 @@ pub mod layout {
     pub const DIALOG_KEY_GAP: f32 = S8;
     /// The sheet's shadow (`0 24px 64px rgba(0, 0, 0, 0.5)`): offset down, blur, strength.
     pub const SHEET_SHADOW: (f32, f32, f32) = (S24, 64.0, 0.5);
+
+    // The vault switcher (`atelier-vault-menu`, `atelier-board`), at the top of the sidebar.
+    /// Its button: padding, vertical and side; the gap between its name, chevron and dot.
+    pub const SWITCHER_PAD: (f32, f32) = (6.0, S8);
+    pub const SWITCHER_GAP: f32 = S8;
+    pub const SWITCHER_CHEVRON: f32 = S8;
+    /// Between it and the boards.
+    pub const SWITCHER_BELOW: f32 = S8;
+    /// Its menu: width; below the button.
+    pub const VAULT_MENU_WIDTH: f32 = 300.0;
+    pub const VAULT_MENU_BELOW: f32 = 2.0;
+    /// A vault's row: the gap between its name and its counts; between a count's dot and the
+    /// next; before the check.
+    pub const VAULT_ROW_GAP: f32 = 12.0;
+    pub const VAULT_COUNT_GAP: f32 = 6.0;
+    pub const VAULT_CHECK_GAP: f32 = S8;
 
     // Go to and commands (`atelier-go-to`, `atelier-commands`): a sheet's panel.
     pub const PALETTE_WIDTH: f32 = 560.0;
@@ -631,7 +647,7 @@ mod tests {
         assert_eq!((TRAFFIC_LIGHT, TRAFFIC_LIGHTS_WIDTH, AFTER_TRAFFIC_LIGHTS), (12.0, 52.0, 4.0));
         assert_eq!((ICON_BUTTON, ICON, ICON_GAP), (28.0, 16.0, 4.0));
         assert_eq!((BREADCRUMB_INSET, BREADCRUMB_GAP), (4.0, 12.0));
-        assert_eq!((SIDEBAR_WIDTH, SIDEBAR_PAD, SIDEBAR_FOOTER_PAD), (200.0, (16.0, 16.0, 20.0), (3.0, 16.0)));
+        assert_eq!((SIDEBAR_WIDTH, SIDEBAR_PAD, SIDEBAR_FOOTER_PAD), (200.0, (12.0, 16.0, 20.0), (3.0, 16.0)));
         assert_eq!((MAIN_PAD, STATUS_BAR_PAD, STATUS_BAR_GAP), ((24.0, 48.0, 48.0), (8.0, 48.0), 16.0));
         assert_eq!((HAIRLINE, RADIUS, DOT), (1.0, 4.0, 6.0));
     }

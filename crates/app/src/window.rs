@@ -76,6 +76,8 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         let workspace = workspace.clone();
         Box::new(move |_, _| workspace.clone().into_any_element())
     };
+    // The vault switcher at the sidebar's top (decisions.md §4 Several vaults).
+    let switcher = cx.new(crate::switcher::Switcher::new);
     let sidebar: Slot = {
         let (model, workspace) = (model.clone(), workspace.clone());
         Box::new(move |_, cx| {
@@ -104,7 +106,8 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .child(SharedString::from(name.clone()))
                     .child(board_dots(&name, dots.get(&name).map(Vec::as_slice).unwrap_or_default(), cx))
             });
-            div().flex().flex_col().text_size(px(text::BODY)).children(entries).into_any_element()
+            let boards = div().mt(px(layout::SWITCHER_BELOW)).flex().flex_col().children(entries);
+            div().flex().flex_col().text_size(px(text::BODY)).child(switcher.clone()).child(boards).into_any_element()
         })
     };
     let breadcrumb: Slot = {
@@ -695,6 +698,65 @@ mod tests {
         cx.simulate_keystrokes("cmd-[");
         redraw(cx);
         assert!(bounds(cx, "row-dot-two-working").is_some(), "the task's row");
+    }
+
+    #[gpui::test]
+    fn the_switcher_says_where_to_switch_and_its_menu_switches(cx: &mut TestAppContext) {
+        use atelier_core::agents::Report;
+        use atelier_core::settings::KnownVault;
+        use atelier_core::space::PaneId;
+        let personal = TempDir::vault(FILES);
+        let work = TempDir::vault(&[("boards/team/x.md", "---\nstatus: todo\n---\n# X\n")]);
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+            let known = [("personal", &personal), ("work", &work)]
+                .map(|(name, vault)| KnownVault { name: name.into(), path: vault.0.clone() });
+            crate::vaults::know(known.to_vec(), None, cx);
+        });
+        let cx = open(cx, &personal);
+        cx.update(|_, cx| crate::vaults::open_others(cx));
+        assert!((0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2
+        }));
+        assert!(bounds(cx, "vault-switcher").is_some(), "at the top of the sidebar");
+        assert!(bounds(cx, "vault-switcher-dot").is_none(), "nothing waits elsewhere");
+        let agents = cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[1].model.read(cx).agents().clone());
+        let x = TaskId::parse("x").unwrap();
+        agents.update(cx, |agents, cx| {
+            agents.opened(&x, PaneId(0));
+            agents.report(&x, PaneId(0), Report::Done, std::time::SystemTime::now(), cx).unwrap();
+        });
+        redraw(cx);
+        assert!(bounds(cx, "vault-switcher-dot").is_some(), "another vault waits on you: its dot");
+        // As `atelier-board` draws it: 12 px under the sidebar's top, 30 px tall, the boards 8 px
+        // below it.
+        let (button, first_board) = (bounds(cx, "vault-switcher").unwrap(), bounds(cx, "sidebar-alpha").unwrap());
+        assert_eq!(button.size.height, px(30.0));
+        assert_eq!(first_board.origin.y - (button.origin.y + button.size.height), px(8.0));
+        let sidebar_top = button.origin.y - px(12.0);
+        assert_eq!(sidebar_top, px(crate::theme::layout::TITLE_BAR_HEIGHT), "under the title bar");
+        let switcher = button.center();
+        cx.simulate_click(switcher, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "vault-menu").is_some(), "its menu");
+        assert!(
+            bounds(cx, "vault-waiting-1").is_some() && bounds(cx, "vault-waiting-0").is_none(),
+            "each vault's count"
+        );
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(bounds(cx, "vault-menu").is_none(), "escape closes it");
+        cx.simulate_click(switcher, Modifiers::default());
+        redraw(cx);
+        let other = bounds(cx, "vault-row-1").expect("the other vault's row").center();
+        cx.simulate_click(other, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "switched to it");
+        assert!(bounds(cx, "vault-menu").is_none());
     }
 
     #[gpui::test]

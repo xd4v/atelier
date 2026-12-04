@@ -36,6 +36,9 @@ pub struct Open {
 pub struct Vaults {
     open: Vec<Open>,
     known: Vec<KnownVault>,
+    /// Each known vault's real path, in the same order: what an open vault's folder is matched
+    /// against, read once, never on a frame.
+    real: Vec<PathBuf>,
     /// This Mac's settings, where the vault shown is remembered for the next launch.
     settings: Option<PathBuf>,
     shown: Option<usize>,
@@ -56,6 +59,11 @@ impl Vaults {
 
     pub fn get_mut(&mut self, index: usize) -> Option<&mut Open> {
         self.open.get_mut(index)
+    }
+
+    /// The vault the window shows.
+    pub fn shown(&self) -> Option<&Open> {
+        self.shown.and_then(|shown| self.open.get(shown))
     }
 
     /// Where the vault at `root` (its real path) is in the list.
@@ -90,6 +98,7 @@ fn opened(root: PathBuf, loaded: std::io::Result<Vault>, cx: &mut App) -> usize 
     let git = cx.new(|cx| Committer::new(model.clone(), cx));
     let machine = Machine::here(&root);
     let code = cx.new(|cx| CodeModel::new(machine.work.clone(), machine.clones.clone(), cx));
+    // Mutable through GPUI, which tells what follows the list (the switcher).
     let vaults = cx.default_global::<Vaults>();
     vaults.open.push(Open { root, model, git, code, machine, workspace: None, notes });
     vaults.open.len() - 1
@@ -97,8 +106,21 @@ fn opened(root: PathBuf, loaded: std::io::Result<Vault>, cx: &mut App) -> usize 
 
 /// This Mac's vaults, in the switcher's order, and where they are remembered: at launch.
 pub fn know(known: Vec<KnownVault>, settings: Option<PathBuf>, cx: &mut App) {
+    let real = known.iter().map(|vault| vault.path.canonicalize().unwrap_or_else(|_| vault.path.clone())).collect();
     let vaults = cx.default_global::<Vaults>();
-    (vaults.known, vaults.settings) = (known, settings);
+    (vaults.known, vaults.real, vaults.settings) = (known, real, settings);
+}
+
+/// A known vault's real path, from its path as settings name it.
+pub fn real_of(path: &Path, cx: &App) -> Option<PathBuf> {
+    let vaults = cx.try_global::<Vaults>()?;
+    vaults.known.iter().position(|vault| vault.path == path).and_then(|at| vaults.real.get(at)).cloned()
+}
+
+/// Says what went wrong with the vaults (remembering the one shown, showing one in Finder).
+pub fn say(trouble: String, cx: &mut App) {
+    cx.default_global::<Vaults>().trouble = Some(trouble.into());
+    cx.refresh_windows();
 }
 
 /// This Mac's vaults, in the switcher's order.
@@ -120,9 +142,10 @@ pub fn showing(index: usize, cx: &mut App) {
     let vaults = cx.default_global::<Vaults>();
     // The vault shown is known, as the first run's or ATELIER_VAULT's is from the start.
     let root = vaults.open[index].root.clone();
-    if !vaults.known.iter().any(|known| known.path.canonicalize().ok().as_deref() == Some(&root)) {
+    if !vaults.real.contains(&root) {
         let name = atelier_core::settings::name_of(&root);
-        vaults.known.push(KnownVault { name, path: root });
+        vaults.known.push(KnownVault { name, path: root.clone() });
+        vaults.real.push(root);
     }
     let before = vaults.shown.replace(index).filter(|before| *before != index);
     if let Some(left) = before.and_then(|before| vaults.open.get(before)).map(|open| open.model.clone()) {
@@ -151,17 +174,16 @@ pub fn switch(path: &Path, window: &mut Window, cx: &mut App) {
     if vaults.shown == Some(index) {
         return;
     }
-    let root = vaults.open[index].model.read(cx).root().to_path_buf();
+    let root = vaults.open[index].root.clone();
     if let Some(settings) = vaults.settings.clone() {
-        let remembered = root.clone();
+        // As settings name it, so it is the vault they know, not a second one by another path.
+        let remembered = path.to_path_buf();
         let writing =
             cx.background_executor().spawn(async move { atelier_core::settings::remember(&settings, &remembered) });
         cx.spawn(async move |cx| {
-            let said = writing.await.err().map(|e| format!("which vault is shown is not kept for next time: {e}"));
-            cx.update(|cx| {
-                cx.default_global::<Vaults>().trouble = said.map(SharedString::from);
-                cx.refresh_windows();
-            });
+            if let Err(e) = writing.await {
+                cx.update(|cx| say(format!("which vault is shown is not kept for next time: {e}"), cx));
+            }
         })
         .detach();
     }
@@ -202,6 +224,60 @@ pub fn git(root: &Path, cx: &App) -> Option<Entity<Committer>> {
     vaults.find(root).and_then(|index| vaults.get(index)).map(|open| open.git.clone())
 }
 
+/// What the switcher's menu knows of an open vault: its agents working and waiting on you, and
+/// whether it syncs (a remote).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Live {
+    pub working: usize,
+    pub waiting: usize,
+    pub syncs: bool,
+}
+
+/// A row of the switcher's menu (`atelier-vault-menu`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuRow {
+    pub name: String,
+    /// Its folder as you know it (`~/Atelier`), `· git` after it when it syncs.
+    pub folder: String,
+    pub path: PathBuf,
+    pub working: usize,
+    pub waiting: usize,
+    pub current: bool,
+}
+
+/// The menu's rows: this Mac's vaults, in the switcher's order, each with what `live` says of it
+/// (a vault not open yet says nothing), the `current` one checked.
+pub fn menu_rows(
+    known: &[KnownVault],
+    live: &dyn Fn(&Path) -> Option<Live>,
+    current: Option<&Path>,
+    home: Option<&Path>,
+) -> Vec<MenuRow> {
+    known
+        .iter()
+        .map(|vault| {
+            let said = live(&vault.path).unwrap_or_default();
+            let folder = atelier_core::paths::tilde(&vault.path, home);
+            MenuRow {
+                name: vault.name.clone(),
+                folder: if said.syncs { format!("{folder} \u{b7} git") } else { folder },
+                path: vault.path.clone(),
+                working: said.working,
+                waiting: said.waiting,
+                current: current == Some(vault.path.as_path()),
+            }
+        })
+        .collect()
+}
+
+/// The menu's last line: the keys that switch, as many as there are vaults, at most nine.
+pub fn switch_hint(count: usize) -> Option<String> {
+    use crate::keymap::Command::*;
+    let keys = [Vault1, Vault2, Vault3, Vault4, Vault5, Vault6, Vault7, Vault8, Vault9];
+    let shown: Vec<String> = keys.into_iter().take(count).map(crate::keymap::shown).collect();
+    (count > 1).then(|| format!("{} to switch", shown.join(" ")))
+}
+
 /// Which of the open vaults (by folder) a request is for: the one it names; naming none (an `atl`
 /// from before several vaults), the one open, else it cannot be told.
 pub fn route(open: &[PathBuf], named: Option<&Path>) -> Result<usize, Refusal> {
@@ -219,6 +295,35 @@ pub fn route(open: &[PathBuf], named: Option<&Path>) -> Result<usize, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_lists_this_mac_s_vaults_with_their_agents_and_the_current_one_checked() {
+        let known = |name: &str, path: &str| KnownVault { name: name.into(), path: path.into() };
+        let known = [
+            known("personal", "/Users/me/Atelier"),
+            known("whimsical", "/Users/me/Work/whimsical-vault"),
+            known("oss", "/Users/me/Code/oss-vault"),
+        ];
+        let live = |path: &Path| match path.to_str() {
+            Some("/Users/me/Atelier") => Some(Live { working: 3, waiting: 4, syncs: false }),
+            Some("/Users/me/Work/whimsical-vault") => Some(Live { working: 0, waiting: 1, syncs: true }),
+            _ => None,
+        };
+        let rows = menu_rows(&known, &live, Some(Path::new("/Users/me/Atelier")), Some(Path::new("/Users/me")));
+        let shown: Vec<(&str, &str, usize, usize, bool)> =
+            rows.iter().map(|r| (r.name.as_str(), r.folder.as_str(), r.working, r.waiting, r.current)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("personal", "~/Atelier", 3, 4, true),
+                ("whimsical", "~/Work/whimsical-vault \u{b7} git", 0, 1, false),
+                ("oss", "~/Code/oss-vault", 0, 0, false),
+            ]
+        );
+        assert_eq!(switch_hint(3).as_deref(), Some("\u{2303}\u{2318}1 \u{2303}\u{2318}2 \u{2303}\u{2318}3 to switch"));
+        assert_eq!(switch_hint(1), None, "one vault: nothing to switch to");
+        assert_eq!(switch_hint(12).map(|hint| hint.matches('\u{2318}').count()), Some(9), "nine keys at most");
+    }
 
     #[test]
     fn a_request_goes_to_the_vault_it_names_or_the_only_one() {
