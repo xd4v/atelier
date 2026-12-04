@@ -525,6 +525,12 @@ impl Vault {
         }
         for board in self.boards.values() {
             let columns = &board.config.columns;
+            for (key, line) in &board.config.unknown_hooks {
+                add(
+                    config_path(&board.name),
+                    format!("line {line}: `{key}` is not a hook Atelier runs (it knows `on_status`)"),
+                );
+            }
             for (status, _) in board.config.on_status.iter().filter(|(s, _)| !columns.contains(s)) {
                 add(
                     config_path(&board.name),
@@ -856,6 +862,16 @@ mod tests {
 
         vault.apply(written("boards/b/board.yml", "columns: [todo, done]\nhooks:\n  on_status:\n    done: [x]\n"));
         assert!(vault.problems().is_empty());
+    }
+
+    #[test]
+    fn a_hook_key_atelier_does_not_run_is_flagged_and_the_board_still_loads() {
+        let vault = Vault::from_raw([("boards/b/board.yml", "columns: [todo, done]\nhooks:\n  on_open: [x]\n")]);
+        let problems = vault.problems();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].path, PathBuf::from("boards/b/board.yml"));
+        assert_eq!(problems[0].message, "line 3: `on_open` is not a hook Atelier runs (it knows `on_status`)");
+        assert_eq!(vault.board("b").unwrap().config().columns, ["todo", "done"], "its columns kept");
     }
 
     #[test]

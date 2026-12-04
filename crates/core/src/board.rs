@@ -13,6 +13,9 @@ pub struct BoardConfig {
     pub columns: Vec<String>,
     /// Commands to run when a task lands in a status, in order (`hooks.on_status`).
     pub on_status: Vec<(String, Vec<String>)>,
+    /// Keys under `hooks:` Atelier does not run (`on_open`), each with its line: said, never
+    /// refused, so a board keeps its columns whatever its hooks say.
+    pub unknown_hooks: Vec<(String, usize)>,
 }
 
 impl Default for BoardConfig {
@@ -21,6 +24,7 @@ impl Default for BoardConfig {
         BoardConfig {
             columns: ["todo", "in-progress", "review", "done"].map(String::from).to_vec(),
             on_status: Vec::new(),
+            unknown_hooks: Vec::new(),
         }
     }
 }
@@ -70,7 +74,7 @@ impl BoardConfig {
                             ("on_status", _) => {
                                 return Err(error(hook.line, "`on_status` maps a status to its commands"));
                             }
-                            _ => {}
+                            (unknown, _) => config.unknown_hooks.push((unknown.to_string(), hook.line)),
                         }
                     }
                 }
@@ -119,7 +123,7 @@ pub fn rename_column(raw: &str, from: &str, to: &str) -> Result<String, EditErro
         text = splice(&text, key..key + length, &frontmatter::scalar_text(to, false));
     }
     let on_status = config.on_status.iter().map(|(status, hooks)| (renamed(status), hooks.clone())).collect();
-    verified(text, &BoardConfig { columns, on_status })
+    verified(text, &BoardConfig { columns, on_status, unknown_hooks: config.unknown_hooks.clone() })
 }
 
 /// `raw` (a `board.yml`) without column `name`: its entry in `columns:` and its hooks. The last
@@ -148,7 +152,7 @@ pub fn delete_column(raw: &str, name: &str) -> Result<String, EditError> {
         None => text,
     };
     let on_status = config.on_status.into_iter().filter(|(status, _)| status != name).collect();
-    verified(text, &BoardConfig { columns, on_status })
+    verified(text, &BoardConfig { columns, on_status, unknown_hooks: config.unknown_hooks.clone() })
 }
 
 /// `raw` read as a board, or why it cannot be edited.
