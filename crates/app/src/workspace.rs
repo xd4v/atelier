@@ -1581,7 +1581,12 @@ mod tests {
         cx.simulate_input("Try it");
         settle(cx);
         click_on(cx, "select-repo");
-        assert!(cx.debug_bounds("select-repo-list").is_some(), "the list, a menu");
+        let (list, picker) = (cx.debug_bounds("select-repo-list").unwrap(), cx.debug_bounds("select-repo").unwrap());
+        assert_eq!(
+            (list.left(), list.size.width),
+            (picker.left(), picker.size.width),
+            "the list, a menu as wide as it"
+        );
         click_on(cx, "select-repo-action-0");
         assert!(cx.did_prompt_for_paths(), "the folder chooser");
         cx.simulate_path_prompt_response(|_| Some(vec![folder.clone()]));
