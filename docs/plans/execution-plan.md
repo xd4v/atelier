@@ -15,7 +15,7 @@
    comes before the code.
 3. Red/green TDD, one behavior per cycle, pure logic split from IO.
 4. Finish with the `quality-check` skill, then commit per `CLAUDE.md`.
-5. Note here anything that shifted. Progress lives in the dogfood vault from M0.4 on (`~/atelier-vault`):
+5. Note here anything that shifted. Progress lives in the dogfood vault from M0.4 on (`~/vault`, first made as `~/atelier-vault`):
    move the milestone's task to done there; this file's checkboxes are not the record. If a
    decision changed, update `decisions.md` in the same commit.
 
@@ -444,7 +444,7 @@ Each matches its mockup by screenshot.
 Settled 2 December 2026: `rustfmt` from day one (`decisions.md` §13); the budgets above; `atl
 status` with the app closed is a no-op (§7); the agent writes the summary when it moves the task to
 review (§9); quitting the app ends every agent, no daemon (§6 Space); MCP served by `atl mcp`
-(§10); JetBrains Mono bundled (§16); the dogfood vault at `~/atelier-vault`; the GPUI pin (§13).
+(§10); JetBrains Mono bundled (§16); the dogfood vault at `~/vault`; the GPUI pin (§13).
 
 | Question | Blocks |
 |---|---|
