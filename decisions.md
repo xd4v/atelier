@@ -541,7 +541,7 @@ Refined into one-conversation TDD milestones in `docs/plans/execution-plan.md`, 
 
 ## 18. Screens still to design
 
-Drawn so far: board (+ app, column and views menus, new view), space, new task, go to, search, commands, sign-off (+ failed), sync states, task states, notifications, settings (agents, shortcuts, theme), first run, type and colour.
+Drawn so far: board (+ app, column and views menus, new view), space (+ a long run, `atelier-space-run`), new task, go to, search, commands, sign-off (+ failed), sync states, task states, notifications, settings (agents, shortcuts, theme), first run, type and colour.
 
 Still to draw:
 1. **Board settings** (Settings → Boards): `board.yml`, columns and their hooks.
