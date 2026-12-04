@@ -308,3 +308,24 @@ fn a_selection_copies_from_the_screen() {
     session.clear_selection();
     assert_eq!(session.selected_text(), None);
 }
+
+#[test]
+fn stopping_the_foreground_job_ends_it_and_never_the_shell() {
+    let session = Session::spawn(options("/bin/sh", &["-i"])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains('$')), "a prompt");
+    assert!(!session.stop_foreground(), "at its prompt the shell is the job: never stopped");
+    // A job that ignores Ctrl-C: insisting stops it anyway.
+    assert!(session.write(b"sh -c \"trap '' INT; sleep 30; echo slept\"\r".as_slice()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !session.stop_foreground() && Instant::now() < deadline {
+        sleep(Duration::from_millis(10));
+    }
+    // What the shell prints, a line of its own: not the command line echoed as typed.
+    let printed = |screen: &Screen, words: &str| screen.text().lines().any(|line| line.trim_end() == words);
+    assert!(session.write(b"echo still-here\r".as_slice()));
+    assert!(wait_for(&session, &mut screen, |s| printed(s, "still-here")), "{}", screen.text());
+    assert!(!printed(&screen, "slept"), "the job was stopped, not let finish");
+    let tail = session.tail_text(2);
+    assert!(tail.starts_with("still-here\n") && tail.ends_with('$'), "read back as text: {tail:?}");
+}

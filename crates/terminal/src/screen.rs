@@ -417,6 +417,41 @@ impl TextLine {
     }
 }
 
+/// The last `lines` lines of what a pane printed, scrollback included, as text: a line wrapped
+/// onto the next is one line, and blank lines at the end are not counted (what `read_pane` reads).
+pub fn tail_text<L: EventListener>(term: &Term<L>, lines: usize) -> String {
+    let grid = term.grid();
+    let (top, last) = (grid.topmost_line(), Column(grid.columns() - 1));
+    let wraps = |line: Line| grid[line][last].flags.contains(Flags::WRAPLINE);
+    let row_text = |line: Line| -> String {
+        let cells = &grid[line];
+        (0..grid.columns())
+            .map(|column| &cells[Column(column)])
+            .filter(|cell| !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER))
+            .flat_map(|cell| std::iter::once(cell.c).chain(cell.zerowidth().into_iter().flatten().copied()))
+            .collect()
+    };
+    // From the bottom up, only as far as the lines asked for: a read never walks the whole
+    // scrollback. A row the one above wraps into is the end of that row's line.
+    let mut found: Vec<String> = Vec::new();
+    let mut parts: Vec<String> = Vec::new();
+    let mut line = grid.bottommost_line();
+    while line >= top && found.len() < lines {
+        parts.push(row_text(line));
+        if line == top || !wraps(Line(line.0 - 1)) {
+            let text: String = parts.drain(..).rev().collect();
+            let text = text.trim_end().to_string();
+            // Blank lines at the end are not counted.
+            if !(found.is_empty() && text.is_empty()) {
+                found.push(text);
+            }
+        }
+        line = Line(line.0 - 1);
+    }
+    found.reverse();
+    found.join("\n")
+}
+
 /// The screen line `line` as text, with the lines it wraps from and into (bounded).
 pub fn text_line<L: EventListener>(term: &Term<L>, line: usize) -> TextLine {
     let grid = term.grid();
@@ -580,6 +615,19 @@ pub(crate) mod tests {
         let mut term = new_term(20, 4, 100, VoidListener);
         Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new().advance(&mut term, bytes.as_bytes());
         term
+    }
+
+    #[test]
+    fn a_pane_s_last_lines_read_as_text_scrollback_included() {
+        // 20 columns, 4 lines on screen: the first lines are in the scrollback by the end.
+        let five = term("one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n");
+        assert_eq!(tail_text(&five, 3), "three\nfour\nfive");
+        assert_eq!(tail_text(&five, 100), "one\ntwo\nthree\nfour\nfive", "the scrollback too");
+        assert_eq!(tail_text(&five, 0), "");
+        // A line longer than the pane is one line, as printed.
+        let long = term("abcdefghijklmnopqrstuvwxyz\r\nend");
+        assert_eq!(tail_text(&long, 2), "abcdefghijklmnopqrstuvwxyz\nend");
+        assert_eq!(tail_text(&term(""), 5), "");
     }
 
     fn texts(runs: &[Run]) -> Vec<(usize, &str)> {

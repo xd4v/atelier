@@ -444,6 +444,23 @@ impl Session {
         self.foreground().and_then(working_directory).or_else(|| working_directory(pid))
     }
 
+    /// Stops the job running in the foreground at once (SIGKILL to its process group): a second
+    /// Ctrl-C insisting. Never the shell itself, at its prompt. Whether a job was stopped.
+    pub fn stop_foreground(&self) -> bool {
+        let (Some(job), Some(shell)) = (self.foreground(), self.pid()) else { return false };
+        if job == shell {
+            return false;
+        }
+        let Ok(job) = libc::pid_t::try_from(job) else { return false };
+        // SAFETY: a signal to a process group this pane's shell started, by its id.
+        unsafe { libc::killpg(job, libc::SIGKILL) == 0 }
+    }
+
+    /// The last `lines` lines it printed, scrollback included, as text (`screen::tail_text`).
+    pub fn tail_text(&self, lines: usize) -> String {
+        screen::tail_text(&self.term.lock(), lines)
+    }
+
     /// The process leading the foreground job: the program running, or the shell at its prompt.
     fn foreground(&self) -> Option<u32> {
         use std::os::fd::AsRawFd;
