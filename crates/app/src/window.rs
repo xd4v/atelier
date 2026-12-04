@@ -838,6 +838,49 @@ mod tests {
     }
 
     #[gpui::test]
+    fn removing_a_vault_ends_the_programs_in_its_spaces(cx: &mut TestAppContext) {
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        // A space of the other vault, its shell running, then that vault left behind.
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        let workspace =
+            cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().shown().unwrap().workspace.clone().unwrap().1);
+        let x = TaskId::parse("x").unwrap();
+        workspace.update_in(cx, |w, window, cx| w.open_task(&x, window, cx));
+        let started = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.space(&x)?.read(cx).focused_terminal()?.read(cx).pid())
+        };
+        let mut pid = None;
+        for _ in 0..300 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            pid = started(cx);
+            if pid.is_some() {
+                break;
+            }
+        }
+        let pid = pid.expect("its shell runs");
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        drop(workspace);
+        vault_menu(cx, 1);
+        click(cx, "vault-remove");
+        cx.simulate_keystrokes("cmd-backspace");
+        // Still there: a process that has ended but is not reaped yet (a zombie) counts as gone.
+        let alive = |pid: u32| {
+            let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+            let stat = String::from_utf8_lossy(&out.stdout);
+            !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+        };
+        let ended = (0..400).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            redraw(cx);
+            !alive(pid)
+        });
+        assert!(ended, "its shell ended with the vault");
+    }
+
+    #[gpui::test]
     fn removing_the_vault_shown_switches_to_the_next_first(cx: &mut TestAppContext) {
         let (personal, _work, _settings, cx) = two_vaults(cx);
         vault_menu(cx, 0);
