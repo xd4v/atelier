@@ -182,10 +182,11 @@ pub fn first_run_window(
 fn delete_note(note: DeleteNote, workspace: &Entity<Workspace>) -> gpui::AnyElement {
     let right = div().ml_auto().flex().items_center().gap(px(layout::STATUS_NOTE_GAP));
     match note {
-        DeleteNote::Done(said) => right
+        DeleteNote::Done { said, failed } => right
             .debug_selector(|| "delete-done".into())
             .text_color(colour::TEXT_SECONDARY)
             .child(said)
+            .children(failed.map(|failed| div().text_color(colour::FAILED).child(failed)))
             .into_any_element(),
         DeleteNote::Failed { file, why, .. } => {
             let workspace = workspace.clone();

@@ -92,10 +92,11 @@ pub struct Folder {
 }
 
 /// What the status bar says of the last delete: done (`export-md.md is in the Trash · its folder
-/// stays at ...`), or failed, with retry (`atelier-task-delete-failed`).
+/// stays at ...`), with what would not follow the task if anything (in coral), or failed, with
+/// retry (`atelier-task-delete-failed`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeleteNote {
-    Done(String),
+    Done { said: String, failed: Option<String> },
     Failed { task: TaskId, file: String, why: String },
 }
 
@@ -644,16 +645,13 @@ impl Workspace {
             let Ok(Some(rest)) = rest else { return };
             let (sent, plan) = rest.await;
             let _ = this.update(cx, |workspace, cx| {
-                let done = plan.done(std::env::home_dir().as_deref());
-                let said = match sent {
-                    Ok(()) => done,
-                    Err(failed) => {
-                        let name =
-                            failed.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-                        format!("{done} \u{b7} {name} stayed in .atelier: {}", delete::why(&failed.error))
-                    }
-                };
-                workspace.delete_note = Some(DeleteNote::Done(said));
+                let said = plan.done(std::env::home_dir().as_deref());
+                let failed = sent.err().map(|failed| {
+                    let name =
+                        failed.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                    format!("{name} stayed in .atelier: {}", delete::why(&failed.error))
+                });
+                workspace.delete_note = Some(DeleteNote::Done { said, failed });
                 cx.notify();
             });
         })
@@ -698,7 +696,7 @@ impl Workspace {
     /// Shows where the window is: the board, or a space (started if it has not been).
     fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A delete done is said until you go elsewhere; one that failed stays, with retry.
-        if matches!(self.delete_note, Some(DeleteNote::Done(_))) {
+        if matches!(self.delete_note, Some(DeleteNote::Done { .. })) {
             self.delete_note = None;
         }
         match self.current().clone() {
@@ -1523,7 +1521,7 @@ mod tests {
             "export-md.md is in the Trash \u{b7} its folder stays at {}",
             vault.0.join("work/b/export-md").display()
         );
-        assert_eq!(said, Some(DeleteNote::Done(expected)));
+        assert_eq!(said, Some(DeleteNote::Done { said: expected, failed: None }));
     }
 
     #[gpui::test]
@@ -1577,6 +1575,31 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_layout_that_will_not_follow_its_task_is_said_as_a_failure(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let layout = atelier_core::space_file::path(&vault.0, &task("export-md"));
+        std::fs::create_dir_all(layout.parent().unwrap()).unwrap();
+        std::fs::write(&layout, "{}").unwrap();
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let file = vault.0.join("boards/b/export-md.md");
+        let call: crate::trash::Call = std::sync::Arc::new(move |path: &Path| match path == file {
+            true => std::fs::remove_file(path),
+            false => Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+        });
+        cx.update(|_, cx| cx.set_global(crate::trash::Trash(call)));
+        workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
+        assert!((0..300).any(|_| {
+            settle(cx);
+            matches!(note(&workspace, cx), Some(DeleteNote::Done { .. }))
+        }));
+        let expected = DeleteNote::Done {
+            said: "export-md.md is in the Trash".into(),
+            failed: Some("export-md.json stayed in .atelier: permission denied".into()),
+        };
+        assert_eq!(note(&workspace, cx), Some(expected), "the task is gone; what stayed is said in coral");
+    }
+
+    #[gpui::test]
     fn a_trash_that_refuses_leaves_the_task_says_why_and_retry_deletes(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
@@ -1603,7 +1626,7 @@ mod tests {
             settle(cx);
             sent.lock().unwrap().len() == 1
         }));
-        assert!(matches!(note(&workspace, cx), Some(DeleteNote::Done(_))));
+        assert!(matches!(note(&workspace, cx), Some(DeleteNote::Done { .. })));
     }
 
     #[gpui::test]
