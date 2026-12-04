@@ -31,3 +31,9 @@ the plain word.
   font. iTerm, Ghostty and Terminal keep borrowed characters on the grid; GitHub's code blocks may
   not (browsers can draw the blank braille cell narrower), so the README needs a look on GitHub
   itself.
+
+## The Dock icon following agents
+
+The Grille's lens unlit when no agent runs, lime while one works, blue while one waits on you,
+like the status bar. The three images exist (`crates/app/icon/states/`, see its README). Not now:
+the icon stays as it is (decisions.md §2, David, 4 December 2026).

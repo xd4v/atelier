@@ -1,6 +1,7 @@
 # Several vaults (M4.5): plan
 
-- **Status:** PLAN FIRST. Drawn (David, 4 December 2026); the calls below need a nod before code.
+- **Status:** PLAN FIRST. Drawn and the calls made (David, 4 December 2026); the approach below
+  wants a nod before code. Removing and renaming a vault: designs coming.
   Nothing blocks it: every milestone it touches is built.
 - **Spec:** decisions.md §4 "Several vaults". Screens, each with its PNG in `screenshots/`:
   - [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html)
@@ -26,14 +27,17 @@
 - **Its menu** (`vaults`): one row per vault, the name over its folder (`~/Work/whimsical-vault ·
   git` when it syncs), on the right its agents working (lime dot, count) and waiting on you (blue
   dot, count), and a check on the current one. Then a hairline, **Add vault…** and **Show in
-  Finder**, a hairline, and the hint `⌃1 ⌃2 ⌃3 to switch`.
+  Finder**, a hairline, and the hint `⌃⌘1 ⌃⌘2 ⌃⌘3 to switch` (the design drew ⌃1, which tabs own;
+  changed in the mockup to the decided keys).
 - **Add a vault** is a sheet like the first run's: **Clone** a team's vault from git (the remote),
   **Open folder** (a vault already on this Mac), or **New vault** (an empty folder, with git);
   then its **name**, with the folder it will use beside it (`whimsical`, `~/Work/whimsical-vault`).
   Cancel, or **Add vault** (⌘↵).
 - **The status bar counts the current vault** (`3 agents working · 4 waiting on you` match
   `personal`'s row); other vaults reach you through the switcher's dot.
-- **Away from the window** nothing changes: a banner per task, `board · task` on its second line.
+- **Away from the window** nothing changes for the current vault: a banner per task, `board ·
+  task` on its second line. The Dock icon stays as it is (the desktop mockup's lens was redrawn
+  lime to match).
 
 ## What already holds
 
@@ -53,8 +57,9 @@
 2. **The app holds several vaults.** One `VaultModel` (watcher, auto-commit, sync) per vault, all
    following their files from launch, so the counts and dots of a vault you are not looking at are
    live. Switching a window's vault swaps what it shows; nothing is reloaded.
-3. **The rollup gains a level** (M3.2): pane, task, board, vault, app. The menu's counts and the
-   switcher's dot read the vault level; the status bar reads the current vault. One function still.
+3. **The rollup stops at the vault** (M3.2): pane, task, board, vault, and no app-wide level, as
+   vaults are separate. The menu's counts and the switcher's dot read each vault; the status bar,
+   ⇧⌘U, notifications and the badge read the current one. One function still.
 4. **The socket** stays one per app. A status names its pane; the app knows each pane's vault.
 5. **Windows** (`.atelier/windows.json`, M1.5) are saved per vault today; each window's location
    gains its vault, saved once for the app (Application Support), so a relaunch reopens each
@@ -63,22 +68,18 @@
 7. **Removing a vault from the list** (never its folder) and renaming one: not drawn. Until they
    are, `settings.json` is edited by hand.
 
-## Calls to make (David)
+## Decided (David, 4 December 2026)
 
-1. **⌃1 ⌃2 ⌃3 is taken.** §6 gives ⌃1 to ⌃9 to tabs (cmux's binding, built in M1.8). Recommended:
-   vaults on ⌃⌘1 to ⌃⌘9 (free; ⌃⌘0 is text reset, a different key), and the menu's hint says so.
-   Or vaults keep ⌃1 to ⌃9 and tabs move.
-2. **⇧⌘U across vaults?** Recommended yes: "waiting on you" is the loop, wherever it is; the
-   window switches to that vault and opens the task.
-3. **Notifications and the Dock badge across vaults?** Recommended yes for both; the banner's
-   second line gains the vault only when there is more than one (`whimsical · monom-core ·
-   drag-cards`). The desktop mockup's caption also turns the Dock's lens blue: that is §2 Open
-   (the Dock following agent state), still undecided.
-4. **Go to (⌘P) and search (⇧⌘F):** the current vault only, or all? Recommended the current one,
-   with other vaults' matches after it, named.
-5. **Board numbers ⌘1 to ⌘9** count the current vault's boards (recommended).
-6. **Ids** stay unique within a vault, not across them (recommended): two vaults are two
-   unrelated sets of files, possibly two teams.
+1. **Vaults are separate.** Everything acts on the current vault only: its boards on ⌘1 to ⌘9,
+   ⇧⌘U, go to, search, commands, notifications and the Dock badge. An agent waiting in another
+   vault posts no banner and adds nothing to the badge.
+2. **Only switching crosses vaults:** the menu, and ⌃⌘1 to ⌃⌘9 in the menu's order. ⇧⌘1 to ⇧⌘9
+   were considered: macOS keeps ⇧⌘3 and ⇧⌘4 for screenshots, so the third and fourth vaults could
+   never be reached. ⌃1 to ⌃9 stay tabs'.
+3. **What tells you to switch** is the switcher's blue dot and the menu's counts, as drawn.
+4. **Ids** are unique within a vault, not across vaults.
+5. **The Dock icon** stays as it is (decisions.md §2); its following agents' state is an idea
+   (`docs/ideas.md`), not planned.
 
 ## Milestone
 

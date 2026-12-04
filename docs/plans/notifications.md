@@ -27,25 +27,24 @@ board::drag?`), or what happened (`cargo test failed · nothing was pushed`).
 Rules: only waiting notifies (working, done or idle never do); one action, the one that opens the
 right place; grouped per task, so a busy task stacks instead of flooding; nothing while you are
 looking at that task in Atelier; changes within 10 seconds merge into one banner; no sound by
-default (Settings › Notifications can turn on a soft one); the Dock's lens follows the status bar,
-and its badge counts what waits on you, and can be turned off.
+default (Settings › Notifications can turn on a soft one); the Dock icon stays as it is, and its
+badge counts what waits on you, and can be turned off. With several vaults, banners and the badge
+are the current vault's only (decisions.md §4 Several vaults).
 
 ## How it would be built, once unblocked
 
 1. **The policy, pure, in `core`.** From state changes (a pane starts or stops waiting, with its
    reason and text), decide what to show: post, replace or withdraw, per task. Merging within 10
    seconds is a replacement under the same identifier; suppression holds while the task's space is
-   open in the key window; the badge is the app-wide count of what waits on you, the same number
-   as the status bar's blue half. Tested with a fake clock, no platform.
+   open in the key window; the badge is the current vault's count of what waits on you, the same
+   number as the status bar's blue half; nothing posts for another vault. Tested with a fake clock, no platform.
 2. **The macOS layer, in `app`.** `UNUserNotificationCenter` through `objc2`, already in the
    dependency tree via GPUI, so no new crate: authorization asked the first time something waits;
    one category per action (Open task, Answer, Review); the task id as both the thread identifier
    (grouping) and the notification identifier (merging); no sound unless turned on. The action and
    a click on the banner open the task's space. The badge through `NSDockTile`.
-3. **The lens.** The Dock icon's lens follows the status bar: lime while agents work, blue while
-   something waits on you, unlit otherwise. The three images exist (`crates/app/icon/states/`,
-   see its README and decisions.md §2); set through `NSApplication.applicationIconImage`, only on
-   a state change.
+3. **The icon stays as it is** (decisions.md §2): the lit Grille set at launch (M1.9), never
+   changed with state.
 4. **Settings › Notifications**: the soft sound, the badge on or off. Not drawn yet beyond the
    rule; designed before built.
 

@@ -25,12 +25,11 @@ Atelier is a fast, native desktop workspace for developers running coding agents
 - **Direction:** a craft studio. Dieter Rams, "less, but better", Swiss grid. Draft lines: "The master composes. The atelier paints. You sign." / "Your atelier."
 - **Flattery lives in the product:** possessive copy ("your atelier"), and a **sign-off** moment when a task is completed.
 - **Logotype:** the word `atelier`, lowercase, JetBrains Mono. No mark in the UI.
-- **App icon:** "Grille", a dark body with a 5 × 5 speaker grille whose top-right hole is a lens, lit lime. The app uses only this lit icon for now. The files and their grid live in `crates/app/icon/` (see its README).
+- **App icon:** "Grille", a dark body with a 5 × 5 speaker grille whose top-right hole is a lens, lit lime. The icon never changes with agents' state (David, 4 December 2026); an icon that does is in `docs/ideas.md`. The files and their grid live in `crates/app/icon/` (see its README).
 - Visual system: see §16.
 
 ### Open
 - [ ] Domain: try `atelier.sh`, then `atelier.dev`, `getatelier.com`
-- [ ] Dock icon following agent state (lens off when idle, lime when working, blue when waiting on you). The variants exist in `crates/app/icon/states/`; explore once the app runs agents.
 - [ ] GitHub org (`atelier` / `atelier-sh`), crates.io names, Homebrew formula/cask name, social handles
 - [ ] Trademark search for "Atelier" in software (EUIPO, INPI, USPTO; classes 9 and 42)
 
@@ -108,12 +107,11 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 - **Its menu:** one row per vault, name over folder (`· git` when it syncs), its agents working and waiting on you on the right, a check on the current one; then **Add vault…** and **Show in Finder**.
 - **Add a vault:** **Clone** a team's vault from git, **Open folder** (one already on this Mac) or **New vault** (an empty folder, with git), then its name and folder; **Add vault** (⌘↵).
 - **The status bar counts the current vault**; the others reach you through the switcher's dot.
+- **Vaults are separate** (David, 4 December 2026). Everything acts on the current vault only: ⌘1 to ⌘9 (its boards), ⇧⌘U, go to, search, commands, notifications and the Dock badge. Only switching crosses vaults: the menu, ⌃⌘1 to ⌃⌘9 (in the menu's order), and the switcher's dot and the menu's counts that say where to switch. Ids are unique within a vault, not across vaults.
 - Which vaults this Mac holds is per-machine state (`settings.json`), never in a vault.
 
 ### Open
-- [ ] Keys to switch vaults: the menu draws ⌃1 ⌃2 ⌃3, which §6 gives to tabs. Recommended ⌃⌘1 to ⌃⌘9 (`docs/plans/multi-vault.md`, call 1).
-- [ ] Across vaults or the current one: ⇧⌘U, notifications and the Dock badge (recommended across), go to and search (recommended current first), ⌘1 to ⌘9 (recommended current). Calls 2 to 5 of the plan.
-- [ ] Removing a vault from the list, and renaming one: not drawn.
+- [ ] Removing a vault from the list, and renaming one: designs coming (David).
 
 ---
 
@@ -149,7 +147,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 ### Window
 - **Title bar:** sidebar toggle, `+` (new task), then a breadcrumb: `board / view ▾ · 9 tasks` on a board, `board / task title` in a space or at sign-off.
 - **Sidebar:** the boards (projects), the current one highlighted. Each board shows **one dot per live agent** (lime working, blue waiting on you), so `monom-core ●●●●` reads at a glance. Settings icon at the bottom. ⌘B shows and hides it; ⌘1 to ⌘9 open the boards in sidebar order.
-- **Status bar:** left, app-wide: `● 3 agents working · ● 4 waiting on you` (blue part is clickable). Right, in a space or at sign-off: the branch and its state (`task/drag-cards · 12m`, `task/pane-layout · 4 ahead of main`). Sync notes appear here too (§12).
+- **Status bar:** left, the current vault's: `● 3 agents working · ● 4 waiting on you` (blue part is clickable). Right, in a space or at sign-off: the branch and its state (`task/drag-cards · 12m`, `task/pane-layout · 4 ahead of main`). Sync notes appear here too (§12).
 - **⇧⌘U jumps to the next task waiting on you**, from anywhere: its space opens with the waiting pane focused. Pressed again, the next one, longest waiting first.
 - **⌘[ and ⌘] go back and forward** through where you have been (boards and spaces), like a browser. From a space you just opened, back is its board.
 
@@ -235,7 +233,8 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Commands | ⇧⌘P |
   | Back / forward | ⌘[ / ⌘] (and a mouse's back and forward buttons, anywhere in the window; not ⌘← / ⌘→, which move to the start and end of a line in text and in the terminal) |
   | Next task waiting on you | ⇧⌘U |
-  | Board 1 to 9 | ⌘1 to ⌘9 |
+  | Board 1 to 9 (current vault) | ⌘1 to ⌘9 |
+  | Vault 1 to 9 | ⌃⌘1 to ⌃⌘9 |
   | Toggle sidebar | ⌘B |
   | **tasks** | |
   | New task | ⌘N |
@@ -301,7 +300,7 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 - **An agent lives as long as the command it runs in.** When its shell is back at its prompt (`/exit`, ⌃D, shell integration's end of command), the agent is gone: its dot, its count and its header go, and it is not resumed on the next launch. The pane stays, a shell, and the next agent started in it is heard.
 - **`atl status` is a fast, silent no-op** (exit 0, no file written) when `TASK_ID` is unset or the app isn't running. The Claude Code hooks are global, so it runs in every Claude session on the machine, inside Atelier or not.
 - A task can have several agents; its meta line says so (`2 agents, 1 needs permission`). The sidebar shows one dot per live agent.
-- The status bar always says it app-wide: **"3 agents working · 4 waiting on you"**.
+- The status bar always says it for the current vault: **"3 agents working · 4 waiting on you"** (§4 Several vaults).
 - As built (M3.2): every pane gets `ATELIER_PANE`, so `atl status` in it names its pane; it never exits non-zero (a hook that exits 2 blocks Claude Code), says what is wrong on stderr, and waits at most 200 ms on a stuck app. A report for a pane not open is refused, and a pane that closes takes its agent with it, so no dot outlives what lit it. A task is lime while any of its agents works, else blue while any waits; its meta line says `thinking`, `needs you`, `done`, or `2 agents, 1 needs you`, then how long ago (the mockup's "needs permission" waits for the hook's own words, M3.3). A command running in a pane (shell integration) is in its header and its task's row, `cargo test · 4m`, `quiet 1m` after a minute without output; on the row, an agent waiting on you is said first. The sidebar shows a dot per agent (at most 8), working first; the status bar's blue half and ⇧⌘U go to the task waiting longest, its waiting pane focused. Breathing dots hold still when macOS reduces motion.
 
 ### Away from the window (`atelier-notifications`)
@@ -309,7 +308,7 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 - The title says what you need to do; the second line is `board · task`; the body is the agent's own words. One action, the one that opens the right place.
 - Grouped per task, so a busy task stacks instead of flooding; changes within 10 seconds merge into one banner; nothing while you are looking at that task in Atelier.
 - No sound by default; Settings › Notifications can turn on a soft one.
-- The Dock's lens follows the status bar; its badge counts what waits on you, and can be turned off.
+- The Dock icon stays as it is; its badge counts what waits on you in the current vault, and can be turned off. Banners come only from the current vault (§4 Several vaults).
 - Plan and blockers: `docs/plans/notifications.md`.
 
 ---
@@ -585,7 +584,7 @@ Still to draw:
 7. ~~**Away from the window:** the macOS notification and Dock badge when an agent starts waiting.~~ Drawn: `atelier-notifications` (§7).
 8. **Settings → General.**
 9. **Light theme.**
-10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 31, in the same four groups.
+10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 32, in the same four groups.
 11. **Find in a terminal pane** (§6 Open).
 12. **The file reader** (§6 Space, ⌘-click). Drawn and built (M2.6): `atelier-file-reader`; editable since tabs (M1.8, `atelier-tabs`). The brief as it was: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).
 13. **The task menu** (§6 Board, right-click), and the confirmation when deleting a task with live agents. The column menu is the pattern. Drawn: `atelier-task-menu`, `atelier-task-delete`, `atelier-task-delete-failed`; built (M2.7, `docs/plans/task-menu.md`), with a selected task on the board.

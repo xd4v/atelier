@@ -468,8 +468,9 @@ regression is a number, not a feeling.
   Show in Finder.
 - Panes already carry their `ATELIER_VAULT`, and task folders, spaces, auto-commit and sync are
   per vault already: `atl`, the MCP tools and the socket need no change.
-- **Plan first because:** six calls (`multi-vault.md`), first of all the keys: the menu draws ⌃1
-  to ⌃3, which tabs own (§6).
+- **Plan first because:** it changes `settings.json` and how the app holds its vaults. The calls
+  are made (David, 4 December 2026): vaults are separate, only switching crosses them, on ⌃⌘1
+  to ⌃⌘9; the approach in `multi-vault.md` wants a nod.
 - **Done when:** the switcher, menu and sheet match their mockups by screenshot; an agent waiting
   in another vault turns the switcher's dot blue within a frame of `atl status waiting`; a schema 1
   `settings.json` reopens as before; adding and switching to a vault never reloads the first.
@@ -485,7 +486,7 @@ Each matches its mockup by screenshot.
 - [ ] **M5.2 Views and the filter query**, New view on ⌘F from a board · PLAN FIRST (the query grammar) · `atelier-board-views-menu`, `atelier-new-view`
 - [ ] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu`
-- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 31 first (§18 item 10); rebinding edits the M1.4 keymap
+- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows the first 14 defaults, so it is redrawn with §6's 32 first (§18 item 10); rebinding edits the M1.4 keymap
 - [ ] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · blocked on M3.2, M2.3 and a signed bundle: `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, diff, General, light theme** · DESIGN FIRST (§18)
 
