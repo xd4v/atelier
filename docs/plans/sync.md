@@ -44,10 +44,10 @@
 
 - **Assigned to you:** a task whose `assignee:` the pull changed to you. You are the vault's
   `git config user.name`, or its email's name before the `@`, compared without case.
-- **Conflict, until M4.3:** the merge is aborted (`git merge --abort`), so the vault stays exactly
-  as yours was and every card stays readable; nothing is pushed or pulled until the remote changes
-  or the file does. The state names the file and stays. Its "· resolve" link comes with M4.3's
-  resolve flow: no control before what it does.
+- **A clash (M4.3, as built):** the merge is done again keeping your side of the clashing lines
+  (`git merge -X ours`), everything else taken; a file deleted on one side as the other changed it
+  is kept, changed. Said in grey, with who, until you have seen it; theirs stays in history.
+  Only what git cannot merge at all is aborted (`conflict in <file>`), the vault as it was.
 
 ## Tests
 
