@@ -1,6 +1,7 @@
 # Vault auto-commit (M4.1): plan
 
-- **Status:** building (GO; the calls below are mine, for David to change).
+- **Status:** built (M4.1), as decisions.md §12 says under "As built". The calls below are mine,
+  for David to change.
 - **Spec:** decisions.md §12 (board data: the app owns git, debounced auto-commits with structured
   messages, an agent author and a `Task-Id:` trailer for agents' edits), execution plan M4.1.
 

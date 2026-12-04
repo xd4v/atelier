@@ -390,6 +390,7 @@ Rules:
 - Agent-originated edits get an agent author and a `Task-Id: <id>` trailer.
 - Background pull/push on an interval and on window focus. You never push or pull by hand.
 - Custom **git merge driver for frontmatter** so concurrent status changes rarely conflict.
+- As built (M4.1, `docs/plans/auto-commit.md`): what is committed is what changed under `boards/`, whoever changed it (Atelier, `atl`, an agent, a hand edit, while the app was closed too), never a write's temp file and nothing else of the vault; once the vault has held still 5 s, or 60 s into a burst that never does; on quit too. A commit's subject is its line, or its lines joined within 72 characters, else `N tasks: ...`; its body a line per file, read from the file before and after (`pane-layout: review → done · commands`, `drag-cards: created in todo`, `fix-auth: deleted`, `fix-auth: moved to board c`, `board b: board.yml`); a `Task-Id:` trailer per task. **An agent's edits** made through its MCP tools are their own commit, authored by its harness's name (`Claude Code`) with your git email; `atl` in a terminal cannot be told from you, so its edits are yours. A commit that fails is said in the status bar and waits for the next try.
 
 ### Code (worktrees)
 - Git happens in the terminal, where you or the agent commit as usual. Atelier **only reads it**: branch, ahead/behind, diff stats, on the card and in the status bar (per repo when a task has several).
