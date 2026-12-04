@@ -10,6 +10,7 @@ mod first_run;
 mod form;
 mod gallery;
 mod keymap;
+mod menu;
 mod new_task;
 mod own_thread;
 mod pane;

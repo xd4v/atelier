@@ -23,6 +23,7 @@ use gpui::{
 
 use crate::agents_model::{AgentCommand, AgentsHandle};
 use crate::dot::{DotState, dot};
+use crate::menu;
 use crate::pane::Face;
 use crate::reader::ReaderView;
 use crate::tab_menu::{self, Installed, Pick, Row};
@@ -1707,60 +1708,19 @@ impl SpaceView {
         let installed = cx.try_global::<Installed>().and_then(|installed| installed.0.clone());
         let rows = tab_menu::rows(task_file.as_deref(), installed.as_deref());
         let rows = rows.into_iter().map(|row| match row {
-            Row::Rule => {
-                div().my(px(layout::MENU_RULE_MARGIN)).h(px(layout::HAIRLINE)).bg(colour::HAIRLINE).into_any_element()
-            }
-            Row::Label(label) => div()
-                .py(px(layout::MENU_LABEL_PAD.0))
-                .px(px(layout::MENU_LABEL_PAD.1))
-                .text_size(px(text::META))
-                .text_color(colour::TEXT_SECONDARY)
-                .child(label)
-                .into_any_element(),
+            Row::Rule => menu::rule().into_any_element(),
+            Row::Label(label) => menu::label(label).into_any_element(),
             Row::Item { pick, title, right } => {
-                let selector = format!("tab-menu-{title}");
-                div()
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector)
-                    .flex()
-                    .gap(px(layout::MENU_ITEM_GAP))
-                    .py(px(layout::MENU_ITEM_PAD.0))
-                    .px(px(layout::MENU_ITEM_PAD.1))
-                    .rounded(px(layout::RADIUS))
-                    .text_color(colour::TEXT)
+                menu::item(format!("tab-menu-{title}"), title, right, pick.is_some(), false)
                     .when_some(pick, |item, pick| {
-                        item.cursor_pointer()
-                            .hover(|style| style.bg(colour::HOVER))
-                            .on_click(cx.listener(move |space, _, window, cx| space.pick(shown, pick, window, cx)))
+                        item.on_click(cx.listener(move |space, _, window, cx| space.pick(shown, pick, window, cx)))
                     })
-                    .child(title)
-                    .child(div().ml_auto().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child(right))
                     .into_any_element()
             }
         });
-        let (down, blur, strength) = layout::MENU_SHADOW;
-        let menu = div()
+        let menu = menu::panel(layout::MENU_WIDTH)
             .debug_selector(|| "tab-menu".into())
             .track_focus(&self.menu_focus)
-            .occlude()
-            .w(px(layout::MENU_WIDTH))
-            .p(px(layout::MENU_PAD))
-            .flex()
-            .flex_col()
-            .bg(colour::SHEET)
-            .border(px(layout::HAIRLINE))
-            .border_color(colour::HAIRLINE)
-            .rounded(px(layout::MENU_RADIUS))
-            .shadow(vec![gpui::BoxShadow {
-                color: Hsla::black().opacity(strength),
-                offset: gpui::point(px(0.), px(down)),
-                blur_radius: px(blur),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .text_size(px(text::BODY))
-            .line_height(relative(text::LINE_HEIGHT))
-            .cursor_default()
             .on_key_down(cx.listener(|space, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     space.close_menu(window, cx);
