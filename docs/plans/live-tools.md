@@ -1,6 +1,6 @@
 # Live tools: agents run commands in panes you can see (M3.5): plan
 
-- **Status:** building (GO).
+- **Status:** built (M3.5).
 - **Spec:** decisions.md §10 (the tools, the 60-second rule), §6 Space (long runs pop into view),
   `mockups/atelier-space-run.html`.
 
@@ -48,3 +48,16 @@ agent in a pane calls them from that pane, which `atl mcp` knows from `ATELIER_P
 
 - Tabs (M1.8): a run pane is a pane until then.
 - The command log (M3.6), which a run's command will join.
+
+## As built
+
+- Everything above, with two calls of my own: a run's header ticks once a second, so it shows whole
+  seconds while it runs (`6s`) and tenths only once it has ended (`6.2s`); and a quick run never
+  shown is let go at the end of the agent's turn whatever its outcome (the agent heard it).
+- Checked: the space's runs on a stand-in shell that prints the integration's marks (shown at 10 s
+  without taking focus, its end heard by a waiting agent, stopped by closing and by Ctrl-C, folding
+  away); `wait_for_exit` held and answered at its deadline over a real socket; and real Claude Code
+  (2.1.336, Haiku) against a stand-in app, which ran `cargo test`, heard `still running`, waited
+  again, read the last line and answered.
+- Needs Atelier's shell integration in the run's pane (zsh, bash): without it the shell says no end,
+  and `wait_for_exit` keeps saying the run goes on.
