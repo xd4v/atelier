@@ -1,7 +1,6 @@
 # Several vaults (M4.5): plan
 
-- **Status:** building (David's nod, 4 December 2026: "simple, elegant", the approach below under
-  "How it is built"). Every call is made; nothing is left to draw.
+- **Status:** built (M4.5), as decisions.md §4 says under "As built".
 - **Spec:** decisions.md §4 "Several vaults". Screens, each with its PNG in `screenshots/`:
   - [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html)
     ([png](../../screenshots/atelier-vault-menu.png)): the switcher open.
