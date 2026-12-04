@@ -8,7 +8,7 @@ use crate::board_view::{self, RowState};
 use crate::fuzzy;
 use crate::json::Json;
 use crate::task::TaskId;
-use crate::vault::Vault;
+use crate::vault::{Board, TaskSummary, Vault};
 
 /// Recent tasks shown with nothing typed;
 pub const MAX_RECENT: usize = 5;
@@ -45,24 +45,19 @@ pub struct Section {
 /// The sections for `query`: with nothing typed, the tasks you opened lately (filled up with the
 /// latest changed) then every board; typing, the tasks and boards that match, best first.
 pub fn sections(vault: &Vault, agents: &Agents, recent: &[TaskId], query: &str) -> Vec<Section> {
-    // Every task, as its row says it, once.
-    let tasks: Vec<(Row, &TaskId)> = vault
-        .boards()
-        .flat_map(|board| {
-            let last = board.config().columns.last().cloned();
-            board.tasks().map(move |task| {
-                let column = board.column_of(task);
-                let dot = board_view::state(agents.of_task(&task.id).lit(), Some(column) == last.as_deref());
-                let row = Row {
-                    place: Place::Task(task.id.clone()),
-                    name: task.title.clone().unwrap_or_else(|| task.id.to_string()),
-                    detail: format!("{} \u{b7} {column}", board.name()),
-                    dot: Some(dot),
-                };
-                (row, &task.id)
-            })
-        })
-        .collect();
+    // Every task, borrowed: a row is made only for what is shown.
+    let tasks: Vec<(&Board, &TaskSummary)> =
+        vault.boards().flat_map(|board| board.tasks().map(move |task| (board, task))).collect();
+    let row = |(board, task): (&Board, &TaskSummary)| {
+        let column = board.column_of(task);
+        let last = board.config().columns.last().map(String::as_str);
+        Row {
+            place: Place::Task(task.id.clone()),
+            name: task.title.clone().unwrap_or_else(|| task.id.to_string()),
+            detail: format!("{} \u{b7} {column}", board.name()),
+            dot: Some(board_view::state(agents.of_task(&task.id).lit(), Some(column) == last)),
+        }
+    };
     let boards: Vec<Row> = vault
         .boards()
         .map(|board| {
@@ -74,29 +69,40 @@ pub fn sections(vault: &Vault, agents: &Agents, recent: &[TaskId], query: &str) 
     let section = |title, rows: Vec<Row>| (!rows.is_empty()).then_some(Section { title, rows });
     let query = query.trim();
     if query.is_empty() {
-        let row_of = |id: &TaskId| tasks.iter().find(|(_, task)| *task == id).map(|(row, _)| row.clone());
-        let mut shown: Vec<Row> = recent.iter().filter_map(row_of).take(MAX_RECENT).collect();
-        // Fewer opened yet: the latest changed, then by id.
-        let mut latest: Vec<(&TaskId, Option<std::time::SystemTime>)> =
-            vault.boards().flat_map(|board| board.tasks()).map(|task| (&task.id, task.modified)).collect();
-        latest.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-        for (id, _) in latest {
-            if shown.len() >= MAX_RECENT {
-                break;
-            }
-            if !shown.iter().any(|row| row.place == Place::Task(id.clone())) {
-                shown.extend(row_of(id));
+        let found = |id: &TaskId| vault.find(id).ok();
+        let mut shown: Vec<(&Board, &TaskSummary)> = Vec::new();
+        for (board, task) in recent.iter().filter_map(found) {
+            if shown.len() < MAX_RECENT && !shown.iter().any(|(_, seen)| seen.id == task.id) {
+                shown.push((board, task));
             }
         }
-        return [section("recent", shown), section("boards", boards)].into_iter().flatten().collect();
+        // Fewer opened yet: the latest changed, then by id; the few needed, in one pass.
+        let mut latest: Vec<(&Board, &TaskSummary)> = Vec::new();
+        let newer = |a: &TaskSummary, b: &TaskSummary| b.modified.cmp(&a.modified).then(a.id.cmp(&b.id));
+        for &(board, task) in &tasks {
+            if shown.iter().any(|(_, seen)| seen.id == task.id) {
+                continue;
+            }
+            let at = latest.partition_point(|(_, kept)| newer(kept, task).is_lt());
+            if at < MAX_RECENT {
+                latest.insert(at, (board, task));
+                latest.truncate(MAX_RECENT);
+            }
+        }
+        shown.extend(latest.into_iter().take(MAX_RECENT - shown.len()));
+        let recent_rows = shown.into_iter().map(row).collect();
+        return [section("recent", recent_rows), section("boards", boards)].into_iter().flatten().collect();
     }
     // A branch names its task.
-    let query = query.strip_prefix("task/").unwrap_or(query);
-    let best = |row: &(Row, &TaskId)| fuzzy::score(query, &row.0.name).max(fuzzy::score(query, row.1.as_str()));
+    let typed = fuzzy::Query::new(query.strip_prefix("task/").unwrap_or(query));
+    let best = |(_, task): &(&Board, &TaskSummary)| {
+        let title = task.title.as_deref().map(|title| typed.score(title)).unwrap_or(None);
+        title.max(typed.score(task.id.as_str()))
+    };
     let mut found: Vec<(i32, usize)> =
-        tasks.iter().enumerate().filter_map(|(at, row)| best(row).map(|score| (score, at))).collect();
+        tasks.iter().enumerate().filter_map(|(at, task)| best(task).map(|score| (score, at))).collect();
     found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    let found_tasks = found.into_iter().take(MAX_TASKS).map(|(_, at)| tasks[at].0.clone()).collect();
+    let found_tasks = found.into_iter().take(MAX_TASKS).map(|(_, at)| row(tasks[at])).collect();
     let found_boards = fuzzy::rank(query, &boards, |row| &row.name).into_iter().take(MAX_BOARDS).cloned().collect();
     [section("tasks", found_tasks), section("boards", found_boards)].into_iter().flatten().collect()
 }
@@ -215,6 +221,31 @@ mod tests {
         assert_eq!(recent_from(r#"["drag-cards", 3, "not an id!", "x"]"#), [id("drag-cards"), id("x")]);
         assert_eq!(recent_from("{}"), Vec::<TaskId>::new());
         assert_eq!(recent_from("not json"), Vec::<TaskId>::new());
+    }
+
+    /// A vault of `boards` boards of `per` tasks each, with titles like a real board's.
+    fn big(boards: usize, per: usize) -> Vault {
+        let mut files = Vec::new();
+        for b in 0..boards {
+            files.push((format!("boards/board-{b}/board.yml"), "columns: [todo, doing, done]\n".to_string()));
+            for t in 0..per {
+                let text = format!("---\nstatus: todo\n---\n# Make the {t}th widget render on board {b}\n");
+                files.push((format!("boards/board-{b}/task-{b}-{t}.md"), text));
+            }
+        }
+        Vault::from_raw(files.iter().map(|(path, text)| (path.as_str(), text.as_str())))
+    }
+
+    #[test]
+    #[ignore = "a measure, run by hand: cargo test -p atelier-core --release goto -- --ignored --nocapture"]
+    fn a_keystroke_over_ten_thousand_tasks_is_well_within_a_frame() {
+        let vault = big(40, 250);
+        let agents = Agents::default();
+        for query in ["", "w", "wid", "widget render", "task-39-249", "zzz"] {
+            let started = std::time::Instant::now();
+            let found = sections(&vault, &agents, &[], query);
+            println!("{query:>16}: {:?}, {} sections", started.elapsed(), found.len());
+        }
     }
 
     #[test]
