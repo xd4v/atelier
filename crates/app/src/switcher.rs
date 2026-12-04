@@ -12,6 +12,13 @@ use crate::menu;
 use crate::theme::{colour, layout, text};
 use crate::vaults::{self, Live, Vaults};
 
+/// What the switcher asks of its window: Add vault… opens its sheet over the window.
+pub enum SwitcherEvent {
+    AddVault,
+}
+
+impl gpui::EventEmitter<SwitcherEvent> for Switcher {}
+
 pub struct Switcher {
     open: bool,
     focus: FocusHandle,
@@ -182,6 +189,12 @@ impl Render for Switcher {
                             })),
                     )
             });
+            let add = menu::item("vault-add".into(), "Add vault\u{2026}", "", true, false).on_click(cx.listener(
+                |switcher, _, _, cx| {
+                    switcher.close(cx);
+                    cx.emit(SwitcherEvent::AddVault);
+                },
+            ));
             let reveal = current_path.clone();
             let finder = menu::item("vault-show-in-finder".into(), "Show in Finder", "", true, false).on_click(
                 cx.listener(move |switcher, _, _, cx| {
@@ -212,6 +225,7 @@ impl Render for Switcher {
                 .child(menu::label("vaults"))
                 .children(rows)
                 .child(menu::rule())
+                .child(add)
                 .child(finder)
                 .children(hint.map(|hint| div().child(menu::rule()).child(hint)));
             let below =

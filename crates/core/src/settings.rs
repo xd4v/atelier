@@ -100,11 +100,12 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), StateFileError> {
     crate::fs::write_atomic(path, format!("{json}\n").as_bytes()).map_err(StateFileError::Io)
 }
 
-/// Remembers `vault` in the settings at `path`: known after the others, and the current one. What
-/// the file knew stays; a file that cannot be read is left alone, and said.
-pub fn remember(path: &Path, vault: &Path) -> Result<(), StateFileError> {
+/// Remembers `vault` in the settings at `path`: known after the others (named `name`, else after
+/// its folder), and the current one. What the file knew stays, its name too; a file that cannot be
+/// read is left alone, and said.
+pub fn remember(path: &Path, vault: &Path, name: Option<&str>) -> Result<(), StateFileError> {
     let mut settings = load(path)?;
-    settings.add(vault, None);
+    settings.add(vault, name);
     settings.current = Some(vault.to_path_buf());
     save(path, &settings)
 }
@@ -162,13 +163,18 @@ mod tests {
     fn remembering_a_vault_keeps_the_others_and_never_writes_over_what_it_cannot_read() {
         let dir = std::env::temp_dir().join(format!("atelier-remember-{}", std::process::id()));
         let path = dir.join("settings.json");
-        remember(&path, Path::new("/a/personal")).unwrap();
-        remember(&path, Path::new("/b/whimsical")).unwrap();
+        remember(&path, Path::new("/a/personal"), None).unwrap();
+        remember(&path, Path::new("/b/whimsical-vault"), Some("whimsical")).unwrap();
+        remember(&path, Path::new("/a/personal"), Some("renamed?")).unwrap();
         let settings = load(&path).unwrap();
-        assert_eq!(settings.vaults.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["personal", "whimsical"]);
-        assert_eq!(settings.current(), Some(Path::new("/b/whimsical")));
+        assert_eq!(
+            settings.vaults.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
+            ["personal", "whimsical"],
+            "the name given; a vault known keeps its own"
+        );
+        assert_eq!(settings.current(), Some(Path::new("/a/personal")), "the last remembered is current");
         std::fs::write(&path, "not json").unwrap();
-        assert!(remember(&path, Path::new("/c/oss")).is_err());
+        assert!(remember(&path, Path::new("/c/oss"), None).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json", "left as it was");
         let _ = std::fs::remove_dir_all(dir);
     }

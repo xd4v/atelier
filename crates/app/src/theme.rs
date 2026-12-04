@@ -329,6 +329,21 @@ pub mod layout {
     pub const VAULT_COUNT_GAP: f32 = 6.0;
     pub const VAULT_CHECK_GAP: f32 = S8;
 
+    // Adding a vault (`atelier-vault-add`): a sheet; its body's padding (vertical, side) and the gap
+    // between its rows; a radio's size, ring and inner inset; its column, and the gap after it;
+    // between a choice and what it says of itself; between a choice and its field.
+    pub const ADD_VAULT_WIDTH: f32 = 560.0;
+    pub const ADD_VAULT_TOP: f32 = 140.0;
+    pub const ADD_VAULT_PAD: (f32, f32) = (20.0, S16);
+    pub const ADD_VAULT_GAP: f32 = 18.0;
+    pub const RADIO: f32 = 14.0;
+    pub const RADIO_RING: f32 = 1.5;
+    pub const RADIO_INSET: f32 = 3.0;
+    pub const RADIO_COLUMN: f32 = S16;
+    pub const RADIO_GAP: f32 = 12.0;
+    pub const CHOICE_HINT_GAP: f32 = 12.0;
+    pub const CHOICE_FIELD_GAP: f32 = S8;
+
     // Go to and commands (`atelier-go-to`, `atelier-commands`): a sheet's panel.
     pub const PALETTE_WIDTH: f32 = 560.0;
     /// From the window's top.

@@ -1,5 +1,6 @@
 //! The Atelier desktop app. Thin GPUI wiring: all logic lives in `atelier-core`.
 
+mod add_vault;
 mod agents_model;
 mod assets;
 mod board;

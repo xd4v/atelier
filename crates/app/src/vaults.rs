@@ -111,6 +111,27 @@ pub fn know(known: Vec<KnownVault>, settings: Option<PathBuf>, cx: &mut App) {
     (vaults.known, vaults.real, vaults.settings) = (known, real, settings);
 }
 
+/// This Mac's vaults' real paths: what is known already, not added twice.
+pub fn reals(cx: &App) -> Vec<PathBuf> {
+    cx.try_global::<Vaults>().map(|vaults| vaults.real.clone()).unwrap_or_default()
+}
+
+/// Where this Mac remembers its vaults, when it does (not with ATELIER_VAULT).
+pub fn settings_file(cx: &App) -> Option<PathBuf> {
+    cx.try_global::<Vaults>().and_then(|vaults| vaults.settings.clone())
+}
+
+/// A vault added (Add vault…, remembered already): known from now, in the switcher, and shown.
+pub fn added(root: &Path, name: &str, window: &mut Window, cx: &mut App) {
+    let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let vaults = cx.default_global::<Vaults>();
+    if !vaults.real.contains(&real) {
+        vaults.known.push(KnownVault { name: name.to_string(), path: root.to_path_buf() });
+        vaults.real.push(real);
+    }
+    switch(root, window, cx);
+}
+
 /// A known vault's real path, from its path as settings name it.
 pub fn real_of(path: &Path, cx: &App) -> Option<PathBuf> {
     let vaults = cx.try_global::<Vaults>()?;
@@ -178,8 +199,9 @@ pub fn switch(path: &Path, window: &mut Window, cx: &mut App) {
     if let Some(settings) = vaults.settings.clone() {
         // As settings name it, so it is the vault they know, not a second one by another path.
         let remembered = path.to_path_buf();
-        let writing =
-            cx.background_executor().spawn(async move { atelier_core::settings::remember(&settings, &remembered) });
+        let writing = cx
+            .background_executor()
+            .spawn(async move { atelier_core::settings::remember(&settings, &remembered, None) });
         cx.spawn(async move |cx| {
             if let Err(e) = writing.await {
                 cx.update(|cx| say(format!("which vault is shown is not kept for next time: {e}"), cx));

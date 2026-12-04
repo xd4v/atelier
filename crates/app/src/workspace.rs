@@ -20,6 +20,7 @@ use gpui::{
     px,
 };
 
+use crate::add_vault::{AddVaultEvent, AddVaultSheet};
 use crate::board::{BoardView, DeleteTask, NewTaskIn, OpenTask, SignOffTask};
 use crate::delete_sheet::{DeleteChoice, DeleteSheet};
 use crate::keymap::Scope;
@@ -141,6 +142,8 @@ pub struct Workspace {
     note: Option<Note>,
     /// The dialog asking before a task with live agents is deleted, while it is open.
     delete_sheet: Option<(Entity<DeleteSheet>, Subscription)>,
+    /// Adding a vault (decisions.md §4 Several vaults), while its sheet is open.
+    add_vault: Option<(Entity<AddVaultSheet>, Subscription)>,
     /// Go to or commands, while open, and where the keyboard was before it.
     palette: Option<(Entity<Palette>, Subscription, Option<FocusHandle>)>,
     /// The tasks you opened, latest first (go to's `recent`), kept in `.atelier/recent.json`.
@@ -219,6 +222,7 @@ impl Workspace {
             note: None,
             delete_sheet: None,
             palette: None,
+            add_vault: None,
             recent: Vec::new(),
             sign_offs: HashMap::new(),
             focus: cx.focus_handle(),
@@ -243,10 +247,38 @@ impl Workspace {
         workspace
     }
 
+    /// Add vault… (the switcher's menu): its sheet over the window. A vault added becomes known
+    /// and shown.
+    pub fn open_add_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sheet.is_some() || self.delete_sheet.is_some() || self.add_vault.is_some() {
+            return;
+        }
+        let root = self.model.read(cx).root().to_path_buf();
+        let beside = root.parent().map_or(root.clone(), Path::to_path_buf);
+        let (known, settings) = (crate::vaults::reals(cx), crate::vaults::settings_file(cx));
+        let sheet = cx.new(|cx| AddVaultSheet::new(beside, known, settings, window, cx));
+        let subscription = cx.subscribe_in(&sheet, window, |workspace, _, event: &AddVaultEvent, window, cx| {
+            workspace.add_vault = None;
+            cx.notify();
+            match event {
+                AddVaultEvent::Added { root, name } => crate::vaults::added(root, name, window, cx),
+                AddVaultEvent::Close => window.focus(&workspace.focus, cx),
+            }
+        });
+        sheet.update(cx, |sheet, cx| sheet.focus(window, cx));
+        self.add_vault = Some((sheet, subscription));
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn add_vault_sheet(&self) -> Option<&Entity<AddVaultSheet>> {
+        self.add_vault.as_ref().map(|(sheet, _)| sheet)
+    }
+
     /// ⌘P or ⇧⌘P: the palette, on places or commands. The same again closes it, the other
     /// switches it; a sheet holding the window keeps it closed.
     fn open_palette(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sheet.is_some() || self.delete_sheet.is_some() {
+        if self.sheet.is_some() || self.delete_sheet.is_some() || self.add_vault.is_some() {
             return;
         }
         let was = match self.palette.take() {
@@ -1225,6 +1257,10 @@ impl Render for Workspace {
                 deferred(corner.child(sheet.clone())).with_priority(1)
             }))
             .children(self.delete_sheet.as_ref().map(|(sheet, _)| {
+                let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
+                deferred(corner.child(sheet.clone())).with_priority(1)
+            }))
+            .children(self.add_vault.as_ref().map(|(sheet, _)| {
                 let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
                 deferred(corner.child(sheet.clone())).with_priority(1)
             }))

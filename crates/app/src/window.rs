@@ -78,6 +78,11 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     };
     // The vault switcher at the sidebar's top (decisions.md §4 Several vaults).
     let switcher = cx.new(crate::switcher::Switcher::new);
+    let adding = workspace.clone();
+    cx.subscribe_in(&switcher, window, move |_, _, event: &crate::switcher::SwitcherEvent, window, cx| match event {
+        crate::switcher::SwitcherEvent::AddVault => adding.update(cx, |w, cx| w.open_add_vault(window, cx)),
+    })
+    .detach();
     let sidebar: Slot = {
         let (model, workspace) = (model.clone(), workspace.clone());
         Box::new(move |_, cx| {
@@ -698,6 +703,74 @@ mod tests {
         cx.simulate_keystrokes("cmd-[");
         redraw(cx);
         assert!(bounds(cx, "row-dot-two-working").is_some(), "the task's row");
+    }
+
+    /// Opens Add vault from the switcher's menu: its sheet.
+    fn add_vault_sheet(cx: &mut VisualTestContext) -> Entity<crate::add_vault::AddVaultSheet> {
+        let switcher = bounds(cx, "vault-switcher").expect("the switcher").center();
+        cx.simulate_click(switcher, Modifiers::default());
+        redraw(cx);
+        let add = bounds(cx, "vault-add").expect("Add vault in its menu").center();
+        cx.simulate_click(add, Modifiers::default());
+        redraw(cx);
+        let workspace =
+            cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().shown().unwrap().workspace.clone().unwrap().1);
+        workspace.read_with(cx, |w, _| w.add_vault_sheet().cloned()).expect("its sheet")
+    }
+
+    #[gpui::test]
+    fn add_vault_starts_a_new_one_remembers_its_name_and_switches_to_it(cx: &mut TestAppContext) {
+        use atelier_core::settings::KnownVault;
+        let personal = TempDir::vault(FILES);
+        let (elsewhere, settings) = (TempDir::new(), TempDir::new().0.join("settings.json"));
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+            let known = vec![KnownVault { name: "personal".into(), path: personal.0.clone() }];
+            crate::vaults::know(known, Some(settings.clone()), cx);
+        });
+        let cx = open(cx, &personal);
+        let sheet = add_vault_sheet(cx);
+        let new = bounds(cx, "add-vault-new").unwrap().center();
+        cx.simulate_click(new, Modifiers::default());
+        let folder = elsewhere.0.join("open-source");
+        sheet.update_in(cx, |sheet, window, cx| {
+            sheet.write_name("oss", window, cx);
+            sheet.choose_folder(folder.clone(), cx);
+        });
+        redraw(cx);
+        let add = bounds(cx, "add-vault-add").unwrap().center();
+        cx.simulate_click(add, Modifiers::default());
+        let switched = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            bounds(cx, &*Box::leak(format!("crumb-{}", crate::first_run::FIRST_BOARD).into_boxed_str())).is_some()
+        });
+        assert!(switched, "made, and shown");
+        assert!(atelier_core::vault::is_vault(&folder));
+        let remembered = atelier_core::settings::load(&settings).unwrap();
+        assert_eq!(remembered.vaults.last().map(|v| (v.name.as_str(), v.path.clone())), Some(("oss", folder.clone())));
+        assert_eq!(remembered.current(), Some(folder.as_path()), "and current");
+        assert_eq!(cx.update(|_, cx| crate::vaults::known(cx).len()), 2, "in the switcher");
+    }
+
+    #[gpui::test]
+    fn add_vault_says_what_is_missing(cx: &mut TestAppContext) {
+        let personal = TempDir::vault(FILES);
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let cx = open(cx, &personal);
+        add_vault_sheet(cx);
+        cx.simulate_keystrokes("cmd-enter");
+        redraw(cx);
+        assert!(bounds(cx, "add-vault-error").is_some(), "a clone wants its remote");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(bounds(cx, "add-vault").is_none(), "escape closes it");
     }
 
     #[gpui::test]
