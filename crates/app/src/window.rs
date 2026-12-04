@@ -881,6 +881,46 @@ mod tests {
     }
 
     #[gpui::test]
+    fn removing_a_vault_saves_what_its_task_files_have_not_yet(cx: &mut TestAppContext) {
+        let (_personal, work, _settings, cx) = two_vaults(cx);
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        let workspace =
+            cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().shown().unwrap().workspace.clone().unwrap().1);
+        let x = TaskId::parse("x").unwrap();
+        workspace.update_in(cx, |w, window, cx| w.open_task(&x, window, cx));
+        let mut view = None;
+        for _ in 0..300 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            view = workspace.read_with(cx, |w, cx| w.space(&x).and_then(|space| space.read(cx).task_file().cloned()));
+            if view.is_some() {
+                break;
+            }
+        }
+        let view = view.expect("its task file open");
+        // Typed, and the vault removed before the text has held still long enough to save itself.
+        let editor = view.read_with(cx, |view, _| view.editor().clone());
+        editor.update_in(cx, |editor, window, cx| {
+            let typed = format!("{}\nwritten just before\n", editor.value());
+            editor.set_value(typed, window, cx);
+        });
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        drop((view, editor, workspace));
+        vault_menu(cx, 1);
+        click(cx, "vault-remove");
+        cx.simulate_keystrokes("cmd-backspace");
+        let saved = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            std::fs::read_to_string(work.0.join("boards/team/x.md"))
+                .is_ok_and(|text| text.contains("written just before"))
+        });
+        assert!(saved, "kept, as closing its tab keeps it");
+    }
+
+    #[gpui::test]
     fn removing_the_vault_shown_switches_to_the_next_first(cx: &mut TestAppContext) {
         let (personal, _work, _settings, cx) = two_vaults(cx);
         vault_menu(cx, 0);

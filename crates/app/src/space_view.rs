@@ -367,6 +367,16 @@ impl SpaceView {
     }
 
     /// The task file's pane, while it is open.
+    /// Saves what its task files have not yet, off the UI thread, as closing their tabs does: the
+    /// space is let go (its vault removed).
+    pub fn save_files(&mut self, cx: &mut App) {
+        for file in self.files.values() {
+            if let FilePane::Task(view) = file {
+                view.update(cx, |view, cx| view.save_in_background(cx)).detach();
+            }
+        }
+    }
+
     pub fn task_file(&self) -> Option<&Entity<TaskFileView>> {
         self.files.values().find_map(|file| match file {
             FilePane::Task(view) => Some(view),

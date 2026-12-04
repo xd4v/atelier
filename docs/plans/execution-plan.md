@@ -494,8 +494,8 @@ regression is a number, not a feeling.
   every request now names its vault (`ATELIER_VAULT`, which `atl status` and `atl mcp` send), and
   an agent is found by vault, then task, then pane. Each open vault is one thing in the app (its
   files, agents, git, code state, workspace), which replaced the per-app globals. The calls were
-  David's (vaults are separate, ⌃⌘1 to ⌃⌘9); the approach got his nod. Known gap: removing a vault
-  with a task's space open loses that task file's unsaved edits.
+  David's (vaults are separate, ⌃⌘1 to ⌃⌘9); the approach got his nod. A vault removed saves its
+  spaces' task files first, as closing their tabs does.
 - **Done when:** the switcher, both menus and both sheets match their mockups by screenshot;
   removing a vault leaves its folder byte for byte as it was; an agent waiting
   in another vault turns the switcher's dot blue within a frame of `atl status waiting`; a schema 1

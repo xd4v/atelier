@@ -151,6 +151,11 @@ pub fn remove(path: &Path, window: &mut Window, cx: &mut App) {
     let vaults = cx.default_global::<Vaults>();
     vaults.known.remove(at);
     vaults.real.remove(at);
+    if let Some(workspace) = vaults.find(&real).and_then(|open| vaults.open[open].workspace.clone()) {
+        // Nothing typed is lost with it: its task files save, as closing their tabs does.
+        workspace.1.update(cx, |workspace, cx| workspace.save_files(cx));
+    }
+    let vaults = cx.default_global::<Vaults>();
     if let Some(open) = vaults.find(&real) {
         // What the window shows is found again by its folder once it has switched.
         vaults.shown =

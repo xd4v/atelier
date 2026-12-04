@@ -292,7 +292,10 @@ impl Workspace {
                 RemoveChoice::Remove => {
                     workspace.remove_vault = None;
                     cx.notify();
-                    crate::vaults::remove(&path, window, cx);
+                    // Once this workspace's update is done: the vault removed may be this one,
+                    // and its spaces save their files through it.
+                    let path = path.clone();
+                    window.defer(cx, move |window, cx| crate::vaults::remove(&path, window, cx));
                 }
                 RemoveChoice::Cancel => {
                     workspace.remove_vault = None;
@@ -320,6 +323,13 @@ impl Workspace {
         window.focus(&sheet.focus_handle(cx), cx);
         self.remove_vault = Some((sheet, vec![chosen]));
         cx.notify();
+    }
+
+    /// Its vault is let go: each space saves what its task files have not yet.
+    pub fn save_files(&mut self, cx: &mut App) {
+        for space in self.spaces.values() {
+            space.update(cx, |space, cx| space.save_files(cx));
+        }
     }
 
     /// The real path of the vault at `path`, for what follows its removal.
