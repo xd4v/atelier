@@ -601,10 +601,15 @@ impl Agents {
         }
     }
 
-    /// The task's command running now: of its panes', the one started last.
+    /// The task's command running now: of its panes', the one started last. What a pane with an
+    /// agent runs at its prompt is the agent itself (`pi`), not a command: only what it runs is.
     pub fn running(&self, task: &TaskId) -> Option<Running> {
         let range = (task.clone(), PaneId(0))..=(task.clone(), PaneId(u64::MAX));
-        let shells = self.running.range(range).map(|(_, running)| running.clone());
+        let shells = self
+            .running
+            .range(range)
+            .filter(|(pane, _)| !self.panes.contains_key(*pane))
+            .map(|(_, running)| running.clone());
         let agents = self.task_range(task).filter_map(|(_, agent)| agent.running());
         shells.chain(agents).max_by_key(|running| running.started)
     }
@@ -1104,6 +1109,17 @@ mod tests {
         assert_eq!(agents.running(&task("a")), Some(run(10)));
         agents.forget(&task("a"), PaneId(0));
         assert_eq!(agents.running(&task("a")), None, "a pane that goes takes its command");
+    }
+
+    #[test]
+    fn an_agent_s_own_program_is_not_its_task_s_running_command() {
+        let mut agents = Agents::default();
+        let run = |line: &str, started| Running { line: Some(line.into()), started: at(started), quiet_since: None };
+        agents.set_running(&task("a"), PaneId(0), Some(run("pi --session s1", 20)));
+        agents.report(&task("a"), PaneId(0), Report::Done, at(21));
+        assert_eq!(agents.running(&task("a")), None, "pi is the agent, not a command it runs");
+        agents.set_running(&task("a"), PaneId(1), Some(run("cargo test", 10)));
+        assert_eq!(agents.running(&task("a")), Some(run("cargo test", 10)), "another pane's command is");
     }
 
     #[test]

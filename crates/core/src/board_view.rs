@@ -16,14 +16,15 @@ pub struct ColumnView {
     pub rows: Vec<RowView>,
 }
 
-/// How a task's dot reads: its agents' state while it has any (working, waiting on you), else its
-/// column's (queued, your move in review, signed in the last).
+/// How a task's dot reads: its agents' state while any shows (working, waiting on you), else
+/// quiet: idle, or signed in the last column. One rule for every column: a task in review offers
+/// its sign-off in its link, not its dot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowState {
     Idle,
     /// An agent works on it.
     Working,
-    /// In `review`: yours to sign off.
+    /// An agent waits on you.
     Waiting,
     /// In the last column: it goes quiet.
     Signed,
@@ -61,7 +62,6 @@ pub fn columns(board: &Board, now: SystemTime, rang: &BTreeSet<TaskId>, agents: 
             Some(Lit::Working) => RowState::Working,
             Some(Lit::Waiting) => RowState::Waiting,
             None if index == last => RowState::Signed,
-            None if column == "review" => RowState::Waiting,
             None => RowState::Idle,
         };
         // What it is doing, most yours first: an agent waiting on you, else a command running
@@ -162,7 +162,8 @@ mod tests {
         );
         assert_eq!(fix.meta, "fix-auth \u{b7} 14m ago");
         let untitled = row(2);
-        assert_eq!((untitled.title.as_str(), untitled.state), ("untitled", RowState::Waiting), "no heading: the id");
+        assert_eq!(untitled.title, "untitled", "no heading: the id");
+        assert_eq!(untitled.state, RowState::Idle, "in review, its dot is its agents', as any task's");
         assert_eq!(untitled.meta, "untitled \u{b7} 2d ago");
         assert!(untitled.to_sign && !fix.to_sign, "in review, it is to sign off");
         assert_eq!(row(3).state, RowState::Signed, "the last column");
