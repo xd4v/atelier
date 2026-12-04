@@ -82,8 +82,10 @@ pub struct Setup {
 pub struct Row {
     pub profile: Profile,
     pub state: Result<Hooked, String>,
+    /// What went wrong the last time it was connected or disconnected, until it is tried again.
+    pub error: Option<String>,
     pub busy: bool,
-    /// Its hooks listed, on asking ("show hooks").
+    /// What connecting added, listed on asking ("show details").
     pub hooks_shown: bool,
 }
 
@@ -127,7 +129,13 @@ impl SettingsView {
             profiles.sort_by_key(|profile| Harness::ALL.iter().position(|harness| *harness == profile.harness));
             let rows = profiles
                 .into_iter()
-                .map(|profile| Row { state: profile.state(&setup.atl), profile, busy: false, hooks_shown: false })
+                .map(|profile| Row {
+                    state: profile.linked(&setup.atl),
+                    profile,
+                    error: None,
+                    busy: false,
+                    hooks_shown: false,
+                })
                 .collect();
             (found, rows, setup.atl.is_file())
         });
@@ -157,16 +165,22 @@ impl SettingsView {
         row.busy = true;
         cx.notify();
         let (profile, atl, backups) = (row.profile.clone(), self.setup.atl.clone(), self.setup.backups.clone());
+        // The agent's own program, for what it adds itself (Claude Code's `claude mcp`).
+        let program = self.found.iter().flatten().find(|agent| agent.harness == profile.harness);
+        let program = program.and_then(|agent| agent.program.clone());
         let changing = cx.background_executor().spawn(async move {
-            let done = if connect { profile.connect(&atl, &backups) } else { profile.disconnect(&backups) };
-            // What went wrong is the row's state, until it is tried again.
-            done.and_then(|()| profile.state(&atl))
+            let done = match connect {
+                true => profile.link(&atl, &backups, program.as_deref()),
+                false => profile.unlink(&backups, program.as_deref()),
+            };
+            // How it stands now, read again: part of it may be done even when the rest failed.
+            (profile.linked(&atl), done.err())
         });
         cx.spawn(async move |this, cx| {
-            let state = changing.await;
+            let (state, error) = changing.await;
             let _ = this.update(cx, |view, cx| {
                 if let Some(row) = view.rows.get_mut(index) {
-                    (row.state, row.busy) = (state, false);
+                    (row.state, row.error, row.busy) = (state, error, false);
                 }
                 cx.notify();
             });
@@ -224,7 +238,18 @@ impl SettingsView {
             div().flex().justify_end().text_size(px(text::META)).children(offered.then_some(button)).into_any_element(),
         ]);
         let connected = matches!(row.state, Ok(Hooked::Yes) | Ok(Hooked::Stale));
-        let file = tilde(&row.profile.file(), Some(&self.setup.home));
+        let home = Some(self.setup.home.as_path());
+        let folder = tilde(&row.profile.folder, home);
+        // Each file named from its profile's folder, else in full (Claude's `~/.claude.json`).
+        let files: Vec<String> = row
+            .profile
+            .files()
+            .iter()
+            .map(|file| match file.strip_prefix(&row.profile.folder) {
+                Ok(inside) => inside.display().to_string(),
+                Err(_) => tilde(file, home),
+            })
+            .collect();
         // What connecting does, said plainly; the hooks themselves only on asking.
         let said = connected.then(|| {
             let toggle = div()
@@ -238,12 +263,12 @@ impl SettingsView {
                         cx.notify();
                     }
                 }))
-                .child(if row.hooks_shown { "hide hooks" } else { "show hooks" });
+                .child(if row.hooks_shown { "hide details" } else { "show details" });
             let hooks = row.hooks_shown.then(|| {
-                let lines =
-                    connect::described(harness).into_iter().map(|(event, word)| (event, format!("atl status {word}")));
-                hook_lines(lines.collect())
+                let written = meta(format!("writes {}", files.join(" and ")), colour::TEXT_SECONDARY);
+                hook_lines(connect::described(harness))
                     .pt(px(layout::HOOKS_SHOWN_PAD))
+                    .child(written.pt(px(space::S4)))
                     .debug_selector(move || format!("agent-hooks-{index}"))
             });
             let codex = (harness == Harness::Codex).then(|| {
@@ -258,20 +283,20 @@ impl SettingsView {
                     .child(
                         div()
                             .debug_selector(move || format!("agent-said-{index}"))
-                            .child("tells Atelier when it works, waits on you, or is done"),
+                            .child("its dot follows it everywhere, and it can manage its tasks"),
                     )
                     .child(
                         div()
                             .flex()
                             .text_color(colour::TEXT_SECONDARY)
-                            .child(format!("in {file} \u{b7}\u{a0}"))
+                            .child(format!("in {folder} \u{b7}\u{a0}"))
                             .child(toggle),
                     )
                     .children(codex)
                     .children(hooks),
             )
         });
-        let error = row.state.as_ref().err().map(|why| {
+        let error = row.error.as_ref().or(row.state.as_ref().err()).map(|why| {
             indented(meta(why.clone(), colour::FAILED).debug_selector(move || format!("agent-error-{index}")))
         });
         agent_row().child(line).children(said).children(error)
@@ -447,13 +472,33 @@ mod tests {
 
     const YOURS: &str = "{\n  \"model\": \"opus\"\n}\n";
 
+    /// A stand-in for `claude` that keeps a profile's MCP servers in its `.claude.json` as
+    /// `claude mcp` does; without `CLAUDE_CONFIG_DIR` it writes nothing, so never your own.
+    fn fake_claude(home: &TempDir) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let program = home.0.join("bin/claude");
+        home.write(
+            "bin/claude",
+            r#"#!/bin/sh
+[ -n "$CLAUDE_CONFIG_DIR" ] || exit 0
+case "$2" in
+  add-json) printf '{"mcpServers": {"atelier": %s}}' "$6" > "$CLAUDE_CONFIG_DIR/.claude.json" ;;
+  remove) printf '{"mcpServers": {}}' > "$CLAUDE_CONFIG_DIR/.claude.json" ;;
+esac
+"#,
+        );
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program
+    }
+
     fn setup(home: &TempDir) -> Setup {
         let atl = home.0.join("Atelier.app/Contents/MacOS/atl");
         std::fs::create_dir_all(atl.parent().unwrap()).unwrap();
         std::fs::write(&atl, "").unwrap();
+        let claude = fake_claude(home);
         let found = |harness, version: Option<&str>| Found {
             harness,
-            program: version.map(|_| PathBuf::from("/usr/local/bin/agent")),
+            program: version.map(|_| claude.clone()),
             version: version.map(String::from),
         };
         let agents = vec![
@@ -550,6 +595,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn hooks_in_but_tools_not_reads_out_of_date_and_says_why(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let home = TempDir::new();
+        home.write(".claude-personal/settings.json", YOURS);
+        let mut setup = setup(&home);
+        // Claude Code not found where your shell looks: no `claude` to give it its tools.
+        setup.find = Arc::new(|| vec![Found { harness: Harness::Claude, program: None, version: None }]);
+        let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        assert!(settle(&view, cx, |view| !view.rows().is_empty()));
+        let connect = cx.debug_bounds("agent-action-0").expect("connect");
+        cx.simulate_click(connect.center(), gpui::Modifiers::default());
+        assert!(settle(&view, cx, |view| !view.rows()[0].busy));
+        let row = view.read_with(cx, |view, _| view.rows()[0].clone());
+        assert_eq!(row.state, Ok(Hooked::Stale), "its hooks are in");
+        assert!(row.error.as_deref().is_some_and(|why| why.contains("Claude Code was not found")), "{row:?}");
+        assert!(cx.debug_bounds("agent-error-0").is_some(), "said on the row");
+    }
+
+    #[gpui::test]
     fn a_config_that_cannot_be_read_says_why_and_stays(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let home = TempDir::new();
@@ -559,7 +623,7 @@ mod tests {
         assert!(settle(&view, cx, |view| !view.rows().is_empty()));
         let connect = cx.debug_bounds("agent-action-0").expect("connect");
         cx.simulate_click(connect.center(), gpui::Modifiers::default());
-        assert!(settle(&view, cx, |view| view.rows()[0].state.is_err()), "said");
+        assert!(settle(&view, cx, |view| view.rows()[0].error.is_some()), "said");
         assert_eq!(std::fs::read_to_string(home.0.join(".claude/settings.json")).unwrap(), "{ broken");
         assert!(cx.debug_bounds("agent-error-0").is_some());
     }

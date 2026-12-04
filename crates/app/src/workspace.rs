@@ -514,6 +514,8 @@ fn open_task_folder(
         ("TASK_FILE".to_string(), root.join(task_path(board, task)).to_string_lossy().into_owned()),
         ("TASK_DIR".to_string(), plan.dir.to_string_lossy().into_owned()),
         ("BOARD".to_string(), board.to_string()),
+        // The vault this pane is in, for `atl` and `atl mcp` run there (decisions.md §10).
+        ("ATELIER_VAULT".to_string(), root.to_string_lossy().into_owned()),
     ]);
     (space_file::load_to_reopen(root, task, &fallback), env, folder)
 }
@@ -892,6 +894,7 @@ mod tests {
         assert_eq!(env["BOARD"], "b");
         assert_eq!(PathBuf::from(&env["TASK_DIR"]), root_work(&vault).join("b/api-task"));
         assert_eq!(PathBuf::from(&env["TASK_FILE"]), vault.0.join("boards/b/api-task.md"));
+        assert_eq!(PathBuf::from(&env["ATELIER_VAULT"]), vault.0, "atl mcp acts on the pane's own vault");
         assert_eq!(workspace.read_with(cx, |w, _| w.folder(&task("api-task")).cloned()), Some(Folder::default()));
     }
 

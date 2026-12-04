@@ -77,7 +77,8 @@ pub struct SpaceView {
     saving: Option<Saving>,
     /// What went wrong saving or restoring, for the status bar.
     trouble: Option<SharedString>,
-    /// The task's environment (`TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`), for every program.
+    /// The task's environment (`TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`, `ATELIER_VAULT`), for every
+    /// program.
     env: HashMap<String, String>,
     /// The vault, for the task file's pane; `None` for a space of no task (tests).
     model: Option<Entity<VaultModel>>,
