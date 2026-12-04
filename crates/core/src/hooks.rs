@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(load_defaults(&dir.join("none.yml")), Ok(None));
         std::fs::write(dir.join("hooks.yml"), "hooks:\n  on_status:\n    review: [\"cargo test\"]\n").unwrap();
         let defaults = load_defaults(&dir.join("hooks.yml")).unwrap().expect("read");
-        assert_eq!(defaults.hooks_for("review"), ["cargo test"]);
+        assert_eq!(hooks_for(&defaults, None, "review"), ["cargo test"]);
         std::fs::write(dir.join("bad.yml"), "hooks: [nope\n").unwrap();
         assert!(load_defaults(&dir.join("bad.yml")).is_err_and(|why| why.contains("bad.yml")));
         let _ = std::fs::remove_dir_all(&dir);

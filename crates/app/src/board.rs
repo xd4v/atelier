@@ -347,7 +347,9 @@ impl BoardView {
     fn hooks_of(&self, index: usize, cx: &App) -> usize {
         let (Some(board), Some(column)) = (self.board.as_deref(), self.columns.get(index)) else { return 0 };
         let vault = self.model.read(cx).vault();
-        vault.board(board).map_or(0, |board| board.config().hooks_for(&column.name).len())
+        let hooks =
+            |board: &atelier_core::vault::Board| atelier_core::hooks::hooks_for(board.config(), None, &column.name);
+        vault.board(board).map_or(0, |board| hooks(board).len())
     }
 
     fn close_column_menu(&mut self, cx: &mut Context<Self>) {

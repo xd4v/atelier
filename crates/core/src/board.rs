@@ -84,11 +84,6 @@ impl BoardConfig {
         }
         Ok(config)
     }
-
-    /// The hooks for a status, in the order they run.
-    pub fn hooks_for(&self, status: &str) -> &[String] {
-        self.on_status.iter().find(|(s, _)| s == status).map_or(&[], |(_, hooks)| hooks.as_slice())
-    }
 }
 
 /// `raw` (a `board.yml`) with column `from` named `to`, where its name is written: its entry in
@@ -215,15 +210,16 @@ fn verified(text: String, expected: &BoardConfig) -> Result<String, EditError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hooks::hooks_for;
 
     #[test]
     fn reads_columns_and_hooks() {
         let raw = "# the board\ncolumns: [backlog, todo, in-progress, review, done]\nhooks:\n  on_status:\n    in-progress: [\"git worktree add ...\", \"npm run dev\"]\n    done:\n      - cargo test\n      - gh pr create --fill\n";
         let config = BoardConfig::from_raw(raw).unwrap();
         assert_eq!(config.columns, ["backlog", "todo", "in-progress", "review", "done"]);
-        assert_eq!(config.hooks_for("in-progress"), ["git worktree add ...", "npm run dev"]);
-        assert_eq!(config.hooks_for("done"), ["cargo test", "gh pr create --fill"]);
-        assert!(config.hooks_for("todo").is_empty());
+        assert_eq!(hooks_for(&config, None, "in-progress"), ["git worktree add ...", "npm run dev"]);
+        assert_eq!(hooks_for(&config, None, "done"), ["cargo test", "gh pr create --fill"]);
+        assert!(hooks_for(&config, None, "todo").is_empty());
         assert_eq!(config.done(), Some("done"), "the last column, whatever its name");
         let renamed = BoardConfig::from_raw("columns: [todo, shipped]\n").unwrap();
         assert_eq!(renamed.done(), Some("shipped"));
@@ -280,7 +276,7 @@ mod tests {
     #[test]
     fn a_single_hook_may_be_written_as_text() {
         let config = BoardConfig::from_raw("hooks:\n  on_status:\n    done: cargo test\n").unwrap();
-        assert_eq!(config.hooks_for("done"), ["cargo test"]);
+        assert_eq!(hooks_for(&config, None, "done"), ["cargo test"]);
     }
 
     #[test]

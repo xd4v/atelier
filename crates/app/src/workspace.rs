@@ -1014,9 +1014,12 @@ impl Workspace {
             async move {
                 // This Mac's hooks are keyed by a column's name, for every board, so they keep the
                 // old one: said, not changed, when they ran for this column and now will not.
-                let own = !board.config().hooks_for(&from).is_empty();
+                // Theirs when the column's hooks differ with them: a board naming the column (even
+                // `[]`) overrides them, so they never ran for it.
                 let defaults = atelier_core::hooks::load_defaults(&defaults).ok().flatten();
-                let left = !own && defaults.is_some_and(|defaults| !defaults.hooks_for(&from).is_empty());
+                let config = board.config();
+                let left = atelier_core::hooks::hooks_for(config, defaults.as_ref(), &from)
+                    != atelier_core::hooks::hooks_for(config, None, &from);
                 (ops::rename_column(&root, &board, &from, &to), left)
             }
         });
@@ -1068,7 +1071,7 @@ impl Workspace {
     fn delete_column(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(board) = self.board_shown(cx) else { return };
         let root = self.model.read(cx).root().to_path_buf();
-        let hooks = board.config().hooks_for(name).len();
+        let hooks = atelier_core::hooks::hooks_for(board.config(), None, name).len();
         let name = name.to_string();
         let writing = cx.background_executor().spawn({
             let name = name.clone();
@@ -2298,6 +2301,21 @@ mod tests {
         cx.simulate_keystrokes("cmd-[");
         settle(cx);
         assert_eq!(here(&workspace, cx), Location::Board("b".into()));
+    }
+
+    #[gpui::test]
+    fn a_rename_says_nothing_of_this_mac_s_hooks_a_board_already_turned_off(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        std::fs::write(vault.0.join("hooks.yml"), "hooks:\n  on_status:\n    in-progress: [echo started]\n").unwrap();
+        // The board names the column with none: this Mac's never ran for it.
+        let config = "columns: [todo, in-progress, review, done]\nhooks:\n  on_status:\n    in-progress: []\n";
+        std::fs::write(vault.0.join("boards/b/board.yml"), config).unwrap();
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let board = workspace.read_with(cx, |w, _| w.board.clone());
+        board
+            .update(cx, |_, cx| cx.emit(crate::board::RenameColumn { from: "in-progress".into(), to: "doing".into() }));
+        let said = Note::Done { said: "renamed in-progress to doing, with its 1 task".into(), failed: None };
+        assert_eq!(said_done(&workspace, cx), Some(said));
     }
 
     #[gpui::test]
