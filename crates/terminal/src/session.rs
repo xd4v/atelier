@@ -107,8 +107,11 @@ struct Tapped {
     watch: ClearWatch,
 }
 
-/// How long the PTY's processes are given to end once hung up, before they are killed.
+/// How long the PTY's processes are given to end once hung up, before they are killed; and how
+/// long that is kept at before alacritty is left to wait (a `login` still starting cannot be
+/// signalled until it has dropped to your user).
 const HANG_UP_GRACE: Duration = Duration::from_millis(500);
+const HANG_UP_GIVE_UP: Duration = Duration::from_secs(30);
 
 impl Drop for Tapped {
     /// alacritty hangs up the program it started and waits for it, all before closing the PTY. A
@@ -116,32 +119,35 @@ impl Drop for Tapped {
     /// up, then waits for it, and the shell, its terminal never closed, never hears one. So the
     /// PTY's own processes are hung up first, as a terminal window closing does (the foreground
     /// job, and the program's children, each in its own group), again until they end or the grace
-    /// is out, and what lingers is killed: no pane leaves a shell or an agent running unseen. On
-    /// alacritty's reader thread, never the UI's.
+    /// is out, and what lingers is killed, until it is gone: no pane leaves a shell or an agent
+    /// running unseen. On alacritty's reader thread, never the UI's, which would otherwise wait
+    /// on `login` for ever.
     fn drop(&mut self) {
         let Ok(leader) = libc::pid_t::try_from(self.pty.child().id()) else { return };
         let tty = std::os::fd::AsRawFd::as_raw_fd(self.pty.file());
-        let deadline = Instant::now() + HANG_UP_GRACE;
-        while !exited(leader) {
-            if Instant::now() >= deadline {
-                for pid in children(leader).into_iter().chain([leader]) {
-                    // SAFETY: a signal to a process this session started, or one of its children.
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
-                }
-                return;
-            }
-            // SAFETY: plain calls on a PTY this session holds open and pids it started.
+        let started = Instant::now();
+        let mut pause = Duration::from_millis(10);
+        while !exited(leader) && started.elapsed() < HANG_UP_GIVE_UP {
+            let signal = if started.elapsed() < HANG_UP_GRACE { libc::SIGHUP } else { libc::SIGKILL };
+            // SAFETY: plain calls on a PTY this session holds open, and signals to the processes
+            // it started and their children.
             unsafe {
                 let foreground = libc::tcgetpgrp(tty);
                 if foreground > 0 {
-                    libc::killpg(foreground, libc::SIGHUP);
+                    libc::killpg(foreground, signal);
                 }
                 for child in children(leader) {
-                    libc::killpg(libc::getpgid(child), libc::SIGHUP);
-                    libc::kill(child, libc::SIGHUP);
+                    libc::killpg(libc::getpgid(child), signal);
+                    libc::kill(child, signal);
+                }
+                if signal == libc::SIGKILL {
+                    libc::kill(leader, signal);
                 }
             }
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(pause);
+            if signal == libc::SIGKILL {
+                pause = (pause * 2).min(Duration::from_millis(200));
+            }
         }
     }
 }
