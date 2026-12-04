@@ -24,7 +24,7 @@ use crate::board::{BoardView, NewTaskIn, OpenTask};
 use crate::new_task::{NewTaskSheet, SheetEvent};
 use crate::space_view::{Rang, SpaceView, Store};
 use crate::theme::layout;
-use crate::vault_model::{VaultChanged, VaultModel};
+use crate::vault_model::{Entered, VaultChanged, VaultModel};
 
 actions!(
     workspace,
@@ -52,6 +52,11 @@ pub struct Machine {
     pub work: PathBuf,
     /// The clones this machine knows (`repos.json`).
     pub clones: PathBuf,
+    /// The shell lifecycle hooks run in, and what it is given before a hook: your login shell, so
+    /// a hook has your PATH.
+    pub hooks_shell: Vec<String>,
+    /// The app's default hooks (`hooks.yml` in Atelier's folder).
+    pub hook_defaults: PathBuf,
 }
 
 impl Machine {
@@ -61,11 +66,17 @@ impl Machine {
         let work = task_folder::work_root(vault, std::env::var("ATELIER_WORK").ok().as_deref(), home.as_deref());
         // With no home folder, the vault's own state folder: never a path relative to wherever
         // the app was started.
-        let clones = match home {
-            Some(home) => atelier_core::settings::support_dir(&home).join("repos.json"),
-            None => vault.join(atelier_core::state::STATE_DIR).join("repos.json"),
+        let support = match home {
+            Some(home) => atelier_core::settings::support_dir(&home),
+            None => vault.join(atelier_core::state::STATE_DIR),
         };
-        Machine { work, clones }
+        let shell = std::env::var("SHELL").ok().filter(|shell| !shell.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
+        Machine {
+            work,
+            clones: support.join("repos.json"),
+            hooks_shell: vec![shell, "-l".into(), "-c".into()],
+            hook_defaults: support.join("hooks.yml"),
+        }
     }
 }
 
@@ -86,6 +97,10 @@ pub struct Workspace {
     starting: HashSet<TaskId>,
     /// Agents waiting for a space started for them (`open_space`), answered once it is up.
     opening: HashMap<TaskId, Vec<crate::space_view::Answer>>,
+    /// Each task's lifecycle hooks running now, off the UI thread: one run at a time per task.
+    hook_runs: HashMap<TaskId, Task<()>>,
+    /// The column a task entered while its hooks ran: its run is next (the latest move wins).
+    hooks_next: HashMap<TaskId, HookRun>,
     /// Tasks whose pane rang the bell while their space was out of view.
     rang: BTreeSet<TaskId>,
     machine: Machine,
@@ -136,6 +151,7 @@ impl Workspace {
             cx.subscribe_in(&model, window, |workspace, _, _: &VaultChanged, window, cx| {
                 workspace.leave_if_gone(window, cx)
             }),
+            cx.subscribe(&model, |workspace, _, entered: &Entered, cx| workspace.entered(entered, cx)),
         ];
         let mut workspace = Workspace {
             model,
@@ -143,6 +159,8 @@ impl Workspace {
             spaces: HashMap::new(),
             starting: HashSet::new(),
             opening: HashMap::new(),
+            hook_runs: HashMap::new(),
+            hooks_next: HashMap::new(),
             rang: BTreeSet::new(),
             machine,
             folders: HashMap::new(),
@@ -360,6 +378,51 @@ impl Workspace {
         cx.set_global(Live { window, workspace });
     }
 
+    /// A task landed in a column: that column's hooks run, off the UI thread, after any of its
+    /// hooks still running. The last column's are sign-off's (§9, M3.8): a move alone never runs
+    /// them.
+    fn entered(&mut self, entered: &Entered, cx: &mut Context<Self>) {
+        let vault = self.model.read(cx).vault();
+        let Some(board) = vault.board(&entered.board) else { return };
+        if board.config().columns.last() == Some(&entered.status) {
+            return;
+        }
+        let repos = vault.find(&entered.task).map(|(_, summary)| summary.repos.clone()).unwrap_or_default();
+        let run = HookRun {
+            board: entered.board.clone(),
+            task: entered.task.clone(),
+            status: entered.status.clone(),
+            config: board.config().clone(),
+            repos,
+        };
+        if self.hook_runs.contains_key(&run.task) {
+            self.hooks_next.insert(run.task.clone(), run);
+        } else {
+            self.run_hooks(run, cx);
+        }
+    }
+
+    /// Runs a column's hooks for a task; a failure is said in the status bar.
+    fn run_hooks(&mut self, run: HookRun, cx: &mut Context<Self>) {
+        let (root, machine, task) = (self.model.read(cx).root().to_path_buf(), self.machine.clone(), run.task.clone());
+        let running = cx.background_executor().spawn(async move { run_hooks(&root, &machine, &run) });
+        let after = task.clone();
+        let done = cx.spawn(async move |this, cx| {
+            let said = running.await;
+            let _ = this.update(cx, |workspace, cx| {
+                workspace.hook_runs.remove(&after);
+                if let Some(said) = said {
+                    workspace.trouble = Some(said.into());
+                    cx.notify();
+                }
+                if let Some(next) = workspace.hooks_next.remove(&after) {
+                    workspace.run_hooks(next, cx);
+                }
+            });
+        });
+        self.hook_runs.insert(task, done);
+    }
+
     /// Answers what an agent asked of its task's space over the socket (decisions.md §10): the
     /// space found by its task, started off screen for `open_space` if it is not running.
     pub fn live(
@@ -563,6 +626,39 @@ impl Workspace {
     }
 }
 
+/// A column's hooks to run for a task: what was entered, and what to know off the UI thread.
+struct HookRun {
+    board: String,
+    task: TaskId,
+    status: String,
+    config: atelier_core::board::BoardConfig,
+    repos: Vec<String>,
+}
+
+/// Runs `run`'s hooks where the task works, with its environment, in this Mac's login shell:
+/// what to say of them, if anything went wrong (decisions.md §11, `docs/plans/lifecycle-hooks.md`).
+fn run_hooks(root: &Path, machine: &Machine, run: &HookRun) -> Option<String> {
+    use atelier_core::hooks;
+    let defaults = hooks::load_defaults(&machine.hook_defaults);
+    let defaults_said = defaults.as_ref().err().map(|why| format!("the app's default hooks are not read: {why}"));
+    let list = hooks::hooks_for(&run.config, defaults.ok().flatten().as_ref(), &run.status);
+    if list.is_empty() {
+        return defaults_said;
+    }
+    // Where the task works, made if it is not yet, as opening its space makes it: its folder, and
+    // a worktree per repo this Mac has a clone of.
+    let (plan, _, _) = make_folder(root, machine, &run.board, &run.task, &run.repos);
+    let (shell, shell_args) = machine.hooks_shell.split_first()?;
+    let runner = hooks::Runner {
+        shell: PathBuf::from(shell),
+        shell_args: shell_args.to_vec(),
+        env: task_env(root, &run.board, &run.task, &plan).into_iter().collect(),
+        timeout: hooks::TIMEOUT,
+    };
+    let ran = hooks::run_all(hooks::steps(&list, &hooks::places(&plan)), &runner, |_| {});
+    hooks::said(run.task.as_str(), &run.status, &ran).or(defaults_said)
+}
+
 /// The window agents' live requests reach, and its workspace (one window for now).
 pub struct Live {
     pub window: gpui::AnyWindowHandle,
@@ -582,15 +678,20 @@ fn open_task_folder(
     repos: &[String],
 ) -> (Result<SavedSpace, StateFileError>, HashMap<String, String>, Folder) {
     let (plan, folder, fallback) = make_folder(root, machine, board, task, repos);
-    let env = HashMap::from([
+    let env = task_env(root, board, task, &plan);
+    (space_file::load_to_reopen(root, task, &fallback), env, folder)
+}
+
+/// A task's environment, for its panes and its hooks: `TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`,
+/// and the vault it is in, for `atl` and `atl mcp` run there (decisions.md §10).
+fn task_env(root: &Path, board: &str, task: &TaskId, plan: &task_folder::Plan) -> HashMap<String, String> {
+    HashMap::from([
         ("TASK_ID".to_string(), task.to_string()),
         ("TASK_FILE".to_string(), root.join(task_path(board, task)).to_string_lossy().into_owned()),
         ("TASK_DIR".to_string(), plan.dir.to_string_lossy().into_owned()),
         ("BOARD".to_string(), board.to_string()),
-        // The vault this pane is in, for `atl` and `atl mcp` run there (decisions.md §10).
         ("ATELIER_VAULT".to_string(), root.to_string_lossy().into_owned()),
-    ]);
-    (space_file::load_to_reopen(root, task, &fallback), env, folder)
+    ])
 }
 
 /// Makes a task's folder and its worktrees as this machine's clones allow (git: off the UI thread):
@@ -708,7 +809,12 @@ mod tests {
         let root = vault.0.clone();
         let loaded = Vault::load(&root).unwrap();
         let model = cx.new(|cx| VaultModel::new(root, loaded, cx));
-        let machine = Machine { work: root_work(vault), clones: vault.0.join("clones.json") };
+        let machine = Machine {
+            work: root_work(vault),
+            clones: vault.0.join("clones.json"),
+            hooks_shell: vec!["/bin/sh".into(), "-c".into()],
+            hook_defaults: vault.0.join("hooks.yml"),
+        };
         let (workspace, cx) = cx.add_window_view(|window, cx| Workspace::new(model, machine, start, window, cx));
         settle(cx);
         (workspace, cx)
@@ -1065,6 +1171,48 @@ mod tests {
         assert!(matches!(ran.borrow().clone(), Some(Ok(Reply::Pane { .. }))), "{:?}", ran.borrow());
         let missing = ask_live(&workspace, Request::OpenSpace { task: task("nope") }, cx);
         assert!(missing.borrow().clone().unwrap().is_err());
+    }
+
+    #[gpui::test]
+    fn a_task_entering_a_column_runs_its_hooks_and_a_failure_is_said(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                "columns: [todo, doing, review, done]\nhooks:\n  on_status:\n    doing: [\"echo $TASK_ID > $ATELIER_VAULT/ran-doing\"]\n    review: [\"echo broke; exit 4\", \"touch $ATELIER_VAULT/never\"]\n    done: [\"touch $ATELIER_VAULT/ran-done\"]\n",
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let model = workspace.read_with(cx, |w, _| w.model.clone());
+        let until = |cx: &mut VisualTestContext, done: &dyn Fn(&mut VisualTestContext) -> bool| {
+            for _ in 0..500 {
+                if done(cx) {
+                    return true;
+                }
+                settle(cx);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        // Your move, written: its column's hooks run, with the task's environment.
+        model.update(cx, |model, cx| model.move_task(&task("fix-auth"), "doing", cx));
+        let ran = vault.0.join("ran-doing");
+        let ok = until(cx, &|_| ran.exists());
+        assert!(ok, "doing's hook ran: {:?}", workspace.read_with(cx, |w, _| w.trouble()));
+        assert_eq!(std::fs::read_to_string(&ran).unwrap().trim(), "fix-auth");
+        // Moved elsewhere (atl, an agent, an editor): its hooks run too; the first failure stops
+        // the rest, and is said.
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.trouble().is_some())), "said");
+        let said = workspace.read_with(cx, |w, _| w.trouble().map(|said| said.to_string()));
+        assert_eq!(said.as_deref(), Some("fix-auth \u{b7} review: echo broke; exit 4 failed \u{b7} exit 4"));
+        assert!(!vault.0.join("never").exists(), "nothing after it ran");
+        // The last column's hooks are sign-off's: a move alone never runs them.
+        model.update(cx, |model, cx| model.move_task(&task("fix-auth"), "done", cx));
+        for _ in 0..30 {
+            settle(cx);
+        }
+        assert!(!vault.0.join("ran-done").exists());
     }
 
     #[gpui::test]

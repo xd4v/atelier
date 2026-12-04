@@ -443,6 +443,22 @@ impl Vault {
         self.boards.values()
     }
 
+    /// The task a file holds (`boards/<board>/<id>.md`, relative to the vault), and the column it
+    /// shows in: what a change to that file may have moved.
+    pub fn column_at(&self, path: &Path) -> Option<(&Board, TaskId, String)> {
+        let mut parts = path.components().map(|part| part.as_os_str().to_str());
+        let (Some(Some("boards")), Some(Some(board)), Some(Some(file)), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        let id = TaskId::parse(file.strip_suffix(".md")?).ok()?;
+        let board = self.board(board)?;
+        let task = board.tasks().find(|task| task.id == id)?;
+        let column = board.column_of(task).to_string();
+        Some((board, id, column))
+    }
+
     pub fn board(&self, name: &str) -> Option<&Board> {
         self.boards.get(name)
     }
@@ -581,6 +597,19 @@ mod tests {
             ("boards/monom-core/drag-cards.md", drag.as_str()),
             ("boards/website/landing-page.md", landing.as_str()),
         ])
+    }
+
+    #[test]
+    fn a_task_file_says_which_task_it_is_and_its_column() {
+        let vault = Vault::from_raw([
+            ("boards/b/board.yml", "columns: [todo, doing, done]\n"),
+            ("boards/b/fix-auth.md", "---\nstatus: doing\n---\n# Fix\n"),
+        ]);
+        let (board, id, column) = vault.column_at(Path::new("boards/b/fix-auth.md")).expect("a task");
+        assert_eq!((board.name(), id.as_str(), column.as_str()), ("b", "fix-auth", "doing"));
+        assert!(vault.column_at(Path::new("boards/b/board.yml")).is_none());
+        assert!(vault.column_at(Path::new("boards/b/gone.md")).is_none());
+        assert!(vault.column_at(Path::new("README.md")).is_none());
     }
 
     #[test]

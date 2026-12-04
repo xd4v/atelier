@@ -48,6 +48,16 @@ pub(crate) enum Update {
 
 impl EventEmitter<VaultChanged> for VaultModel {}
 
+/// A task landed in a column, its file saying so, whoever moved it (you, `atl`, an agent, an
+/// editor): that column's hooks run (decisions.md §11).
+pub struct Entered {
+    pub board: String,
+    pub task: TaskId,
+    pub status: String,
+}
+
+impl EventEmitter<Entered> for VaultModel {}
+
 impl VaultModel {
     /// Holds `vault`, loaded from `root`, and follows its files from now on.
     pub fn new(root: PathBuf, vault: Vault, cx: &mut Context<Self>) -> VaultModel {
@@ -120,8 +130,19 @@ impl VaultModel {
                 for read in &changes {
                     self.applied.insert(read.path().to_path_buf(), read.seq);
                 }
+                // Each task's column before its file is read again, to tell one that moved.
+                let columns_before: Vec<Option<String>> =
+                    changes.iter().map(|read| self.vault.column_at(read.path()).map(|(_, _, column)| column)).collect();
+                let paths: Vec<PathBuf> = changes.iter().map(|read| read.path().to_path_buf()).collect();
                 let mut boards: Vec<String> =
                     changes.into_iter().filter_map(|read| self.vault.apply(read.change)).collect();
+                for (path, before) in paths.iter().zip(columns_before) {
+                    if let Some((board, task, column)) = self.vault.column_at(path)
+                        && before.is_some_and(|before| before != column)
+                    {
+                        cx.emit(Entered { board: board.name().to_string(), task, status: column });
+                    }
+                }
                 boards.dedup();
                 self.trouble = unreadable.first().map(|why| why.clone().into());
                 for board in boards {
@@ -215,6 +236,13 @@ impl VaultModel {
                     (None, Some(wanted)) if wanted != status => model.write_status(id, path, wanted, cx),
                     (failed, _) => {
                         model.moves.remove(&path);
+                        // Written: the task is in its column now, by its file.
+                        if failed.is_none()
+                            && let Some((board, _, _)) = model.vault.column_at(&path)
+                        {
+                            let board = board.name().to_string();
+                            cx.emit(Entered { board, task: id.clone(), status: status.clone() });
+                        }
                         let unreadable = unreadable.into_iter().collect();
                         model.apply(Update::Files { changes: vec![change], unreadable }, cx);
                         if model.read_after_move.remove(&path) {

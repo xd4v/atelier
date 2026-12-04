@@ -3,6 +3,9 @@
 //! failure. Each runs to its end or its timeout; only the tail of its output is kept.
 
 use std::path::PathBuf;
+
+#[cfg(test)]
+use std::path::Path;
 use std::time::Duration;
 
 use crate::board::BoardConfig;
@@ -67,6 +70,17 @@ pub fn hooks_for(board: &BoardConfig, defaults: Option<&BoardConfig>, status: &s
         config.on_status.iter().find(|(column, _)| column == status).map(|(_, hooks)| hooks.clone())
     };
     said(board).or_else(|| defaults.and_then(said)).unwrap_or_default()
+}
+
+/// Where a task's hooks run: each repo's worktree, by the task folder's plan; the task's folder
+/// when it has none. A repo with no clone on this Mac has no worktree, so no place.
+pub fn places(plan: &crate::task_folder::Plan) -> Vec<Place> {
+    let worktrees = plan.worktrees.iter().map(|worktree| Place {
+        dir: worktree.path.clone(),
+        repo: worktree.path.file_name().map(|name| name.to_string_lossy().into_owned()),
+    });
+    let places: Vec<Place> = worktrees.collect();
+    if places.is_empty() { vec![Place { dir: plan.dir.clone(), repo: None }] } else { places }
 }
 
 /// The steps for `hooks` in `places`: hook by hook, each in every place, so every repo's tests
@@ -310,6 +324,20 @@ mod tests {
         std::fs::write(dir.join("bad.yml"), "hooks: [nope\n").unwrap();
         assert!(load_defaults(&dir.join("bad.yml")).is_err_and(|why| why.contains("bad.yml")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hooks_run_in_each_repo_s_worktree_else_in_the_task_s_folder() {
+        use crate::task::TaskId;
+        use crate::task_folder::{Clones, plan};
+        let task = TaskId::parse("fix-auth").unwrap();
+        let mut clones = Clones::new();
+        clones.insert("github.com/org/api".into(), "/src/api".into());
+        let two = plan(Path::new("/w"), "b", &task, &["github.com/org/api", "github.com/org/web"], &clones);
+        let where_: Vec<(PathBuf, Option<String>)> = places(&two).into_iter().map(|p| (p.dir, p.repo)).collect();
+        assert_eq!(where_, [(PathBuf::from("/w/b/fix-auth/api"), Some("api".to_string()))], "web has no clone here");
+        let none = plan(Path::new("/w"), "b", &task, &[], &clones);
+        assert_eq!(places(&none), [Place { dir: "/w/b/fix-auth".into(), repo: None }]);
     }
 
     #[test]

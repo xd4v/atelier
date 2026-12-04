@@ -22,7 +22,9 @@ hooks:
   last column's hooks are sign-off's (§9, M3.8): they run there, before the move, and are never
   run by a move alone.
 - **Where:** once per repo of the task, in its worktree, hook by hook: every repo's `cargo test`
-  before any repo's `gh pr create`. A task with no repo runs them in its task folder.
+  before any repo's `gh pr create`. A task with no repo runs them in its task folder. Where the task
+  works is made first if it is not yet, as opening its space makes it (its folder, a worktree per
+  repo this Mac has a clone of): a task never opened still has its hooks run.
 - **How:** each in your login shell (`$SHELL -l -c`), so it has your PATH, with the task's
   environment (`TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`, `ATELIER_VAULT`) and `REPO`. In order;
   **the first failure stops the rest**, said `not run`. A hook is a command that finishes: one
