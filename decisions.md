@@ -148,7 +148,8 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - Signed tasks go quiet: grey title.
 - Drag and drop between columns.
 - **Right-click a task row** for its menu, drawn like the column menu: **Open**, **Move to ▸** (the board's columns, its own marked), a hairline, **Delete task**. Moving writes the `status:` line, as a drag does.
-- **Deleting a task** moves its file to the macOS Trash (Finder's Put Back restores it) and drops its space state from `.atelier/`. With live agents in it, a confirmation names them first, since deleting ends them. Its task folder, worktrees and branches stay where they are, as they may hold work; the status bar says so and where. Nothing about a delete is silent.
+- **Deleting a task** moves its file to the macOS Trash (Finder's Put Back restores it), and its saved layout and command log with it. With live agents in it, a confirmation names them first, since deleting ends them. Its task folder, worktrees and branches stay where they are, as they may hold work; the status bar says so and where. Nothing about a delete is silent.
+- As built (M2.7, `atelier-task-menu`, `atelier-task-delete`, `atelier-task-delete-failed`, `docs/plans/task-menu.md`): **a task can be selected** (David), drawn as the right-clicked row: the sheet's grey with a `#2A2B32` ring, reaching 8 px past its column. ↑ / ↓ move within the column, ← / → to the next column with tasks, to the row nearest the same height; the first arrow selects the task last opened from the board, else the row under the pointer, else the first. ↵ opens it, ⌘⌫ deletes it, ⌥← / ⌥→ move it and it stays selected (with none, they move the row under the pointer), Escape lets go; it follows its task, and goes to the next in its column when its task does. A click still opens a task. A right-click selects the row and opens its menu at the pointer; Move to's submenu opens under the pointer, the task's own column grey and `current`. With no agent live in it, a task is deleted at once and the status bar says, in grey, what went and where its folder stays, until you go elsewhere. With agents, the dialog names them by harness and counted (`Claude Code and pi are running in this task. Deleting stops them.`; models once hooks report them), with what goes and what stays; Escape cancels and ⌘⌫ confirms. The task file goes first: refused, nothing else happens and the status bar's right says why in coral, with retry; once it is in the Trash, the task leaves the board in the same frame and its space goes, ending its programs, and its layout and log follow. **A task whose file goes any other way** (Finder, `atl`, an agent) also takes its space and programs with it, once the file has been gone 2 s (a task moved to another board is a removal then a write); a file that only cannot be read keeps them.
 - Until the features behind them exist, the board draws no control that does nothing: the column `···` and `+`, the breadcrumb's `all ▾` and "review and sign off ↵" come with the column menu, new task (M2.5), views and sign-off (M3.8). Before agents report (M3.2), a task's dot says what its column says: idle, blue in `review`, quiet in the last column; its meta line is `<id> · <age>`, the age from when its file last changed.
 - The assignee's avatar is their initial in the 18 px circle until there is a picture of anyone.
 - Each column scrolls on its own and lays out only the rows in view, so a 1,000-task board scrolls at about 1 ms a frame; when the columns do not fit at 220 px each, the board scrolls sideways rather than wrapping them.
@@ -225,7 +226,9 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Toggle sidebar | ⌘B |
   | **tasks** | |
   | New task | ⌘N |
-  | Move task left / right | ⌥← / ⌥→ |
+  | Select a task | ↑ / ↓ / ← / → |
+  | Open / delete the selected task | ↵ / ⌘⌫ |
+  | Move task left / right (the selected one, else under the pointer) | ⌥← / ⌥→ |
   | New view (on a board) | ⌘F |
   | Sign off | ⌘↵ |
   | Send back | ⇧⌘↵ |
@@ -490,7 +493,7 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `
 - Coral only for what failed. Text and dots, never fills.
 - A hairline before a box. Space before a hairline.
 - Spacing in 4 · 8 · 16 · 24 · 32 · 48.
-- The one solid fill in the product: the blue **Sign off** button.
+- One solid blue button per screen, its main action: **Sign off**, the new task sheet's **Create and open**, the delete dialog's **Stop agents and delete** (David, M2.7).
 - Selected text is washed in `#2A2B32`, a neutral grey: blue stays for what you can act on.
 
 ### Terminal
@@ -563,7 +566,7 @@ Still to draw:
 10. **Settings → Shortcuts, the full list.** The mockup draws the first 14 defaults; §6 now has 31, in the same four groups.
 11. **Find in a terminal pane** (§6 Open).
 12. **The file reader** (§6 Space, ⌘-click). Drawn and built (M2.6): `atelier-file-reader`; editable since tabs (M1.8, `atelier-tabs`). The brief as it was: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).
-13. **The task menu** (§6 Board, right-click), and the confirmation when deleting a task with live agents. The column menu is the pattern. Drawn: `atelier-task-menu`, `atelier-task-delete`, `atelier-task-delete-failed`; planned in `docs/plans/task-menu.md`, with a selected task on the board.
+13. **The task menu** (§6 Board, right-click), and the confirmation when deleting a task with live agents. The column menu is the pattern. Drawn: `atelier-task-menu`, `atelier-task-delete`, `atelier-task-delete-failed`; built (M2.7, `docs/plans/task-menu.md`), with a selected task on the board.
 14. **Tabs in a pane** (§6 Space): the strip with two or more tabs, each with its dot, name and close; the focused tab; a tab being dragged and where it would land. With one tab it stays the pane header of `atelier-space`.
 
 ---

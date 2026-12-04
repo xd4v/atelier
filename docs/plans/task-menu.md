@@ -1,6 +1,7 @@
 # The task menu, deleting a task, and a selected task on the board (M2.7): plan
 
-- **Status:** PLAN, waiting for David's nod on the questions at the end.
+- **Status:** built (M2.7), as decisions.md §6 Board says under "As built (M2.7)". David took
+  every recommendation below (12-04).
 - **Spec:** `mockups/atelier-task-menu.html`, `atelier-task-delete.html`,
   `atelier-task-delete-failed.html` (their PNGs in `screenshots/`), decisions.md §6 Board (the
   task menu, deleting a task), execution plan M2.7, §18 item 13.
@@ -59,11 +60,13 @@ One task per board is selected, or none. It is what the board's keys act on.
 **What goes and what stays** is pure, in `core` (`core::delete`), from the task and facts read
 off the UI thread:
 
-- **To the Trash:** the task file and its saved layout (`.atelier/spaces/<task>.json`, if there
-  is one), as the mockup lists them. Finder's Put Back restores either.
+- **To the Trash:** the task file, its saved layout (`.atelier/spaces/<task>.json`) and its
+  command log, those that exist. Finder's Put Back restores each.
 - **Stays:** the task folder (`<vault>/work/<task>`), its worktrees and its branch. Only what
   exists is named, counted ("2 worktrees · their branches").
-- **The command log:** an open question (question 4).
+- **The command log** (`.atelier/log/<task>.jsonl`) goes to the Trash too (question 4), so Put
+  Back brings the whole task back: the dialog's line reads `drag-cards.md · saved layout ·
+  command log`, naming only what exists.
 
 **Whether to confirm:**
 
@@ -155,7 +158,7 @@ The dialog has its own Form keys: `esc` cancels, and ⌘⌫ confirms (written on
 5. The dialog for live agents.
 6. decisions.md §6 Board and the keymap table as built; §18 item 13 marked drawn and built.
 
-## Questions for David (each with my recommendation)
+## Questions for David (each with my recommendation; all taken)
 
 1. **Click:** a click keeps opening the task, as now, and arrows or a right-click select.
    *Recommend:* keep it. Making click select and double-click open would slow the most common

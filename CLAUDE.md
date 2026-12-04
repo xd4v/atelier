@@ -75,7 +75,8 @@ The visual system is `decisions.md` §16 and `mockups/atelier-type-and-colour.ht
 size, spacing and duration comes from the one theme module; never hardcode a value in a view.
 One family, two sizes, two weights, two tones: hierarchy by tone first, size only when tone is not
 enough. Lime only where an agent is working, blue only where you can act, coral only for what
-failed. The one solid fill is the blue Sign off button.
+failed. One solid blue button per screen, its main action (Sign off, Create and open, Stop agents
+and delete).
 
 **Build mockups faithfully.** A mockup is the agreed spec: read its HTML/CSS for exact values,
 map each to a token, and keep layout, spacing and states. If a token cannot match, flag the
