@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use atelier_core::sync::{Outcome, Phase, run};
+use atelier_core::sync::{Clash, ClashKind, Outcome, Phase, run};
 use common::TempDir;
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -58,7 +58,7 @@ fn commit(dir: &Path, path: &str, text: &str) {
 }
 
 fn synced(pushed: usize, pulled: usize) -> Outcome {
-    Outcome::Synced { pushed, pulled, assigned: vec![] }
+    Outcome::Synced { pushed, pulled, assigned: vec![], clashed: vec![] }
 }
 
 fn sync(dir: &Path) -> Outcome {
@@ -102,7 +102,7 @@ fn a_task_the_pull_assigns_to_you_is_named() {
     commit(&david.0, "boards/b/old.md", "---\nstatus: todo\nassignee: sam\n---\n# Old\n");
     commit(&david.0, "boards/b/other.md", "---\nstatus: todo\nassignee: david\n---\n# Other\n");
     sync(&david.0);
-    assert_eq!(sync(&sam.0), Outcome::Synced { pushed: 0, pulled: 2, assigned: vec!["old".into()] });
+    assert_eq!(sync(&sam.0), Outcome::Synced { pushed: 0, pulled: 2, assigned: vec!["old".into()], clashed: vec![] });
 }
 
 #[test]
@@ -116,19 +116,44 @@ fn a_remote_out_of_reach_is_offline_with_what_waits() {
 }
 
 #[test]
-fn the_same_line_changed_on_both_sides_is_a_conflict_that_leaves_the_vault_as_it_was() {
+fn the_same_line_changed_on_both_sides_keeps_yours_takes_the_rest_and_both_end_in_sync() {
     let (_remote, david, sam) = team();
     commit(&david.0, "boards/b/old.md", "---\nstatus: doing\n---\n# Old\n");
+    commit(&david.0, "boards/b/other.md", "---\nstatus: todo\n---\n# Other\n");
     sync(&david.0);
     commit(&sam.0, "boards/b/old.md", "---\nstatus: done\n---\n# Old\n");
-    let head = git(&sam.0, &["rev-parse", "HEAD"]);
-    let conflict = Outcome::Conflict { file: "boards/b/old.md".into() };
-    assert_eq!(sync(&sam.0), conflict);
+    let clash = Clash { file: "boards/b/old.md".into(), who: "David".into(), kind: ClashKind::BothChanged };
+    assert_eq!(sync(&sam.0), Outcome::Synced { pushed: 2, pulled: 2, assigned: vec![], clashed: vec![clash] });
     assert_eq!(fs::read_to_string(sam.0.join("boards/b/old.md")).unwrap(), "---\nstatus: done\n---\n# Old\n");
-    assert_eq!(git(&sam.0, &["rev-parse", "HEAD"]), head, "nothing merged");
+    assert!(sam.0.join("boards/b/other.md").exists(), "the rest taken");
     assert!(!sam.0.join(".git/MERGE_HEAD").exists(), "no merge left in progress");
     assert_eq!(git(&sam.0, &["status", "--porcelain"]), "", "nothing half done");
-    assert_eq!(sync(&sam.0), conflict, "said until it is settled");
+    assert_eq!(sync(&david.0), synced(0, 2));
+    assert_eq!(fs::read_to_string(david.0.join("boards/b/old.md")).unwrap(), "---\nstatus: done\n---\n# Old\n");
+    let history = git(&sam.0, &["log", "--full-history", "-p", "--format=", "--", "boards/b/old.md"]);
+    assert!(history.contains("+status: doing"), "theirs stays in history");
+}
+
+#[test]
+fn a_task_deleted_on_one_side_and_changed_on_the_other_is_kept() {
+    let (_remote, david, sam) = team();
+    git(&david.0, &["rm", "-q", "boards/b/old.md"]);
+    git(&david.0, &["commit", "-q", "-m", "delete old"]);
+    sync(&david.0);
+    commit(&sam.0, "boards/b/old.md", "---\nstatus: done\n---\n# Old\n");
+    let clash = Clash { file: "boards/b/old.md".into(), who: "David".into(), kind: ClashKind::TheyDeleted };
+    assert_eq!(sync(&sam.0), Outcome::Synced { pushed: 2, pulled: 1, assigned: vec![], clashed: vec![clash] });
+    assert!(sam.0.join("boards/b/old.md").exists(), "kept, with your change");
+    sync(&david.0);
+    assert!(david.0.join("boards/b/old.md").exists(), "back for the one who deleted it");
+    // And the other way: you deleted it, they changed it.
+    git(&sam.0, &["rm", "-q", "boards/b/old.md"]);
+    git(&sam.0, &["commit", "-q", "-m", "delete old again"]);
+    commit(&david.0, "boards/b/old.md", "---\nstatus: doing\n---\n# Old\n");
+    sync(&david.0);
+    let clash = Clash { file: "boards/b/old.md".into(), who: "David".into(), kind: ClashKind::YouDeleted };
+    assert_eq!(sync(&sam.0), Outcome::Synced { pushed: 2, pulled: 1, assigned: vec![], clashed: vec![clash] });
+    assert_eq!(fs::read_to_string(sam.0.join("boards/b/old.md")).unwrap(), "---\nstatus: doing\n---\n# Old\n");
 }
 
 #[test]

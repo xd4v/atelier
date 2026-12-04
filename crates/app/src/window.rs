@@ -46,9 +46,8 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     // The window to the front: the vault syncs (at most once in a while).
     let focused = committer.clone();
     cx.observe_window_activation(window, move |_, window, cx| {
-        if window.is_window_active() {
-            focused.update(cx, |committer, cx| committer.focused(cx));
-        }
+        let active = window.is_window_active();
+        focused.update(cx, |committer, cx| committer.activated(active, cx));
     })
     .detach();
     let machine = crate::workspace::Machine::here(root);
@@ -259,7 +258,7 @@ fn sync_element(said: Said, workspace: &Entity<Workspace>) -> gpui::AnyElement {
     let tone = match &said {
         Said::Conflict { .. } => colour::YOU,
         Said::Failed { .. } => colour::FAILED,
-        Said::Syncing(_) | Said::Offline { .. } | Said::Pulled { .. } => colour::TEXT_SECONDARY,
+        Said::Syncing(_) | Said::Offline { .. } | Said::Pulled { .. } | Said::Clashed(_) => colour::TEXT_SECONDARY,
     };
     let right = div()
         .debug_selector(|| "sync-said".into())

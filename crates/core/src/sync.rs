@@ -16,7 +16,7 @@ pub const SYNC_FOCUS_GAP: Duration = Duration::from_secs(30);
 /// A sync is said (`pushing 2 changes…`) only once it has run this long.
 pub const SYNCING_AFTER: Duration = Duration::from_secs(1);
 
-/// How long `pulled 2 changes` stays.
+/// How long `pulled 2 changes`, or a clash, stays once the window is in front to see it.
 pub const PULLED_FADE: Duration = Duration::from_secs(10);
 
 /// What a sync is doing, for the status bar while it takes long.
@@ -26,14 +26,34 @@ pub enum Phase {
     Pushing(usize),
 }
 
+/// What a clash was: both sides changed the same lines of a file, or one deleted it as the other
+/// changed it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClashKind {
+    BothChanged,
+    /// They deleted it; you changed it.
+    TheyDeleted,
+    /// You deleted it; they changed it.
+    YouDeleted,
+}
+
+/// A file a pull clashed on, and who changed it on the other side: yours kept (the lines you both
+/// changed), or the file kept (a delete against a change). Theirs stays in the vault's history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clash {
+    pub file: String,
+    pub who: String,
+    pub kind: ClashKind,
+}
+
 /// What a sync came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// The vault has no remote: nothing to sync, nothing said.
     NoRemote,
-    /// Pushed and pulled what there was (`pulled` commits brought), and the tasks the pull
-    /// assigned to you, by id.
-    Synced { pushed: usize, pulled: usize, assigned: Vec<String> },
+    /// Pushed and pulled what there was (`pulled` commits brought), the tasks the pull assigned to
+    /// you, by id, and the files it clashed on.
+    Synced { pushed: usize, pulled: usize, assigned: Vec<String>, clashed: Vec<Clash> },
     /// The remote cannot be reached; `waiting` commits are not pushed.
     Offline { waiting: usize },
     /// The merge stopped on a file (vault-relative), and was undone.
@@ -46,10 +66,21 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Said {
     Syncing(Phase),
-    Offline { waiting: usize },
-    Pulled { changes: usize, assigned: Vec<String> },
-    Conflict { file: String },
-    Failed { why: String },
+    Offline {
+        waiting: usize,
+    },
+    Pulled {
+        changes: usize,
+        assigned: Vec<String>,
+    },
+    Conflict {
+        file: String,
+    },
+    Failed {
+        why: String,
+    },
+    /// A pull clashed on these files: yours kept, said until you have seen it.
+    Clashed(Vec<Clash>),
 }
 
 impl Said {
@@ -57,6 +88,7 @@ impl Said {
     pub fn after(outcome: &Outcome) -> Option<Said> {
         match outcome {
             Outcome::NoRemote => None,
+            Outcome::Synced { clashed, .. } if !clashed.is_empty() => Some(Said::Clashed(clashed.clone())),
             Outcome::Synced { pulled: 0, .. } => None,
             Outcome::Synced { pulled, assigned, .. } => {
                 Some(Said::Pulled { changes: *pulled, assigned: assigned.clone() })
@@ -79,6 +111,20 @@ impl Said {
                 format!("conflict in {}", file.rsplit('/').next().unwrap_or(file))
             }
             Said::Failed { why } => format!("sync failed: {}", why.lines().next().unwrap_or_default().trim()),
+            Said::Clashed(clashes) => {
+                let Some(Clash { file, who, kind }) = clashes.first() else { return String::new() };
+                let file = file.rsplit('/').next().unwrap_or(file);
+                let what = match kind {
+                    ClashKind::BothChanged => format!("you and {who} changed the same lines; yours kept"),
+                    ClashKind::TheyDeleted => format!("{who} deleted it as you changed it; kept"),
+                    ClashKind::YouDeleted => format!("you deleted it as {who} changed it; kept, with {who}'s change"),
+                };
+                match clashes.len() - 1 {
+                    0 => format!("{file}: {what}"),
+                    1 => format!("{file}: {what} (and 1 more file)"),
+                    more => format!("{file}: {what} (and {more} more files)"),
+                }
+            }
         }
     }
 }
@@ -153,6 +199,7 @@ pub fn run(vault: &Path, phase: &dyn Fn(Phase)) -> Outcome {
     let upstream = format!("{remote}/{branch}");
     let mut pulled = 0;
     let mut assigned = Vec::new();
+    let mut clashed = Vec::new();
     // A push refused because the remote moved meanwhile pulls again, once.
     for _ in 0..2 {
         phase(Phase::Pulling);
@@ -163,19 +210,20 @@ pub fn run(vault: &Path, phase: &dyn Fn(Phase)) -> Outcome {
         let behind = if known { count(&[&format!("HEAD..{upstream}")]) } else { 0 };
         if behind > 0 {
             let before = git(&["rev-parse", "HEAD"]).unwrap_or_default();
-            if let Err(outcome) = merge(vault, &upstream, behind) {
-                return outcome;
+            match merge(vault, &upstream, behind) {
+                Ok(clashes) => clashed.extend(clashes),
+                Err(outcome) => return outcome,
             }
             pulled += behind;
             assigned.extend(assigned_by(vault, &before));
         }
         let ahead = if known { count(&[&format!("{upstream}..HEAD")]) } else { waiting() };
         if ahead == 0 {
-            return Outcome::Synced { pushed: 0, pulled, assigned };
+            return Outcome::Synced { pushed: 0, pulled, assigned, clashed };
         }
         phase(Phase::Pushing(ahead));
         match git(&["push", "--quiet", "-u", &remote, &branch]) {
-            Ok(_) => return Outcome::Synced { pushed: ahead, pulled, assigned },
+            Ok(_) => return Outcome::Synced { pushed: ahead, pulled, assigned, clashed },
             Err(why) if is_offline(&why) => return Outcome::Offline { waiting: ahead },
             Err(why) if !moved_meanwhile(&why) => return Outcome::Failed { why },
             Err(_) => {}
@@ -191,23 +239,70 @@ fn moved_meanwhile(said: &str) -> bool {
 
 /// Merges `behind` commits of `upstream`: a fast-forward when it can be, else a merge commit. A
 /// merge that stops is undone, so the vault stays as it was and every card readable.
-fn merge(vault: &Path, upstream: &str, behind: usize) -> Result<(), Outcome> {
+fn merge(vault: &Path, upstream: &str, behind: usize) -> Result<Vec<Clash>, Outcome> {
     let git = |args: &[&str]| git::run(vault, args);
     if git(&["merge", "--ff-only", "--quiet", upstream]).is_ok() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let message = format!("sync: merged {} from origin", changes(behind));
-    let Err(why) = git(&["merge", "--no-edit", "--quiet", "-m", &message, upstream]) else { return Ok(()) };
-    let conflicted = git(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
-    if git(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok()
-        && let Err(abort) = git(&["merge", "--abort"])
-    {
-        return Err(Outcome::Failed { why: format!("a merge stopped and could not be undone: {abort}") });
+    let Err(why) = git(&["merge", "--no-edit", "--quiet", "-m", &message, upstream]) else { return Ok(Vec::new()) };
+    // What clashed, and with whom, before the merge is undone.
+    let status = git::run_untrimmed(vault, &["status", "--porcelain", "-z"]).unwrap_or_default();
+    let clashes: Vec<Clash> = clashes_in(&status)
+        .into_iter()
+        .map(|(file, kind)| {
+            let who = git(&["log", "-1", "--format=%an", upstream, "--", &file]).unwrap_or_default();
+            Clash { file, who, kind }
+        })
+        .collect();
+    undo(vault)?;
+    if clashes.is_empty() {
+        return Err(Outcome::Failed { why });
     }
-    Err(match conflicted.lines().next() {
-        Some(file) => Outcome::Conflict { file: file.to_string() },
-        None => Outcome::Failed { why },
-    })
+    // Again, your side of the lines you both changed kept; everything else taken.
+    if git(&["merge", "--no-edit", "--quiet", "-X", "ours", "-m", &message, upstream]).is_ok() {
+        return Ok(clashes);
+    }
+    // What is left is a file deleted on one side as the other changed it: kept, changed.
+    let left = git(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+    let deletes = |file: &str| clashes.iter().any(|clash| clash.file == file && clash.kind != ClashKind::BothChanged);
+    let settled = left.lines().all(deletes)
+        && left.lines().all(|file| git(&["add", "--", file]).is_ok())
+        && git(&["commit", "--no-edit", "--quiet"]).is_ok();
+    if settled {
+        return Ok(clashes);
+    }
+    undo(vault)?;
+    Err(Outcome::Conflict { file: left.lines().next().unwrap_or(&clashes[0].file).to_string() })
+}
+
+/// Undoes a merge left in progress, so the vault stays as it was and every card readable.
+fn undo(vault: &Path) -> Result<(), Outcome> {
+    let git = |args: &[&str]| git::run(vault, args);
+    match git(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]) {
+        Ok(_) => git(&["merge", "--abort"])
+            .map(|_| ())
+            .map_err(|abort| Outcome::Failed { why: format!("a merge stopped and could not be undone: {abort}") }),
+        Err(_) => Ok(()),
+    }
+}
+
+/// The files a stopped merge clashed on, from `git status --porcelain -z`: both changed (`UU`,
+/// `AA`, `AU`, `UA`), deleted by them (`UD`), deleted by you (`DU`).
+fn clashes_in(status: &str) -> Vec<(String, ClashKind)> {
+    status
+        .split('\0')
+        .filter_map(|entry| {
+            let (code, file) = (entry.get(..2)?, entry.get(3..)?);
+            let kind = match code {
+                "UU" | "AA" | "AU" | "UA" => ClashKind::BothChanged,
+                "UD" => ClashKind::TheyDeleted,
+                "DU" => ClashKind::YouDeleted,
+                _ => return None,
+            };
+            Some((file.to_string(), kind))
+        })
+        .collect()
 }
 
 /// The tasks a pull from `before` to now assigned to you, by id.
@@ -239,13 +334,13 @@ mod tests {
     fn each_state_says_what_the_mockup_says_and_in_sync_says_nothing() {
         let said = |outcome: Outcome| Said::after(&outcome).map(|said| said.words());
         assert_eq!(said(Outcome::NoRemote), None);
-        assert_eq!(said(Outcome::Synced { pushed: 3, pulled: 0, assigned: vec![] }), None, "in sync");
+        assert_eq!(said(Outcome::Synced { pushed: 3, pulled: 0, assigned: vec![], clashed: vec![] }), None, "in sync");
         assert_eq!(
-            said(Outcome::Synced { pushed: 0, pulled: 2, assigned: vec![] }).as_deref(),
+            said(Outcome::Synced { pushed: 0, pulled: 2, assigned: vec![], clashed: vec![] }).as_deref(),
             Some("pulled 2 changes")
         );
         assert_eq!(
-            said(Outcome::Synced { pushed: 0, pulled: 1, assigned: vec![] }).as_deref(),
+            said(Outcome::Synced { pushed: 0, pulled: 1, assigned: vec![], clashed: vec![] }).as_deref(),
             Some("pulled 1 change")
         );
         assert_eq!(said(Outcome::Offline { waiting: 3 }).as_deref(), Some("3 changes not pushed \u{b7} offline"));
@@ -259,10 +354,42 @@ mod tests {
         assert_eq!(Said::Syncing(Phase::Pushing(2)).words(), "pushing 2 changes\u{2026}");
         assert_eq!(Said::Syncing(Phase::Pushing(1)).words(), "pushing 1 change\u{2026}");
         assert_eq!(Said::Syncing(Phase::Pulling).words(), "pulling\u{2026}");
-        let pulled = Said::after(&Outcome::Synced { pushed: 0, pulled: 2, assigned: vec!["fix-auth".into()] });
+        let pulled =
+            Said::after(&Outcome::Synced { pushed: 0, pulled: 2, assigned: vec!["fix-auth".into()], clashed: vec![] });
         assert_eq!(pulled, Some(Said::Pulled { changes: 2, assigned: vec!["fix-auth".into()] }));
         assert_eq!(assigned_words(1), "1 task assigned to you");
         assert_eq!(assigned_words(2), "2 tasks assigned to you");
+    }
+
+    #[test]
+    fn a_clash_says_the_file_who_and_what_was_kept() {
+        let clash = |file: &str, kind| Clash { file: format!("boards/b/{file}"), who: "Sam".into(), kind };
+        let said = |clashes: Vec<Clash>| Said::Clashed(clashes).words();
+        assert_eq!(
+            said(vec![clash("drag-cards.md", ClashKind::BothChanged)]),
+            "drag-cards.md: you and Sam changed the same lines; yours kept"
+        );
+        assert_eq!(
+            said(vec![clash("export-md.md", ClashKind::TheyDeleted)]),
+            "export-md.md: Sam deleted it as you changed it; kept"
+        );
+        assert_eq!(
+            said(vec![clash("export-md.md", ClashKind::YouDeleted)]),
+            "export-md.md: you deleted it as Sam changed it; kept, with Sam's change"
+        );
+        let several = vec![
+            clash("a.md", ClashKind::BothChanged),
+            clash("b.md", ClashKind::BothChanged),
+            clash("c.md", ClashKind::TheyDeleted),
+        ];
+        assert_eq!(said(several), "a.md: you and Sam changed the same lines; yours kept (and 2 more files)");
+        let outcome = Outcome::Synced {
+            pushed: 1,
+            pulled: 1,
+            assigned: vec![],
+            clashed: vec![clash("a.md", ClashKind::BothChanged)],
+        };
+        assert!(matches!(Said::after(&outcome), Some(Said::Clashed(_))), "said over the pull");
     }
 
     #[test]

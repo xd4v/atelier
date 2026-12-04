@@ -31,6 +31,8 @@ pub struct Committer {
     phase: Option<Arc<Mutex<Option<Phase>>>>,
     phase_shown: bool,
     last_focus_sync: Option<Instant>,
+    /// Whether the window is in front, to see a note.
+    active: bool,
     _timer: Option<Task<()>>,
     _fade: Option<Task<()>>,
     _interval: Task<()>,
@@ -78,6 +80,7 @@ impl Committer {
             phase: None,
             phase_shown: false,
             last_focus_sync: None,
+            active: true,
             _timer: None,
             _fade: None,
             _interval: interval,
@@ -100,8 +103,18 @@ impl Committer {
         phase.map(Said::Syncing).or_else(|| self.synced.clone())
     }
 
-    /// The window came to the front: the vault syncs, at most once per `SYNC_FOCUS_GAP`.
-    pub fn focused(&mut self, cx: &mut Context<Self>) {
+    /// The window came to the front (`true`) or went behind another app. In front: the vault
+    /// syncs, at most once per `SYNC_FOCUS_GAP`.
+    pub fn activated(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.active = active;
+        // A note waiting to be seen: its while starts now, or waits until you are back.
+        self.fade(cx);
+        if active {
+            self.focused(cx);
+        }
+    }
+
+    fn focused(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         if self.last_focus_sync.is_some_and(|last| now.saturating_duration_since(last) < sync::SYNC_FOCUS_GAP) {
             return;
@@ -226,26 +239,39 @@ impl Committer {
         // No sync this time: what the last one said stands.
         let Some(synced) = synced else { return self.next(cx) };
         match Said::after(&synced) {
-            // A pull is said for its while, then goes.
-            pulled @ Some(Said::Pulled { .. }) => {
-                self.synced = pulled;
-                self._fade = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(sync::PULLED_FADE).await;
-                    let _ = this.update(cx, |committer, cx| {
-                        committer.synced = None;
-                        committer._fade = None;
-                        cx.notify();
-                    });
-                }));
+            // A pull, or a clash, is said until you have seen it for its while.
+            note @ Some(Said::Pulled { .. } | Said::Clashed(_)) => {
+                self.synced = note;
+                self.fade(cx);
             }
-            // In sync again (the job a pull's own writes wake): a pull being said stays its while.
-            None if self._fade.is_some() => {}
+            // In sync again (the job a pull's own writes wake, a later sync): a note still to be
+            // seen stays.
+            None if self.lasting() => {}
             said => {
                 self.synced = said;
                 self._fade = None;
             }
         }
         self.next(cx);
+    }
+
+    /// Whether what is said is a note that goes only once seen: a pull, a clash.
+    fn lasting(&self) -> bool {
+        matches!(self.synced, Some(Said::Pulled { .. } | Said::Clashed(_)))
+    }
+
+    /// Starts the while a lasting note stays, from now, if the window is in front to see it.
+    fn fade(&mut self, cx: &mut Context<Self>) {
+        self._fade = (self.active && self.lasting()).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(sync::PULLED_FADE).await;
+                let _ = this.update(cx, |committer, cx| {
+                    committer.synced = None;
+                    committer._fade = None;
+                    cx.notify();
+                });
+            })
+        });
     }
 
     /// Runs what was asked while the job ran.
@@ -350,7 +376,7 @@ mod tests {
         let pushed = |_: &mut TestAppContext| git(&remote.0, &["rev-list", "--count", "HEAD"]).trim() == "2";
         assert!(until(cx, pushed), "pushed once committed");
         pushed_by(&sam, "boards/b/sam.md", "---\nstatus: todo\n---\n# Sam\n");
-        committer.update(cx, |committer, cx| committer.focused(cx));
+        committer.update(cx, |committer, cx| committer.activated(true, cx));
         assert!(until(cx, |_| vault.0.join("boards/b/sam.md").exists()), "pulled on focus");
         assert!(until(cx, |cx| said(&committer, cx).is_some()));
         let pulled = Some(Said::Pulled { changes: 1, assigned: vec![] });
@@ -373,24 +399,37 @@ mod tests {
     fn focus_syncs_at_most_once_in_a_while_and_the_interval_on_its_own(cx: &mut TestAppContext) {
         let (vault, _model, committer) = committed_vault(cx, true);
         let (_remote, sam) = with_remote(&vault);
-        committer.update(cx, |committer, cx| committer.focused(cx));
+        committer.update(cx, |committer, cx| committer.activated(true, cx));
         assert!(until(cx, |cx| committer.read_with(cx, |committer, _| !committer.busy)));
         pushed_by(&sam, "boards/b/one.md", "---\nstatus: todo\n---\n");
-        committer.update(cx, |committer, cx| committer.focused(cx));
+        committer.update(cx, |committer, cx| committer.activated(true, cx));
         assert!(!until(cx, |_| vault.0.join("boards/b/one.md").exists()), "focus again at once: no sync");
         cx.executor().advance_clock(atelier_core::sync::SYNC_INTERVAL);
         assert!(until(cx, |_| vault.0.join("boards/b/one.md").exists()), "the interval syncs");
     }
 
     #[gpui::test]
-    fn the_same_change_made_both_sides_is_said_a_conflict(cx: &mut TestAppContext) {
+    fn a_clash_while_you_are_away_keeps_yours_and_is_said_until_you_have_seen_it(cx: &mut TestAppContext) {
+        use atelier_core::sync::{Clash, ClashKind};
         let (vault, _model, committer) = committed_vault(cx, true);
         let (_remote, sam) = with_remote(&vault);
+        committer.update(cx, |committer, cx| committer.activated(false, cx));
         pushed_by(&sam, "boards/b/old.md", "---\nstatus: done\n---\n# Old\n");
         std::fs::write(vault.0.join("boards/b/old.md"), "---\nstatus: doing\n---\n# Old\n").unwrap();
         pass(cx, SETTLE.as_secs() + 2);
         assert!(until(cx, |cx| said(&committer, cx).is_some()));
-        assert_eq!(said(&committer, cx), Some(Said::Conflict { file: "boards/b/old.md".into() }));
+        let clash = Clash { file: "boards/b/old.md".into(), who: "Sam".into(), kind: ClashKind::BothChanged };
+        assert_eq!(said(&committer, cx), Some(Said::Clashed(vec![clash])));
+        assert!(std::fs::read_to_string(vault.0.join("boards/b/old.md")).unwrap().contains("doing"), "yours kept");
+        cx.executor().advance_clock(atelier_core::sync::PULLED_FADE * 3);
+        cx.run_until_parked();
+        assert!(said(&committer, cx).is_some(), "away: still said");
+        committer.update(cx, |committer, cx| committer.activated(true, cx));
+        assert!(until(cx, |cx| !committer.read_with(cx, |committer, _| committer.busy)));
+        assert!(said(&committer, cx).is_some(), "back: said for its while");
+        cx.executor().advance_clock(atelier_core::sync::PULLED_FADE);
+        cx.run_until_parked();
+        assert!(until(cx, |cx| said(&committer, cx).is_none()), "seen: it goes");
     }
 
     /// Lets real time and the test clock run, `seconds` of the clock, in small steps.
