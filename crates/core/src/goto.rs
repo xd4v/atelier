@@ -50,7 +50,7 @@ pub fn sections(vault: &Vault, agents: &Agents, recent: &[TaskId], query: &str) 
         vault.boards().flat_map(|board| board.tasks().map(move |task| (board, task))).collect();
     let row = |(board, task): (&Board, &TaskSummary)| {
         let column = board.column_of(task);
-        let last = board.config().columns.last().map(String::as_str);
+        let last = board.config().done();
         Row {
             place: Place::Task(task.id.clone()),
             name: task.title.clone().unwrap_or_else(|| task.id.to_string()),

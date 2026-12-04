@@ -635,7 +635,7 @@ impl Workspace {
     fn entered(&mut self, entered: &Entered, cx: &mut Context<Self>) {
         let vault = self.model.read(cx).vault();
         let Some(board) = vault.board(&entered.board) else { return };
-        if board.config().columns.last() == Some(&entered.status) {
+        if board.config().done() == Some(entered.status.as_str()) {
             return;
         }
         let repos = vault.find(&entered.task).map(|(_, summary)| summary.repos.clone()).unwrap_or_default();
@@ -756,7 +756,7 @@ impl Workspace {
         let Ok((board, summary)) = vault.find(&task) else { return };
         let (config, repos) = (board.config().clone(), summary.repos.clone());
         let board = board.name().to_string();
-        let Some(done) = config.columns.last().cloned() else { return };
+        let Some(done) = config.done().map(String::from) else { return };
         let root = self.model.read(cx).root().to_path_buf();
         let file = root.join(task_path(&board, &task));
         let agents = self.model.read(cx).agents().read(cx).agents();
@@ -1167,7 +1167,7 @@ fn load_sign_off(
         .filter(|worktree| worktree.path.exists())
         .map(|worktree| (several.then(|| worktree.repo.clone()), changes::read(&worktree.path)))
         .collect();
-    let done = config.columns.last().cloned().unwrap_or_default();
+    let done = config.done().unwrap_or_default().to_string();
     let defaults = hooks::load_defaults(&machine.hook_defaults);
     let own = hooks::hooks_for(config, None, &done);
     let board_says = config.on_status.iter().any(|(column, _)| *column == done);

@@ -22,6 +22,11 @@ impl Default for BoardConfig {
 }
 
 impl BoardConfig {
+    /// The last column: where a task signed off is done, its dot quiet (§7, §9).
+    pub fn done(&self) -> Option<&str> {
+        self.columns.last().map(String::as_str)
+    }
+
     pub fn from_raw(raw: &str) -> Result<BoardConfig, ParseError> {
         let lines: Vec<_> = lines_from(raw, 0).enumerate().map(|(i, line)| (i + 1, line)).collect();
         let mut config = BoardConfig::default();
@@ -90,6 +95,9 @@ mod tests {
         assert_eq!(config.hooks_for("in-progress"), ["git worktree add ...", "npm run dev"]);
         assert_eq!(config.hooks_for("done"), ["cargo test", "gh pr create --fill"]);
         assert!(config.hooks_for("todo").is_empty());
+        assert_eq!(config.done(), Some("done"), "the last column, whatever its name");
+        let renamed = BoardConfig::from_raw("columns: [todo, shipped]\n").unwrap();
+        assert_eq!(renamed.done(), Some("shipped"));
     }
 
     #[test]
