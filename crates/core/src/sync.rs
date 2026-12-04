@@ -1,0 +1,309 @@
+//! The vault's sync with its remote (decisions.md §12, `docs/plans/sync.md`): pull and push in the
+//! background, never prompting, and what the status bar says of it, only when something is off.
+
+use std::path::Path;
+use std::time::Duration;
+
+use crate::git;
+use crate::task::Task;
+
+/// How often the vault syncs on its own: a remote cannot be watched.
+pub const SYNC_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// Window focus syncs at most this often, so switching apps does not hammer the remote.
+pub const SYNC_FOCUS_GAP: Duration = Duration::from_secs(30);
+
+/// A sync is said (`pushing 2 changes…`) only once it has run this long.
+pub const SYNCING_AFTER: Duration = Duration::from_secs(1);
+
+/// How long `pulled 2 changes` stays.
+pub const PULLED_FADE: Duration = Duration::from_secs(10);
+
+/// What a sync is doing, for the status bar while it takes long.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Pulling,
+    Pushing(usize),
+}
+
+/// What a sync came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The vault has no remote: nothing to sync, nothing said.
+    NoRemote,
+    /// Pushed and pulled what there was (`pulled` commits brought), and the tasks the pull
+    /// assigned to you, by id.
+    Synced { pushed: usize, pulled: usize, assigned: Vec<String> },
+    /// The remote cannot be reached; `waiting` commits are not pushed.
+    Offline { waiting: usize },
+    /// The merge stopped on a file (vault-relative), and was undone.
+    Conflict { file: String },
+    /// Anything else, in git's words.
+    Failed { why: String },
+}
+
+/// What the status bar says of the vault's sync, if anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Said {
+    Syncing(Phase),
+    Offline { waiting: usize },
+    Pulled { changes: usize, assigned: Vec<String> },
+    Conflict { file: String },
+    Failed { why: String },
+}
+
+impl Said {
+    /// What the last sync leaves to say: nothing when all is well.
+    pub fn after(outcome: &Outcome) -> Option<Said> {
+        match outcome {
+            Outcome::NoRemote => None,
+            Outcome::Synced { pulled: 0, .. } => None,
+            Outcome::Synced { pulled, assigned, .. } => {
+                Some(Said::Pulled { changes: *pulled, assigned: assigned.clone() })
+            }
+            Outcome::Offline { waiting: 0 } => None,
+            Outcome::Offline { waiting } => Some(Said::Offline { waiting: *waiting }),
+            Outcome::Conflict { file } => Some(Said::Conflict { file: file.clone() }),
+            Outcome::Failed { why } => Some(Said::Failed { why: why.clone() }),
+        }
+    }
+
+    /// Its words, the link apart (`1 task assigned to you`, `assigned_words`).
+    pub fn words(&self) -> String {
+        match self {
+            Said::Syncing(Phase::Pulling) => "pulling\u{2026}".to_string(),
+            Said::Syncing(Phase::Pushing(count)) => format!("pushing {}\u{2026}", changes(*count)),
+            Said::Offline { waiting } => format!("{} not pushed \u{b7} offline", changes(*waiting)),
+            Said::Pulled { changes: count, .. } => format!("pulled {}", changes(*count)),
+            Said::Conflict { file } => {
+                format!("conflict in {}", file.rsplit('/').next().unwrap_or(file))
+            }
+            Said::Failed { why } => format!("sync failed: {}", why.lines().next().unwrap_or_default().trim()),
+        }
+    }
+}
+
+/// `1 change`, `2 changes`.
+fn changes(count: usize) -> String {
+    if count == 1 { "1 change".to_string() } else { format!("{count} changes") }
+}
+
+/// `1 task assigned to you`, `2 tasks assigned to you`.
+pub fn assigned_words(count: usize) -> String {
+    if count == 1 { "1 task assigned to you".to_string() } else { format!("{count} tasks assigned to you") }
+}
+
+/// What git and ssh say when the remote cannot be reached: no network, no such host, nobody
+/// answering. Anything else (a refusal, a missing repo) is a failure to say as it is.
+const OUT_OF_REACH: [&str; 8] = [
+    "could not resolve host",
+    "could not resolve hostname",
+    "couldn't connect to server",
+    "network is unreachable",
+    "timed out",
+    "no route to host",
+    "connection refused",
+    // Ours, for git stopped past its timeout.
+    "took longer than",
+];
+
+/// Whether git's words say the remote could not be reached, rather than refused.
+pub fn is_offline(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    OUT_OF_REACH.iter().any(|words| said.contains(words))
+}
+
+/// Whether `assignee` is you: your git name, or your email's name before the `@`, without case.
+pub fn is_me(assignee: &str, name: Option<&str>, email: Option<&str>) -> bool {
+    let assignee = assignee.trim();
+    let local = email.and_then(|email| email.split('@').next());
+    !assignee.is_empty() && [name, local].into_iter().flatten().any(|you| you.trim().eq_ignore_ascii_case(assignee))
+}
+
+/// Whether a pull assigned a task to you: its assignee is you after, and was not before.
+pub fn newly_assigned(before: Option<&str>, after: Option<&str>, me: &dyn Fn(&str) -> bool) -> bool {
+    let assignee = |raw: Option<&str>| raw.and_then(|raw| Task::from_raw(raw).ok()?.assignee().map(String::from));
+    let (before, after) = (assignee(before), assignee(after));
+    after.is_some_and(|after| me(&after)) && !before.is_some_and(|before| me(&before))
+}
+
+/// Syncs the vault with its remote: fetches, merges what came, pushes what waits; `phase` hears
+/// what it is doing. Git off the UI thread, never prompting.
+pub fn run(vault: &Path, phase: &dyn Fn(Phase)) -> Outcome {
+    let git = |args: &[&str]| git::run(vault, args);
+    let Some(remote) = git(&["remote"]).ok().and_then(|remotes| {
+        let names: Vec<&str> = remotes.lines().collect();
+        names.iter().find(|name| **name == "origin").or(names.first()).map(|name| name.to_string())
+    }) else {
+        return Outcome::NoRemote;
+    };
+    let Ok(branch) = git(&["symbolic-ref", "--quiet", "--short", "HEAD"]) else {
+        return Outcome::Failed { why: "the vault is on no branch: nothing is pulled or pushed".into() };
+    };
+    let count = |range: &[&str]| {
+        let args: Vec<&str> = ["rev-list", "--count"].iter().chain(range).copied().collect();
+        git(&args).ok().and_then(|count| count.parse::<usize>().ok()).unwrap_or(0)
+    };
+    let remotes = format!("--remotes={remote}");
+    let waiting = || count(&["HEAD", "--not", &remotes]);
+    let unreachable = |why: String| match is_offline(&why) {
+        true => Outcome::Offline { waiting: waiting() },
+        false => Outcome::Failed { why },
+    };
+    let upstream = format!("{remote}/{branch}");
+    let mut pulled = 0;
+    let mut assigned = Vec::new();
+    // A push refused because the remote moved meanwhile pulls again, once.
+    for _ in 0..2 {
+        phase(Phase::Pulling);
+        if let Err(why) = git(&["fetch", "--quiet", &remote]) {
+            return unreachable(why);
+        }
+        let known = git(&["rev-parse", "--verify", "--quiet", &format!("refs/remotes/{upstream}")]).is_ok();
+        let behind = if known { count(&[&format!("HEAD..{upstream}")]) } else { 0 };
+        if behind > 0 {
+            let before = git(&["rev-parse", "HEAD"]).unwrap_or_default();
+            if let Err(outcome) = merge(vault, &upstream, behind) {
+                return outcome;
+            }
+            pulled += behind;
+            assigned.extend(assigned_by(vault, &before));
+        }
+        let ahead = if known { count(&[&format!("{upstream}..HEAD")]) } else { waiting() };
+        if ahead == 0 {
+            return Outcome::Synced { pushed: 0, pulled, assigned };
+        }
+        phase(Phase::Pushing(ahead));
+        match git(&["push", "--quiet", "-u", &remote, &branch]) {
+            Ok(_) => return Outcome::Synced { pushed: ahead, pulled, assigned },
+            Err(why) if is_offline(&why) => return Outcome::Offline { waiting: ahead },
+            Err(why) if !moved_meanwhile(&why) => return Outcome::Failed { why },
+            Err(_) => {}
+        }
+    }
+    Outcome::Failed { why: "the remote kept moving while the vault pushed: it tries again at the next sync".into() }
+}
+
+/// Whether a push was refused because the remote has commits the vault does not.
+fn moved_meanwhile(said: &str) -> bool {
+    ["[rejected]", "fetch first", "non-fast-forward"].iter().any(|words| said.contains(words))
+}
+
+/// Merges `behind` commits of `upstream`: a fast-forward when it can be, else a merge commit. A
+/// merge that stops is undone, so the vault stays as it was and every card readable.
+fn merge(vault: &Path, upstream: &str, behind: usize) -> Result<(), Outcome> {
+    let git = |args: &[&str]| git::run(vault, args);
+    if git(&["merge", "--ff-only", "--quiet", upstream]).is_ok() {
+        return Ok(());
+    }
+    let message = format!("sync: merged {} from origin", changes(behind));
+    let Err(why) = git(&["merge", "--no-edit", "--quiet", "-m", &message, upstream]) else { return Ok(()) };
+    let conflicted = git(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+    if git(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_ok()
+        && let Err(abort) = git(&["merge", "--abort"])
+    {
+        return Err(Outcome::Failed { why: format!("a merge stopped and could not be undone: {abort}") });
+    }
+    Err(match conflicted.lines().next() {
+        Some(file) => Outcome::Conflict { file: file.to_string() },
+        None => Outcome::Failed { why },
+    })
+}
+
+/// The tasks a pull from `before` to now assigned to you, by id.
+fn assigned_by(vault: &Path, before: &str) -> Vec<String> {
+    let git = |args: &[&str]| git::run(vault, args);
+    let name = git(&["config", "user.name"]).ok();
+    let email = git(&["config", "user.email"]).ok();
+    let me = |assignee: &str| is_me(assignee, name.as_deref(), email.as_deref());
+    let changed = git(&["diff", "--name-only", before, "HEAD", "--", "boards"]).unwrap_or_default();
+    let tasks: Vec<&str> = changed.lines().filter(|path| path.ends_with(".md")).collect();
+    let specs = |at: &str| tasks.iter().map(|path| format!("{at}:{path}")).collect::<Vec<_>>();
+    let (Ok(befores), Ok(afters)) = (git::show_many(vault, &specs(before)), git::show_many(vault, &specs("HEAD")))
+    else {
+        return Vec::new();
+    };
+    tasks
+        .iter()
+        .zip(befores.iter().zip(&afters))
+        .filter(|(_, (before, after))| newly_assigned(before.as_deref(), after.as_deref(), &me))
+        .filter_map(|(path, _)| Path::new(path).file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_state_says_what_the_mockup_says_and_in_sync_says_nothing() {
+        let said = |outcome: Outcome| Said::after(&outcome).map(|said| said.words());
+        assert_eq!(said(Outcome::NoRemote), None);
+        assert_eq!(said(Outcome::Synced { pushed: 3, pulled: 0, assigned: vec![] }), None, "in sync");
+        assert_eq!(
+            said(Outcome::Synced { pushed: 0, pulled: 2, assigned: vec![] }).as_deref(),
+            Some("pulled 2 changes")
+        );
+        assert_eq!(
+            said(Outcome::Synced { pushed: 0, pulled: 1, assigned: vec![] }).as_deref(),
+            Some("pulled 1 change")
+        );
+        assert_eq!(said(Outcome::Offline { waiting: 3 }).as_deref(), Some("3 changes not pushed \u{b7} offline"));
+        assert_eq!(said(Outcome::Offline { waiting: 0 }), None, "nothing waits: nothing to say");
+        assert_eq!(
+            said(Outcome::Conflict { file: "boards/b/drag-cards.md".into() }).as_deref(),
+            Some("conflict in drag-cards.md")
+        );
+        let failed = Outcome::Failed { why: "remote: Permission denied\nfatal: could not read".into() };
+        assert_eq!(said(failed).as_deref(), Some("sync failed: remote: Permission denied"));
+        assert_eq!(Said::Syncing(Phase::Pushing(2)).words(), "pushing 2 changes\u{2026}");
+        assert_eq!(Said::Syncing(Phase::Pushing(1)).words(), "pushing 1 change\u{2026}");
+        assert_eq!(Said::Syncing(Phase::Pulling).words(), "pulling\u{2026}");
+        let pulled = Said::after(&Outcome::Synced { pushed: 0, pulled: 2, assigned: vec!["fix-auth".into()] });
+        assert_eq!(pulled, Some(Said::Pulled { changes: 2, assigned: vec!["fix-auth".into()] }));
+        assert_eq!(assigned_words(1), "1 task assigned to you");
+        assert_eq!(assigned_words(2), "2 tasks assigned to you");
+    }
+
+    #[test]
+    fn a_remote_out_of_reach_is_offline_and_a_refusal_is_not() {
+        for offline in [
+            "fatal: unable to access 'https://x.invalid/v.git/': Could not resolve host: x.invalid",
+            "ssh: Could not resolve hostname github.com: nodename nor servname provided, or not known",
+            "fatal: unable to access 'http://127.0.0.1:9/v.git/': Failed to connect to 127.0.0.1 port 9 after 0 ms: Couldn't connect to server",
+            "ssh: connect to host github.com port 22: Network is unreachable",
+            "ssh: connect to host github.com port 22: Operation timed out",
+            "ssh: connect to host 10.0.0.1 port 22: No route to host",
+        ] {
+            assert!(is_offline(offline), "{offline}");
+        }
+        for refused in [
+            "git@github.com: Permission denied (publickey).",
+            "remote: Repository not found.",
+            "error: failed to push some refs to 'origin'",
+        ] {
+            assert!(!is_offline(refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn you_are_your_git_name_or_your_email_s_name() {
+        let (name, email) = (Some("David Baussart"), Some("david@example.com"));
+        assert!(is_me("David Baussart", name, email));
+        assert!(is_me("david", name, email), "the email's name");
+        assert!(is_me("DAVID", name, email), "without case");
+        assert!(!is_me("dav", name, email));
+        assert!(!is_me("", None, None));
+    }
+
+    #[test]
+    fn a_pull_assigns_a_task_to_you_when_its_assignee_becomes_you() {
+        let me = |who: &str| who == "david";
+        let task = |assignee: &str| format!("---\nstatus: todo\nassignee: {assignee}\n---\n# T\n");
+        assert!(newly_assigned(Some(&task("sam")), Some(&task("david")), &me));
+        assert!(newly_assigned(None, Some(&task("david")), &me), "made for you");
+        assert!(!newly_assigned(Some(&task("david")), Some(&task("david")), &me), "yours already");
+        assert!(!newly_assigned(Some(&task("david")), Some(&task("sam")), &me));
+        assert!(!newly_assigned(Some(&task("sam")), None, &me), "deleted");
+    }
+}

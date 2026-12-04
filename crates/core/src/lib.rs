@@ -34,6 +34,7 @@ pub mod socket;
 pub mod space;
 pub mod space_file;
 pub mod state;
+pub mod sync;
 pub mod task;
 pub mod task_folder;
 pub mod vault;
