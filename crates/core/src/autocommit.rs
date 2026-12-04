@@ -21,7 +21,7 @@ pub const TEMP_SUFFIX: &str = ".atelier-tmp";
 /// How long to wait yet before committing, `since_first` the first change of a burst and
 /// `since_last` its last: zero when due.
 pub fn wait(since_first: Duration, since_last: Duration) -> Duration {
-    COMMIT_SETTLE.saturating_sub(since_last).min(COMMIT_MAX_WAIT.saturating_sub(since_first))
+    crate::burst::wait(COMMIT_SETTLE, COMMIT_MAX_WAIT, since_first, since_last)
 }
 
 /// A file that changed, as `git status` says: its path in the vault, and where it came from when

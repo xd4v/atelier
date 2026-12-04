@@ -6,6 +6,7 @@ pub mod agents;
 pub mod autocommit;
 pub mod board;
 pub mod board_view;
+pub mod burst;
 pub mod changes;
 pub mod code_state;
 pub mod command_log;
