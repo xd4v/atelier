@@ -405,10 +405,13 @@ impl Workspace {
     /// Runs a column's hooks for a task; a failure is said in the status bar.
     fn run_hooks(&mut self, run: HookRun, cx: &mut Context<Self>) {
         let (root, machine, task) = (self.model.read(cx).root().to_path_buf(), self.machine.clone(), run.task.clone());
-        let running = cx.background_executor().spawn(async move { run_hooks(&root, &machine, &run) });
+        // A thread of its own: a hook may run for minutes, and the background executor's few
+        // threads are the disk's and git's.
+        let running = crate::own_thread::spawn("atelier-hooks", move || run_hooks(&root, &machine, &run));
         let after = task.clone();
         let done = cx.spawn(async move |this, cx| {
-            let said = running.await;
+            let said =
+                running.await.unwrap_or_else(|| Some(format!("{after}: its hooks stopped short: Atelier has a bug")));
             let _ = this.update(cx, |workspace, cx| {
                 workspace.hook_runs.remove(&after);
                 if let Some(said) = said {
