@@ -72,6 +72,8 @@ pub mod colour {
     /// How strongly a row is drawn while it is being dragged, its copy under the pointer. A feel
     /// dial (not in a mockup).
     pub const DRAGGED_ROW_STRENGTH: f32 = 0.65;
+    /// The same for a tab being dragged (`atelier-tabs` uses the board's drag language).
+    pub const DRAGGED_TAB_STRENGTH: f32 = DRAGGED_ROW_STRENGTH;
     // Dimmed, still readable: a tweak outside this does not build.
     const _: () = assert!(UNFOCUSED_PANE_STRENGTH > 0.3 && UNFOCUSED_PANE_STRENGTH < 1.0);
 }
@@ -239,6 +241,9 @@ pub mod layout {
     pub const TAB_CLOSE_GAP: f32 = 2.0;
     /// The `+`'s icon; the `+` itself is as wide as the strip is tall.
     pub const TAB_PLUS_ICON: f32 = 12.0;
+    /// A tab dragged this near a pane's side, as a share of the pane, lands as a pane of its own
+    /// there; nearer the middle, in the pane's strip. A feel dial (not in a mockup).
+    pub const TAB_DROP_EDGE: f32 = 0.25;
     /// The field a tab's name is typed into (⌘R) in a strip (not in a mockup).
     pub const TAB_RENAME_WIDTH: f32 = 160.0;
     /// A menu (the `+`'s): its width, padding, corners, how far below what opened it, the space

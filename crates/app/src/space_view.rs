@@ -88,6 +88,40 @@ type Program = Option<(String, Vec<String>)>;
 struct Measured {
     splits: HashMap<SplitId, Bounds<Pixels>>,
     panes: HashMap<PaneId, Bounds<Pixels>>,
+    /// Each tab of a strip, and each pane's strip (or its one tab's header), for dropping a tab.
+    tabs: HashMap<PaneId, Bounds<Pixels>>,
+    strips: HashMap<PaneId, Bounds<Pixels>>,
+}
+
+/// A tab being dragged.
+#[derive(Clone, Copy, Debug)]
+pub struct DraggedTab(PaneId);
+
+/// A dragged tab's copy, under the pointer: as it looks in its strip.
+struct TabPreview {
+    face: Face,
+}
+
+impl Render for TabPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = SharedString::from("tab-preview-dot");
+        div()
+            .h(px(layout::TAB_STRIP_HEIGHT))
+            .px(px(layout::TAB_PAD_X))
+            .flex()
+            .items_center()
+            .gap(px(layout::TAB_GAP))
+            .bg(colour::GROUND)
+            .border(px(layout::HAIRLINE))
+            .border_color(colour::HAIRLINE)
+            .font_family(text::FAMILY)
+            .text_size(px(text::META))
+            .line_height(relative(text::LINE_HEIGHT))
+            .text_color(colour::TEXT)
+            .whitespace_nowrap()
+            .children(self.face.dot.map(|state| dot(state, id, cx.reduce_motion())))
+            .child(self.face.label.clone())
+    }
 }
 
 pub struct SpaceView {
@@ -143,6 +177,9 @@ pub struct SpaceView {
     closed: Vec<ClosedTab>,
     /// The tab under the pointer in a strip: it shows its close button.
     hovered_tab: Option<PaneId>,
+    /// The tab being dragged, veiled where it was, and where it would land if let go now.
+    dragging_tab: Option<PaneId>,
+    drop: Option<Drop>,
     /// The pane whose `+` menu is open, by the tab it shows; the menu has the keyboard.
     menu: Option<PaneId>,
     menu_focus: FocusHandle,
@@ -510,6 +547,8 @@ impl SpaceView {
             _agent_commands: None,
             closed: Vec::new(),
             hovered_tab: None,
+            dragging_tab: None,
+            drop: None,
             menu: None,
             menu_focus: cx.focus_handle(),
         }
@@ -1428,6 +1467,16 @@ impl SpaceView {
                 });
                 // Two tabs or more: their strip, which is the pane's header.
                 let strip = (tabs.tabs().len() > 1).then(|| self.strip(tabs, cx));
+                // One tab: its header is where a dragged tab joins it.
+                let header = strip.is_none().then(|| {
+                    let measured = self.measured.clone();
+                    div().absolute().top_0().left_0().w_full().h(px(layout::TAB_STRIP_HEIGHT + layout::HAIRLINE)).child(
+                        record(move |bounds| {
+                            measured.borrow_mut().strips.insert(pane, bounds);
+                        }),
+                    )
+                });
+                let indicator = self.drop_indicator(pane);
                 let shown = div()
                     .flex_1()
                     .min_h_0()
@@ -1455,7 +1504,9 @@ impl SpaceView {
                     .flex_col()
                     .children(strip)
                     .child(shown)
+                    .children(header)
                     .children(veil)
+                    .children(indicator)
                     .child(record(move |bounds| {
                         measured.borrow_mut().panes.insert(pane, bounds);
                     }))
@@ -1527,8 +1578,10 @@ impl SpaceView {
                     .group_hover(plus_group, |style| style.text_color(colour::TEXT)),
             )
             .children(menu);
+        let measured = self.measured.clone();
         div()
             .debug_selector(|| "tab-strip".into())
+            .relative()
             .flex_none()
             .flex()
             .items_stretch()
@@ -1553,7 +1606,73 @@ impl SpaceView {
                     .whitespace_nowrap()
                     .children(right),
             )
+            .child(record(move |bounds| {
+                measured.borrow_mut().strips.insert(shown, bounds);
+            }))
             .into_any_element()
+    }
+
+    /// Where a dragged tab would land on the pane showing `shown`, in blue: a hairline under its
+    /// strip (or header), or along the side it would take.
+    fn drop_indicator(&self, shown: PaneId) -> Option<AnyElement> {
+        let line = || div().debug_selector(|| "drop-indicator".into()).absolute().bg(colour::YOU);
+        let hairline = px(layout::HAIRLINE);
+        let line = match self.drop? {
+            Drop::Into(target) if target == shown => {
+                line().left_0().right_0().top(px(layout::TAB_STRIP_HEIGHT)).h(hairline)
+            }
+            Drop::Edge(target, side) if target == shown => match side {
+                Direction::Left => line().top_0().bottom_0().left_0().w(hairline),
+                Direction::Right => line().top_0().bottom_0().right_0().w(hairline),
+                Direction::Up => line().left_0().right_0().top_0().h(hairline),
+                Direction::Down => line().left_0().right_0().bottom_0().h(hairline),
+            },
+            _ => return None,
+        };
+        Some(line.into_any_element())
+    }
+
+    /// Where a tab dragged to `pointer` would land, from what was last painted.
+    fn drag_tab_over(&mut self, pointer: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let drop = {
+            let measured = self.measured.borrow();
+            let listed = |map: &HashMap<PaneId, Bounds<Pixels>>| map.iter().map(|(tab, b)| (*tab, *b)).collect();
+            let targets = Targets {
+                tabs: listed(&measured.tabs),
+                strips: listed(&measured.strips),
+                panes: listed(&measured.panes),
+            };
+            drop_at(pointer, &targets, layout::TAB_DROP_EDGE)
+        };
+        if drop != self.drop {
+            self.drop = drop;
+            cx.notify();
+        }
+    }
+
+    /// A dragged tab let go: it lands where it was shown it would, and takes the keyboard.
+    fn drop_tab(&mut self, tab: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drop) = self.drop.take() else { return };
+        let layout = &mut self.layout;
+        let moved = match drop {
+            Drop::Beside { over, .. } if over == tab => false,
+            Drop::Beside { over, after } => {
+                let strip = layout.pane_of(over).map(|pane| pane.tabs().to_vec()).unwrap_or_default();
+                layout.move_tab(tab, over, place_in_strip(&strip, tab, over, after))
+            }
+            Drop::Into(shown) => layout.move_tab(tab, shown, usize::MAX),
+            Drop::Edge(shown, side) => {
+                let axis = match side {
+                    Direction::Left | Direction::Right => Axis::Row,
+                    Direction::Up | Direction::Down => Axis::Column,
+                };
+                self.fits_beside(shown, axis) && self.layout.move_out(tab, shown, side)
+            }
+        };
+        if moved {
+            self.focus_pane(window, cx);
+        }
+        cx.notify();
     }
 
     /// The `+` menu (`atelier-tabs`): under the `+`, starting at its middle, kept in the window.
@@ -1655,6 +1774,14 @@ impl SpaceView {
                 div().min_w_0().truncate().child(format!("{}{unsaved}", face.label)).into_any_element()
             }
         };
+        let dragged = self.dragging_tab == Some(tab);
+        let indicator = match self.drop {
+            Some(Drop::Beside { over, after }) if over == tab => Some(after),
+            _ => None,
+        };
+        let measured = self.measured.clone();
+        let space = cx.entity().downgrade();
+        let preview = face.clone();
         let close = hovered.then(|| {
             div()
                 .id(("tab-close", tab.0))
@@ -1707,6 +1834,27 @@ impl SpaceView {
                 cx.notify();
             }))
             .on_click(cx.listener(move |space, _, window, cx| space.pick_tab(tab, window, cx)))
+            .on_drag(DraggedTab(tab), move |_, _, _, cx| {
+                let copy = cx.new(|_| TabPreview { face: preview.clone() });
+                let space = space.clone();
+                let _ = space.update(cx, |space, cx| {
+                    space.dragging_tab = Some(tab);
+                    cx.notify();
+                });
+                // However the drag ends (a drop, Escape, a release anywhere), its copy goes.
+                cx.observe_release(&copy, move |_, cx| {
+                    let _ = space.update(cx, |space, cx| {
+                        space.dragging_tab = None;
+                        space.drop = None;
+                        cx.notify();
+                    });
+                })
+                .detach();
+                copy
+            })
+            .child(record(move |bounds| {
+                measured.borrow_mut().tabs.insert(tab, bounds);
+            }))
             .children(face.dot.map(|state| {
                 let id = SharedString::from(format!("tab-dot-{}", tab.0));
                 let selector = id.to_string();
@@ -1714,6 +1862,25 @@ impl SpaceView {
             }))
             .child(label)
             .children(close)
+            .when(dragged, |item| {
+                // A veil of the tab's own ground over it, as the board veils a dragged row.
+                let ground = if shown { colour::GROUND } else { colour::STRIP };
+                let veil = Hsla::from(ground).opacity(1.0 - colour::DRAGGED_TAB_STRENGTH);
+                item.child(
+                    div()
+                        .debug_selector(move || format!("tab-veil-{}", tab.0))
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .bg(veil),
+                )
+            })
+            .children(indicator.map(|after| {
+                let line = div().debug_selector(|| "drop-indicator".into()).absolute().top_0().bottom_0();
+                let line = if after { line.right(px(-layout::HAIRLINE)) } else { line.left_0() };
+                line.w(px(layout::HAIRLINE)).bg(colour::YOU)
+            }))
             .into_any_element()
     }
 
@@ -1827,6 +1994,17 @@ impl Render for SpaceView {
             .on_action(
                 cx.listener(|space, _: &TextReset, _, cx| space.set_text_size(crate::theme::terminal::TEXT_SIZE, cx)),
             )
+            .on_drag_move(cx.listener(|space, event: &gpui::DragMoveEvent<DraggedTab>, _, cx| {
+                space.drag_tab_over(event.event.position, cx)
+            }))
+            .on_drop(cx.listener(|space, dragged: &DraggedTab, window, cx| space.drop_tab(dragged.0, window, cx)))
+            // Escape lets go of a dragged tab where it was, before the terminal sends it on.
+            .capture_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && cx.has_active_drag() {
+                    cx.stop_active_drag(window);
+                    cx.stop_propagation();
+                }
+            }))
             .on_mouse_move(cx.listener(Self::drag))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_drag))
@@ -1851,6 +2029,59 @@ fn drag_ratio(pointer: f32, origin: f32, extent: f32, divider: f32, min: f32) ->
 /// dimmed.
 fn pane_strength(focused: bool, panes: usize) -> f32 {
     if focused || panes < 2 { 1.0 } else { colour::UNFOCUSED_PANE_STRENGTH }
+}
+
+/// Where a dragged tab would land if let go now (`atelier-tabs`, the board's drag language).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drop {
+    /// In a strip, before or after the tab under the pointer.
+    Beside { over: PaneId, after: bool },
+    /// At the end of the strip of the pane showing this tab.
+    Into(PaneId),
+    /// A pane of its own on this side of the pane showing this tab.
+    Edge(PaneId, Direction),
+}
+
+/// What a drag can land on, as last painted: each tab of a strip, each pane's strip (or header),
+/// and each pane, by the tab it shows.
+#[derive(Default)]
+struct Targets {
+    tabs: Vec<(PaneId, Bounds<Pixels>)>,
+    strips: Vec<(PaneId, Bounds<Pixels>)>,
+    panes: Vec<(PaneId, Bounds<Pixels>)>,
+}
+
+/// Where a tab dragged to `pointer` would land: on a tab, beside it (after it past its middle);
+/// on a strip, at its end; on a pane, at the end of its strip, or within `edge` of its size from
+/// a side, a pane of its own there. `None` outside them all.
+fn drop_at(pointer: gpui::Point<Pixels>, targets: &Targets, edge: f32) -> Option<Drop> {
+    let under = |list: &[(PaneId, Bounds<Pixels>)]| list.iter().find(|(_, bounds)| bounds.contains(&pointer)).copied();
+    if let Some((over, bounds)) = under(&targets.tabs) {
+        return Some(Drop::Beside { over, after: pointer.x > bounds.center().x });
+    }
+    if let Some((shown, _)) = under(&targets.strips) {
+        return Some(Drop::Into(shown));
+    }
+    let (shown, bounds) = under(&targets.panes)?;
+    // How far in from each side, as a share of the pane: the nearest side within `edge` wins.
+    let across = (pointer.x - bounds.left()) / bounds.size.width;
+    let down = (pointer.y - bounds.top()) / bounds.size.height;
+    let sides = [
+        (across, Direction::Left),
+        (1.0 - across, Direction::Right),
+        (down, Direction::Up),
+        (1.0 - down, Direction::Down),
+    ];
+    let (nearest, side) = sides.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).expect("four sides");
+    Some(if nearest < edge { Drop::Edge(shown, side) } else { Drop::Into(shown) })
+}
+
+/// Where in a strip a dragged tab goes when let go before or after `over`: its place among the
+/// strip's other tabs.
+fn place_in_strip(strip: &[PaneId], dragged: PaneId, over: PaneId, after: bool) -> usize {
+    let others = strip.iter().filter(|tab| **tab != dragged);
+    let at = others.clone().position(|tab| *tab == over).unwrap_or(others.count());
+    at + usize::from(after)
 }
 
 /// Whether a tab's label is white: shown, under the pointer, or its agent waiting on you, which
@@ -2168,6 +2399,41 @@ mod tests {
         assert_eq!(focused(&space, cx), a, "closing a tab in the background leaves the focus");
     }
 
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds { origin: point(px(x), px(y)), size: gpui::size(px(width), px(height)) }
+    }
+
+    #[test]
+    fn a_dragged_tab_lands_by_where_the_pointer_is() {
+        // Two panes side by side, the left with a strip of two tabs.
+        let targets = Targets {
+            tabs: vec![(PaneId(0), rect(0., 0., 60., 34.)), (PaneId(1), rect(60., 0., 60., 34.))],
+            strips: vec![(PaneId(1), rect(0., 0., 400., 35.))],
+            panes: vec![(PaneId(1), rect(0., 0., 400., 400.)), (PaneId(2), rect(401., 0., 400., 400.))],
+        };
+        let at = |x: f32, y: f32| drop_at(point(px(x), px(y)), &targets, 0.25);
+        assert_eq!(at(20., 10.), Some(Drop::Beside { over: PaneId(0), after: false }));
+        assert_eq!(at(40., 10.), Some(Drop::Beside { over: PaneId(0), after: true }), "past its middle");
+        assert_eq!(at(300., 10.), Some(Drop::Into(PaneId(1))), "the strip past its tabs");
+        assert_eq!(at(600., 200.), Some(Drop::Into(PaneId(2))), "a pane's middle");
+        assert_eq!(at(420., 200.), Some(Drop::Edge(PaneId(2), Direction::Left)));
+        assert_eq!(at(780., 200.), Some(Drop::Edge(PaneId(2), Direction::Right)));
+        assert_eq!(at(600., 20.), Some(Drop::Edge(PaneId(2), Direction::Up)));
+        assert_eq!(at(600., 390.), Some(Drop::Edge(PaneId(2), Direction::Down)));
+        assert_eq!(at(200., 380.), Some(Drop::Edge(PaneId(1), Direction::Down)), "under a strip too");
+        assert_eq!(at(900., 200.), None);
+    }
+
+    #[test]
+    fn a_tab_let_go_beside_another_takes_its_place_among_the_others() {
+        let strip = [PaneId(0), PaneId(1), PaneId(2)];
+        assert_eq!(place_in_strip(&strip, PaneId(2), PaneId(0), false), 0);
+        assert_eq!(place_in_strip(&strip, PaneId(0), PaneId(1), true), 1, "a, b, c: a after b is b, a, c");
+        assert_eq!(place_in_strip(&strip, PaneId(0), PaneId(2), true), 2);
+        assert_eq!(place_in_strip(&strip, PaneId(9), PaneId(1), false), 1, "from another pane");
+        assert_eq!(place_in_strip(&strip, PaneId(9), PaneId(2), true), 3);
+    }
+
     #[test]
     fn a_waiting_agent_s_tab_is_white_from_the_background() {
         assert!(!tab_bright(false, false, None));
@@ -2276,6 +2542,71 @@ mod tests {
         settle(cx);
         assert_eq!(strips(&space, cx), [vec![0, tab, file.0]], "once");
         assert_eq!(focused(&space, cx), file.0);
+    }
+
+    /// Presses on a tab, drags it to `to` in a few moves, and lets go there (or not, if `escape`
+    /// first).
+    fn drag_tab(cx: &mut VisualTestContext, tab: u64, to: gpui::Point<Pixels>, escape: bool) {
+        let from = found(cx, format!("tab-{tab}")).unwrap().center();
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        for step in 1..=4 {
+            cx.simulate_mouse_move(from + (to - from) * (step as f32 / 4.), MouseButton::Left, Modifiers::default());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        if escape {
+            cx.simulate_keystrokes("escape");
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        settle(cx);
+    }
+
+    #[gpui::test]
+    fn a_tab_dragged_along_its_strip_onto_a_pane_or_its_edge_lands_there(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-t cmd-t");
+        settle(cx);
+        let [a, b, c] = strips(&space, cx)[0][..] else { panic!("three tabs") };
+        let left_of_a = found(cx, format!("tab-{a}")).unwrap().origin + point(px(4.), px(10.));
+        drag_tab(cx, c, left_of_a, false);
+        assert_eq!(strips(&space, cx), [vec![c, a, b]], "along its strip");
+        assert!(has_keyboard(&space, c, cx));
+        cx.simulate_keystrokes("cmd-d");
+        settle(cx);
+        let d = focused(&space, cx);
+        let right = found(cx, format!("pane-{d}")).unwrap();
+        drag_tab(cx, a, right.center(), false);
+        assert_eq!(strips(&space, cx), [vec![c, b], vec![d, a]], "into the pane's strip, at its end");
+        let right = found(cx, format!("pane-{a}")).unwrap();
+        let bottom = point(right.center().x, right.bottom() - px(10.));
+        drag_tab(cx, b, bottom, false);
+        assert_eq!(strips(&space, cx), [vec![c], vec![d, a], vec![b]], "a pane of its own on that edge");
+        assert!(cx.debug_bounds("drop-indicator").is_none(), "nothing shows where it lands once it has");
+    }
+
+    #[gpui::test]
+    fn a_dragged_tab_is_veiled_shows_where_it_lands_and_escape_lets_go(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-t");
+        settle(cx);
+        let [a, b] = strips(&space, cx)[0][..] else { panic!("two tabs") };
+        let from = found(cx, format!("tab-{b}")).unwrap().center();
+        let to = found(cx, format!("tab-{a}")).unwrap().origin + point(px(4.), px(10.));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(from + (to - from) * 0.5, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(found(cx, format!("tab-veil-{b}")).is_some(), "veiled where it was");
+        let line = cx.debug_bounds("drop-indicator").expect("where it would land");
+        let tab_a = found(cx, format!("tab-{a}")).unwrap();
+        assert_eq!((line.origin.x, line.size.width), (tab_a.origin.x, px(layout::HAIRLINE)), "before a");
+        cx.simulate_keystrokes("escape");
+        assert!(!cx.update(|_, cx| cx.has_active_drag()), "let go of");
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        settle(cx);
+        assert_eq!(strips(&space, cx), [vec![a, b]], "nothing moved");
+        assert!(found(cx, format!("tab-veil-{b}")).is_none() && cx.debug_bounds("drop-indicator").is_none());
+        let screen = space.read_with(cx, |space, _| space.panes[&PaneId(b)].clone());
+        assert!(!screen_of(&screen, cx).contains("^["), "the program never saw the Escape (cat echoes it so)");
     }
 
     #[gpui::test]
