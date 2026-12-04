@@ -3,7 +3,7 @@
 //! Views add what each item does.
 
 use gpui::{
-    Div, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful, Styled, div,
+    Div, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Stateful, StyleRefinement, Styled, div,
     prelude::FluentBuilder, px, relative,
 };
 
@@ -46,6 +46,28 @@ pub fn item(
     enabled: bool,
     lit: bool,
 ) -> Stateful<Div> {
+    entry(selector, title.into(), right.into(), enabled, lit, false)
+}
+
+/// An item that removes or deletes something: as `item`, its title coral under the pointer.
+pub fn destructive(
+    selector: String,
+    title: impl Into<SharedString>,
+    right: impl Into<SharedString>,
+    enabled: bool,
+) -> Stateful<Div> {
+    entry(selector, title.into(), right.into(), enabled, false, true)
+}
+
+/// An item, its hover set once: GPUI allows one.
+fn entry(
+    selector: String,
+    title: SharedString,
+    right: SharedString,
+    enabled: bool,
+    lit: bool,
+    destructive: bool,
+) -> Stateful<Div> {
     let shown = selector.clone();
     div()
         .id(SharedString::from(selector))
@@ -55,10 +77,17 @@ pub fn item(
         .py(px(layout::MENU_ITEM_PAD.0))
         .px(px(layout::MENU_ITEM_PAD.1))
         .rounded(px(layout::RADIUS))
-        .when(enabled, |item| item.cursor_pointer().hover(|style| style.bg(colour::HOVER)))
+        .when(enabled, |item| item.cursor_pointer().hover(move |style| hovered(style, destructive)))
         .when(lit, |item| item.bg(colour::HOVER))
-        .child(title.into())
-        .child(div().ml_auto().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child(right.into()))
+        .child(title)
+        .child(div().ml_auto().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child(right))
+}
+
+/// An item under the pointer: the hover grey, and a destructive one's title coral (David: coral is
+/// failure, danger and destructive actions).
+fn hovered(style: StyleRefinement, destructive: bool) -> StyleRefinement {
+    let style = style.bg(colour::HOVER);
+    if destructive { style.text_color(colour::FAILED) } else { style }
 }
 
 /// A hairline between groups of items.
@@ -74,4 +103,18 @@ pub fn label(label: impl Into<SharedString>) -> impl IntoElement {
         .text_size(px(text::META))
         .text_color(colour::TEXT_SECONDARY)
         .child(label.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_destructive_item_turns_coral_under_the_pointer() {
+        let coral = Some(Hsla::from(colour::FAILED));
+        assert_eq!(hovered(StyleRefinement::default(), true).text.color, coral);
+        assert_eq!(hovered(StyleRefinement::default(), false).text.color, None, "the others keep their tone");
+        let ground = Some(gpui::Fill::from(colour::HOVER));
+        assert_eq!(hovered(StyleRefinement::default(), true).background, ground, "on the hover grey");
+    }
 }

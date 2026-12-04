@@ -358,7 +358,7 @@ impl Switcher {
         // The last vault stays: there is always one to show.
         let removable = count > 1;
         let remove =
-            dimmed(menu::item("vault-remove".into(), "Remove from Atelier\u{2026}", "", removable, false), removable)
+            dimmed(menu::destructive("vault-remove".into(), "Remove from Atelier\u{2026}", "", removable), removable)
                 .when(removable, |item| {
                     item.on_click(cx.listener(move |switcher, _, _, cx| {
                         switcher.close(cx);

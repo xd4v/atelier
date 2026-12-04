@@ -247,12 +247,11 @@ impl BoardView {
             )
             .child(menu::rule())
             .child(
-                menu::item(
+                menu::destructive(
                     "task-menu-Delete task".into(),
                     "Delete task",
                     keymap::shown(Command::DeleteSelected),
                     true,
-                    false,
                 )
                 .on_hover(submenu_shown(false))
                 .on_click(cx.listener(move |view, _, _, cx| {
@@ -306,7 +305,7 @@ impl BoardView {
         let count = column.rows.len();
         let tasks = if count == 0 { String::new() } else { atelier_core::words::count(count, "task") };
         let delete = (!last).then(|| {
-            let item = menu::item("column-menu-Delete column".into(), "Delete column", tasks, count == 0, false);
+            let item = menu::destructive("column-menu-Delete column".into(), "Delete column", tasks, count == 0);
             match count {
                 0 => item.on_click(cx.listener(move |view, _, _, cx| {
                     view.close_column_menu(cx);
