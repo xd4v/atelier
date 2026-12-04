@@ -37,11 +37,14 @@ Checked on this Mac (Claude Code 2.1.336, pi 1.7.0, Codex 0.173), read-only.
 
 ## Decided (David)
 
-1. **Connect trusts Atelier's tools.** Codex asks before each MCP tool call, and Claude Code asks
-   unless a permission allows it, so every `update_task` would stop the agent for a yes; Atelier's
-   tools only change task files in the vault, which git keeps. Codex: `default_tools_approval_mode
-   = "approve"` in its block; Claude: `mcp__atelier` in `permissions.allow` of the `settings.json`
-   Atelier already merges into; both taken out on disconnect.
+1. **Connect trusts Atelier's task tools.** Codex asks before each MCP tool call, and Claude Code
+   asks unless a permission allows it, so every `update_task` would stop the agent for a yes;
+   Atelier's task tools only change task files in the vault, which git keeps. Codex:
+   `default_tools_approval_mode = "approve"` in its block; Claude: one `mcp__atelier__<tool>` rule
+   each in `permissions.allow` of the `settings.json` Atelier already merges into; both taken out on
+   disconnect. Since M3.5 the server also runs commands: `run`, `open_pane`, `close_pane` and
+   `open_space` are never trusted, and ask as the agent's own shell commands do (Codex:
+   `approval_mode = "prompt"` for each; checked on both agents).
 
 ## As built and checked
 
