@@ -96,20 +96,28 @@ pub(crate) fn set(raw: &str, fm: &Frontmatter, key: &str, value: &Value) -> Stri
         let line = format!("{key}: {}{eol}", inline(value));
         return splice(raw, fm.closing..fm.closing, &line);
     };
-    match (&entry.layout, value) {
+    replace(raw, key, &entry.span, &entry.layout, value)
+}
+
+/// `raw` with the entry `key`, which owns `span` and is written as `layout`, set to `value`: only
+/// the lines it owns change, its layout and a trailing comment's place kept. Task frontmatter and
+/// `board.yml` are both edited through it.
+pub(crate) fn replace(raw: &str, key: &str, span: &Range<usize>, layout: &Layout, value: &Value) -> String {
+    let eol = line_ending(raw);
+    match (layout, value) {
         (Layout::Block { indent }, Value::List(items)) if !items.is_empty() => {
-            let key_line = lines_from(raw, entry.span.start).next().expect("an entry has its key line");
+            let key_line = lines_from(raw, span.start).next().expect("an entry has its key line");
             let mut lines = raw[key_line.range()].to_string();
             for item in items {
                 lines.push_str(&format!("{indent}- {}{eol}", scalar_text(item, false)));
             }
-            splice(raw, entry.span.clone(), &lines)
+            splice(raw, span.clone(), &lines)
         }
         (Layout::Block { .. } | Layout::Nested, _) => {
-            splice(raw, entry.span.clone(), &format!("{key}: {}{eol}", inline(value)))
+            splice(raw, span.clone(), &format!("{key}: {}{eol}", inline(value)))
         }
         (Layout::Inline { value: old, gap }, _) => {
-            let line = lines_from(raw, entry.span.start).next().expect("an entry has its key line");
+            let line = lines_from(raw, span.start).next().expect("an entry has its key line");
             let line_end = line.start + line.content.len();
             let prefix = if old.is_empty() { format!("{key}: ") } else { raw[line.start..old.start].to_string() };
             let mut new_line = format!("{prefix}{}", inline(value));
@@ -136,7 +144,7 @@ pub(crate) fn inline(value: &Value) -> String {
 
 /// A scalar written plain when the subset (and any YAML reader) reads it back as the same text,
 /// quoted otherwise.
-fn scalar_text(text: &str, in_flow_list: bool) -> String {
+pub(crate) fn scalar_text(text: &str, in_flow_list: bool) -> String {
     if !needs_quotes(text, in_flow_list) {
         return text.to_string();
     }

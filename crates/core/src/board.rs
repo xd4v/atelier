@@ -1,7 +1,11 @@
 //! A board's `board.yml`: its columns and lifecycle hooks (decisions.md §4, §11).
 
-use crate::text::lines_from;
-use crate::yaml::{self, Node, ParseError, error};
+use std::ops::Range;
+
+use crate::task::EditError;
+use crate::task::frontmatter::{self, Value};
+use crate::text::{line_ending, lines_from, splice};
+use crate::yaml::{self, Entry, Node, ParseError, error};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardConfig {
@@ -83,6 +87,127 @@ impl BoardConfig {
     }
 }
 
+/// `raw` (a `board.yml`) with column `from` named `to`, where its name is written: its entry in
+/// `columns:` and its key under `hooks.on_status`. Nothing else changes; a name another column has,
+/// or one that is empty or not one line, is refused.
+pub fn rename_column(raw: &str, from: &str, to: &str) -> Result<String, EditError> {
+    let config = read(raw)?;
+    let to = to.trim();
+    known(&config, from)?;
+    if to.is_empty() || to.contains(['\n', '\r']) {
+        return Err(EditError::Invalid("a column's name is one line, not empty".into()));
+    }
+    if config.columns.iter().any(|column| column == to) {
+        return Err(EditError::Invalid(format!("this board already has a column `{to}`")));
+    }
+    let renamed = |name: &String| if name == from { to.to_string() } else { name.clone() };
+    let columns: Vec<String> = config.columns.iter().map(renamed).collect();
+    let mut text = with_columns(raw, &columns)?;
+    if let Some(status) = statuses(&text)?.into_iter().find(|status| status.key == from) {
+        let line = lines_from(&text, status.span.start).next().expect("an entry has its key line");
+        let indent = line.content.len() - line.content.trim_start().len();
+        let written = &line.content[indent..];
+        // The key as written: plain, or in quotes; anything else is left to a hand in board.yml.
+        let length = [from.to_string(), format!("\"{from}\""), format!("'{from}'")]
+            .into_iter()
+            .find(|key| written.starts_with(key.as_str()) && written[key.len()..].starts_with(':'))
+            .map(|key| key.len())
+            .ok_or_else(|| {
+                EditError::Invalid(format!("the hooks of `{from}` are written in a way Atelier does not edit"))
+            })?;
+        let key = line.start + indent;
+        text = splice(&text, key..key + length, &frontmatter::scalar_text(to, false));
+    }
+    let on_status = config.on_status.iter().map(|(status, hooks)| (renamed(status), hooks.clone())).collect();
+    verified(text, &BoardConfig { columns, on_status })
+}
+
+/// `raw` (a `board.yml`) without column `name`: its entry in `columns:` and its hooks. The last
+/// column is where a task is done and signed off (§9): it is never deleted, nor a board's only one.
+pub fn delete_column(raw: &str, name: &str) -> Result<String, EditError> {
+    let config = read(raw)?;
+    known(&config, name)?;
+    if config.done() == Some(name) {
+        return Err(EditError::Invalid(format!("`{name}` is where a task is done and signed off: it stays")));
+    }
+    let columns: Vec<String> = config.columns.iter().filter(|column| *column != name).cloned().collect();
+    let text = with_columns(raw, &columns)?;
+    // Its hooks go; so do `on_status` and `hooks` once they would hold nothing, as an empty one
+    // does not read as none.
+    let top = yaml::parse_block(&numbered(&text)).map_err(|e| invalid(&e))?;
+    let hooks = under(&top, "hooks");
+    let statuses = under(&hooks, "on_status");
+    let gone: Option<Range<usize>> = match statuses.iter().find(|status| status.key == name) {
+        None => None,
+        Some(status) if statuses.len() > 1 => Some(status.span.clone()),
+        Some(_) if hooks.len() > 1 => hooks.iter().find(|entry| entry.key == "on_status").map(|e| e.span.clone()),
+        Some(_) => top.iter().find(|entry| entry.key == "hooks").map(|e| e.span.clone()),
+    };
+    let text = match gone {
+        Some(span) => splice(&text, span, ""),
+        None => text,
+    };
+    let on_status = config.on_status.into_iter().filter(|(status, _)| status != name).collect();
+    verified(text, &BoardConfig { columns, on_status })
+}
+
+/// `raw` read as a board, or why it cannot be edited.
+fn read(raw: &str) -> Result<BoardConfig, EditError> {
+    BoardConfig::from_raw(raw).map_err(|e| invalid(&e))
+}
+
+fn invalid(e: &ParseError) -> EditError {
+    EditError::Invalid(format!("board.yml cannot be read: {e}"))
+}
+
+fn known(config: &BoardConfig, column: &str) -> Result<(), EditError> {
+    match config.columns.iter().any(|known| known == column) {
+        true => Ok(()),
+        false => Err(EditError::Invalid(format!("this board has no column `{column}`"))),
+    }
+}
+
+fn numbered(text: &str) -> Vec<(usize, crate::text::Line<'_>)> {
+    lines_from(text, 0).enumerate().map(|(i, line)| (i + 1, line)).collect()
+}
+
+/// `raw` with `columns:` saying `columns`, in its own layout; a board on the defaults gets it last.
+fn with_columns(raw: &str, columns: &[String]) -> Result<String, EditError> {
+    let value = Value::List(columns.to_vec());
+    let top = yaml::parse_block(&numbered(raw)).map_err(|e| invalid(&e))?;
+    Ok(match top.iter().find(|entry| entry.key == "columns") {
+        Some(entry) => frontmatter::replace(raw, "columns", &entry.span, &entry.layout, &value),
+        None => {
+            let eol = line_ending(raw);
+            let joined = if raw.is_empty() || raw.ends_with('\n') { "" } else { eol };
+            format!("{raw}{joined}columns: {}{eol}", frontmatter::inline(&value))
+        }
+    })
+}
+
+/// The statuses under `hooks.on_status` in `text`, each with where it is written.
+fn statuses(text: &str) -> Result<Vec<Entry>, EditError> {
+    let top = yaml::parse_block(&numbered(text)).map_err(|e| invalid(&e))?;
+    Ok(under(&under(&top, "hooks"), "on_status"))
+}
+
+/// The keys nested under `key` in `entries`; none when it holds no keys.
+fn under(entries: &[Entry], key: &str) -> Vec<Entry> {
+    match entries.iter().find(|entry| entry.key == key).map(|entry| &entry.value) {
+        Some(Node::Map(nested)) => nested.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// `text`, once it reads back as `expected`: an edit never changes more than it says.
+fn verified(text: String, expected: &BoardConfig) -> Result<String, EditError> {
+    match BoardConfig::from_raw(&text) {
+        Ok(config) if config == *expected => Ok(text),
+        Ok(_) => Err(EditError::Unverified("board.yml would not read back as the edit says".into())),
+        Err(e) => Err(EditError::Unverified(format!("board.yml would not read back: {e}"))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +223,54 @@ mod tests {
         assert_eq!(config.done(), Some("done"), "the last column, whatever its name");
         let renamed = BoardConfig::from_raw("columns: [todo, shipped]\n").unwrap();
         assert_eq!(renamed.done(), Some("shipped"));
+    }
+
+    const BOARD: &str = "# the board\ncolumns: [todo, in-progress, done]   # ours\nhooks:\n  on_status:\n    in-progress: [npm run dev]\n    done:\n      - cargo test\nlater: x\n";
+
+    #[test]
+    fn a_column_renamed_changes_its_name_where_it_is_written_and_nothing_else() {
+        let renamed = rename_column(BOARD, "in-progress", "doing").unwrap();
+        let columns = format!("columns: [todo, doing, done]{}# ours", " ".repeat(9));
+        let expected = format!(
+            "# the board\n{columns}\nhooks:\n  on_status:\n    doing: [npm run dev]\n    done:\n      - cargo test\nlater: x\n"
+        );
+        assert_eq!(renamed, expected, "its comment kept in its place");
+        assert_eq!(
+            rename_column("columns:\n  - todo\n  - done\n", "done", "shipped").unwrap(),
+            "columns:\n  - todo\n  - shipped\n"
+        );
+        assert_eq!(
+            rename_column("# defaults\n", "todo", "next").unwrap(),
+            "# defaults\ncolumns: [next, in-progress, review, done]\n",
+            "a board on the defaults gets its columns written"
+        );
+        let spaced = rename_column(BOARD, "todo", "To do: soon").unwrap();
+        assert_eq!(BoardConfig::from_raw(&spaced).unwrap().columns[0], "To do: soon", "written so it reads back");
+        for refused in ["done", " ", "two\nlines"] {
+            assert!(rename_column(BOARD, "todo", refused).is_err(), "{refused:?}");
+        }
+        assert!(rename_column(BOARD, "review", "x").is_err(), "a column the board does not have");
+    }
+
+    #[test]
+    fn a_column_deleted_takes_its_hooks_and_nothing_else() {
+        let deleted = delete_column(BOARD, "in-progress").unwrap();
+        let columns = format!("columns: [todo, done]{}# ours", " ".repeat(16));
+        let expected =
+            format!("# the board\n{columns}\nhooks:\n  on_status:\n    done:\n      - cargo test\nlater: x\n");
+        assert_eq!(deleted, expected);
+        assert_eq!(
+            delete_column("columns: [a, b, c]\nhooks:\n  on_status:\n    b: x\n", "b").unwrap(),
+            "columns: [a, c]\n",
+            "its hooks the last: nothing left to say they are none"
+        );
+        assert_eq!(
+            delete_column("columns: [a, b, c]\nhooks:\n  on_open: y\n  on_status:\n    b: x\n", "b").unwrap(),
+            "columns: [a, c]\nhooks:\n  on_open: y\n"
+        );
+        assert!(delete_column(BOARD, "done").is_err(), "the last column: where a task is done");
+        assert!(delete_column("columns: [only]\n", "only").is_err());
+        assert!(delete_column(BOARD, "review").is_err(), "a column the board does not have");
     }
 
     #[test]

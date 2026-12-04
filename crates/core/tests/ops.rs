@@ -236,3 +236,65 @@ fn a_task_is_checked_then_written() {
     let taken = NewTask { id: Some("undo-task-moves"), ..new_task("core", "T") };
     assert!(invalid(ops::check_task(&dir.0, &vault, &taken)).contains("already a task"));
 }
+
+/// Board `core` (todo, doing, done; a hook on doing) with two tasks doing and one to do.
+fn a_board_doing_two() -> TempDir {
+    let dir = TempDir::new();
+    dir.file("boards/core/board.yml", "columns: [todo, doing, done]\nhooks:\n  on_status:\n    doing: [npm run dev]\n");
+    for (id, status) in [("a", "doing"), ("b", "doing"), ("c", "todo")] {
+        dir.file(
+            &format!("boards/core/{id}.md"),
+            &format!("---\nstatus: {status}  # where it is\nowner: x\n---\n# {id}\n"),
+        );
+    }
+    dir
+}
+
+fn read(dir: &TempDir, path: &str) -> String {
+    fs::read_to_string(dir.0.join(path)).unwrap()
+}
+
+#[test]
+fn a_column_renamed_takes_its_tasks_and_hooks_with_it() {
+    let dir = a_board_doing_two();
+    let vault = Vault::load(&dir.0).unwrap();
+    assert_eq!(ops::rename_column(&dir.0, &vault, "core", "doing", "building").unwrap(), 2, "its two tasks");
+    assert_eq!(read(&dir, "boards/core/a.md"), "---\nstatus: building # where it is\nowner: x\n---\n# a\n", "one line");
+    assert_eq!(read(&dir, "boards/core/b.md"), "---\nstatus: building # where it is\nowner: x\n---\n# b\n");
+    assert!(read(&dir, "boards/core/c.md").contains("status: todo"), "a task in another column, untouched");
+    assert_eq!(
+        read(&dir, "boards/core/board.yml"),
+        "columns: [todo, building, done]\nhooks:\n  on_status:\n    building: [npm run dev]\n"
+    );
+    let refused = invalid(ops::rename_column(&dir.0, &Vault::load(&dir.0).unwrap(), "core", "todo", "done"));
+    assert!(refused.contains("already has a column `done`"), "{refused}");
+}
+
+#[test]
+fn a_rename_that_cannot_finish_puts_back_what_it_did() {
+    let dir = a_board_doing_two();
+    let vault = Vault::load(&dir.0).unwrap();
+    // A task gone since the board was read: the rename cannot write it.
+    fs::remove_file(dir.0.join("boards/core/b.md")).unwrap();
+    assert!(ops::rename_column(&dir.0, &vault, "core", "doing", "building").is_err());
+    assert_eq!(
+        read(&dir, "boards/core/a.md"),
+        "---\nstatus: doing  # where it is\nowner: x\n---\n# a\n",
+        "put back as it was"
+    );
+    assert!(read(&dir, "boards/core/board.yml").contains("[todo, doing, done]"), "never half renamed");
+}
+
+#[test]
+fn only_an_empty_column_is_deleted() {
+    let dir = a_board_doing_two();
+    let vault = Vault::load(&dir.0).unwrap();
+    let refused = invalid(ops::delete_column(&dir.0, &vault, "core", "doing"));
+    assert_eq!(refused, "`doing` has 2 tasks: move them first");
+    fs::remove_file(dir.0.join("boards/core/a.md")).unwrap();
+    fs::remove_file(dir.0.join("boards/core/b.md")).unwrap();
+    ops::delete_column(&dir.0, &Vault::load(&dir.0).unwrap(), "core", "doing").unwrap();
+    assert_eq!(read(&dir, "boards/core/board.yml"), "columns: [todo, done]\n", "its hooks with it");
+    let refused = invalid(ops::delete_column(&dir.0, &Vault::load(&dir.0).unwrap(), "nowhere", "todo"));
+    assert!(refused.contains("nowhere"), "{refused}");
+}

@@ -66,6 +66,82 @@ pub fn task_path(root: &Path, board: &str, id: &TaskId) -> PathBuf {
     root.join(crate::vault::task_path(board, id))
 }
 
+/// Renames column `from` of `board` to `to` everywhere it is written: the `status:` line of each
+/// task in it, then `board.yml` (its column and its hooks). A task that cannot be written stops it
+/// and the tasks already renamed are put back, so a column is never half renamed. Returns how many
+/// tasks it took with it.
+pub fn rename_column(root: &Path, vault: &Vault, board: &str, from: &str, to: &str) -> Result<usize, OpError> {
+    let (found, path, raw) = board_file(root, vault, board)?;
+    // Refused before any task is touched.
+    let renamed = crate::board::rename_column(&raw, from, to).map_err(edit_error)?;
+    let to = to.trim();
+    let tasks: Vec<&TaskId> =
+        found.tasks().filter(|task| task.status.as_deref() == Some(from)).map(|task| &task.id).collect();
+    // Each file as it was (read under its lock) and as written, to be put back exactly.
+    let mut done: Vec<(&TaskId, String, String)> = Vec::new();
+    let put_back = |done: &[(&TaskId, String, String)]| {
+        for (id, was, written) in done {
+            let file = task_path(root, board, id);
+            // Changed since by someone else: only its status goes back. One that cannot be put
+            // back at all is past the error already said.
+            let _ = match std::fs::read_to_string(&file) {
+                Ok(now) if now == *written => crate::fs::write_atomic(&file, was.as_bytes()).map_err(FileError::Io),
+                _ => Task::edit_file(&file, |task| task.set_status(from)).map(drop),
+            };
+        }
+    };
+    for id in &tasks {
+        let mut was = String::new();
+        let renaming = Task::edit_file(&task_path(root, board, id), |task| {
+            was = task.to_raw().to_string();
+            task.set_status(to)
+        });
+        match renaming {
+            Ok(task) => done.push((id, was, task.to_raw().to_string())),
+            Err(e) => {
+                put_back(&done);
+                return Err(OpError::Invalid(format!("`{id}` could not be renamed with its column, nothing was: {e}")));
+            }
+        }
+    }
+    if let Err(e) = crate::fs::write_atomic(&path, renamed.as_bytes()) {
+        put_back(&done);
+        return Err(OpError::Io(e));
+    }
+    Ok(tasks.len())
+}
+
+/// Deletes column `name` of `board`, and its hooks, from `board.yml`: only once no task is in it.
+pub fn delete_column(root: &Path, vault: &Vault, board: &str, name: &str) -> Result<(), OpError> {
+    let (found, path, raw) = board_file(root, vault, board)?;
+    let count = found.tasks().filter(|task| found.column_of(task) == name).count();
+    if count > 0 {
+        let tasks = if count == 1 { "1 task".to_string() } else { format!("{count} tasks") };
+        return Err(OpError::Invalid(format!("`{name}` has {tasks}: move them first")));
+    }
+    let deleted = crate::board::delete_column(&raw, name).map_err(edit_error)?;
+    crate::fs::write_atomic(&path, deleted.as_bytes()).map_err(OpError::Io)
+}
+
+/// A board, its `board.yml`'s path and its text: empty when the board is on the defaults.
+fn board_file<'a>(root: &Path, vault: &'a Vault, board: &str) -> Result<(&'a Board, PathBuf, String), OpError> {
+    let found = vault.board(board).ok_or_else(|| OpError::Invalid(format!("there is no board `{board}`")))?;
+    let path = root.join(crate::vault::config_path(board));
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(OpError::Io(e)),
+    };
+    Ok((found, path, raw))
+}
+
+fn edit_error(e: EditError) -> OpError {
+    match e {
+        EditError::Invalid(why) => OpError::Invalid(why),
+        unverified => OpError::File(FileError::Edit(unverified)),
+    }
+}
+
 /// Creates a board folder with its `board.yml`. Creates the vault folder too if it is not there.
 /// Returns the `board.yml` path and the columns written to it.
 pub fn create_board(

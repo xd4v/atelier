@@ -4,7 +4,7 @@
 //! the lines it owns, then reads the result back and refuses the edit if anything else changed.
 
 mod body;
-mod frontmatter;
+pub(crate) mod frontmatter;
 mod id;
 
 use std::ops::Range;

@@ -565,7 +565,7 @@ impl Board {
     }
 }
 
-fn config_path(board: &str) -> PathBuf {
+pub(crate) fn config_path(board: &str) -> PathBuf {
     Path::new("boards").join(board).join("board.yml")
 }
 
