@@ -483,6 +483,18 @@ regression is a number, not a feeling.
   in another vault turns the switcher's dot blue within a frame of `atl status waiting`; a schema 1
   `settings.json` reopens as before; adding and switching to a vault never reloads the first.
 
+### M4.6 From a branch to its task, and its PRs · PLAN FIRST, DESIGN FIRST (§18 item 15) · §5 · [plan](task-prs.md)
+- Every task already works on `task/<id>` in its own worktrees (M2.4). This makes the link usable
+  both ways: `atl task show task/<id>`, or `atl task show` alone in a worktree, and ⌘P, find the
+  spec from a branch; `atl pr` opens one PR per repo through `gh`, its body the task's spec, a link
+  to the task file and `Task-Id: <id>`; the task file records each PR (one line per repo); the
+  space and sign-off show them, as the design will draw.
+- **Plan first because:** five calls (`task-prs.md`): who opens the PR, where links live, when
+  `gh` is asked, the code-commit trailer, and whether a merge does anything.
+- **Done when:** `atl task show` in a worktree prints its task; `atl pr` opens PRs whose body has
+  the spec and a working link to the task file, and the task file gains one line per PR; the PRs
+  show where the design says, by screenshot.
+
 ---
 
 ## Phase 5: The rest of the surfaces

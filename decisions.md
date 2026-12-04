@@ -138,6 +138,14 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 - Commits in every repo carry the `Task-Id: <id>` trailer, so code links back to tasks.
 - Lifecycle hooks (§11) run **once per repo**.
 - **Remote URL → local clone:** a small per-machine config. If a repo isn't known, Atelier asks once or offers to clone it.
+- **A branch leads back to its spec, and a task to its PRs** (David, 4 December 2026; plan `docs/plans/task-prs.md`, M4.6): `task/<id>` is read as the task wherever a task is named (`atl`, ⌘P), a PR carries its task's spec and a link to its file, and the task file records its PRs.
+
+### Open
+- [ ] Who opens the PR: `atl pr` as the `done` hook, so its body carries the spec (recommended), or `gh pr create --fill` as today.
+- [ ] Where a task's PRs are recorded: `prs:` in its frontmatter, synced with the vault (recommended).
+- [ ] Asking GitHub (through `gh`) for PRs opened elsewhere and their state: when a space or sign-off opens and on window focus, at most once in 30 s (recommended).
+- [ ] The `Task-Id:` trailer on code commits needs a `commit-msg` hook in the user's repos. Recommended: the PR body carries it instead, and this section says so.
+- [ ] "Done when all are merged": a merged PR is shown, never moves the card (recommended, §7).
 
 ---
 
@@ -591,6 +599,7 @@ Still to draw:
 12. **The file reader** (§6 Space, ⌘-click). Drawn and built (M2.6): `atelier-file-reader`; editable since tabs (M1.8, `atelier-tabs`). The brief as it was: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).
 13. **The task menu** (§6 Board, right-click), and the confirmation when deleting a task with live agents. The column menu is the pattern. Drawn: `atelier-task-menu`, `atelier-task-delete`, `atelier-task-delete-failed`; built (M2.7, `docs/plans/task-menu.md`), with a selected task on the board.
 14. **Tabs in a pane** (§6 Space): the strip with two or more tabs, each with its dot, name and close; the focused tab; a tab being dragged and where it would land. With one tab it stays the pane header of `atelier-space`.
+15. **A task's PRs** (§5, `docs/plans/task-prs.md`): where they show, in the space's status bar beside the branch, at sign-off, perhaps on the card; open, merged or closed.
 
 ---
 
