@@ -91,6 +91,7 @@ pub enum Command {
     SendBack,
     GoTo,
     ShowCommands,
+    SearchVault,
     Vault1,
     Vault2,
     Vault3,
@@ -123,7 +124,7 @@ pub enum Scope {
     /// A dialog that asks before something is done (deleting a task with live agents): inside a
     /// form, its Escape cancelling.
     Dialog,
-    /// Go to and commands (⌘P, ⇧⌘P): its keys work while its field has the keyboard.
+    /// Go to, commands and search (⌘P, ⇧⌘P, ⇧⌘F): its keys work while its field has the keyboard.
     Palette,
 }
 
@@ -263,6 +264,7 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::Vault8, "ctrl-cmd-8", Scope::App),
     bind(Command::Vault9, "ctrl-cmd-9", Scope::App),
     bind(Command::ShowCommands, "cmd-shift-p", Scope::App),
+    bind(Command::SearchVault, "cmd-shift-f", Scope::App),
     bind(Command::PaletteUp, "up", Scope::Palette),
     bind(Command::PaletteDown, "down", Scope::Palette),
     bind(Command::PaletteRun, "enter", Scope::Palette),
@@ -426,7 +428,9 @@ mod tests {
         assert!(on_board.contains(&"Move task right") && on_board.contains(&"Sync now"));
         assert!(!on_board.contains(&"Split pane right"), "a space's command, not a board's");
         assert!(!in_space.contains(&"Move task right"));
-        for unnamed in [SelectUp, Board1, Tab1, Copy, Confirm, PaletteRun, GoTo, ShowCommands, DeleteSelected] {
+        for unnamed in
+            [SelectUp, Board1, Tab1, Copy, Confirm, PaletteRun, GoTo, ShowCommands, SearchVault, DeleteSelected]
+        {
             assert_eq!(unnamed.title(), None, "{unnamed:?}");
         }
         assert_eq!(shown(SplitRight), "\u{2318}D");
@@ -551,6 +555,7 @@ mod tests {
             (Vault8, "ctrl-cmd-8", Scope::App),
             (Vault9, "ctrl-cmd-9", Scope::App),
             (ShowCommands, "cmd-shift-p", Scope::App),
+            (SearchVault, "cmd-shift-f", Scope::App),
             (PaletteUp, "up", Scope::Palette),
             (PaletteDown, "down", Scope::Palette),
             (PaletteRun, "enter", Scope::Palette),

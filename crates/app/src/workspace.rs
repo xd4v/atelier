@@ -38,6 +38,7 @@ actions!(
     [
         GoTo,
         ShowCommands,
+        SearchVault,
         SwitchVault1,
         SwitchVault2,
         SwitchVault3,
@@ -369,6 +370,10 @@ impl Workspace {
                     Location::SignOff(_) => vec![Scope::SignOff, Scope::App],
                 };
                 cx.new(|cx| Palette::commands(scopes, window, cx))
+            }
+            Mode::Search => {
+                let model = self.model.clone();
+                cx.new(|cx| Palette::search(model, window, cx))
             }
         };
         let chosen = cx.subscribe_in(&palette, window, |workspace, _, event: &PaletteEvent, window, cx| match event {
@@ -1320,6 +1325,7 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|w, _: &ShowCommands, window, cx| w.open_palette(Mode::Commands, window, cx)))
+            .on_action(cx.listener(|w, _: &SearchVault, window, cx| w.open_palette(Mode::Search, window, cx)))
             .on_action(cx.listener(|w, _: &GoBack, window, cx| w.step(false, window, cx)))
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
             .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
@@ -1953,6 +1959,75 @@ mod tests {
         cx.simulate_keystrokes("down enter");
         settle(cx);
         assert!(matches!(here(&workspace, cx), Location::Space(_)), "the second recent task opened");
+    }
+
+    const WRITTEN: &[(&str, &str)] = &[
+        (
+            "boards/b/drag-cards.md",
+            "---\nstatus: in-progress\n---\n# Drag tasks\n\n## Spec\n\nNever touches its worktree.\n",
+        ),
+        ("boards/other/x.md", "---\nstatus: todo\n---\n# X\n\n## Spec\n\nA worktree per pane.\n"),
+    ];
+
+    /// What search's footer counts, once it has searched.
+    fn searched(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+        workspace.read_with(cx, |w, cx| w.palette.as_ref().and_then(|(palette, _, _)| palette.read(cx).counted()))
+    }
+
+    #[gpui::test]
+    fn search_finds_a_task_by_what_is_written_and_opens_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(WRITTEN);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-shift-f");
+        cx.simulate_input("WORKTREE");
+        let counted = (0..300).find_map(|_| {
+            settle(cx);
+            searched(&workspace, cx).filter(|counted| counted != "no matches")
+        });
+        assert_eq!(
+            counted.as_deref(),
+            Some("2 matches in 2 tasks \u{b7} 2 boards"),
+            "read off the UI thread, then found"
+        );
+        assert!(cx.debug_bounds("search-line-1-0").is_some(), "each task with the line it is found on");
+        // Typed further, searched again: the latest phrase is what shows.
+        cx.simulate_input(" per pane");
+        assert!((0..300).any(|_| {
+            settle(cx);
+            searched(&workspace, cx).as_deref() == Some("1 match in 1 task \u{b7} 1 board")
+        }));
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("x")));
+        assert!(!palette_open(&workspace, cx));
+    }
+
+    #[gpui::test]
+    fn search_is_its_own_key_and_sits_as_the_mockup_draws_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(WRITTEN);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-shift-f");
+        cx.simulate_input("worktree");
+        assert!((0..300).any(|_| {
+            settle(cx);
+            cx.debug_bounds("search-line-0-0").is_some()
+        }));
+        let panel = cx.debug_bounds("palette").expect("drawn");
+        assert_eq!((panel.size.width, panel.origin.y), (gpui::px(720.0), gpui::px(120.0)));
+        let row = cx.debug_bounds("palette-row-0").unwrap();
+        let line = cx.debug_bounds("search-line-0-0").unwrap();
+        assert_eq!(line.origin.x - row.origin.x, gpui::px(12.0 + 18.0), "under the name, past its dot");
+        let footer = cx.debug_bounds("search-footer").expect("its footer");
+        assert_eq!(footer.origin.y + footer.size.height, panel.origin.y + panel.size.height - gpui::px(1.0));
+        cx.simulate_keystrokes("cmd-p");
+        settle(cx);
+        let mode = workspace.read_with(cx, |w, cx| w.palette.as_ref().map(|(palette, _, _)| palette.read(cx).mode()));
+        assert_eq!(mode, Some(Mode::GoTo), "cmd-p switches it");
+        cx.simulate_keystrokes("cmd-shift-f");
+        settle(cx);
+        cx.simulate_keystrokes("cmd-shift-f");
+        settle(cx);
+        assert!(!palette_open(&workspace, cx), "its own key again closes it");
     }
 
     #[gpui::test]

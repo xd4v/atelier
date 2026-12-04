@@ -1,13 +1,20 @@
-//! Go to (⌘P) and commands (⇧⌘P), one palette over the window (decisions.md §6,
-//! `mockups/atelier-go-to.html`, `mockups/atelier-commands.html`,
+//! Go to (⌘P), commands (⇧⌘P) and search (⇧⌘F), one palette over the window (decisions.md §6,
+//! `mockups/atelier-go-to.html`, `mockups/atelier-commands.html`, `mockups/atelier-search.html`,
 //! `docs/plans/go-to-and-commands.md`): a field, then sections of rows, the selected one marked
 //! `↵`. What a row does is the workspace's to run; the palette only says which was chosen.
 
+use std::sync::Arc;
+
+use atelier_core::board_view;
 use atelier_core::fuzzy;
 use atelier_core::goto::{self, Place};
+use atelier_core::search::{self, Doc, Results};
 use atelier_core::task::TaskId;
 use gpui::prelude::*;
-use gpui::{Context, Entity, EventEmitter, Focusable, MouseButton, SharedString, Subscription, Window, div, px};
+use gpui::{
+    AnyElement, Context, Entity, EventEmitter, Focusable, HighlightStyle, MouseButton, SharedString, StyledText,
+    Subscription, Task, Window, div, px,
+};
 use gpui_base::input::{Input, InputEvent, InputState};
 
 use crate::dot::{DotState, dot};
@@ -23,6 +30,7 @@ gpui::actions!(palette, [Up, Down, Run, Close]);
 pub enum Mode {
     GoTo,
     Commands,
+    Search,
 }
 
 /// What a row does once chosen.
@@ -44,6 +52,8 @@ struct Item {
     name: String,
     detail: String,
     dot: Option<DotState>,
+    /// Search's: the lines it was found on.
+    lines: Vec<search::Line>,
 }
 
 struct Group {
@@ -53,8 +63,22 @@ struct Group {
 
 /// What its rows are made from.
 enum Source {
-    GoTo { model: Entity<VaultModel>, recent: Vec<TaskId> },
-    Commands { scopes: Vec<Scope> },
+    GoTo {
+        model: Entity<VaultModel>,
+        recent: Vec<TaskId>,
+    },
+    Commands {
+        scopes: Vec<Scope>,
+    },
+    /// The vault's tasks once read (off the UI thread, as it opens), and what is being searched:
+    /// a newer phrase drops the search before it.
+    Search {
+        model: Entity<VaultModel>,
+        docs: Option<Arc<Vec<Doc>>>,
+        counted: Option<String>,
+        _reading: Task<()>,
+        searching: Option<Task<()>>,
+    },
 }
 
 pub struct Palette {
@@ -75,6 +99,59 @@ impl Palette {
     /// Commands: what works where the focus was (`scopes`, innermost first).
     pub fn commands(scopes: Vec<Scope>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Palette::new(Mode::Commands, Source::Commands { scopes }, "Run a command", window, cx)
+    }
+
+    /// Search (⇧⌘F): every task, by what is written in it.
+    pub fn search(model: Entity<VaultModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Where each task sits is taken here, where the vault is; its file is read elsewhere.
+        let (root, cards) = {
+            let model = model.read(cx);
+            (model.root().to_path_buf(), search::cards(model.vault()))
+        };
+        let reading = cx.background_executor().spawn(async move { search::read(&root, &cards) });
+        let read = cx.spawn(async move |palette, cx| {
+            let docs = Arc::new(reading.await);
+            let _ = palette.update(cx, |palette, cx| {
+                if let Source::Search { docs: read, .. } = &mut palette.source {
+                    *read = Some(docs);
+                }
+                palette.refresh(cx);
+            });
+        });
+        let source = Source::Search { model, docs: None, counted: None, _reading: read, searching: None };
+        Palette::new(Mode::Search, source, "Search all tasks in the vault", window, cx)
+    }
+
+    /// Search's footer count, once it has searched.
+    #[cfg(test)]
+    pub fn counted(&self) -> Option<String> {
+        match &self.source {
+            Source::Search { counted, .. } => counted.clone(),
+            _ => None,
+        }
+    }
+
+    /// What a search found, shown: the selection back on its first row.
+    fn found(&mut self, results: Results, cx: &mut Context<Self>) {
+        let Source::Search { model, counted, .. } = &mut self.source else { return };
+        // Nothing typed says nothing; a phrase found nowhere says so.
+        let typed = !self.field.read(cx).value().trim().is_empty();
+        *counted = typed.then(|| search::counted(&results));
+        let agents = model.read(cx).agents().read(cx).agents();
+        let items: Vec<Item> = results
+            .found
+            .into_iter()
+            .map(|found| Item {
+                dot: Some(board_view::state(agents.of_task(&found.card.id).lit(), found.card.done).into()),
+                detail: format!("{} \u{b7} {}", found.card.board, found.card.column),
+                choice: Choice::Go(Place::Task(found.card.id)),
+                name: found.name,
+                lines: found.lines,
+            })
+            .collect();
+        self.groups = if items.is_empty() { Vec::new() } else { vec![Group { title: "", items }] };
+        self.selected = 0;
+        cx.notify();
     }
 
     fn new(mode: Mode, source: Source, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -107,7 +184,7 @@ impl Palette {
     /// The rows again for what is typed, the first selected.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let query = self.field.read(cx).value().to_string();
-        self.groups = match &self.source {
+        self.groups = match &mut self.source {
             Source::GoTo { model, recent } => {
                 let model = model.read(cx);
                 goto::sections(model.vault(), model.agents().read(cx).agents(), recent, &query)
@@ -122,6 +199,7 @@ impl Palette {
                                 name: row.name,
                                 detail: row.detail,
                                 dot: row.dot.map(DotState::from),
+                                lines: Vec::new(),
                             })
                             .collect(),
                     })
@@ -136,9 +214,21 @@ impl Palette {
                         name: name.to_string(),
                         detail: keymap::shown(*command),
                         dot: None,
+                        lines: Vec::new(),
                     })
                     .collect();
                 if items.is_empty() { Vec::new() } else { vec![Group { title: "commands", items }] }
+            }
+            Source::Search { docs, searching, .. } => {
+                // Until the vault is read, nothing to search; then the latest phrase, off the UI
+                // thread, its rows shown once found.
+                let Some(docs) = docs.clone() else { return };
+                let found = cx.background_executor().spawn(async move { search::search(&docs, &query) });
+                *searching = Some(cx.spawn(async move |palette, cx| {
+                    let results = found.await;
+                    let _ = palette.update(cx, |palette, cx| palette.found(results, cx));
+                }));
+                return;
             }
         };
         self.selected = 0;
@@ -165,10 +255,101 @@ impl Palette {
     }
 }
 
+impl Palette {
+    /// A row of search: its task's dot, name and place, then the lines it was found on, each with
+    /// where it is (`body :8`) and the phrase in the primary tone.
+    fn search_row(
+        &self,
+        item: &Item,
+        this: usize,
+        selected: bool,
+        reduce_motion: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (row_y, row_x) = layout::PALETTE_ROW_PAD;
+        let marked = HighlightStyle { color: Some(colour::TEXT.into()), ..HighlightStyle::default() };
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(layout::PALETTE_ROW_GAP))
+            .text_size(px(text::META))
+            .children(
+                item.dot.map(|state| dot(state, SharedString::from(format!("palette-dot-{this}")), reduce_motion)),
+            )
+            .child(div().min_w_0().truncate().font_weight(text::SEMIBOLD).child(SharedString::from(item.name.clone())))
+            .child(
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .text_color(colour::TEXT_SECONDARY)
+                    .child(SharedString::from(item.detail.clone())),
+            )
+            .when(selected, |head| head.child(div().text_color(colour::YOU).child(keymap::shown(Command::PaletteRun))));
+        let lines = item.lines.iter().enumerate().map(|(at, line)| {
+            let selector = format!("search-line-{this}-{at}");
+            let marks = line.marks.iter().map(|mark| (mark.clone(), marked));
+            div()
+                .flex()
+                .gap(px(layout::PALETTE_ROW_GAP))
+                .pl(px(layout::SEARCH_LINE_INSET))
+                .text_size(px(text::META))
+                .text_color(colour::TEXT_SECONDARY)
+                .child(
+                    div()
+                        .debug_selector(move || selector)
+                        .flex_none()
+                        .w(px(layout::SEARCH_LABEL_WIDTH))
+                        .child(line.at.label()),
+                )
+                .child(div().min_w_0().truncate().child(StyledText::new(line.text.clone()).with_highlights(marks)))
+        });
+        let selector = format!("palette-row-{this}");
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector)
+            .flex()
+            .flex_col()
+            .gap(px(layout::SEARCH_ROW_SPACING))
+            .py(px(row_y))
+            .px(px(row_x))
+            .rounded(px(layout::PALETTE_ROW_RADIUS))
+            .cursor_pointer()
+            .when(selected, |row| row.bg(colour::HOVER))
+            .hover(|row| row.bg(colour::HOVER))
+            .on_click(cx.listener(move |palette, _, _, cx| palette.choose(this, cx)))
+            .child(head)
+            .children(lines)
+            .into_any_element()
+    }
+
+    /// Search's footer: what it found, and where it looks.
+    fn search_footer(&self) -> impl IntoElement {
+        let counted = match &self.source {
+            Source::Search { counted, .. } => counted.clone().unwrap_or_default(),
+            _ => String::new(),
+        };
+        let (pad_y, pad_x) = layout::SEARCH_FOOTER_PAD;
+        div()
+            .debug_selector(|| "search-footer".into())
+            .flex()
+            .gap(px(layout::SEARCH_FOOTER_GAP))
+            .py(px(pad_y))
+            .px(px(pad_x))
+            .border_t(px(layout::HAIRLINE))
+            .border_color(colour::HAIRLINE)
+            .text_size(px(text::META))
+            .text_color(colour::TEXT_SECONDARY)
+            .child(counted)
+            .child(div().ml_auto().child("titles \u{b7} bodies \u{b7} commands"))
+    }
+}
+
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
-        let width = layout::PALETTE_WIDTH.min(f32::from(viewport.width) - 2.0 * layout::SHEET_MARGIN).max(0.0);
+        let search = self.mode == Mode::Search;
+        let widest = if search { layout::SEARCH_WIDTH } else { layout::PALETTE_WIDTH };
+        let width = widest.min(f32::from(viewport.width) - 2.0 * layout::SHEET_MARGIN).max(0.0);
         let field = div()
             .debug_selector(|| "palette-field".into())
             .h(px(layout::PALETTE_FIELD_HEIGHT))
@@ -205,6 +386,9 @@ impl Render for Palette {
                 let this = index;
                 index += 1;
                 let selected = this == self.selected;
+                if search {
+                    return self.search_row(item, this, selected, reduce_motion, cx);
+                }
                 let selector = format!("palette-row-{this}");
                 div()
                     .id(SharedString::from(selector.clone()))
@@ -241,15 +425,20 @@ impl Render for Palette {
                     })
                     .into_any_element()
             });
-            let title = div()
-                .py(px(title_y))
-                .px(px(title_x))
-                .text_size(px(text::META))
-                .text_color(colour::TEXT_SECONDARY)
-                .child(group.title);
-            sections.push(div().flex().flex_col().child(title).children(rows.collect::<Vec<_>>()).into_any_element());
+            let title = (!group.title.is_empty()).then(|| {
+                div()
+                    .py(px(title_y))
+                    .px(px(title_x))
+                    .text_size(px(text::META))
+                    .text_color(colour::TEXT_SECONDARY)
+                    .child(group.title)
+            });
+            let rows: Vec<AnyElement> = rows.collect();
+            let spaced = if search { layout::SEARCH_ROW_SPACING } else { 0.0 };
+            sections.push(div().flex().flex_col().gap(px(spaced)).children(title).children(rows).into_any_element());
         }
-        if self.groups.is_empty() {
+        // Search's footer says what it found, nothing found included.
+        if self.groups.is_empty() && !search {
             sections.push(
                 div()
                     .py(px(title_y))
@@ -277,7 +466,12 @@ impl Render for Palette {
             .text_size(px(text::BODY))
             .text_color(colour::TEXT)
             .child(field)
-            .child(div().p(px(layout::PALETTE_PAD)).flex().flex_col().gap(px(layout::PALETTE_PAD)).children(sections));
+            .when(!sections.is_empty(), |panel| {
+                panel.child(
+                    div().p(px(layout::PALETTE_PAD)).flex().flex_col().gap(px(layout::PALETTE_PAD)).children(sections),
+                )
+            })
+            .when(search, |panel| panel.child(self.search_footer()));
         form::backdrop("palette-backdrop", viewport)
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(PaletteEvent::Closed)))
             .child(panel)

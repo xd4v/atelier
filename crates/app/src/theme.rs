@@ -364,6 +364,16 @@ pub mod layout {
     pub const PALETTE_ROW_RADIUS: f32 = S4;
     /// The rule between sections, inset from the panel's sides.
     pub const PALETTE_RULE_INSET: f32 = S4;
+    // Search (`atelier-search`): the palette's panel, wider, each row with the lines found in it.
+    pub const SEARCH_WIDTH: f32 = 720.0;
+    /// Between rows, and between a row's name and its lines.
+    pub const SEARCH_ROW_SPACING: f32 = S4;
+    /// A line's inset, past the row's dot, and its label's column (`body :8`: 10ch of 12px mono).
+    pub const SEARCH_LINE_INSET: f32 = 18.0;
+    pub const SEARCH_LABEL_WIDTH: f32 = 72.0;
+    /// The footer: its padding, vertical and side, and the gap between its two sides.
+    pub const SEARCH_FOOTER_PAD: (f32, f32) = (10.0, 20.0);
+    pub const SEARCH_FOOTER_GAP: f32 = S16;
 
     // First run (`atelier-first-run`).
     /// The page's padding: top, sides, bottom; its widest; between its parts.
