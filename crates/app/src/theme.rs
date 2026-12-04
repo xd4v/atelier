@@ -55,6 +55,11 @@ pub mod colour {
     /// A sheet over the board (`atelier-new-task`): a step above the ground. In that mockup, not
     /// in §16's list of greys.
     pub const SHEET: Rgba = hex(0x121318);
+    /// A pane's tab strip (`atelier-tabs`): a step below the ground, so the active tab, on the
+    /// ground, joins its pane.
+    pub const STRIP: Rgba = hex(0x0B0C0F);
+    /// A tab under the pointer, a step above the ground (the sheet's grey).
+    pub const TAB_HOVER: Rgba = SHEET;
     /// What dims the window behind a sheet (`rgba(10, 11, 14, 0.62)` in the mockup).
     pub const BACKDROP: Rgba = Rgba { r: 10.0 / 255.0, g: 11.0 / 255.0, b: 14.0 / 255.0, a: 0.62 };
     /// Text on the blue of a solid button.
@@ -222,6 +227,32 @@ pub mod layout {
     pub const BARE_TITLE_INSET: f32 = S8;
     /// A menu taller than this scrolls.
     pub const MENU_MAX_HEIGHT: f32 = 280.0;
+
+    // Tabs in a pane (`atelier-tabs`).
+    /// The strip, without its hairline: as tall as a one-tab pane's header without its own.
+    pub const TAB_STRIP_HEIGHT: f32 = 34.0;
+    /// A tab's padding across, and the space between its dot, label and close.
+    pub const TAB_PAD_X: f32 = 14.0;
+    pub const TAB_GAP: f32 = S8;
+    /// The close button's icon, and the extra space before it (`margin-left: 2px`).
+    pub const TAB_CLOSE_ICON: f32 = 10.0;
+    pub const TAB_CLOSE_GAP: f32 = 2.0;
+    /// The `+`'s icon; the `+` itself is as wide as the strip is tall.
+    pub const TAB_PLUS_ICON: f32 = 12.0;
+    /// The field a tab's name is typed into (⌘R) in a strip (not in a mockup).
+    pub const TAB_RENAME_WIDTH: f32 = 160.0;
+    /// A menu (the `+`'s): its width, padding, corners, how far below what opened it, the space
+    /// between an item and what it says at the right, its shadow (`0 16px 40px rgba(0,0,0,.45)`:
+    /// offset down, blur, strength), a section label's padding (vertical, horizontal) and the
+    /// margin around its rule.
+    pub const MENU_WIDTH: f32 = 260.0;
+    pub const MENU_PAD: f32 = S4;
+    pub const MENU_RADIUS: f32 = 6.0;
+    pub const MENU_BELOW: f32 = S4;
+    pub const MENU_ITEM_GAP: f32 = S16;
+    pub const MENU_SHADOW: (f32, f32, f32) = (S16, 40.0, 0.45);
+    pub const MENU_LABEL_PAD: (f32, f32) = (S4, 10.0);
+    pub const MENU_RULE_MARGIN: f32 = S4;
 
     // A sheet over the board (`atelier-new-task`).
     pub const SHEET_WIDTH: f32 = 600.0;
@@ -546,6 +577,18 @@ mod tests {
         let sidebar_footer = SIDEBAR_FOOTER_PAD.0 * 2.0 + ICON_BUTTON;
         let status_bar = STATUS_BAR_PAD.0 * 2.0 + text::META * text::LINE_HEIGHT;
         assert_eq!((sidebar_footer, status_bar), (34.0, 34.0));
+    }
+
+    #[test]
+    fn tabs_match_their_mockup() {
+        use layout::*;
+        assert_eq!((hex_string(colour::STRIP), hex_string(colour::TAB_HOVER)), ("#0B0C0F".into(), "#121318".into()));
+        assert_eq!((TAB_STRIP_HEIGHT, TAB_PAD_X, TAB_GAP), (34.0, 14.0, 8.0));
+        assert_eq!((TAB_CLOSE_ICON, TAB_CLOSE_GAP, TAB_PLUS_ICON), (10.0, 2.0, 12.0));
+        // Two tabs or one, the pane's top is as tall: the strip is the one-tab header's height.
+        assert_eq!(TAB_STRIP_HEIGHT, PANE_HEADER_PAD.0 * 2.0 + text::META * text::LINE_HEIGHT);
+        assert_eq!((MENU_WIDTH, MENU_PAD, MENU_RADIUS, MENU_BELOW, MENU_ITEM_GAP), (260.0, 4.0, 6.0, 4.0, 16.0));
+        assert_eq!((MENU_SHADOW, MENU_LABEL_PAD, MENU_RULE_MARGIN), ((16.0, 40.0, 0.45), (4.0, 10.0), 4.0));
     }
 
     #[test]

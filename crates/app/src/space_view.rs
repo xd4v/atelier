@@ -3,32 +3,36 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use atelier_core::command_log::{self, Entry, Source};
 use atelier_core::runs::{self, Run};
-use atelier_core::space::{Axis, Direction, Layout, Node, PaneId, SplitId};
+use atelier_core::space::{self as layout_tree, Axis, Closed, Direction, Layout, Node, PaneId, SplitId, Tabs};
 use atelier_core::space_file::{self, AgentSession, SavedPane, SavedSpace};
 use atelier_core::state::StateFileError;
 use atelier_core::task::TaskId;
 use atelier_terminal::session::working_directory;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement,
-    IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Render, SharedString, Styled, Subscription,
-    Window, actions, canvas, deferred, div, prelude::FluentBuilder, px,
+    IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
+    Styled, Subscription, Window, actions, canvas, deferred, div, prelude::FluentBuilder, px, relative, svg,
 };
 
 use crate::agents_model::{AgentCommand, AgentsHandle};
+use crate::dot::{DotState, dot};
+use crate::pane::Face;
 use crate::reader::ReaderView;
+use crate::tab_menu::{self, Installed, Pick, Row};
 use crate::task_file::TaskFileView;
 use crate::terminal_view::{
     Answered, Bell, CommandEnded, CommandStarted, Exited, Interrupted, OpenFile, Renamed, RunningChanged, TerminalView,
 };
-use crate::theme::{colour, layout, motion};
+use crate::theme::{colour, layout, motion, text};
 use crate::vault_model::VaultModel;
+use atelier_core::agents::Harness;
 use atelier_core::agents::{Detail, Report};
 use atelier_core::protocol::{Refusal, Reply, Response};
 
@@ -37,7 +41,7 @@ actions!(
     [
         SplitRight,
         SplitDown,
-        ClosePane,
+        CloseTab,
         FocusLeft,
         FocusRight,
         FocusUp,
@@ -47,10 +51,32 @@ actions!(
         ResizeUp,
         ResizeRight,
         EvenOut,
-        RenamePane,
+        RenameTab,
         TextBigger,
         TextSmaller,
-        TextReset
+        TextReset,
+        NewTab,
+        NewAgentTab,
+        ChooseFile,
+        ReopenTab,
+        NextTab,
+        PreviousTab,
+        Tab1,
+        Tab2,
+        Tab3,
+        Tab4,
+        Tab5,
+        Tab6,
+        Tab7,
+        Tab8,
+        Tab9,
+        MoveTabLeft,
+        MoveTabRight,
+        MoveTabToLeft,
+        MoveTabToRight,
+        MoveTabToUp,
+        MoveTabToDown,
+        Save
     ]
 );
 
@@ -112,6 +138,30 @@ pub struct SpaceView {
     known_heads: HashMap<PathBuf, String>,
     /// An agent's own commands, as its hooks say them: for the command log.
     _agent_commands: Option<Subscription>,
+    /// The tabs last closed, the last at the end, for ⇧⌘T (the last `MAX_CLOSED`, while the app
+    /// runs).
+    closed: Vec<ClosedTab>,
+    /// The tab under the pointer in a strip: it shows its close button.
+    hovered_tab: Option<PaneId>,
+    /// The pane whose `+` menu is open, by the tab it shows; the menu has the keyboard.
+    menu: Option<PaneId>,
+    menu_focus: FocusHandle,
+}
+
+/// A tab closed, where it goes back, and what it comes back as.
+struct ClosedTab {
+    closed: Closed,
+    reopens: Reopens,
+}
+
+/// What a closed tab comes back as: its old output does not come back with it.
+enum Reopens {
+    /// A shell, in its last folder.
+    Shell(Option<PathBuf>),
+    /// An agent, resumed in its last folder, waiting on you.
+    Agent(AgentSession, Option<PathBuf>),
+    TaskFile,
+    File(PathBuf),
 }
 
 /// What a command that ended did, for the command log.
@@ -232,7 +282,7 @@ impl SpaceView {
                     let saved = panes.remove(&pane).unwrap_or_default();
                     if saved.task_file && space.task_file().is_none() {
                         space.open_task_file(pane, window, cx);
-                    } else if let Some(file) = saved.file.filter(|_| space.reader().is_none()) {
+                    } else if let Some(file) = saved.file {
                         space.open_reader(pane, file, None, None, None, window, cx);
                     } else {
                         space.open(pane, saved.cwd, window, cx);
@@ -308,10 +358,16 @@ impl SpaceView {
         self.files.insert(pane, FilePane::Task(view));
     }
 
-    /// The file reader, while it is open.
+    /// The first file open, for tests.
+    #[cfg(test)]
     pub fn reader(&self) -> Option<&Entity<ReaderView>> {
-        self.files.values().find_map(|file| match file {
-            FilePane::Reader(view) => Some(view),
+        self.readers().next().map(|(_, view)| view)
+    }
+
+    /// The files open, by tab.
+    fn readers(&self) -> impl Iterator<Item = (PaneId, &Entity<ReaderView>)> {
+        self.files.iter().filter_map(|(tab, file)| match file {
+            FilePane::Reader(view) => Some((*tab, view)),
             FilePane::Task(_) => None,
         })
     }
@@ -330,20 +386,44 @@ impl SpaceView {
         // Named from the folder of the pane it was opened from.
         let folder = self.panes.get(&from).and_then(|terminal| terminal.read(cx).folder());
         let title = crate::reader::title(&path, folder.as_deref(), std::env::home_dir().as_deref());
-        match self.file_pane(true) {
-            Some(pane) => {
-                if let Some(FilePane::Reader(reader)) = self.files.get(&pane) {
-                    reader.update(cx, |reader, cx| reader.show(path, title, line, column, window, cx));
+        if let Some((tab, reader)) = self.open_already(&path, cx) {
+            reader.update(cx, |reader, cx| reader.show(path, title, line, column, window, cx));
+            self.layout.focus(tab);
+        } else {
+            let tab = match self.layout.beside(from) {
+                Some(beside) => {
+                    self.layout.focus(beside);
+                    self.layout.new_tab()
                 }
-                self.layout.focus(pane);
+                None => {
+                    self.layout.focus(from);
+                    self.layout.split(Axis::Row)
+                }
+            };
+            self.open_reader(tab, path, Some(title), line, column, window, cx);
+        }
+        // The file takes the keyboard: ⌘W closes it.
+        self.focus_pane(window, cx);
+        cx.notify();
+    }
+
+    /// The tab a file is open in, if it is.
+    fn open_already(&self, path: &Path, cx: &App) -> Option<(PaneId, Entity<ReaderView>)> {
+        self.readers().find(|(_, reader)| reader.read(cx).path() == path).map(|(tab, reader)| (tab, reader.clone()))
+    }
+
+    /// Opens a file in a tab at the end of the focused pane's strip (⌘O), or goes to it if it is
+    /// open.
+    fn open_file_tab(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        match self.open_already(&path, cx) {
+            Some((tab, _)) => {
+                self.layout.focus(tab);
             }
             None => {
-                self.layout.focus(from);
-                let pane = self.layout.split(Axis::Row);
-                self.open_reader(pane, path, Some(title), line, column, window, cx);
+                let tab = self.layout.new_tab();
+                self.open_reader(tab, path, None, None, None, window, cx);
             }
         }
-        // The reader takes the keyboard: ⌘W closes it.
         self.focus_pane(window, cx);
         cx.notify();
     }
@@ -428,6 +508,10 @@ impl SpaceView {
             heads: HashMap::new(),
             known_heads: HashMap::new(),
             _agent_commands: None,
+            closed: Vec::new(),
+            hovered_tab: None,
+            menu: None,
+            menu_focus: cx.focus_handle(),
         }
     }
 
@@ -490,7 +574,8 @@ impl SpaceView {
             .collect();
         let agents = self.agents.clone();
         let task_file = self.file_pane(false);
-        let read = self.file_pane(true).zip(self.reader().map(|reader| reader.read(cx).path().to_path_buf()));
+        let read: HashMap<PaneId, PathBuf> =
+            self.readers().map(|(tab, reader)| (tab, reader.read(cx).path().to_path_buf())).collect();
         Some(move || {
             let mut written = last_write.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if *written > number {
@@ -506,7 +591,7 @@ impl SpaceView {
                             cwd,
                             agent: agents.get(&pane).cloned(),
                             task_file: task_file == Some(pane),
-                            file: read.as_ref().filter(|(reader, _)| *reader == pane).map(|(_, path)| path.clone()),
+                            file: read.get(&pane).cloned(),
                         },
                     )
                 })
@@ -847,6 +932,32 @@ impl SpaceView {
         }
     }
 
+    /// What `tab` shows of itself in its pane's strip.
+    pub fn face(&self, tab: PaneId, cx: &App) -> Option<Face> {
+        if let Some(terminal) = self.panes.get(&tab) {
+            return Some(terminal.read(cx).face());
+        }
+        Some(match self.files.get(&tab)? {
+            FilePane::Task(view) => view.read(cx).face(),
+            FilePane::Reader(view) => view.read(cx).face(),
+        })
+    }
+
+    /// What `tab` comes back as if it closes now.
+    fn reopens(&self, tab: PaneId, cx: &App) -> Reopens {
+        match self.files.get(&tab) {
+            Some(FilePane::Task(_)) => Reopens::TaskFile,
+            Some(FilePane::Reader(view)) => Reopens::File(view.read(cx).path().to_path_buf()),
+            None => {
+                let folder = self.folder_of(tab, cx);
+                match self.agents.get(&tab) {
+                    Some(agent) => Reopens::Agent(agent.clone(), folder),
+                    None => Reopens::Shell(folder),
+                }
+            }
+        }
+    }
+
     /// The focused pane's terminal, which takes the keyboard.
     pub fn focused_terminal(&self) -> Option<&Entity<TerminalView>> {
         self.panes.get(&self.layout.focused())
@@ -1034,12 +1145,26 @@ impl SpaceView {
         cx.notify();
     }
 
-    /// Closes a pane; the last one stays, showing how its program ended. A run's pane out of view
-    /// closes too; a run still going is stopped by you.
+    /// Closes a tab, and its pane with its last; the last tab of the space stays, showing how its
+    /// program ended. A run's pane out of view closes too; a run still going is stopped by you.
+    /// What you can bring back with ⇧⌘T is kept: not a run's own pane, which was the agent's.
     fn close(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         let in_view = self.layout.tabs().contains(&pane);
-        if (in_view && !self.layout.close(pane)) || (!in_view && !self.panes.contains_key(&pane)) {
+        if !in_view && !self.panes.contains_key(&pane) {
             return;
+        }
+        let reopens = self.reopens(pane, cx);
+        if in_view {
+            let Some(closed) = self.layout.close_tab(pane) else { return };
+            if !self.runs.get(&pane).is_some_and(|entry| entry.made) {
+                if self.closed.len() >= layout_tree::MAX_CLOSED {
+                    self.closed.remove(0);
+                }
+                self.closed.push(ClosedTab { closed, reopens });
+            }
+        }
+        if self.hovered_tab == Some(pane) {
+            self.hovered_tab = None;
         }
         if let Some(entry) = self.runs.get_mut(&pane)
             && entry.run.ended.is_none()
@@ -1072,8 +1197,145 @@ impl SpaceView {
         self.split(Axis::Column, window, cx);
     }
 
-    fn close_pane(&mut self, _: &ClosePane, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
         self.close(self.layout.focused(), window, cx);
+    }
+
+    /// A shell tab at the end of the focused pane's strip, in the focused tab's folder.
+    fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = self.folder_of(self.layout.focused(), cx);
+        let tab = self.layout.new_tab();
+        self.open(tab, folder, window, cx);
+        self.focus_pane(window, cx);
+        cx.notify();
+    }
+
+    /// An agent's tab at the end of the focused pane's strip: your shell in the focused tab's
+    /// folder with the agent's command typed, as resuming one is (⌥⌘T, the `+` menu).
+    fn agent_tab(&mut self, harness: Harness, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = self.folder_of(self.layout.focused(), cx);
+        let tab = self.layout.new_tab();
+        self.open(tab, folder, window, cx);
+        if let Some(terminal) = self.panes.get(&tab) {
+            terminal.update(cx, |terminal, _| terminal.type_into(&format!("{}\r", harness.name())));
+        }
+        self.focus_pane(window, cx);
+        cx.notify();
+    }
+
+    /// The task file as a tab at the end of the focused pane's strip; if it is open, it is shown.
+    fn task_file_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = self.file_pane(false) {
+            self.focus_pane_at(open, window, cx);
+            return;
+        }
+        if self.model.is_none() {
+            return;
+        }
+        let tab = self.layout.new_tab();
+        self.open_task_file(tab, window, cx);
+        self.focus_pane(window, cx);
+        cx.notify();
+    }
+
+    /// Opens the `+` menu of the pane showing `shown`, and asks once which agents your terminal
+    /// finds (off the UI thread), so each says if it is not installed.
+    fn open_menu(&mut self, shown: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = Some(shown);
+        window.focus(&self.menu_focus, cx);
+        if !cx.has_global::<Installed>() {
+            cx.set_global(Installed(None));
+            let shell = std::env::var_os("SHELL").map_or_else(|| PathBuf::from("/bin/zsh"), PathBuf::from);
+            let finding = cx.background_executor().spawn(async move { atelier_core::connect::installed(&shell) });
+            cx.spawn(async move |this, cx| {
+                let found = finding.await;
+                cx.update(|cx| cx.set_global(Installed(Some(found))));
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Closes the `+` menu; the focused tab has the keyboard again.
+    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() {
+            self.focus_pane(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// A row of the `+` menu of the pane showing `shown`, chosen: its tab opens in that pane.
+    fn pick(&mut self, shown: PaneId, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.layout.focus(shown);
+        match pick {
+            Pick::Terminal => self.new_tab(&NewTab, window, cx),
+            Pick::File => self.choose_file(&ChooseFile, window, cx),
+            Pick::TaskFile => self.task_file_tab(window, cx),
+            Pick::Agent(harness) => self.agent_tab(harness, window, cx),
+        }
+    }
+
+    /// Asks for a file (⌘O, the system's panel) and opens it in a tab of the focused pane.
+    fn choose_file(&mut self, _: &ChooseFile, window: &mut Window, cx: &mut Context<Self>) {
+        let options = gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None };
+        let chosen = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = chosen.await;
+            let _ = this.update_in(cx, |space, window, cx| match chosen {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        space.open_file_tab(path, window, cx);
+                    }
+                }
+                Ok(Ok(None)) | Err(_) => space.focus_pane(window, cx),
+                Ok(Err(e)) => {
+                    space.trouble = Some(format!("could not ask for a file: {e}").into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Brings back the tab last closed (⇧⌘T), where it was, as it was: a shell in its folder, an
+    /// agent resumed, a file. The task file, open again meanwhile, is only focused.
+    fn reopen_tab(&mut self, _: &ReopenTab, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ClosedTab { closed, reopens }) = self.closed.pop() else { return };
+        if let (Reopens::TaskFile, Some(open)) = (&reopens, self.file_pane(false)) {
+            self.focus_pane_at(open, window, cx);
+            return;
+        }
+        if !self.layout.reopen(&closed) {
+            return;
+        }
+        let tab = closed.tab;
+        match reopens {
+            Reopens::Shell(folder) => self.open(tab, folder, window, cx),
+            Reopens::Agent(agent, folder) => {
+                self.open(tab, folder, window, cx);
+                self.resume(tab, &agent, cx);
+                self.agents.insert(tab, agent);
+            }
+            Reopens::TaskFile => self.open_task_file(tab, window, cx),
+            Reopens::File(path) => self.open_reader(tab, path, None, None, None, window, cx),
+        }
+        self.focus_pane(window, cx);
+        cx.notify();
+    }
+
+    /// Changes the layout's tabs by `change`; if it did, the focused tab takes the keyboard.
+    fn change_tabs(&mut self, change: impl FnOnce(&mut Layout) -> bool, window: &mut Window, cx: &mut Context<Self>) {
+        if change(&mut self.layout) {
+            self.focus_pane(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Shows and focuses `tab` (a click on it).
+    fn pick_tab(&mut self, tab: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_tabs(|layout| layout.focus(tab), window, cx);
     }
 
     fn focus_toward(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
@@ -1094,7 +1356,7 @@ impl SpaceView {
         cx.notify();
     }
 
-    fn rename_pane(&mut self, _: &RenamePane, window: &mut Window, cx: &mut Context<Self>) {
+    fn rename_tab(&mut self, _: &RenameTab, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(terminal) = self.focused_terminal().cloned() {
             terminal.update(cx, |terminal, cx| terminal.start_rename(window, cx));
         }
@@ -1139,6 +1401,19 @@ impl SpaceView {
         }
     }
 
+    /// Tells each tab whether it is one of two or more in its pane, whose strip is its header.
+    fn show_strips(&self, cx: &mut Context<Self>) {
+        for tab in self.layout.tabs() {
+            let in_strip = self.layout.pane_of(tab).is_some_and(|pane| pane.tabs().len() > 1);
+            match (self.panes.get(&tab), self.files.get(&tab)) {
+                (Some(terminal), _) => terminal.update(cx, |view, cx| view.set_in_strip(in_strip, cx)),
+                (None, Some(FilePane::Task(view))) => view.update(cx, |view, cx| view.set_in_strip(in_strip, cx)),
+                (None, Some(FilePane::Reader(view))) => view.update(cx, |view, cx| view.set_in_strip(in_strip, cx)),
+                (None, None) => {}
+            }
+        }
+    }
+
     /// One node of the tree: a pane, or a split with its divider between its two children.
     fn node(&self, node: &Node, cx: &mut Context<Self>) -> AnyElement {
         match node {
@@ -1151,10 +1426,12 @@ impl SpaceView {
                 let veil = (strength < 1.0).then(|| {
                     div().absolute().top_0().left_0().size_full().bg(Hsla::from(colour::GROUND).opacity(1.0 - strength))
                 });
-                div()
-                    .debug_selector(move || format!("pane-{}", pane.0))
-                    .relative()
-                    .size_full()
+                // Two tabs or more: their strip, which is the pane's header.
+                let strip = (tabs.tabs().len() > 1).then(|| self.strip(tabs, cx));
+                let shown = div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
                     .children(self.panes.get(&pane).cloned().map(|terminal| terminal.into_any_element()))
                     .children(self.files.get(&pane).map(|file| {
                         match file {
@@ -1169,7 +1446,15 @@ impl SpaceView {
                                 .child(view.clone())
                                 .into_any_element(),
                         }
-                    }))
+                    }));
+                div()
+                    .debug_selector(move || format!("pane-{}", pane.0))
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(strip)
+                    .child(shown)
                     .children(veil)
                     .child(record(move |bounds| {
                         measured.borrow_mut().panes.insert(pane, bounds);
@@ -1198,6 +1483,238 @@ impl SpaceView {
                     .into_any_element()
             }
         }
+    }
+
+    /// A pane's strip of tabs (`atelier-tabs`): each its dot, its label and, under the pointer, its
+    /// close; the one shown on the ground, joined to its pane; a `+`; and at the right what the
+    /// shown tab's header would say there.
+    fn strip(&self, tabs: &Tabs, cx: &mut Context<Self>) -> AnyElement {
+        let shown = tabs.shown();
+        let reduce_motion = cx.reduce_motion();
+        let items: Vec<AnyElement> =
+            tabs.tabs().iter().map(|&tab| self.tab(tab, tab == shown, reduce_motion, cx)).collect();
+        let right = match (self.panes.get(&shown), self.files.get(&shown)) {
+            (Some(terminal), _) => terminal.read(cx).header_right_element(),
+            (None, Some(FilePane::Task(view))) => view.update(cx, |view, cx| view.header_right_element(cx)),
+            (None, Some(FilePane::Reader(view))) => Some(view.read(cx).header_right_element()),
+            (None, None) => None,
+        };
+        let plus_group = SharedString::from(format!("tab-plus-group-{}", shown.0));
+        let menu_open = self.menu == Some(shown);
+        let menu = menu_open.then(|| self.menu_element(shown, cx));
+        let plus = div()
+            .id(("tab-plus", shown.0))
+            .debug_selector(move || format!("tab-plus-{}", shown.0))
+            .group(plus_group.clone())
+            .flex_none()
+            .size(px(layout::TAB_STRIP_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .relative()
+            .cursor_pointer()
+            .hover(|style| style.bg(colour::HOVER))
+            .when(menu_open, |plus| plus.bg(colour::HOVER))
+            .on_click(cx.listener(move |space, _, window, cx| match space.menu == Some(shown) {
+                true => space.close_menu(window, cx),
+                false => space.open_menu(shown, window, cx),
+            }))
+            .child(
+                svg()
+                    .path("icons/tab-plus.svg")
+                    .size(px(layout::TAB_PLUS_ICON))
+                    .text_color(if menu_open { colour::TEXT } else { colour::TEXT_SECONDARY })
+                    .group_hover(plus_group, |style| style.text_color(colour::TEXT)),
+            )
+            .children(menu);
+        div()
+            .debug_selector(|| "tab-strip".into())
+            .flex_none()
+            .flex()
+            .items_stretch()
+            .h(px(layout::TAB_STRIP_HEIGHT + layout::HAIRLINE))
+            .bg(colour::STRIP)
+            .border_b(px(layout::HAIRLINE))
+            .border_color(colour::HAIRLINE)
+            .text_size(px(text::META))
+            .line_height(relative(text::LINE_HEIGHT))
+            .text_color(colour::TEXT_SECONDARY)
+            .children(items)
+            .child(plus)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .pl(px(layout::PANE_HEADER_PAD.1))
+                    .pr(px(layout::PANE_HEADER_PAD.1))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .children(right),
+            )
+            .into_any_element()
+    }
+
+    /// The `+` menu (`atelier-tabs`): under the `+`, starting at its middle, kept in the window.
+    fn menu_element(&self, shown: PaneId, cx: &mut Context<Self>) -> AnyElement {
+        let task_file = self.model.as_ref().and(self.task.as_ref()).map(|task| format!("{task}.md"));
+        let installed = cx.try_global::<Installed>().and_then(|installed| installed.0.clone());
+        let rows = tab_menu::rows(task_file.as_deref(), installed.as_deref());
+        let rows = rows.into_iter().map(|row| match row {
+            Row::Rule => {
+                div().my(px(layout::MENU_RULE_MARGIN)).h(px(layout::HAIRLINE)).bg(colour::HAIRLINE).into_any_element()
+            }
+            Row::Label(label) => div()
+                .py(px(layout::MENU_LABEL_PAD.0))
+                .px(px(layout::MENU_LABEL_PAD.1))
+                .text_size(px(text::META))
+                .text_color(colour::TEXT_SECONDARY)
+                .child(label)
+                .into_any_element(),
+            Row::Item { pick, title, right } => {
+                let selector = format!("tab-menu-{title}");
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector)
+                    .flex()
+                    .gap(px(layout::MENU_ITEM_GAP))
+                    .py(px(layout::MENU_ITEM_PAD.0))
+                    .px(px(layout::MENU_ITEM_PAD.1))
+                    .rounded(px(layout::RADIUS))
+                    .text_color(colour::TEXT)
+                    .when_some(pick, |item, pick| {
+                        item.cursor_pointer()
+                            .hover(|style| style.bg(colour::HOVER))
+                            .on_click(cx.listener(move |space, _, window, cx| space.pick(shown, pick, window, cx)))
+                    })
+                    .child(title)
+                    .child(div().ml_auto().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child(right))
+                    .into_any_element()
+            }
+        });
+        let (down, blur, strength) = layout::MENU_SHADOW;
+        let menu = div()
+            .debug_selector(|| "tab-menu".into())
+            .track_focus(&self.menu_focus)
+            .occlude()
+            .w(px(layout::MENU_WIDTH))
+            .p(px(layout::MENU_PAD))
+            .flex()
+            .flex_col()
+            .bg(colour::SHEET)
+            .border(px(layout::HAIRLINE))
+            .border_color(colour::HAIRLINE)
+            .rounded(px(layout::MENU_RADIUS))
+            .shadow(vec![gpui::BoxShadow {
+                color: Hsla::black().opacity(strength),
+                offset: gpui::point(px(0.), px(down)),
+                blur_radius: px(blur),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .text_size(px(text::BODY))
+            .line_height(relative(text::LINE_HEIGHT))
+            .cursor_default()
+            .on_key_down(cx.listener(|space, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    space.close_menu(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down_out(cx.listener(|space, _, window, cx| space.close_menu(window, cx)))
+            .children(rows);
+        // Under the strip's hairline, from the middle of the `+`.
+        let below = gpui::point(
+            px(layout::TAB_STRIP_HEIGHT / 2.0),
+            px(layout::TAB_STRIP_HEIGHT + layout::HAIRLINE + layout::MENU_BELOW),
+        );
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .child(
+                deferred(gpui::anchored().offset(below).snap_to_window_with_margin(px(layout::MENU_BELOW)).child(menu))
+                    .with_priority(2),
+            )
+            .into_any_element()
+    }
+
+    /// One tab of a strip. Its label is white when it is shown, under the pointer, or its agent
+    /// waits on you, even in the background.
+    fn tab(&self, tab: PaneId, shown: bool, reduce_motion: bool, cx: &mut Context<Self>) -> AnyElement {
+        let face = self.face(tab, cx).unwrap_or(Face { label: SharedString::default(), dot: None, unsaved: false });
+        let hovered = self.hovered_tab == Some(tab);
+        let bright = tab_bright(shown, hovered, face.dot);
+        let renaming =
+            self.panes.get(&tab).and_then(|terminal| terminal.update(cx, |terminal, cx| terminal.rename_field(cx)));
+        let label: AnyElement = match renaming {
+            Some(field) => div().w(px(layout::TAB_RENAME_WIDTH)).child(field).into_any_element(),
+            None => {
+                let unsaved = if face.unsaved { "*" } else { "" };
+                div().min_w_0().truncate().child(format!("{}{unsaved}", face.label)).into_any_element()
+            }
+        };
+        let close = hovered.then(|| {
+            div()
+                .id(("tab-close", tab.0))
+                .debug_selector(move || format!("tab-close-{}", tab.0))
+                .flex_none()
+                .ml(px(layout::TAB_CLOSE_GAP))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .on_click(cx.listener(move |space, _, window, cx| {
+                    space.close(tab, window, cx);
+                    cx.stop_propagation();
+                }))
+                .child(svg().path("icons/close.svg").size(px(layout::TAB_CLOSE_ICON)).text_color(colour::TEXT))
+        });
+        div()
+            .id(("tab", tab.0))
+            .debug_selector(move || format!("tab-{}", tab.0))
+            .relative()
+            .flex()
+            .flex_shrink(1.)
+            .min_w_0()
+            .items_center()
+            .gap(px(layout::TAB_GAP))
+            .px(px(layout::TAB_PAD_X))
+            .border_r(px(layout::HAIRLINE))
+            .border_color(colour::HAIRLINE)
+            .cursor_pointer()
+            .whitespace_nowrap()
+            .when(bright, |tab| tab.text_color(colour::TEXT))
+            .when(hovered && !shown, |tab| tab.bg(colour::TAB_HOVER))
+            .when(shown, |tab| {
+                // On the ground, over the strip's hairline: it joins its pane.
+                tab.bg(colour::GROUND).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(-layout::HAIRLINE))
+                        .h(px(layout::HAIRLINE))
+                        .bg(colour::GROUND),
+                )
+            })
+            .on_hover(cx.listener(move |space, hovered: &bool, _, cx| {
+                if *hovered {
+                    space.hovered_tab = Some(tab);
+                } else if space.hovered_tab == Some(tab) {
+                    space.hovered_tab = None;
+                }
+                cx.notify();
+            }))
+            .on_click(cx.listener(move |space, _, window, cx| space.pick_tab(tab, window, cx)))
+            .children(face.dot.map(|state| {
+                let id = SharedString::from(format!("tab-dot-{}", tab.0));
+                let selector = id.to_string();
+                div().flex_none().debug_selector(move || selector).child(dot(state, id, reduce_motion))
+            }))
+            .child(label)
+            .children(close)
+            .into_any_element()
     }
 
     /// A hairline between two panes, grabbed across a wider band drawn above them both.
@@ -1251,6 +1768,7 @@ impl Render for SpaceView {
             self.layout.focus(pane);
         }
         self.note_changes(cx);
+        self.show_strips(cx);
         // Painting records the bounds of what is on screen now; nothing of closed panes stays.
         *self.measured.borrow_mut() = Measured::default();
         let dragging = self.dragging.map(|(_, axis)| axis);
@@ -1260,7 +1778,7 @@ impl Render for SpaceView {
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::split_right))
             .on_action(cx.listener(Self::split_down))
-            .on_action(cx.listener(Self::close_pane))
+            .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(|space, _: &FocusLeft, window, cx| space.focus_toward(Direction::Left, window, cx)))
             .on_action(
                 cx.listener(|space, _: &FocusRight, window, cx| space.focus_toward(Direction::Right, window, cx)),
@@ -1272,7 +1790,38 @@ impl Render for SpaceView {
             .on_action(cx.listener(|space, _: &ResizeUp, _, cx| space.nudge(Direction::Up, cx)))
             .on_action(cx.listener(|space, _: &ResizeDown, _, cx| space.nudge(Direction::Down, cx)))
             .on_action(cx.listener(Self::even_out))
-            .on_action(cx.listener(Self::rename_pane))
+            .on_action(cx.listener(Self::rename_tab))
+            .on_action(cx.listener(Self::new_tab))
+            .on_action(cx.listener(Self::reopen_tab))
+            .on_action(cx.listener(Self::choose_file))
+            .on_action(cx.listener(|space, _: &NewAgentTab, window, cx| space.agent_tab(Harness::Claude, window, cx)))
+            .on_action(cx.listener(|space, _: &NextTab, window, cx| space.change_tabs(|l| l.step(true), window, cx)))
+            .on_action(
+                cx.listener(|space, _: &PreviousTab, window, cx| space.change_tabs(|l| l.step(false), window, cx)),
+            )
+            .on_action(cx.listener(|space, _: &Tab1, window, cx| space.change_tabs(|l| l.select(0), window, cx)))
+            .on_action(cx.listener(|space, _: &Tab2, window, cx| space.change_tabs(|l| l.select(1), window, cx)))
+            .on_action(cx.listener(|space, _: &Tab3, window, cx| space.change_tabs(|l| l.select(2), window, cx)))
+            .on_action(cx.listener(|space, _: &Tab4, window, cx| space.change_tabs(|l| l.select(3), window, cx)))
+            .on_action(cx.listener(|space, _: &Tab5, window, cx| space.change_tabs(|l| l.select(4), window, cx)))
+            .on_action(cx.listener(|space, _: &Tab6, window, cx| space.change_tabs(|l| l.select(5), window, cx)))
+            .on_action(cx.listener(|space, _: &Tab7, window, cx| space.change_tabs(|l| l.select(6), window, cx)))
+            .on_action(cx.listener(|space, _: &Tab8, window, cx| space.change_tabs(|l| l.select(7), window, cx)))
+            .on_action(cx.listener(|space, _: &Tab9, window, cx| space.change_tabs(|l| l.select(8), window, cx)))
+            .on_action(cx.listener(|space, _: &MoveTabLeft, window, cx| space.change_tabs(|l| l.shift(-1), window, cx)))
+            .on_action(cx.listener(|space, _: &MoveTabRight, window, cx| space.change_tabs(|l| l.shift(1), window, cx)))
+            .on_action(cx.listener(|space, _: &MoveTabToLeft, window, cx| {
+                space.change_tabs(|l| l.move_toward(Direction::Left), window, cx)
+            }))
+            .on_action(cx.listener(|space, _: &MoveTabToRight, window, cx| {
+                space.change_tabs(|l| l.move_toward(Direction::Right), window, cx)
+            }))
+            .on_action(cx.listener(|space, _: &MoveTabToUp, window, cx| {
+                space.change_tabs(|l| l.move_toward(Direction::Up), window, cx)
+            }))
+            .on_action(cx.listener(|space, _: &MoveTabToDown, window, cx| {
+                space.change_tabs(|l| l.move_toward(Direction::Down), window, cx)
+            }))
             .on_action(cx.listener(|space, _: &TextBigger, _, cx| space.set_text_size(space.text_size + 1.0, cx)))
             .on_action(cx.listener(|space, _: &TextSmaller, _, cx| space.set_text_size(space.text_size - 1.0, cx)))
             .on_action(
@@ -1304,6 +1853,12 @@ fn pane_strength(focused: bool, panes: usize) -> f32 {
     if focused || panes < 2 { 1.0 } else { colour::UNFOCUSED_PANE_STRENGTH }
 }
 
+/// Whether a tab's label is white: shown, under the pointer, or its agent waiting on you, which
+/// says so even from the background.
+fn tab_bright(shown: bool, hovered: bool, dot: Option<DotState>) -> bool {
+    shown || hovered || dot == Some(DotState::Waiting)
+}
+
 /// Whether a pane `extent` long can split along that length and keep two panes of at least `min`.
 fn can_split(extent: f32, divider: f32, min: f32) -> bool {
     extent - divider >= 2.0 * min
@@ -1312,6 +1867,7 @@ fn can_split(extent: f32, divider: f32, min: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dot::DotState;
     use crate::test_support::TempDir;
     use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
     use std::path::Path;
@@ -1385,10 +1941,10 @@ mod tests {
         settle(cx);
         let [_, second] = panes(&space, cx)[..] else { panic!("two panes") };
         assert_eq!(space.read_with(cx, |space, _| space.layout.focused().0), second);
-        cx.dispatch_action(ClosePane);
+        cx.dispatch_action(CloseTab);
         settle(cx);
         let [first] = panes(&space, cx)[..] else { panic!("one pane") };
-        cx.dispatch_action(ClosePane);
+        cx.dispatch_action(CloseTab);
         settle(cx);
         assert_eq!(panes(&space, cx), [first], "the last pane stays");
     }
@@ -1503,6 +2059,328 @@ mod tests {
         );
     }
 
+    /// Each pane's tabs, in reading order.
+    fn strips(space: &Entity<SpaceView>, cx: &mut VisualTestContext) -> Vec<Vec<u64>> {
+        space.read_with(cx, |space, _| {
+            let layout = &space.layout;
+            let tabs = |shown| layout.pane_of(shown).unwrap().tabs().iter().map(|tab| tab.0).collect();
+            layout.shown().into_iter().map(tabs).collect()
+        })
+    }
+
+    /// Where an element drawn with a selector made at run time is (`debug_bounds` wants one that
+    /// lives forever: a test's few are let go of).
+    fn found(cx: &mut VisualTestContext, selector: String) -> Option<gpui::Bounds<Pixels>> {
+        cx.debug_bounds(Box::leak(selector.into_boxed_str()))
+    }
+
+    /// Clicks the middle of what is drawn with `selector`.
+    fn click(cx: &mut VisualTestContext, selector: String) {
+        let at = found(cx, selector.clone()).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
+        cx.simulate_click(at, Modifiers::default());
+    }
+
+    /// Whether `tab`'s view has the keyboard.
+    fn has_keyboard(space: &Entity<SpaceView>, tab: u64, cx: &mut VisualTestContext) -> bool {
+        let terminal = space.read_with(cx, |space, _| space.panes[&PaneId(tab)].clone());
+        cx.update(|window, cx| terminal.focus_handle(cx).is_focused(window))
+    }
+
+    #[gpui::test]
+    fn command_t_opens_a_tab_and_the_second_tab_makes_the_strip(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        assert!(cx.debug_bounds("tab-strip").is_none(), "one tab: the pane header");
+        cx.simulate_keystrokes("cmd-t");
+        settle(cx);
+        let [first, second] = strips(&space, cx)[0][..] else { panic!("two tabs") };
+        assert_eq!(strips(&space, cx), [vec![first, second]], "one pane, two tabs");
+        assert_eq!(focused(&space, cx), second);
+        assert!(has_keyboard(&space, second, cx), "the new tab takes the keyboard");
+        assert!(cx.debug_bounds("tab-strip").is_some());
+        assert!(found(cx, format!("tab-{first}")).is_some() && found(cx, format!("tab-{second}")).is_some());
+        // The strip is the pane's header: the tab shown draws none of its own.
+        let shown = space.read_with(cx, |space, _| space.panes[&PaneId(second)].clone());
+        assert!(shown.read_with(cx, |terminal, _| terminal.in_strip()));
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert_eq!(strips(&space, cx), [vec![first]]);
+        assert!(has_keyboard(&space, first, cx));
+        assert!(cx.debug_bounds("tab-strip").is_none(), "one tab again: the header");
+        let only = space.read_with(cx, |space, _| space.panes[&PaneId(first)].clone());
+        assert!(!only.read_with(cx, |terminal, _| terminal.in_strip()));
+    }
+
+    #[gpui::test]
+    fn tabs_are_stepped_picked_and_moved_by_their_keys(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-t cmd-t");
+        settle(cx);
+        let [a, b, c] = strips(&space, cx)[0][..] else { panic!("three tabs") };
+        let at = |keys: &str, space: &Entity<SpaceView>, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            settle(cx);
+            focused(space, cx)
+        };
+        assert_eq!(at("ctrl-1", &space, cx), a);
+        assert!(has_keyboard(&space, a, cx));
+        assert_eq!(at("cmd-}", &space, cx), b);
+        assert_eq!(at("ctrl-tab", &space, cx), c);
+        assert_eq!(at("ctrl-tab", &space, cx), a, "round the end");
+        assert_eq!(at("ctrl-shift-tab", &space, cx), c);
+        assert_eq!(at("cmd-{", &space, cx), b);
+        assert_eq!(at("ctrl-9", &space, cx), b, "no ninth tab");
+        cx.simulate_keystrokes("alt-cmd-}");
+        assert_eq!(strips(&space, cx), [vec![a, c, b]], "along its strip");
+        cx.simulate_keystrokes("cmd-d");
+        settle(cx);
+        let d = focused(&space, cx);
+        cx.simulate_keystrokes("alt-cmd-left");
+        assert_eq!(focused(&space, cx), b, "the left pane shows what it showed");
+        cx.simulate_keystrokes("alt-shift-cmd-right");
+        settle(cx);
+        assert_eq!(strips(&space, cx), [vec![a, c], vec![d, b]], "into the pane that way");
+        assert!(has_keyboard(&space, b, cx));
+        // Its last tab gone, a pane goes with it.
+        cx.simulate_keystrokes("alt-shift-cmd-left alt-cmd-right alt-shift-cmd-left");
+        settle(cx);
+        assert_eq!(strips(&space, cx), [vec![a, c, b, d]]);
+    }
+
+    #[gpui::test]
+    fn a_tab_is_picked_by_a_click_and_closed_by_its_button(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-t");
+        settle(cx);
+        let [a, b] = strips(&space, cx)[0][..] else { panic!("two tabs") };
+        let tab_a = found(cx, format!("tab-{a}")).unwrap().center();
+        cx.simulate_click(tab_a, Modifiers::default());
+        settle(cx);
+        assert_eq!(focused(&space, cx), a);
+        assert!(has_keyboard(&space, a, cx));
+        assert!(found(cx, format!("tab-close-{b}")).is_none(), "its close shows under the pointer");
+        let tab_b = found(cx, format!("tab-{b}")).unwrap().center();
+        cx.simulate_mouse_move(tab_b, None, Modifiers::default());
+        settle(cx);
+        let close = found(cx, format!("tab-close-{b}")).expect("under the pointer").center();
+        cx.simulate_click(close, Modifiers::default());
+        settle(cx);
+        assert_eq!(strips(&space, cx), [vec![a]]);
+        assert_eq!(focused(&space, cx), a, "closing a tab in the background leaves the focus");
+    }
+
+    #[test]
+    fn a_waiting_agent_s_tab_is_white_from_the_background() {
+        assert!(!tab_bright(false, false, None));
+        assert!(!tab_bright(false, false, Some(DotState::Thinking)), "working: only its dot");
+        assert!(tab_bright(false, false, Some(DotState::Waiting)));
+        assert!(tab_bright(true, false, None) && tab_bright(false, true, None));
+    }
+
+    #[gpui::test]
+    fn the_strip_is_drawn_to_the_mockup_s_measures(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-t");
+        settle(cx);
+        let [first, second] = strips(&space, cx)[0][..] else { panic!("two tabs") };
+        let strip = cx.debug_bounds("tab-strip").unwrap();
+        let pane = found(cx, format!("pane-{second}")).unwrap();
+        assert_eq!(strip.origin, pane.origin, "at the pane's top");
+        assert_eq!((strip.size.width, strip.size.height), (pane.size.width, px(35.)), "34 px and its hairline");
+        let (a, b) = (found(cx, format!("tab-{first}")).unwrap(), found(cx, format!("tab-{second}")).unwrap());
+        assert_eq!((a.origin.x, a.size.height), (strip.origin.x, px(34.)));
+        assert_eq!(b.origin.x, a.origin.x + a.size.width, "side by side, each with its hairline");
+        let plus = found(cx, format!("tab-plus-{second}")).unwrap();
+        assert_eq!((plus.origin.x, plus.size), (b.origin.x + b.size.width, gpui::size(px(34.), px(34.))));
+    }
+
+    /// Every agent found, so the menu offers them without asking a shell.
+    fn all_installed(cx: &mut VisualTestContext) {
+        let found = atelier_core::agents::Harness::ALL.map(|harness| (harness, true)).to_vec();
+        cx.update(|_, cx| cx.set_global(crate::tab_menu::Installed(Some(found))));
+    }
+
+    #[gpui::test]
+    fn the_plus_opens_its_menu_and_a_row_opens_its_tab(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        all_installed(cx);
+        cx.simulate_keystrokes("cmd-t");
+        settle(cx);
+        let [a, b] = strips(&space, cx)[0][..] else { panic!("two tabs") };
+        assert!(cx.debug_bounds("tab-menu").is_none());
+        let plus = found(cx, format!("tab-plus-{b}")).unwrap();
+        cx.simulate_click(plus.center(), Modifiers::default());
+        settle(cx);
+        let menu = cx.debug_bounds("tab-menu").expect("open");
+        assert_eq!(menu.origin.y, plus.origin.y + plus.size.height + px(layout::HAIRLINE + layout::MENU_BELOW));
+        assert_eq!(menu.size.width, px(layout::MENU_WIDTH));
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert!(cx.debug_bounds("tab-menu").is_none(), "escape closes it");
+        cx.simulate_click(plus.center(), Modifiers::default());
+        settle(cx);
+        let terminal = cx.debug_bounds("tab-menu-Terminal").unwrap().center();
+        cx.simulate_click(terminal, Modifiers::default());
+        settle(cx);
+        assert!(cx.debug_bounds("tab-menu").is_none(), "a choice closes it");
+        let [_, _, c] = strips(&space, cx)[0][..] else { panic!("three tabs") };
+        assert!(has_keyboard(&space, c, cx));
+        // A click anywhere else closes it too.
+        cx.simulate_click(plus.center(), Modifiers::default());
+        settle(cx);
+        let elsewhere = found(cx, format!("tab-{a}")).unwrap().center();
+        cx.simulate_click(elsewhere, Modifiers::default());
+        settle(cx);
+        assert!(cx.debug_bounds("tab-menu").is_none());
+    }
+
+    #[gpui::test]
+    fn an_agent_s_tab_is_a_shell_with_the_agent_typed(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        all_installed(cx);
+        cx.simulate_keystrokes("alt-cmd-t");
+        settle(cx);
+        let tab = focused(&space, cx);
+        assert_eq!(strips(&space, cx)[0].len(), 2);
+        let terminal = space.read_with(cx, |space, _| space.panes[&PaneId(tab)].clone());
+        for _ in 0..100 {
+            if screen_of(&terminal, cx).contains("claude") {
+                break;
+            }
+            settle(cx);
+        }
+        assert!(screen_of(&terminal, cx).contains("claude"), "typed, as a resume is");
+    }
+
+    #[gpui::test]
+    fn the_menu_opens_the_task_file_as_a_tab_or_goes_to_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let empty = SavedSpace { layout: Layout::default(), panes: Default::default() };
+        space_file::save(&vault.0, &task(), &empty).unwrap();
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        all_installed(cx);
+        cx.simulate_keystrokes("cmd-t");
+        settle(cx);
+        let tab = focused(&space, cx);
+        click(cx, format!("tab-plus-{tab}"));
+        settle(cx);
+        click(cx, "tab-menu-Task file".into());
+        settle(cx);
+        let file = space.read_with(cx, |space, _| space.file_pane(false)).expect("open");
+        assert_eq!(strips(&space, cx), [vec![0, tab, file.0]], "a tab of the pane");
+        cx.simulate_keystrokes("ctrl-1");
+        settle(cx);
+        // The `+` is named after the tab its pane shows.
+        click(cx, "tab-plus-0".into());
+        settle(cx);
+        click(cx, "tab-menu-Task file".into());
+        settle(cx);
+        assert_eq!(strips(&space, cx), [vec![0, tab, file.0]], "once");
+        assert_eq!(focused(&space, cx), file.0);
+    }
+
+    #[gpui::test]
+    fn command_r_names_a_tab_in_its_strip(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-t cmd-r");
+        settle(cx);
+        let tab = PaneId(focused(&space, cx));
+        assert!(found(cx, format!("tab-{}", tab.0)).is_some());
+        cx.simulate_input("logs");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        let face = space.read_with(cx, |space, cx| space.face(tab, cx)).unwrap();
+        assert_eq!(face.label.as_ref(), "logs");
+    }
+
+    #[gpui::test]
+    fn a_space_saved_with_tabs_reopens_with_them(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let mut layout = Layout::default();
+        let (shell, file) = (layout.new_tab(), layout.new_tab());
+        layout.focus(shell);
+        let panes = [(file, SavedPane { task_file: true, ..SavedPane::default() })].into();
+        space_file::save(&vault.0, &task(), &SavedSpace { layout, panes }).unwrap();
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        assert_eq!(strips(&space, cx), [vec![0, shell.0, file.0]]);
+        assert_eq!(focused(&space, cx), shell.0, "showing the tab it showed");
+        assert!(space.read_with(cx, |space, _| space.panes.len() == 2 && space.file_pane(false) == Some(file)));
+        assert!(cx.debug_bounds("tab-strip").is_some());
+    }
+
+    #[gpui::test]
+    fn command_shift_t_brings_three_closed_tabs_back_as_they_were(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-d cmd-shift-d cmd-t ctrl-shift-k ctrl-shift-k");
+        settle(cx);
+        cx.simulate_keystrokes("cmd-r");
+        cx.simulate_input("server");
+        cx.simulate_keystrokes("enter alt-cmd-left ctrl-shift-l");
+        settle(cx);
+        let before = space.read_with(cx, |space, _| space.layout.clone());
+        assert_eq!(strips(&space, cx).iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 2]);
+        // The left pane, then two of the right: a pane and a tab.
+        cx.simulate_keystrokes("cmd-w alt-cmd-down cmd-w cmd-w");
+        settle(cx);
+        assert_eq!(strips(&space, cx).len(), 1);
+        cx.simulate_keystrokes("cmd-shift-t cmd-shift-t cmd-shift-t");
+        settle(cx);
+        let after = space.read_with(cx, |space, _| space.layout.clone());
+        assert_eq!(after.root(), before.root(), "ratios included");
+        assert_eq!(after.names(), before.names(), "under its name");
+        let every_tab_runs = space.read_with(cx, |space, _| after.tabs().iter().all(|t| space.panes.contains_key(t)));
+        assert!(every_tab_runs);
+        cx.simulate_keystrokes("cmd-shift-t");
+        settle(cx);
+        assert_eq!(space.read_with(cx, |space, _| space.layout.root().clone()), *before.root(), "nothing more");
+    }
+
+    #[gpui::test]
+    fn a_reopened_shell_starts_in_its_last_folder(cx: &mut TestAppContext) {
+        let folder = TempDir::new();
+        let program = with_keymap(cx);
+        let (space, cx) = cx.add_window_view(|window, cx| SpaceView::new(program, window, cx));
+        settle(cx);
+        let tab = space.update_in(cx, |space, window, cx| {
+            let tab = space.layout.new_tab();
+            space.open(tab, Some(folder.0.clone()), window, cx);
+            space.focus_pane(window, cx);
+            tab
+        });
+        settle(cx);
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert!(space.read_with(cx, |space, _| !space.panes.contains_key(&tab)));
+        cx.simulate_keystrokes("cmd-shift-t");
+        settle(cx);
+        assert_eq!(focused(&space, cx), tab.0);
+        let opened_in = space.read_with(cx, |space, _| space.opened_in.get(&tab).cloned());
+        assert_eq!(opened_in.as_deref(), Some(folder.0.as_path()));
+    }
+
+    #[gpui::test]
+    fn an_agent_in_a_hidden_tab_turns_its_tab_blue_within_a_frame(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
+        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        cx.simulate_keystrokes("ctrl-1 cmd-t cmd-t");
+        settle(cx);
+        let hidden = strips(&space, cx)[0][1];
+        let report = |report, cx: &mut VisualTestContext| {
+            agents.update(cx, |agents, cx| agents.report(&task(), PaneId(hidden), report, SystemTime::now(), cx))
+        };
+        report(atelier_core::agents::Report::Working, cx).unwrap();
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let face = |cx: &mut VisualTestContext| space.read_with(cx, |space, cx| space.face(PaneId(hidden), cx));
+        assert_eq!(face(cx).and_then(|face| face.dot), Some(DotState::Thinking));
+        assert!(found(cx, format!("tab-dot-{hidden}")).is_some());
+        report(atelier_core::agents::Report::NeedsYou, cx).unwrap();
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(face(cx).and_then(|face| face.dot), Some(DotState::Waiting), "within a frame");
+    }
+
     /// A space of `/bin/cat` panes saved in `vault`, drawn, with the app's keymap bound.
     fn saved_space<'a>(
         cx: &'a mut TestAppContext,
@@ -1612,7 +2490,7 @@ mod tests {
         let agent = saved.panes[&PaneId(0)].agent.clone().expect("saved");
         assert_eq!((agent.harness.as_str(), agent.session.as_str()), ("claude", "s9"));
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
-        cx.dispatch_action(ClosePane);
+        cx.dispatch_action(CloseTab);
         settle(cx);
         assert_eq!(agents.read_with(cx, |agents, _| agents.agents().counts()), (0, 0), "gone with its pane");
         assert!(report(cx).is_err());
@@ -1778,10 +2656,11 @@ mod tests {
     fn until_read(space: &Entity<SpaceView>, cx: &mut VisualTestContext, expected: &str) -> bool {
         for _ in 0..300 {
             settle_quick(cx);
-            let shown = space.read_with(cx, |space, cx| {
-                space.reader().map(|reader| reader.read(cx).editor().read(cx).value().to_string())
+            // Any of the space's files reading it.
+            let read = space.read_with(cx, |space, cx| {
+                space.readers().any(|(_, reader)| reader.read(cx).editor().read(cx).value() == expected)
             });
-            if shown.as_deref() == Some(expected) {
+            if read {
                 return true;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -1801,18 +2680,82 @@ mod tests {
         let path = vault.0.join("work/notes.txt");
         space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path.clone(), Some(120), None, window, cx));
         assert!(until_read(&space, cx, &numbered(300)));
-        assert_eq!(panes(&space, cx).len(), 3, "the shell, the reader, the task file");
         let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
+        let tab = space.read_with(cx, |space, _| space.readers().next().map(|(tab, _)| tab)).unwrap();
+        let file = space.read_with(cx, |space, _| space.file_pane(false)).unwrap();
+        assert_eq!(strips(&space, cx), [vec![0], vec![file.0, tab.0]], "a tab of the pane beside");
         let line = reader.read_with(cx, |reader, cx| reader.editor().read(cx).cursor_position().line);
         assert_eq!(line, 119, "at line 120");
         let focused = cx.update(|window, cx| reader.focus_handle(cx).is_focused(window));
         assert!(focused, "it takes the keyboard: ⌘W closes it");
-        let (shell, read, file) = (
-            cx.debug_bounds("pane-0").unwrap(),
-            cx.debug_bounds("file-reader").unwrap(),
-            cx.debug_bounds("task-file").unwrap(),
-        );
-        assert!(shell.right() <= read.left() && read.right() <= file.left(), "beside the shell it was opened from");
+        let (shell, read) = (cx.debug_bounds("pane-0").unwrap(), cx.debug_bounds("file-reader").unwrap());
+        assert!(shell.right() <= read.left(), "beside the shell it was opened from");
+    }
+
+    #[gpui::test]
+    fn a_file_clicked_in_the_only_pane_opens_in_a_pane_beside(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        vault.write("work/a.txt", "a\n");
+        let (space, cx) = space(cx);
+        let path = vault.0.join("work/a.txt");
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path, None, None, window, cx));
+        assert!(until_read(&space, cx, "a\n"));
+        let tab = focused(&space, cx);
+        assert_eq!(strips(&space, cx), [vec![0], vec![tab]]);
+    }
+
+    #[gpui::test]
+    fn files_open_as_tabs_beside_and_one_open_already_is_gone_to(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        vault.write("work/a.txt", "a\n");
+        vault.write("work/b.txt", "b\n");
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let (a, b) = (vault.0.join("work/a.txt"), vault.0.join("work/b.txt"));
+        let open = |path: &PathBuf, space: &Entity<SpaceView>, cx: &mut VisualTestContext| {
+            let path = path.clone();
+            space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path, Some(1), None, window, cx));
+        };
+        open(&a, &space, cx);
+        assert!(until_read(&space, cx, "a\n"));
+        let tab_a = focused(&space, cx);
+        open(&b, &space, cx);
+        assert!(until_read(&space, cx, "b\n"));
+        let tab_b = focused(&space, cx);
+        let file = space.read_with(cx, |space, _| space.file_pane(false)).unwrap().0;
+        assert_eq!(strips(&space, cx), [vec![0], vec![file, tab_a, tab_b]], "a tab each");
+        open(&a, &space, cx);
+        settle(cx);
+        assert_eq!(strips(&space, cx), [vec![0], vec![file, tab_a, tab_b]], "no second tab of a");
+        assert_eq!(focused(&space, cx), tab_a);
+        space.update(cx, |space, cx| space.save_now(cx));
+        let saved = space_file::load(&vault.0, &task()).unwrap().unwrap();
+        let files: Vec<_> = [tab_a, tab_b].iter().map(|tab| saved.panes[&PaneId(*tab)].file.clone()).collect();
+        assert_eq!(files, [Some(a), Some(b)], "each remembered");
+        cx.dispatch_action(CloseTab);
+        settle(cx);
+        assert_eq!(strips(&space, cx), [vec![0], vec![file, tab_b]]);
+    }
+
+    #[gpui::test]
+    fn command_o_opens_the_file_chosen_in_a_tab(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        vault.write("work/a.txt", "a\n");
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-o");
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|_| None);
+        settle(cx);
+        assert_eq!(strips(&space, cx), [vec![0]], "nothing chosen, nothing opened");
+        cx.simulate_keystrokes("cmd-o");
+        let path = vault.0.join("work/a.txt");
+        let chosen = path.clone();
+        cx.simulate_path_prompt_response(move |options| {
+            assert!(options.files && !options.directories && !options.multiple);
+            Some(vec![chosen])
+        });
+        assert!(until_read(&space, cx, "a\n"));
+        let tab = focused(&space, cx);
+        assert_eq!(strips(&space, cx), [vec![0, tab]], "a tab of the focused pane");
     }
 
     #[gpui::test]
@@ -1896,24 +2839,6 @@ mod tests {
         let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
         assert_eq!(reader.read_with(cx, |reader, _| reader.content().cloned()), Some(crate::reader::Content::Gone));
         assert!(cx.debug_bounds("not-following").is_some(), "the header says it does not follow changes");
-    }
-
-    #[gpui::test]
-    fn a_second_file_takes_the_reader_and_command_w_closes_it(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
-        vault.write("work/a.txt", "a\n");
-        vault.write("work/b.txt", "b\n");
-        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
-        let (a, b) = (vault.0.join("work/a.txt"), vault.0.join("work/b.txt"));
-        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), a, None, None, window, cx));
-        assert!(until_read(&space, cx, "a\n"));
-        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), b, None, None, window, cx));
-        assert!(until_read(&space, cx, "b\n"));
-        assert_eq!(panes(&space, cx).len(), 3, "one reader, showing the newer file");
-        cx.dispatch_action(ClosePane);
-        settle(cx);
-        assert!(space.read_with(cx, |space, _| space.reader().is_none()));
-        assert_eq!(panes(&space, cx).len(), 2);
     }
 
     #[gpui::test]
@@ -2085,7 +3010,7 @@ mod tests {
         let (space, cx) = space(cx);
         for _ in 0..20 {
             cx.dispatch_action(SplitRight);
-            cx.dispatch_action(ClosePane);
+            cx.dispatch_action(CloseTab);
         }
         settle(cx);
         let (splits, panes) = space.read_with(cx, |space, _| {

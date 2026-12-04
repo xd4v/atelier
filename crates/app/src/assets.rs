@@ -11,11 +11,14 @@ pub const FONTS: [&[u8]; 2] = [
     include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
 ];
 
-const ICONS: [(&str, &[u8]); 4] = [
+const ICONS: [(&str, &[u8]); 6] = [
     ("icons/sidebar.svg", include_bytes!("../assets/icons/sidebar.svg")),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
     ("icons/settings.svg", include_bytes!("../assets/icons/settings.svg")),
     ("icons/file.svg", include_bytes!("../assets/icons/file.svg")),
+    // A tab's `+` and close (`atelier-tabs`), drawn heavier than the 1.2 px of the others.
+    ("icons/tab-plus.svg", include_bytes!("../assets/icons/tab-plus.svg")),
+    ("icons/close.svg", include_bytes!("../assets/icons/close.svg")),
 ];
 
 /// Icons by path, compiled into the binary: nothing to find on disk at run time.

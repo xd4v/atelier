@@ -28,7 +28,7 @@ pub enum Command {
     Board9,
     SplitRight,
     SplitDown,
-    ClosePane,
+    CloseTab,
     FocusLeft,
     FocusRight,
     FocusUp,
@@ -38,7 +38,29 @@ pub enum Command {
     ResizeUp,
     ResizeRight,
     EvenOut,
-    RenamePane,
+    RenameTab,
+    NewTab,
+    NewAgentTab,
+    OpenFile,
+    ReopenTab,
+    NextTab,
+    PreviousTab,
+    Tab1,
+    Tab2,
+    Tab3,
+    Tab4,
+    Tab5,
+    Tab6,
+    Tab7,
+    Tab8,
+    Tab9,
+    MoveTabLeft,
+    MoveTabRight,
+    MoveTabToLeft,
+    MoveTabToRight,
+    MoveTabToUp,
+    MoveTabToDown,
+    Save,
     TextBigger,
     TextSmaller,
     TextReset,
@@ -115,7 +137,7 @@ pub const DEFAULTS: &[Binding] = &[
     // panes
     bind(Command::SplitRight, "cmd-d", Scope::Space),
     bind(Command::SplitDown, "cmd-shift-d", Scope::Space),
-    bind(Command::ClosePane, "cmd-w", Scope::Space),
+    bind(Command::CloseTab, "cmd-w", Scope::Space),
     bind(Command::FocusLeft, "alt-cmd-left", Scope::Space),
     bind(Command::FocusRight, "alt-cmd-right", Scope::Space),
     bind(Command::FocusUp, "alt-cmd-up", Scope::Space),
@@ -125,7 +147,32 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::ResizeUp, "ctrl-shift-k", Scope::Space),
     bind(Command::ResizeRight, "ctrl-shift-l", Scope::Space),
     bind(Command::EvenOut, "ctrl-shift-cmd-=", Scope::Space),
-    bind(Command::RenamePane, "cmd-r", Scope::Space),
+    bind(Command::RenameTab, "cmd-r", Scope::Space),
+    // tabs: ⇧⌘] and ⌥⇧⌘] reach GPUI as `cmd-}` and `alt-cmd-}`, the character Shift makes
+    bind(Command::NewTab, "cmd-t", Scope::Space),
+    bind(Command::NewAgentTab, "alt-cmd-t", Scope::Space),
+    bind(Command::OpenFile, "cmd-o", Scope::Space),
+    bind(Command::ReopenTab, "cmd-shift-t", Scope::Space),
+    bind(Command::NextTab, "ctrl-tab", Scope::Space),
+    bind(Command::PreviousTab, "ctrl-shift-tab", Scope::Space),
+    bind(Command::NextTab, "cmd-}", Scope::Space),
+    bind(Command::PreviousTab, "cmd-{", Scope::Space),
+    bind(Command::Tab1, "ctrl-1", Scope::Space),
+    bind(Command::Tab2, "ctrl-2", Scope::Space),
+    bind(Command::Tab3, "ctrl-3", Scope::Space),
+    bind(Command::Tab4, "ctrl-4", Scope::Space),
+    bind(Command::Tab5, "ctrl-5", Scope::Space),
+    bind(Command::Tab6, "ctrl-6", Scope::Space),
+    bind(Command::Tab7, "ctrl-7", Scope::Space),
+    bind(Command::Tab8, "ctrl-8", Scope::Space),
+    bind(Command::Tab9, "ctrl-9", Scope::Space),
+    bind(Command::MoveTabLeft, "alt-cmd-{", Scope::Space),
+    bind(Command::MoveTabRight, "alt-cmd-}", Scope::Space),
+    bind(Command::MoveTabToLeft, "alt-shift-cmd-left", Scope::Space),
+    bind(Command::MoveTabToRight, "alt-shift-cmd-right", Scope::Space),
+    bind(Command::MoveTabToUp, "alt-shift-cmd-up", Scope::Space),
+    bind(Command::MoveTabToDown, "alt-shift-cmd-down", Scope::Space),
+    bind(Command::Save, "cmd-s", Scope::Space),
     // The terminal text size is the window's: every pane of the space follows it.
     bind(Command::TextBigger, "ctrl-cmd-=", Scope::Space),
     bind(Command::TextSmaller, "ctrl-cmd--", Scope::Space),
@@ -263,7 +310,7 @@ mod tests {
             (FullScreen, "ctrl-cmd-f", Scope::App),
             (SplitRight, "cmd-d", Scope::Space),
             (SplitDown, "cmd-shift-d", Scope::Space),
-            (ClosePane, "cmd-w", Scope::Space),
+            (CloseTab, "cmd-w", Scope::Space),
             (FocusLeft, "alt-cmd-left", Scope::Space),
             (FocusRight, "alt-cmd-right", Scope::Space),
             (FocusUp, "alt-cmd-up", Scope::Space),
@@ -273,7 +320,30 @@ mod tests {
             (ResizeUp, "ctrl-shift-k", Scope::Space),
             (ResizeRight, "ctrl-shift-l", Scope::Space),
             (EvenOut, "ctrl-shift-cmd-=", Scope::Space),
-            (RenamePane, "cmd-r", Scope::Space),
+            (RenameTab, "cmd-r", Scope::Space),
+            // tabs (`atelier-tabs`, §6): ⇧⌘] and ⌥⇧⌘] are `cmd-}` and `alt-cmd-}` as macOS reports them
+            (NewTab, "cmd-t", Scope::Space),
+            (NewAgentTab, "alt-cmd-t", Scope::Space),
+            (OpenFile, "cmd-o", Scope::Space),
+            (ReopenTab, "cmd-shift-t", Scope::Space),
+            (NextTab, "ctrl-tab", Scope::Space),
+            (PreviousTab, "ctrl-shift-tab", Scope::Space),
+            (Tab1, "ctrl-1", Scope::Space),
+            (Tab2, "ctrl-2", Scope::Space),
+            (Tab3, "ctrl-3", Scope::Space),
+            (Tab4, "ctrl-4", Scope::Space),
+            (Tab5, "ctrl-5", Scope::Space),
+            (Tab6, "ctrl-6", Scope::Space),
+            (Tab7, "ctrl-7", Scope::Space),
+            (Tab8, "ctrl-8", Scope::Space),
+            (Tab9, "ctrl-9", Scope::Space),
+            (MoveTabLeft, "alt-cmd-{", Scope::Space),
+            (MoveTabRight, "alt-cmd-}", Scope::Space),
+            (MoveTabToLeft, "alt-shift-cmd-left", Scope::Space),
+            (MoveTabToRight, "alt-shift-cmd-right", Scope::Space),
+            (MoveTabToUp, "alt-shift-cmd-up", Scope::Space),
+            (MoveTabToDown, "alt-shift-cmd-down", Scope::Space),
+            (Save, "cmd-s", Scope::Space),
             (TextBigger, "ctrl-cmd-=", Scope::Space),
             (TextSmaller, "ctrl-cmd--", Scope::Space),
             (TextReset, "ctrl-cmd-0", Scope::Space),
@@ -293,7 +363,12 @@ mod tests {
         for (command, keys_, scope) in expected {
             assert_eq!(keys(command), Some((keys_, scope)), "{command:?}");
         }
-        assert_eq!(DEFAULTS.len(), expected.len(), "every binding is in §6");
+        // ⇧⌘] and ⇧⌘[ step through tabs too: a second key for the same command.
+        let also = [(NextTab, "cmd-}"), (PreviousTab, "cmd-{")];
+        for (command, keys_) in also {
+            assert!(DEFAULTS.iter().any(|b| b.command == command && b.keys == keys_), "{command:?}");
+        }
+        assert_eq!(DEFAULTS.len(), expected.len() + also.len(), "every binding is in §6");
     }
 
     #[test]
@@ -306,6 +381,10 @@ mod tests {
         assert_eq!(resolve(&key("ctrl-shift-h"), IN_TERMINAL), Some(ResizeLeft));
         assert_eq!(resolve(&key("cmd-c"), &[Scope::Space, Scope::App]), None, "copy is a terminal's");
         assert_eq!(resolve(&key("cmd-x"), IN_TERMINAL), None);
+        // ⇧⌘] is a tab's, ⌘] still goes forward.
+        assert_eq!(resolve(&key("cmd-}"), IN_TERMINAL), Some(NextTab));
+        assert_eq!(resolve(&key("cmd-]"), IN_TERMINAL), Some(GoForward));
+        assert_eq!(resolve(&key("ctrl-tab"), IN_TERMINAL), Some(NextTab));
     }
 
     #[test]
@@ -317,6 +396,9 @@ mod tests {
         assert_eq!(shown(MoveTaskLeft), "\u{2325}\u{2190}");
         assert_eq!(shown(Board1), "\u{2318}1");
         assert_eq!(shown(EvenOut), "\u{2303}\u{21E7}\u{2318}=");
+        assert_eq!(shown(NewAgentTab), "\u{2325}\u{2318}T", "the + menu writes it");
+        assert_eq!(shown(NewTab), "\u{2318}T");
+        assert_eq!(shown(OpenFile), "\u{2318}O");
     }
 
     #[test]

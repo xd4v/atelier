@@ -128,6 +128,8 @@ pub struct ReaderView {
     reads: Reads,
     /// Why the file is not followed live, if it is not: said in the header.
     not_following: Option<String>,
+    /// One of two or more tabs in its pane: the strip is its header.
+    in_strip: bool,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -160,6 +162,7 @@ impl ReaderView {
             place: None,
             reads: Reads::default(),
             not_following: None,
+            in_strip: false,
             _watcher: None,
             _follow: None,
         };
@@ -170,6 +173,35 @@ impl ReaderView {
     /// The file shown.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// One of two or more tabs in its pane (`true`), or alone in it, drawing its header.
+    pub fn set_in_strip(&mut self, in_strip: bool, cx: &mut Context<Self>) {
+        if in_strip != self.in_strip {
+            self.in_strip = in_strip;
+            cx.notify();
+        }
+    }
+
+    /// What its tab shows: the file's name (its header, where there is room, says its path).
+    pub fn face(&self) -> pane::Face {
+        let name =
+            self.path.file_name().map_or_else(|| self.title.clone(), |name| name.to_string_lossy().into_owned().into());
+        pane::Face { label: name, dot: None, unsaved: false }
+    }
+
+    /// What its header says at the right: read-only, or, when its changes cannot be followed,
+    /// why: an edit would go unseen.
+    pub fn header_right_element(&self) -> gpui::AnyElement {
+        match &self.not_following {
+            None => div().ml_auto().child("read-only").into_any_element(),
+            Some(why) => div()
+                .debug_selector(|| "not-following".into())
+                .ml_auto()
+                .text_color(colour::FAILED)
+                .child(format!("not following changes: {why}"))
+                .into_any_element(),
+        }
     }
 
     /// What the reader shows, for tests.
@@ -341,16 +373,9 @@ impl Focusable for ReaderView {
 
 impl Render for ReaderView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Read-only, or, when its changes cannot be followed, why: an edit would go unseen.
-        let state = match &self.not_following {
-            None => div().ml_auto().child("read-only"),
-            Some(why) => div()
-                .debug_selector(|| "not-following".into())
-                .ml_auto()
-                .text_color(colour::FAILED)
-                .child(format!("not following changes: {why}")),
-        };
-        let header = pane::header().child(self.title.clone()).child(state);
+        // In a strip of tabs, the strip says all this.
+        let header =
+            (!self.in_strip).then(|| pane::header().child(self.title.clone()).child(self.header_right_element()));
         let name = self.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         // What cannot be shown is said, with Finder to take it from there.
         let said = match &self.content {
@@ -394,7 +419,7 @@ impl Render for ReaderView {
                     .into_any_element()
             }
         };
-        div().size_full().flex().flex_col().bg(colour::GROUND).child(header).child(body)
+        div().size_full().flex().flex_col().bg(colour::GROUND).children(header).child(body)
     }
 }
 

@@ -14,8 +14,7 @@ use atelier_core::task::TaskId;
 use atelier_core::vault::task_path;
 use gpui::{
     App, AppContext, Context, Edges, Entity, FocusHandle, Focusable, HighlightStyle, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div,
-    prelude::FluentBuilder, px,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
 use gpui_base::input::{
     Editor, EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputEvent, InputHighlighter,
@@ -162,6 +161,8 @@ pub struct TaskFileView {
     armed: bool,
     saving: bool,
     trouble: Option<SharedString>,
+    /// One of two or more tabs in its pane: the strip is its header.
+    in_strip: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -207,6 +208,7 @@ impl TaskFileView {
             armed: false,
             saving: false,
             trouble: board.is_none().then(|| "this task is gone".into()),
+            in_strip: false,
             _subscriptions: subscriptions,
         };
         view.read_disk(window, cx);
@@ -222,6 +224,45 @@ impl TaskFileView {
     /// The file name, for the header.
     pub fn title(&self) -> SharedString {
         format!("{}.md", self.task).into()
+    }
+
+    /// One of two or more tabs in its pane (`true`), or alone in it, drawing its header.
+    pub fn set_in_strip(&mut self, in_strip: bool, cx: &mut Context<Self>) {
+        if in_strip != self.in_strip {
+            self.in_strip = in_strip;
+            cx.notify();
+        }
+    }
+
+    /// What its tab shows: the file's name. It saves itself, so it is never unsaved for long.
+    pub fn face(&self) -> pane::Face {
+        pane::Face { label: self.title(), dot: None, unsaved: false }
+    }
+
+    /// What its header says at the right: an agent's edit clashing with yours, and the choice.
+    pub fn header_right_element(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let clash = div()
+            .ml_auto()
+            .flex()
+            .gap(px(space::S16))
+            .child(div().text_color(colour::FAILED).child("changed on disk"))
+            .child(
+                div()
+                    .id("keep-mine")
+                    .cursor_pointer()
+                    .text_color(colour::YOU)
+                    .on_click(cx.listener(|view, _, _, cx| view.keep_mine(cx)))
+                    .child("keep mine"),
+            )
+            .child(
+                div()
+                    .id("take-theirs")
+                    .cursor_pointer()
+                    .text_color(colour::YOU)
+                    .on_click(cx.listener(|view, _, window, cx| view.take_theirs(window, cx)))
+                    .child("take theirs"),
+            );
+        self.clashing().then(|| clash.into_any_element())
     }
 
     /// What went wrong saving, for the status bar.
@@ -468,32 +509,10 @@ impl Focusable for TaskFileView {
 
 impl Render for TaskFileView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = pane::header().child(self.title()).when(self.clashing(), |header| {
-            header.child(
-                div()
-                    .ml_auto()
-                    .flex()
-                    .gap(px(space::S16))
-                    .child(div().text_color(colour::FAILED).child("changed on disk"))
-                    .child(
-                        div()
-                            .id("keep-mine")
-                            .cursor_pointer()
-                            .text_color(colour::YOU)
-                            .on_click(cx.listener(|view, _, _, cx| view.keep_mine(cx)))
-                            .child("keep mine"),
-                    )
-                    .child(
-                        div()
-                            .id("take-theirs")
-                            .cursor_pointer()
-                            .text_color(colour::YOU)
-                            .on_click(cx.listener(|view, _, window, cx| view.take_theirs(window, cx)))
-                            .child("take theirs"),
-                    ),
-            )
-        });
-        div().size_full().flex().flex_col().bg(colour::GROUND).child(header).child(
+        // In a strip of tabs, the strip says all this.
+        let header =
+            (!self.in_strip).then(|| pane::header().child(self.title()).children(self.header_right_element(cx)));
+        div().size_full().flex().flex_col().bg(colour::GROUND).children(header).child(
             div()
                 .flex_1()
                 .min_h_0()

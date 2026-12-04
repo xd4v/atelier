@@ -460,14 +460,19 @@ impl Layout {
     /// The nearest pane on one side of the focused one: of those on that side, the closest, then
     /// the one overlapping it most, then the first in reading order. By the tab it shows.
     fn toward(&self, direction: Direction) -> Option<PaneId> {
+        self.toward_from(self.focused, direction)
+    }
+
+    /// The nearest pane on one side of the pane showing `shown`, as `toward` finds it.
+    fn toward_from(&self, shown: PaneId, direction: Direction) -> Option<PaneId> {
         const EPSILON: f32 = 1e-4;
         let rects = self.rects();
-        let &(_, from) = rects.iter().find(|(tab, _)| *tab == self.focused)?;
+        let &(_, from) = rects.iter().find(|(tab, _)| *tab == shown)?;
         let overlap = |a: f32, a_len: f32, b: f32, b_len: f32| (a + a_len).min(b + b_len) - a.max(b);
         rects
             .iter()
             .enumerate()
-            .filter(|(_, (tab, _))| *tab != self.focused)
+            .filter(|(_, (tab, _))| *tab != shown)
             .filter_map(|(order, (tab, to))| {
                 let (gap, shared) = match direction {
                     Direction::Left => (from.x - (to.x + to.width), overlap(from.y, from.height, to.y, to.height)),
@@ -479,6 +484,13 @@ impl Layout {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)))
             .map(|(_, _, _, tab)| tab)
+    }
+
+    /// The pane beside `tab`'s, by the tab it shows: the nearest to its right, else to its left
+    /// (where a ⌘-clicked file opens). `None` if there is none on either side.
+    pub fn beside(&self, tab: PaneId) -> Option<PaneId> {
+        let shown = self.pane_of(tab)?.shown();
+        self.toward_from(shown, Direction::Right).or_else(|| self.toward_from(shown, Direction::Left))
     }
 
     /// Focuses the nearest pane on one side of the focused one (`toward`). `false` if none.
@@ -779,6 +791,23 @@ mod tests {
         let b = layout.new_tab();
         let c = layout.split(Axis::Row);
         (layout, a, b, c)
+    }
+
+    #[test]
+    fn beside_a_pane_is_the_one_to_its_right_else_its_left() {
+        let mut layout = Layout::default();
+        assert_eq!(layout.beside(PaneId(0)), None);
+        let right = layout.split(Axis::Row);
+        assert_eq!((layout.beside(PaneId(0)), layout.beside(right)), (Some(right), Some(PaneId(0))));
+        layout.focus(PaneId(0));
+        let hidden = layout.new_tab();
+        layout.focus(PaneId(0));
+        assert_eq!(layout.beside(right), Some(PaneId(0)), "by the tab it shows");
+        assert_eq!(layout.beside(hidden), Some(right), "from a tab in the background too");
+        let below = layout.split(Axis::Column);
+        assert_eq!(layout.beside(below), Some(right), "only across");
+        assert_eq!(layout.focused(), below, "the focus stays");
+        assert_eq!(layout.beside(PaneId(99)), None);
     }
 
     #[test]

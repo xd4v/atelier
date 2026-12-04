@@ -345,6 +345,27 @@ pub fn find_in_path(path: &str, name: &str, is_program: impl Fn(&Path) -> bool) 
         .find(|candidate| is_program(candidate))
 }
 
+/// The PATH your login shell sets (where your terminal finds programs), else the app's own. Runs
+/// your shell: off the UI thread.
+pub fn login_path(shell: &Path) -> String {
+    let mut login = std::process::Command::new(shell);
+    login.args(["-l", "-i", "-c", &format!("printf '%s%s%s' {PATH_MARK} \"$PATH\" {PATH_MARK}")]);
+    let output = crate::process::output_within(login, FIND_TIMEOUT).ok().flatten();
+    let shell_path = output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    let path = shell_path.as_deref().and_then(marked_path).map(String::from).or_else(|| std::env::var("PATH").ok());
+    path.unwrap_or_default()
+}
+
+/// Which agents your terminal would find, without asking each its version: for a menu that
+/// starts them. Runs your shell: off the UI thread.
+pub fn installed(shell: &Path) -> Vec<(Harness, bool)> {
+    let path = login_path(shell);
+    Harness::ALL
+        .into_iter()
+        .map(|harness| (harness, find_in_path(&path, harness.name(), Path::is_file).is_some()))
+        .collect()
+}
+
 /// An agent as found on this Mac: where, and its version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
@@ -359,12 +380,7 @@ pub const FIND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Finds each agent where your terminal would (your login shell's PATH), and asks its version.
 /// Runs your shell and the agents: off the UI thread, a few hundred milliseconds.
 pub fn find_agents(shell: &Path) -> Vec<Found> {
-    let mut login = std::process::Command::new(shell);
-    login.args(["-l", "-i", "-c", &format!("printf '%s%s%s' {PATH_MARK} \"$PATH\" {PATH_MARK}")]);
-    let output = crate::process::output_within(login, FIND_TIMEOUT).ok().flatten();
-    let shell_path = output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
-    let path = shell_path.as_deref().and_then(marked_path).map(String::from).or_else(|| std::env::var("PATH").ok());
-    let path = path.unwrap_or_default();
+    let path = login_path(shell);
     let is_program = |candidate: &Path| candidate.is_file();
     // Each asked its version at the same time: a slow one (pi starts Node) does not hold the others.
     std::thread::scope(|scope| {

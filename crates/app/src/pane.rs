@@ -1,9 +1,19 @@
 //! What every pane shares (decisions.md §6 Space): its header, one line of meta text over a
 //! hairline, a terminal's or a file's; and how a file pane's editor draws.
 
-use gpui::{Div, Styled, div, px, relative};
+use gpui::{Div, SharedString, Styled, div, px, relative};
 
+use crate::dot::DotState;
 use crate::theme::{colour, layout, space, text};
+
+/// What a tab shows of itself in its pane's strip (`atelier-tabs`): its label, its agent's dot,
+/// and whether a file in it has changes not saved (`drag.rs*`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Face {
+    pub label: SharedString,
+    pub dot: Option<DotState>,
+    pub unsaved: bool,
+}
 
 /// A pane's header row, its contents to add: quiet meta text, padded, over a hairline.
 pub fn header() -> Div {

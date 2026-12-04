@@ -138,6 +138,8 @@ pub struct TerminalView {
     name: Option<SharedString>,
     /// The header's field while the pane is being named.
     renaming: Option<(Entity<InputState>, Vec<Subscription>)>,
+    /// One of two or more tabs in its pane: the strip is its header, and it draws none.
+    in_strip: bool,
     /// The terminal text size of the window, and the row it makes.
     text_size: f32,
     row_height: f32,
@@ -304,6 +306,7 @@ impl TerminalView {
             title,
             name: None,
             renaming: None,
+            in_strip: false,
             text_size: terminal::TEXT_SIZE,
             row_height: terminal::ROW_HEIGHT,
             settle: Settle::default(),
@@ -456,6 +459,58 @@ impl TerminalView {
     #[cfg(test)]
     pub fn text_size(&self) -> f32 {
         self.text_size
+    }
+
+    #[cfg(test)]
+    #[cfg(test)]
+    pub fn in_strip(&self) -> bool {
+        self.in_strip
+    }
+
+    /// One of two or more tabs in its pane (`true`), whose strip says what its header would, or
+    /// alone in it, drawing its header.
+    pub fn set_in_strip(&mut self, in_strip: bool, cx: &mut Context<Self>) {
+        if in_strip != self.in_strip {
+            self.in_strip = in_strip;
+            cx.notify();
+        }
+    }
+
+    /// What its tab shows: the header's name, and its agent's dot.
+    pub fn face(&self) -> crate::pane::Face {
+        crate::pane::Face {
+            label: self.header_name(),
+            dot: self.agent.as_ref().map(|agent| DotState::from(agent.report.lit())),
+            unsaved: false,
+        }
+    }
+
+    /// The field its name is typed into (⌘R), while it is being named: Escape leaves the name as
+    /// it was, before the field sees it.
+    pub fn rename_field(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (input, _) = self.renaming.as_ref()?;
+        let field = div()
+            .flex_1()
+            .text_color(colour::TEXT)
+            .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    view.finish_rename(false, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(Input::new(input));
+        Some(field.into_any_element())
+    }
+
+    /// What its header says at the right: what its agent is doing, else the command running at
+    /// the prompt; a run that failed in coral.
+    pub fn header_right_element(&self) -> Option<gpui::AnyElement> {
+        let failed = self.run_words().is_some_and(|(_, tone)| tone == atelier_core::runs::Tone::Failed);
+        self.header_right().map(|(words, running)| {
+            let right = div().ml_auto().when(failed, |right| right.text_color(colour::FAILED)).child(words);
+            let right = if running { right.debug_selector(|| "pane-running".into()) } else { right };
+            right.into_any_element()
+        })
     }
 
     #[cfg(test)]
@@ -942,31 +997,17 @@ impl Render for TerminalView {
             let id = SharedString::from(format!("pane-agent-{}", cx.entity_id()));
             div().debug_selector(|| "pane-agent".into()).child(dot(state, id, cx.reduce_motion()))
         });
-        // At the right: what its agent is doing, else the command running at the prompt.
-        let failed = self.run_words().is_some_and(|(_, tone)| tone == atelier_core::runs::Tone::Failed);
-        let agent_words = self.header_right().map(|(words, running)| {
-            let right = div().ml_auto().when(failed, |right| right.text_color(colour::FAILED)).child(words);
-            if running { right.debug_selector(|| "pane-running".into()) } else { right }
+        // In a strip of tabs, the strip says all this.
+        let header = (!self.in_strip).then(|| {
+            let header = crate::pane::header()
+                .on_mouse_down(MouseButton::Left, cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)))
+                .children(agent_dot);
+            match self.rename_field(cx) {
+                Some(field) => header.child(field),
+                // At the right: what its agent is doing, else the command running at the prompt.
+                None => header.child(self.header_name()).children(self.header_right_element()),
+            }
         });
-        let header = crate::pane::header()
-            .on_mouse_down(MouseButton::Left, cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)))
-            .children(agent_dot);
-        let header = match &self.renaming {
-            Some((input, _)) => header.child(
-                div()
-                    .flex_1()
-                    .text_color(colour::TEXT)
-                    // Escape leaves the name as it was, before the field sees it.
-                    .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                        if event.keystroke.key == "escape" {
-                            view.finish_rename(false, window, cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(Input::new(input)),
-            ),
-            None => header.child(self.header_name()).children(agent_words),
-        };
         let body = div()
             .flex_1()
             .min_h_0()
@@ -1015,7 +1056,7 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::clear_pane))
             .on_action(cx.listener(Self::clear_screen))
-            .child(header)
+            .children(header)
             .child(body)
     }
 }

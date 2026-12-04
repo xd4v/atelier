@@ -18,6 +18,7 @@ mod settings_view;
 mod shell;
 mod socket_server;
 mod space_view;
+mod tab_menu;
 mod task_file;
 mod terminal_view;
 #[cfg(test)]
@@ -61,7 +62,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         Board9 => Box::new(workspace::OpenBoard9),
         SplitRight => Box::new(space_view::SplitRight),
         SplitDown => Box::new(space_view::SplitDown),
-        ClosePane => Box::new(space_view::ClosePane),
+        CloseTab => Box::new(space_view::CloseTab),
         FocusLeft => Box::new(space_view::FocusLeft),
         FocusRight => Box::new(space_view::FocusRight),
         FocusUp => Box::new(space_view::FocusUp),
@@ -71,10 +72,32 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         ResizeUp => Box::new(space_view::ResizeUp),
         ResizeRight => Box::new(space_view::ResizeRight),
         EvenOut => Box::new(space_view::EvenOut),
-        RenamePane => Box::new(space_view::RenamePane),
+        RenameTab => Box::new(space_view::RenameTab),
         TextBigger => Box::new(space_view::TextBigger),
         TextSmaller => Box::new(space_view::TextSmaller),
         TextReset => Box::new(space_view::TextReset),
+        NewTab => Box::new(space_view::NewTab),
+        NewAgentTab => Box::new(space_view::NewAgentTab),
+        OpenFile => Box::new(space_view::ChooseFile),
+        ReopenTab => Box::new(space_view::ReopenTab),
+        NextTab => Box::new(space_view::NextTab),
+        PreviousTab => Box::new(space_view::PreviousTab),
+        Tab1 => Box::new(space_view::Tab1),
+        Tab2 => Box::new(space_view::Tab2),
+        Tab3 => Box::new(space_view::Tab3),
+        Tab4 => Box::new(space_view::Tab4),
+        Tab5 => Box::new(space_view::Tab5),
+        Tab6 => Box::new(space_view::Tab6),
+        Tab7 => Box::new(space_view::Tab7),
+        Tab8 => Box::new(space_view::Tab8),
+        Tab9 => Box::new(space_view::Tab9),
+        MoveTabLeft => Box::new(space_view::MoveTabLeft),
+        MoveTabRight => Box::new(space_view::MoveTabRight),
+        MoveTabToLeft => Box::new(space_view::MoveTabToLeft),
+        MoveTabToRight => Box::new(space_view::MoveTabToRight),
+        MoveTabToUp => Box::new(space_view::MoveTabToUp),
+        MoveTabToDown => Box::new(space_view::MoveTabToDown),
+        Save => Box::new(space_view::Save),
         Copy => Box::new(terminal_view::Copy),
         Paste => Box::new(terminal_view::Paste),
         ClearPane => Box::new(terminal_view::ClearPane),
