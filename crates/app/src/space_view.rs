@@ -228,7 +228,7 @@ impl SpaceView {
             Ok(saved) => {
                 space.layout = saved.layout;
                 let mut panes = saved.panes;
-                for pane in space.layout.panes() {
+                for pane in space.layout.tabs() {
                     let saved = panes.remove(&pane).unwrap_or_default();
                     if saved.task_file && space.task_file().is_none() {
                         space.open_task_file(pane, window, cx);
@@ -375,7 +375,7 @@ impl SpaceView {
     /// The folder the first terminal pane opened in.
     #[cfg(test)]
     pub fn first_folder(&self) -> Option<PathBuf> {
-        self.layout.panes().iter().find_map(|pane| self.opened_in.get(pane).cloned())
+        self.layout.tabs().iter().find_map(|pane| self.opened_in.get(pane).cloned())
     }
 
     /// What has the keyboard in the focused pane: its terminal, or the task file's editor.
@@ -481,7 +481,7 @@ impl SpaceView {
         let (number, store, last_write) = (saving.jobs, saving.store.clone(), saving.last_write.clone());
         let layout = self.layout.clone();
         let panes: Vec<(PaneId, Option<u32>, Option<PathBuf>)> = layout
-            .panes()
+            .tabs()
             .into_iter()
             .map(|pane| {
                 let pid = self.panes.get(&pane).and_then(|terminal| terminal.read(cx).pid());
@@ -556,7 +556,7 @@ impl SpaceView {
                 )));
             }
             let mut run = Run::new(command.clone(), caller, now);
-            run.shown = self.layout.panes().contains(&pane);
+            run.shown = self.layout.tabs().contains(&pane);
             terminal.update(cx, |terminal, cx| {
                 // What you had half typed at its prompt goes first (Ctrl-U, the shell's own kill-line),
                 // never joined to the command.
@@ -621,7 +621,7 @@ impl SpaceView {
         if !entry.run.due(Instant::now().max(entry.run.started + runs::SHOW_AFTER)) {
             return;
         }
-        let beside = entry.run.caller.filter(|caller| self.layout.panes().contains(caller));
+        let beside = entry.run.caller.filter(|caller| self.layout.tabs().contains(caller));
         let beside = beside.unwrap_or_else(|| self.layout.focused());
         // No room beside it: it stays out of view, read as ever with read_pane.
         if !self.fits_beside(beside, Axis::Row) || !self.layout.place_beside(beside, pane, Axis::Row) {
@@ -747,7 +747,7 @@ impl SpaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Response {
-        let caller = caller.filter(|caller| self.layout.panes().contains(caller));
+        let caller = caller.filter(|caller| self.layout.tabs().contains(caller));
         let beside = caller.unwrap_or_else(|| self.layout.focused());
         let axis = if down { Axis::Column } else { Axis::Row };
         if !self.fits_beside(beside, axis) {
@@ -776,7 +776,7 @@ impl SpaceView {
         if !self.panes.contains_key(&pane) && !self.files.contains_key(&pane) {
             return Err(no_pane(pane));
         }
-        if self.layout.panes() == [pane] {
+        if self.layout.tabs() == [pane] {
             return Err(Refusal::failed(format!("pane {} is the last in its space: it stays", pane.0)));
         }
         self.close(pane, window, cx);
@@ -785,8 +785,8 @@ impl SpaceView {
 
     /// The space's panes, a line each, as an agent reads them (MCP `open_space`).
     pub fn describe(&self, cx: &App) -> String {
-        let out_of_view = self.runs.keys().filter(|pane| !self.layout.panes().contains(pane)).copied();
-        let mut panes: Vec<PaneId> = self.layout.panes();
+        let out_of_view = self.runs.keys().filter(|pane| !self.layout.tabs().contains(pane)).copied();
+        let mut panes: Vec<PaneId> = self.layout.tabs();
         panes.extend(out_of_view);
         let lines: Vec<String> = panes
             .into_iter()
@@ -800,7 +800,7 @@ impl SpaceView {
                     (None, Some(FilePane::Reader(_))) => "a file, read only".to_string(),
                     (None, None) => "empty".to_string(),
                 };
-                let seen = if self.layout.panes().contains(&pane) { "" } else { " \u{b7} out of view" };
+                let seen = if self.layout.tabs().contains(&pane) { "" } else { " \u{b7} out of view" };
                 format!("pane {} \u{b7} {said}{seen}", pane.0)
             })
             .collect();
@@ -1010,7 +1010,7 @@ impl SpaceView {
 
     /// Focuses a pane, if it is still there (⇧⌘U to the pane that waits).
     pub fn focus_pane_at(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.layout.panes().contains(&pane) {
+        if self.layout.tabs().contains(&pane) {
             self.layout.focus(pane);
             self.focus_pane(window, cx);
             cx.notify();
@@ -1037,7 +1037,7 @@ impl SpaceView {
     /// Closes a pane; the last one stays, showing how its program ended. A run's pane out of view
     /// closes too; a run still going is stopped by you.
     fn close(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        let in_view = self.layout.panes().contains(&pane);
+        let in_view = self.layout.tabs().contains(&pane);
         if (in_view && !self.layout.close(pane)) || (!in_view && !self.panes.contains_key(&pane)) {
             return;
         }
@@ -1142,10 +1142,10 @@ impl SpaceView {
     /// One node of the tree: a pane, or a split with its divider between its two children.
     fn node(&self, node: &Node, cx: &mut Context<Self>) -> AnyElement {
         match node {
-            Node::Pane(pane) => {
+            Node::Pane(tabs) => {
                 let measured = self.measured.clone();
-                let pane = *pane;
-                let count = self.panes.len() + self.files.len();
+                let pane = tabs.shown();
+                let count = self.layout.shown().len();
                 let strength = pane_strength(pane == self.layout.focused(), count);
                 // A veil over the finished pane, not opacity on each glyph: it catches no clicks.
                 let veil = (strength < 1.0).then(|| {
@@ -1355,13 +1355,13 @@ mod tests {
     }
 
     fn panes(space: &Entity<SpaceView>, cx: &mut VisualTestContext) -> Vec<u64> {
-        space.read_with(cx, |space, _| space.layout.panes().into_iter().map(|p| p.0).collect())
+        space.read_with(cx, |space, _| space.layout.tabs().into_iter().map(|p| p.0).collect())
     }
 
     /// How many sizes each pane's program received, in reading order.
     fn resizes(space: &Entity<SpaceView>, cx: &mut VisualTestContext) -> Vec<usize> {
         let terminals: Vec<_> =
-            space.read_with(cx, |space, _| space.layout.panes().iter().map(|pane| space.panes[pane].clone()).collect());
+            space.read_with(cx, |space, _| space.layout.tabs().iter().map(|pane| space.panes[pane].clone()).collect());
         terminals.iter().map(|terminal| terminal.read_with(cx, |terminal, _| terminal.resizes())).collect()
     }
 
@@ -2012,7 +2012,7 @@ mod tests {
         after(0, cx);
         space.update(cx, |space, cx| space.save_now(cx));
         let saved = space_file::load(&vault.0, &task()).unwrap().expect("saved on quit, not 500 ms later");
-        assert_eq!(saved.layout.panes().len(), 3, "a shell and the task file, then a split");
+        assert_eq!(saved.layout.tabs().len(), 3, "a shell and the task file, then a split");
     }
 
     #[gpui::test]
@@ -2182,7 +2182,7 @@ mod tests {
         let gate = vault.0.join("gate");
         let pane =
             run_from_agent(&space, &format!("while [ ! -e '{}' ]; do sleep 0.05; done; exit 3", gate.display()), cx);
-        let in_view = |cx: &mut VisualTestContext| space.read_with(cx, |space, _| space.layout.panes().contains(&pane));
+        let in_view = |cx: &mut VisualTestContext| space.read_with(cx, |space, _| space.layout.tabs().contains(&pane));
         assert!(!in_view(cx), "out of view at first");
         let answer = wait(&space, pane, cx);
         settle_quick(cx);
@@ -2201,7 +2201,7 @@ mod tests {
         // A quick one never flashes a pane, and is let go at the end of the turn.
         let quick = run_from_agent(&space, "true", cx);
         assert!(said(&wait(&space, quick, cx), cx).starts_with("ok \u{b7} exit 0"));
-        assert!(!space.read_with(cx, |space, _| space.layout.panes().contains(&quick)));
+        assert!(!space.read_with(cx, |space, _| space.layout.tabs().contains(&quick)));
         turn_ends(&agents, cx);
         assert!(!space.read_with(cx, |space, _| space.panes.contains_key(&quick)), "let go");
 
@@ -2210,11 +2210,11 @@ mod tests {
         let ok = run_from_agent(&space, &format!("while [ ! -e '{}' ]; do sleep 0.05; done", gate.display()), cx);
         cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
         settle_quick(cx);
-        assert!(space.read_with(cx, |space, _| space.layout.panes().contains(&ok)));
+        assert!(space.read_with(cx, |space, _| space.layout.tabs().contains(&ok)));
         std::fs::write(&gate, "").unwrap();
         assert!(said(&wait(&space, ok, cx), cx).starts_with("ok"));
         turn_ends(&agents, cx);
-        assert!(!space.read_with(cx, |space, _| space.layout.panes().contains(&ok)), "folded away");
+        assert!(!space.read_with(cx, |space, _| space.layout.tabs().contains(&ok)), "folded away");
     }
 
     #[gpui::test]
@@ -2383,7 +2383,7 @@ mod tests {
         let opened =
             space.update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), true, None, window, cx));
         let Ok(Reply::Pane { pane }) = opened else { panic!("{opened:?}") };
-        let (panes, focused) = space.read_with(cx, |space, _| (space.layout.panes(), space.layout.focused()));
+        let (panes, focused) = space.read_with(cx, |space, _| (space.layout.tabs(), space.layout.focused()));
         assert!(panes.contains(&pane) && focused == PaneId(0), "beside it, focus where it was");
         let ran = space
             .update_in(cx, |space, window, cx| space.run(None, Some(pane), "echo one; echo two".into(), window, cx));

@@ -55,9 +55,9 @@ fn every_pane_reopens_in_a_folder_that_is_there() {
     fs::create_dir(&api).unwrap();
     let fallback = Path::new("/");
     let fresh = space_file::load_to_reopen(&vault.0, &task(), fallback).unwrap();
-    assert_eq!(fresh.layout.panes().len(), 2, "nothing saved: a shell and the task file");
+    assert_eq!(fresh.layout.tabs().len(), 2, "nothing saved: a shell and the task file");
     assert_eq!(fresh.panes[&PaneId(0)].cwd.as_deref(), Some(fallback), "the shell");
-    let task_file = fresh.layout.panes()[1];
+    let task_file = fresh.layout.tabs()[1];
     assert!(fresh.panes[&task_file].task_file && fresh.panes[&task_file].cwd.is_none(), "the file has no folder");
 
     let mut layout = Layout::default();

@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use crate::json::Json;
-use crate::space::{Axis, Layout, Node, PaneId, Split, SplitId};
+use crate::space::{Axis, Layout, Node, PaneId, Split, SplitId, Tabs};
 use crate::state::{self, STATE_DIR, StateFileError};
 use crate::task::TaskId;
 
 /// The version this Atelier writes, and the newest it reads.
-pub const SCHEMA: i64 = 1;
+pub const SCHEMA: i64 = 2;
 
 /// An agent's session in a pane, to resume it (M3.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,14 +121,17 @@ impl SavedSpace {
             }
         }
         let layout = Layout::restore(root, focused, names).map_err(|why| invalid(&why))?;
-        panes.retain(|pane, _| layout.panes().contains(pane));
+        panes.retain(|pane, _| layout.tabs().contains(pane));
         Ok(SavedSpace { layout, panes })
     }
 }
 
 fn node_json(node: &Node) -> Json {
     match node {
-        Node::Pane(pane) => Json::object([("pane", Json::Int(pane.0 as i64))]),
+        Node::Pane(pane) => Json::object([
+            ("tabs", Json::Array(pane.tabs().iter().map(|tab| Json::Int(tab.0 as i64)).collect())),
+            ("shown", Json::Int(pane.shown().0 as i64)),
+        ]),
         Node::Split(split) => Json::object([
             ("split", Json::Int(split.id.0 as i64)),
             (
@@ -147,8 +150,17 @@ fn node_json(node: &Node) -> Json {
 
 fn node(json: &Json) -> Result<Node, String> {
     let id = |key: &str| json.get(key).and_then(Json::as_i64).filter(|id| *id >= 0).map(|id| id as u64);
+    // A pane before tabs (schema 1): one tab.
     if let Some(pane) = id("pane") {
-        return Ok(Node::Pane(PaneId(pane)));
+        return Ok(Node::Pane(Tabs::one(PaneId(pane))));
+    }
+    if let Some(tabs) = json.get("tabs").and_then(Json::as_array) {
+        let tabs: Option<Vec<PaneId>> =
+            tabs.iter().map(|tab| tab.as_i64().filter(|id| *id >= 0).map(|id| PaneId(id as u64))).collect();
+        let shown = id("shown").map(PaneId).ok_or("a pane that shows none of its tabs")?;
+        return Tabs::new(tabs.ok_or("a tab that is not an id")?, shown)
+            .map(Node::Pane)
+            .ok_or_else(|| "a pane that shows a tab it does not hold".into());
     }
     let split = id("split").ok_or("a node that is neither a pane nor a split")?;
     let axis = match json.get("axis").and_then(Json::as_str) {
@@ -194,7 +206,7 @@ pub fn save(vault: &Path, task: &TaskId, space: &SavedSpace) -> Result<(), State
 /// folder), so off the UI thread.
 pub fn load_to_reopen(vault: &Path, task: &TaskId, fallback: &Path) -> Result<SavedSpace, StateFileError> {
     let mut space = load(vault, task)?.unwrap_or_else(fresh);
-    for pane in space.layout.panes() {
+    for pane in space.layout.tabs() {
         let saved = space.panes.entry(pane).or_default();
         // The task file and the file reader show a file, not a folder.
         if !saved.task_file && saved.file.is_none() {
@@ -260,9 +272,28 @@ mod tests {
     }
 
     #[test]
+    fn a_space_with_tabs_round_trips_and_one_from_before_tabs_reads_as_one_tab_a_pane() {
+        let mut space = sample();
+        let shell = space.layout.new_tab();
+        let shown = space.layout.new_tab();
+        space.layout.focus(shown);
+        space.panes.insert(shell, SavedPane { cwd: Some("/work/api".into()), ..SavedPane::default() });
+        let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
+        assert_eq!(back, space);
+        assert_eq!(back.layout.pane_of(shell).unwrap().tabs().len(), 3);
+        // As M1.5 wrote it: every pane one tab, with its folder and agent.
+        let before = r#"{"schema":1,"focused":2,"root":{"split":1,"axis":"row","ratio":0.4,"first":{"pane":0},"second":{"pane":2}},"panes":[{"id":2,"cwd":"/w"}]}"#;
+        let read = SavedSpace::from_json(&Json::parse(before).unwrap()).unwrap();
+        assert_eq!((read.layout.tabs(), read.layout.shown()), (vec![PaneId(0), PaneId(2)], vec![PaneId(0), PaneId(2)]));
+        assert_eq!((read.layout.focused(), read.panes[&PaneId(2)].cwd.as_deref()), (PaneId(2), Some(Path::new("/w"))));
+        let lost = r#"{"schema":2,"focused":0,"root":{"tabs":[0,1],"shown":5},"panes":[]}"#;
+        assert!(matches!(SavedSpace::from_json(&Json::parse(lost).unwrap()), Err(StateFileError::Invalid(_))));
+    }
+
+    #[test]
     fn the_schema_version_is_written_first() {
         let text = sample().to_json().to_string();
-        assert!(text.starts_with("{\"schema\":1,"), "{text}");
+        assert!(text.starts_with("{\"schema\":2,"), "{text}");
     }
 
     #[test]
@@ -271,7 +302,7 @@ mod tests {
         if let Json::Object(fields) = &mut json {
             fields[0].1 = Json::Int(SCHEMA + 1);
         }
-        assert!(matches!(SavedSpace::from_json(&json), Err(StateFileError::Newer(2))));
+        assert!(matches!(SavedSpace::from_json(&json), Err(StateFileError::Newer(3))));
     }
 
     #[test]
@@ -297,7 +328,7 @@ mod tests {
     #[test]
     fn a_fresh_space_is_a_shell_and_the_task_file() {
         let space = fresh();
-        let panes = space.layout.panes();
+        let panes = space.layout.tabs();
         assert_eq!(panes.len(), 2);
         assert!(!space.panes.get(&panes[0]).is_some_and(|p| p.task_file), "a shell on the left");
         assert!(space.panes[&panes[1]].task_file, "the task file on the right");
@@ -310,7 +341,7 @@ mod tests {
     #[test]
     fn the_task_file_pane_is_remembered() {
         let mut space = sample();
-        let pane = space.layout.panes()[0];
+        let pane = space.layout.tabs()[0];
         space.panes.entry(pane).or_default().task_file = true;
         let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
         assert!(back.panes[&pane].task_file);
@@ -345,7 +376,7 @@ mod tests {
     #[test]
     fn the_file_reader_pane_is_remembered() {
         let mut space = sample();
-        let pane = space.layout.panes()[0];
+        let pane = space.layout.tabs()[0];
         space.panes.entry(pane).or_default().file = Some("/work/api/src/main.rs".into());
         let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
         assert_eq!(back.panes[&pane].file.as_deref(), Some(Path::new("/work/api/src/main.rs")));
