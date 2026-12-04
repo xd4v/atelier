@@ -35,6 +35,13 @@ pub fn head(dir: &Path) -> Option<String> {
     })
 }
 
+/// The branch `dir`'s repository has checked out (`task/drag-cards`), read from its files; `None`
+/// when detached, or outside a repository.
+pub fn branch(dir: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(git_dir(dir)?.join("HEAD")).ok()?;
+    head.trim().strip_prefix("ref: refs/heads/").map(String::from)
+}
+
 /// The repository folder of `dir`: its `.git` folder, or the one a `.git` file points to (a
 /// worktree), from `dir` up.
 fn git_dir(dir: &Path) -> Option<std::path::PathBuf> {

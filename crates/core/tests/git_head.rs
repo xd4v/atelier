@@ -72,6 +72,18 @@ fn a_worktree_s_commit_is_its_own() {
 }
 
 #[test]
+fn a_worktree_s_branch_is_read_from_its_files() {
+    let dir = TempDir::new();
+    let repo = repo(&dir);
+    let tree = dir.0.join("tree");
+    git(&repo, &["worktree", "add", "-q", "-b", "task/x", tree.to_str().unwrap()]);
+    assert_eq!(atelier_core::git::branch(&tree.join("deep/er")).as_deref(), Some("task/x"), "from a folder within it");
+    git(&tree, &["checkout", "-q", "--detach"]);
+    assert_eq!(atelier_core::git::branch(&tree), None, "detached");
+    assert_eq!(atelier_core::git::branch(&dir.0.join("nowhere")), None);
+}
+
+#[test]
 fn no_commit_is_none() {
     let dir = TempDir::new();
     let empty = dir.0.join("empty");

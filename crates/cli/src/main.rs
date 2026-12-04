@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use args::{Cli, Command};
-use atelier_core::actions;
+use atelier_core::actions::{self, Action};
 use atelier_core::agents::{self, Detail, Report};
 use atelier_core::date::today;
 use atelier_core::json::Json;
@@ -206,6 +206,14 @@ fn vault_root(flag: Option<&str>) -> Result<PathBuf, String> {
 
 fn run(root: &Path, cli: Cli) -> Result<String, String> {
     let Command::Act(action) = cli.command else { return Ok(args::HELP.to_string()) };
+    // `task show` alone: the task of the pane it runs in, else of the branch checked out there.
+    let action = match action {
+        Action::TaskShow { task: None } => {
+            let branch = std::env::current_dir().ok().and_then(|dir| atelier_core::git::branch(&dir));
+            Action::TaskShow { task: actions::here(std::env::var("TASK_ID").ok().as_deref(), branch.as_deref()) }
+        }
+        action => action,
+    };
     let done = actions::perform(root, action, cli.json, &today())?;
     if let Some(problems) = done.problems {
         eprint!("{problems}");

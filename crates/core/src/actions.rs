@@ -13,12 +13,40 @@ use crate::vault::Vault;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     BoardList,
-    BoardNew { name: String, columns: Option<Vec<String>> },
-    TaskList { board: Option<String>, status: Option<String> },
-    TaskNew { title: String, board: String, status: Option<String>, id: Option<String>, spec: Option<String> },
-    TaskShow { task: String },
-    TaskMove { task: String, status: String },
-    TaskEdit { task: String, edits: Vec<Change> },
+    BoardNew {
+        name: String,
+        columns: Option<Vec<String>>,
+    },
+    TaskList {
+        board: Option<String>,
+        status: Option<String>,
+    },
+    TaskNew {
+        title: String,
+        board: String,
+        status: Option<String>,
+        id: Option<String>,
+        spec: Option<String>,
+    },
+    /// `None`: the one `here` says, resolved by the caller, which knows where it runs.
+    TaskShow {
+        task: Option<String>,
+    },
+    TaskMove {
+        task: String,
+        status: String,
+    },
+    TaskEdit {
+        task: String,
+        edits: Vec<Change>,
+    },
+}
+
+/// The task `atl` means when none is named: its pane's (`TASK_ID`), else the branch checked out
+/// where it runs, when it is a task's (`task/<id>`).
+pub fn here(task_id: Option<&str>, branch: Option<&str>) -> Option<String> {
+    let pane = task_id.filter(|id| !id.is_empty()).map(String::from);
+    pane.or_else(|| branch.filter(|branch| branch.starts_with("task/")).map(String::from))
 }
 
 /// One change to a task, as asked: its value still to be read.
@@ -86,6 +114,8 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
             output::created_task(&board, &id, task.status().unwrap_or_default(), &path, json)
         }
         Action::TaskShow { task } => {
+            let task =
+                task.ok_or("name a task (an id, board/id or task/<id>), or run this in a task's pane or worktree")?;
             let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
             let path = ops::task_path(root, board.name(), &summary.id);
             let loaded = Task::load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -119,4 +149,18 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
         }
     };
     Ok(Done { out, problems, wrote })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_no_task_named_it_is_the_pane_s_else_the_branch_s() {
+        assert_eq!(here(Some("drag-cards"), Some("task/other")).as_deref(), Some("drag-cards"), "the pane's first");
+        assert_eq!(here(None, Some("task/drag-cards")).as_deref(), Some("task/drag-cards"), "a task's branch");
+        assert_eq!(here(Some(""), Some("task/drag-cards")).as_deref(), Some("task/drag-cards"), "an empty TASK_ID");
+        assert_eq!(here(None, Some("main")), None, "a branch of no task");
+        assert_eq!(here(None, None), None);
+    }
 }

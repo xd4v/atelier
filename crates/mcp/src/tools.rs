@@ -190,7 +190,7 @@ fn action(name: &str, arguments: &Json, here: Option<&str>) -> Result<Action, St
             Ok(Action::BoardNew { name: required("name")?, columns })
         }
         "list_tasks" => Ok(Action::TaskList { board: optional("board")?, status: optional("status")? }),
-        "get_task" => Ok(Action::TaskShow { task: task()? }),
+        "get_task" => Ok(Action::TaskShow { task: Some(task()?) }),
         "create_task" => Ok(Action::TaskNew {
             board: required("board")?,
             title: required("title")?,

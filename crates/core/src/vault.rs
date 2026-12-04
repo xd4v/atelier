@@ -486,12 +486,17 @@ impl Vault {
         self.find(id).ok().map(|(board, _)| board.name())
     }
 
-    /// The task a reference names: `id`, or `board/id` when an id is in several boards.
+    /// The task a reference names: `id`, `board/id` when an id is in several boards, or a task's
+    /// branch, `task/<id>`.
     pub fn resolve(&self, reference: &str) -> Result<(&Board, &TaskSummary), FindError> {
         let Some((board, id)) = reference.split_once('/') else {
             return self.find(&TaskId::parse(reference).map_err(|_| FindError::Missing)?);
         };
         let id = TaskId::parse(id).map_err(|_| FindError::Missing)?;
+        // A task's branch, `task/<id>`, names it, unless a board is named `task`.
+        if board == "task" && !self.boards.contains_key(board) {
+            return self.find(&id);
+        }
         let board = self.boards.get(board).ok_or(FindError::Missing)?;
         let task = board.tasks.get(&id).ok_or(FindError::Missing)?;
         Ok((board, task))
@@ -727,6 +732,9 @@ mod tests {
         assert_eq!(vault.resolve("b/solo"), Err(FindError::Missing));
         assert_eq!(vault.resolve("Not An Id"), Err(FindError::Missing));
         assert_eq!(vault.resolve("x/y/z"), Err(FindError::Missing));
+        assert_eq!(vault.resolve("task/solo").unwrap().1.id.as_str(), "solo", "a branch names its task");
+        let with_task_board = Vault::from_raw([("boards/task/solo.md", t.as_str()), ("boards/a/solo.md", t.as_str())]);
+        assert_eq!(with_task_board.resolve("task/solo").unwrap().0.name(), "task", "a board named task first");
     }
 
     #[test]

@@ -13,7 +13,8 @@ usage: atl [--vault <path>] [--json] <command>
   board new <name> [--columns a,b,c]  a new board (columns default to todo, in-progress, review, done)
   task list [--board <b>] [--status <s>]
   task new <title> --board <b> [--status <s>] [--id <id>] [--spec <text>]
-  task show <task>                    the task file; <task> is an id, or board/id
+  task show [<task>]                  the task file; <task> is an id, board/id or a branch (task/<id>);
+                                      none: this pane's task, else this branch's
   task move <task> <status>
   task edit <task> [--title <t>] [--set key=value]... [--decision <text>]... [--log <text>]...
   status working|waiting|done         an agent's state, from its hooks, in a task's pane
@@ -131,9 +132,13 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
             let Some(board) = board else { return usage("`task new` needs --board <board>") };
             Command::Act(Action::TaskNew { title, board, status, id, spec })
         }
+        ["task", "show"] => {
+            options(&flags, "task show", &[])?;
+            Command::Act(Action::TaskShow { task: None })
+        }
         ["task", "show", task] => {
             options(&flags, "task show", &[])?;
-            Command::Act(Action::TaskShow { task: task.to_string() })
+            Command::Act(Action::TaskShow { task: Some(task.to_string()) })
         }
         ["task", "move", _] => return usage("`task move` needs a status: task move <task> <status>"),
         ["task", "move", task, status] => {
@@ -247,7 +252,8 @@ mod tests {
             command("task list --board core"),
             Command::Act(Action::TaskList { board: Some("core".into()), status: None })
         );
-        assert_eq!(command("task show core/undo"), Command::Act(Action::TaskShow { task: "core/undo".into() }));
+        assert_eq!(command("task show core/undo"), Command::Act(Action::TaskShow { task: Some("core/undo".into()) }));
+        assert_eq!(command("task show"), Command::Act(Action::TaskShow { task: None }), "this pane's, or branch's");
         assert_eq!(
             command("task move undo done"),
             Command::Act(Action::TaskMove { task: "undo".into(), status: "done".into() })
