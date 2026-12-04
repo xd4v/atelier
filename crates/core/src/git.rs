@@ -8,6 +8,54 @@ use std::time::Duration;
 /// The longest a git call may take before it is stopped and said to have failed.
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The commit `dir`'s repository is at, read from its files, never by running git: `HEAD`, the ref
+/// it names, or that ref packed away; a worktree's refs in its repository's common folder. `None`
+/// outside a repository, or before its first commit.
+pub fn head(dir: &Path) -> Option<String> {
+    let git_dir = git_dir(dir)?;
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    let Some(name) = head.strip_prefix("ref: ") else { return is_sha(head).then(|| head.to_string()) };
+    // A worktree keeps HEAD of its own and the refs in its repository's common folder.
+    let common = match std::fs::read_to_string(git_dir.join("commondir")) {
+        Ok(common) => git_dir.join(common.trim()),
+        Err(_) => git_dir.clone(),
+    };
+    for base in [&git_dir, &common] {
+        if let Ok(sha) = std::fs::read_to_string(base.join(name))
+            && is_sha(sha.trim())
+        {
+            return Some(sha.trim().to_string());
+        }
+    }
+    let packed = std::fs::read_to_string(common.join("packed-refs")).ok()?;
+    packed.lines().find_map(|line| {
+        let (sha, packed_name) = line.split_once(' ')?;
+        (packed_name == name && is_sha(sha)).then(|| sha.to_string())
+    })
+}
+
+/// The repository folder of `dir`: its `.git` folder, or the one a `.git` file points to (a
+/// worktree), from `dir` up.
+fn git_dir(dir: &Path) -> Option<std::path::PathBuf> {
+    for folder in dir.ancestors() {
+        let dot = folder.join(".git");
+        if dot.is_dir() {
+            return Some(dot);
+        }
+        if let Ok(text) = std::fs::read_to_string(&dot) {
+            // A relative path is from the folder the file is in; an absolute one replaces it.
+            return text.trim().strip_prefix("gitdir: ").map(|path| folder.join(path));
+        }
+    }
+    None
+}
+
+/// A commit's full id: SHA-1 or SHA-256, in hex.
+fn is_sha(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// `git -C <dir> <args>`: its output, trimmed, or what it said went wrong.
 pub fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
     run_waiting(dir, args, TIMEOUT)
