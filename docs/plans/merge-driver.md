@@ -43,8 +43,9 @@ named per path in `.gitattributes` and defined, by command, in git config.
 - **The body, per section:** a section changed on one side only takes that side.
   - `## Work log`, `## Decisions` and `## Commands` are append-only lists: both sides' new lines
     are kept, ours first, then theirs, each once.
-  - `## Spec`, the title and anything else changed on both sides go to `git merge-file`
-    (a line-level three-way merge); lines changed on both sides are a true conflict.
+  - `## Spec`, the title and anything else changed on both sides go to `core::merge`, our
+    line-level three-way merge (the markdown pane's, M2.3); lines changed on both sides are a
+    true conflict.
 - **A file deleted on one side and edited on the other:** git decides, before any driver; that is
   a conflict, said as one.
 - **Anything unreadable** (a side is not a task file): the driver hands the file back to git's text
