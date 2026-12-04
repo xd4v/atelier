@@ -1,0 +1,3 @@
+# Atelier's own build tasks (crates/xtask): `cargo xtask bundle [--release]`.
+[alias]
+xtask = "run --quiet --locked --package xtask --"
