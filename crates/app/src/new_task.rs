@@ -388,7 +388,18 @@ impl Render for NewTaskSheet {
             .text_size(px(text::META))
             .text_color(colour::TEXT_SECONDARY)
             .child(format!("new task in {}", self.board))
-            .child(div().ml_auto().child(keymap::shown(Command::Cancel)));
+            // Escape closes it too.
+            .child(
+                crate::chrome::icon_button_sized(
+                    "new-task-close".into(),
+                    "new-task-close".into(),
+                    "icons/close.svg",
+                    layout::SHEET_CLOSE_ICON,
+                )
+                .ml_auto()
+                .mr(px(layout::SHEET_CLOSE_MARGIN))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SheetEvent::Close))),
+            );
         let body = div()
             .p(px(layout::SHEET_PAD))
             .flex()
