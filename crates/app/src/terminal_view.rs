@@ -335,6 +335,10 @@ impl TerminalView {
         if !self.focus.is_focused(window) {
             return;
         }
+        if let Some(bytes) = caret_key(&event.keystroke) {
+            self.send(bytes.to_vec());
+            return cx.stop_propagation();
+        }
         let Some((key, mods)) = terminal_key(&event.keystroke) else { return };
         let Some(bytes) = keys::encode(key, mods, self.modes) else { return };
         self.send(bytes);
@@ -1541,6 +1545,21 @@ fn blinks(focused: bool, window_active: bool, reduce_motion: bool, running: bool
 }
 
 /// The terminal key a keystroke names, if any. Command combinations are the app's shortcuts.
+/// ⌥← / ⌥→ and ⌘← / ⌘→ move the caret as they do in any Mac terminal (`keys::caret`), with only
+/// that modifier held: ⌥⌘← / ⌥⌘→ stay the space's (focus a pane).
+fn caret_key(keystroke: &Keystroke) -> Option<&'static [u8]> {
+    let held = keystroke.modifiers;
+    if held.shift || held.control || held.function {
+        return None;
+    }
+    let key = match keystroke.key.as_str() {
+        "left" => Key::Left,
+        "right" => Key::Right,
+        _ => return None,
+    };
+    keys::caret(key, held.alt, held.platform)
+}
+
 fn terminal_key(keystroke: &Keystroke) -> Option<(Key, Mods)> {
     let modifiers = keystroke.modifiers;
     if modifiers.platform {
@@ -1872,6 +1891,23 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_caret_keys_reach_the_program_past_the_app_s_bindings(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let cat = Some(("/bin/cat".into(), vec!["-v".to_string()]));
+            TerminalView::new(cat, None, HashMap::new(), window, cx)
+        });
+        cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
+        cx.simulate_keystrokes("alt-left alt-right cmd-left cmd-right enter");
+        // `cat -v` says each byte it read: ESC b, ESC f, ⌃A, ⌃E.
+        assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains("^[b^[f^A^E")), "{}", screen(&view, cx));
+    }
+
+    #[gpui::test]
     fn typing_reaches_the_program_and_its_output_reaches_the_screen(cx: &mut TestAppContext) {
         // A real program on a real PTY: its reader thread wakes the view from outside the scheduler.
         cx.executor().allow_parking();
@@ -2022,6 +2058,18 @@ mod tests {
         assert_eq!(key("ctrl-c"), Some((Key::Char('c'), Mods { ctrl: true, ..NONE })));
         assert_eq!(key("space"), Some((Key::Char(' '), NONE)));
         assert_eq!(key("a"), Some((Key::Char('a'), NONE)));
+    }
+
+    #[test]
+    fn the_caret_moves_as_in_any_mac_terminal() {
+        let caret = |text: &'static str| caret_key(&Keystroke::parse(text).unwrap());
+        assert_eq!(caret("alt-left"), Some(&b"\x1bb"[..]));
+        assert_eq!(caret("alt-right"), Some(&b"\x1bf"[..]));
+        assert_eq!(caret("cmd-left"), Some(&b"\x01"[..]));
+        assert_eq!(caret("cmd-right"), Some(&b"\x05"[..]));
+        for others in ["alt-cmd-left", "shift-alt-left", "ctrl-alt-left", "left", "alt-up"] {
+            assert_eq!(caret(others), None, "{others}");
+        }
     }
 
     #[test]

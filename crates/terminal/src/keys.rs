@@ -140,6 +140,19 @@ pub fn encode(key: Key, mods: Mods, modes: Modes) -> Option<Vec<u8>> {
     }
 }
 
+/// macOS's caret keys, as Terminal.app, iTerm, cmux and VS Code send them, which shells and
+/// programs like Claude Code and pi read: ⌥← / ⌥→ a word back and forward (`ESC b` / `ESC f`),
+/// ⌘← / ⌘→ the line's start and end (`⌃A` / `⌃E`). Only with that one modifier held.
+pub fn caret(key: Key, option: bool, command: bool) -> Option<&'static [u8]> {
+    match (key, option, command) {
+        (Key::Left, true, false) => Some(b"\x1bb"),
+        (Key::Right, true, false) => Some(b"\x1bf"),
+        (Key::Left, false, true) => Some(b"\x01"),
+        (Key::Right, false, true) => Some(b"\x05"),
+        _ => None,
+    }
+}
+
 /// The bytes a paste sends.
 pub fn paste(text: &str, modes: Modes) -> Vec<u8> {
     if modes.bracketed_paste {
@@ -239,6 +252,17 @@ mod tests {
 
     fn sends(key: Key, mods: Mods, modes: Modes) -> Option<String> {
         encode(key, mods, modes).map(|bytes| String::from_utf8(bytes).unwrap())
+    }
+
+    #[test]
+    fn the_caret_keys_are_macos_s() {
+        assert_eq!(caret(Key::Left, true, false), Some(&b"\x1bb"[..]), "a word back");
+        assert_eq!(caret(Key::Right, true, false), Some(&b"\x1bf"[..]), "a word forward");
+        assert_eq!(caret(Key::Left, false, true), Some(&b"\x01"[..]), "the line's start");
+        assert_eq!(caret(Key::Right, false, true), Some(&b"\x05"[..]), "the line's end");
+        assert_eq!(caret(Key::Left, true, true), None, "both held: the app's (focus a pane)");
+        assert_eq!(caret(Key::Up, true, false), None);
+        assert_eq!(caret(Key::Left, false, false), None);
     }
 
     #[test]
