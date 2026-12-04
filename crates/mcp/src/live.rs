@@ -20,6 +20,16 @@ pub struct App {
     pub pane: Option<PaneId>,
 }
 
+/// Tells the running app the agent wrote `path` of the vault at `root`, so its commit is the
+/// agent's (decisions.md §12). Without the app, or without its task or pane, nothing is said: the
+/// edit is committed all the same, as yours.
+pub fn wrote(app: Option<&App>, here: Option<&str>, root: &std::path::Path, path: &std::path::Path) {
+    let (Some(app), Some(task)) = (app, here.and_then(|here| TaskId::parse(here).ok())) else { return };
+    let (Some(pane), Ok(path)) = (app.pane, path.strip_prefix(root)) else { return };
+    let request = Request::Wrote { task, pane, path: path.to_string_lossy().into_owned() };
+    let _ = socket::call(&app.socket, &request, ANSWER_WAIT);
+}
+
 /// How long a request waits for the app beyond what it asks to wait for: its UI answers within 5 s.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 

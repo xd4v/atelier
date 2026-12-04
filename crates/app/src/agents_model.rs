@@ -1,7 +1,7 @@
 //! The agents the app has heard from (decisions.md §7), app-wide: what `atl status` reports over
 //! the socket, kept per live pane, for every surface that shows a dot.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::time::SystemTime;
 
 use atelier_core::agents::{Agents, Detail, Finished, Report, Reported, Running};
@@ -27,6 +27,9 @@ pub struct AgentsModel {
     agents: Agents,
     /// The panes open now: only they can have an agent.
     live: BTreeSet<(TaskId, PaneId)>,
+    /// The vault's files agents wrote through their tools, by path, with who: committed under
+    /// their name (decisions.md §12), forgotten once committed.
+    writes: HashMap<String, String>,
 }
 
 /// The app's one model of agents.
@@ -35,6 +38,18 @@ pub struct AgentsHandle(pub Entity<AgentsModel>);
 impl Global for AgentsHandle {}
 
 impl AgentsModel {
+    /// The vault's files agents wrote and are not committed yet, by path, with the agent's name.
+    pub fn writes(&self) -> &HashMap<String, String> {
+        &self.writes
+    }
+
+    /// Forgets the writes of `paths`: committed.
+    pub fn committed(&mut self, paths: &[String]) {
+        for path in paths {
+            self.writes.remove(path);
+        }
+    }
+
     pub fn agents(&self) -> &Agents {
         &self.agents
     }
@@ -111,12 +126,25 @@ impl AgentsModel {
     }
 
     /// Answers what the socket asked of the app's state.
-    fn answer(&mut self, request: &Request, cx: &mut Context<Self>) -> Response {
+    pub(crate) fn answer(&mut self, request: &Request, cx: &mut Context<Self>) -> Response {
         match request {
             Request::Status { task, pane, report, detail } => {
                 self.report_with(task, *pane, *report, detail.clone(), SystemTime::now(), cx)
             }
             Request::Ping => Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }),
+            Request::Wrote { task, pane, path } => {
+                if !self.live.contains(&(task.clone(), *pane)) {
+                    return Err(Refusal::failed(format!("no pane {} of {task} is open in this Atelier", pane.0)));
+                }
+                // Its harness's name, as everywhere; an agent that never said what it is, `agent`.
+                let harness = self.agents.of_pane(task, *pane).and_then(|agent| agent.harness.clone());
+                let name = harness.map_or_else(
+                    || "agent".to_string(),
+                    |name| atelier_core::agents::Harness::parse(&name).map_or(name, |known| known.title().to_string()),
+                );
+                self.writes.insert(path.clone(), name);
+                Ok(Reply::Noted)
+            }
             _ => Err(Refusal::new(Code::Unknown, "not a request of agents' states")),
         }
     }
@@ -131,10 +159,12 @@ pub fn serve(socket: &AppSocket, agents: Entity<AgentsModel>, cx: &mut App) {
         while wakeup.wait().await {
             for asked in inbox.take() {
                 match asked.request() {
-                    Request::Status { .. } | Request::Ping => agents.update(cx, |agents, cx| {
-                        let response = agents.answer(asked.request(), cx);
-                        asked.answer(response);
-                    }),
+                    Request::Status { .. } | Request::Ping | Request::Wrote { .. } => {
+                        agents.update(cx, |agents, cx| {
+                            let response = agents.answer(asked.request(), cx);
+                            asked.answer(response);
+                        })
+                    }
                     // What runs in a task's space: the window's.
                     _ => {
                         let (request, answer) = asked.into_parts();
@@ -165,6 +195,22 @@ mod tests {
 
     fn task() -> TaskId {
         TaskId::parse("fix-auth").unwrap()
+    }
+
+    #[gpui::test]
+    fn what_an_agent_wrote_is_kept_under_its_name_until_committed(cx: &mut TestAppContext) {
+        let model = cx.new(|_| AgentsModel::default());
+        model.update(cx, |model, cx| {
+            let wrote = |path: &str| Request::Wrote { task: task(), pane: PaneId(1), path: path.into() };
+            assert!(model.answer(&wrote("boards/b/x.md"), cx).is_err(), "no such pane open");
+            model.opened(&task(), PaneId(1));
+            let claude = atelier_core::agents::Detail { harness: Some("claude".into()), ..Default::default() };
+            model.report_with(&task(), PaneId(1), Report::Working, claude, SystemTime::now(), cx).unwrap();
+            assert_eq!(model.answer(&wrote("boards/b/x.md"), cx), Ok(Reply::Noted));
+            assert_eq!(model.writes().get("boards/b/x.md").map(String::as_str), Some("Claude Code"));
+            model.committed(&["boards/b/x.md".to_string()]);
+            assert!(model.writes().is_empty());
+        });
     }
 
     #[gpui::test]

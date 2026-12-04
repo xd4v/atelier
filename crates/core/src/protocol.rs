@@ -41,6 +41,9 @@ pub enum Request {
     ClosePane { task: TaskId, caller: Option<PaneId>, pane: PaneId },
     /// Starts a task's space if it is not running (MCP `open_space`). Answered `Said`: its panes.
     OpenSpace { task: TaskId },
+    /// An agent wrote `path` of the vault (relative to it) through its MCP tools, from `pane` of
+    /// `task`: its edit, to be committed under its name (decisions.md §12). Answered `Noted`.
+    Wrote { task: TaskId, pane: PaneId, path: String },
 }
 
 /// What the app answers when it can.
@@ -142,6 +145,10 @@ impl Request {
             Request::OpenSpace { task } => {
                 fields.extend([("kind", Json::str("open_space")), ("task", Json::str(task.as_str()))]);
             }
+            Request::Wrote { task, pane, path } => {
+                fields.extend([("kind", Json::str("wrote")), ("task", Json::str(task.as_str()))]);
+                fields.extend([("pane", pane_json(*pane)), ("path", Json::str(path))]);
+            }
         }
         format!("{}\n", Json::object(fields))
     }
@@ -187,6 +194,7 @@ impl Request {
             }),
             "close_pane" => Ok(Request::ClosePane { task: task()?, caller: pane("caller").ok(), pane: pane("pane")? }),
             "open_space" => Ok(Request::OpenSpace { task: task()? }),
+            "wrote" => Ok(Request::Wrote { task: task()?, pane: pane("pane")?, path: text("path")?.to_string() }),
             "status" => {
                 let task = TaskId::parse(text("task")?).map_err(|e| malformed(&e.to_string()))?;
                 let pane = json.get("pane").and_then(Json::as_i64).and_then(|pane| u64::try_from(pane).ok());
@@ -342,6 +350,7 @@ mod tests {
             Request::OpenPane { task: task(), caller: None, down: false, cwd: None },
             Request::ClosePane { task: task(), caller: Some(PaneId(0)), pane: PaneId(3) },
             Request::OpenSpace { task: task() },
+            Request::Wrote { task: task(), pane: PaneId(2), path: "boards/core/fix-auth.md".into() },
         ];
         for request in requests {
             let line = request.to_line();

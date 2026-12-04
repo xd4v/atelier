@@ -39,6 +39,8 @@ pub enum Change {
 pub struct Done {
     pub out: String,
     pub problems: Option<String>,
+    /// The file of the vault it wrote, if it wrote one.
+    pub wrote: Option<std::path::PathBuf>,
 }
 
 /// Does `action` to the vault at `root`, today being `today` (`YYYY-MM-DD`): its answer as text,
@@ -57,11 +59,13 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
         Err(e) => return Err(format!("cannot read the vault at {}: {e}", root.display())),
     };
     let problems = output::problems(&vault);
+    let mut wrote = None;
     let out = match action {
         Action::BoardList => output::boards(&vault, json),
         Action::BoardNew { name, columns } => {
             let (path, columns) =
                 ops::create_board(root, &vault, &name, columns.as_deref()).map_err(|e| e.to_string())?;
+            wrote = Some(path.clone());
             output::created_board(&name, &columns, &path, json)
         }
         Action::TaskList { board, status } => output::tasks(&vault, board.as_deref(), status.as_deref(), json)
@@ -77,6 +81,7 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                 repos: &[],
             };
             let (id, path) = ops::create_task(root, &vault, &new).map_err(|e| e.to_string())?;
+            wrote = Some(path.clone());
             let task = Task::load(&path).map_err(|e| e.to_string())?;
             output::created_task(&board, &id, task.status().unwrap_or_default(), &path, json)
         }
@@ -90,6 +95,7 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
             let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
             let moved = ops::move_task(root, &vault, &task, &status).map_err(|e| e.to_string())?;
             let path = ops::task_path(root, board.name(), &summary.id);
+            wrote = Some(path.clone());
             output::changed("moved", board.name(), &summary.id, &path, &moved, json)
         }
         Action::TaskEdit { task, edits } => {
@@ -108,8 +114,9 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                 .collect::<Result<Vec<_>, String>>()?;
             let edited = ops::edit_task(root, &vault, &task, &edits).map_err(|e| e.to_string())?;
             let path = ops::task_path(root, board.name(), &summary.id);
+            wrote = Some(path.clone());
             output::changed("edited", board.name(), &summary.id, &path, &edited, json)
         }
     };
-    Ok(Done { out, problems })
+    Ok(Done { out, problems, wrote })
 }

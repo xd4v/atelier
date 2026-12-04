@@ -299,6 +299,27 @@ fn done(path: &std::path::Path) {
 }
 
 #[test]
+fn what_an_agent_writes_is_told_to_the_app_to_commit_under_its_name() {
+    use atelier_core::protocol::{Reply, Request};
+    use atelier_core::space::PaneId;
+    use atelier_core::task::TaskId;
+    let vault = Vault::new();
+    let (path, heard) = fake_app("wrote", vec![Ok(Reply::Noted)]);
+    let mut server = vault.server(Some("fix-auth")).with_app(path.clone(), Some(PaneId(2)));
+    let (failed, said) = call(&mut server, "update_task", r#"{"status":"todo"}"#);
+    assert!(!failed, "{said}");
+    // Reading writes nothing, and says nothing.
+    let (failed, _) = call(&mut server, "get_task", "{}");
+    assert!(!failed);
+    done(&path);
+    let task = TaskId::parse("fix-auth").unwrap();
+    assert_eq!(
+        heard.join().unwrap(),
+        [Request::Wrote { task, pane: PaneId(2), path: "boards/core/fix-auth.md".into() }]
+    );
+}
+
+#[test]
 fn an_agent_runs_a_command_beside_its_pane_and_waits_for_it() {
     use atelier_core::protocol::{Reply, Request};
     use atelier_core::space::PaneId;

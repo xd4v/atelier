@@ -37,6 +37,10 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         }
     };
     let model = cx.new(|cx| VaultModel::new(root.to_path_buf(), vault, cx));
+    // The vault's changes committed as they settle (decisions.md §12); held by the status bar,
+    // which says what could not be.
+    let committer = cx.new(|cx| crate::vault_git::Committer::new(model.clone(), cx));
+    cx.observe(&committer, |_, _, cx| cx.notify()).detach();
     let machine = crate::workspace::Machine::here(root);
     let workspace = cx.new(|cx| Workspace::new(model.clone(), machine, start, window, cx));
     // What agents ask of their tasks' spaces over the socket comes to this window.
@@ -111,7 +115,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         let folder = here.and_then(|task| workspace.read(cx).folder(&task).cloned().map(|folder| (task, folder)));
         let folder_errors: Vec<SharedString> =
             folder.iter().flat_map(|(_, folder)| folder.errors.iter().cloned().map(SharedString::from)).collect();
-        let said = [vault.trouble(), vault.problems(), workspace.read(cx).trouble()]
+        let said = [vault.trouble(), vault.problems(), workspace.read(cx).trouble(), committer.read(cx).trouble()]
             .into_iter()
             .chain([space.and_then(|space| space.read(cx).trouble(cx))])
             .flatten()

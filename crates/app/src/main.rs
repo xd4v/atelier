@@ -28,6 +28,7 @@ mod terminal_view;
 mod test_support;
 mod theme;
 mod trash;
+mod vault_git;
 mod vault_model;
 mod window;
 mod workspace;

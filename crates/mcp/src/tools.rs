@@ -126,9 +126,14 @@ pub(crate) fn call(
     let arguments = params.and_then(|params| params.get("arguments")).unwrap_or(&empty);
     let done = taken(tool, arguments).and_then(|()| match live::TOOLS.iter().any(|live| live.name == name) {
         true => live::call(name, arguments, here, app).map(|said| (said, None)),
-        false => action(name, arguments, here)
-            .and_then(|action| actions::perform(root, action, true, today))
-            .map(|done| (done.out, done.problems)),
+        false => {
+            action(name, arguments, here).and_then(|action| actions::perform(root, action, true, today)).map(|done| {
+                if let Some(wrote) = &done.wrote {
+                    crate::live::wrote(app, here, root, wrote);
+                }
+                (done.out, done.problems)
+            })
+        }
     });
     Ok(match done {
         Ok((out, problems)) => {
