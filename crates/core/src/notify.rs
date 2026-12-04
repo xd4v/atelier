@@ -25,6 +25,8 @@ pub enum Kind {
     Question,
     /// An agent finished the task and put it in review.
     SignOff,
+    /// An agent's turn is over elsewhere: yours to look (David, 4 December 2026).
+    Finished,
 }
 
 /// A banner's one button, the one that opens the right place.
@@ -73,7 +75,7 @@ pub struct Banner {
 impl Banner {
     pub fn action(&self) -> Action {
         match self.kind {
-            Kind::Stopped | Kind::Permission => Action::OpenTask,
+            Kind::Stopped | Kind::Permission | Kind::Finished => Action::OpenTask,
             Kind::Question => Action::Answer,
             Kind::SignOff => Action::Review,
         }
@@ -89,9 +91,9 @@ pub struct Stopped {
 }
 
 /// What waits on you in `vault`, one banner per task, its most urgent: a sign-off stopped, an
-/// agent asking permission, then a question, then a task an agent finished into review that you
-/// have not seen yet. Working, done elsewhere or idle never notify. `card` says a task's code
-/// (`+184 −22`).
+/// agent asking permission, then a question, then a task an agent finished into review, then an
+/// agent's turn over elsewhere; of these last two, only what you have not seen yet. Working, seen
+/// or idle never notify. `card` says a task's code (`+184 −22`).
 pub fn banners(
     vault: &Vault,
     agents: &Agents,
@@ -127,6 +129,11 @@ pub fn banners(
                 let finished = format!("{who} finished");
                 let body = card(task).map_or(finished.clone(), |code| format!("{finished} \u{b7} {code}"));
                 (Kind::SignOff, "Ready to sign off".into(), body)
+            }
+            Report::Done if !agent.seen => {
+                let over = "its turn is over".to_string();
+                let body = card(task).map_or(over.clone(), |code| format!("{over} \u{b7} {code}"));
+                (Kind::Finished, format!("{who} finished"), body)
             }
             Report::Working | Report::Done => continue,
         };
@@ -309,11 +316,24 @@ mod tests {
                 ),
                 ("task-store", "pi has a question", "monom-core \u{b7} task-store", "SQLite, or keep JSON files?"),
             ],
-            "done elsewhere, or finished and seen, says nothing"
+            "a stopped sign-off before the turn over in it; finished and seen says nothing"
         );
         let actions: Vec<_> = banners.iter().map(Banner::action).collect();
         assert_eq!(actions, [Action::OpenTask, Action::Review, Action::OpenTask, Action::Answer]);
         assert_eq!((banners[0].pane, banners[0].since), (Some(PaneId(1)), at(2)), "where it waits, since when");
+    }
+
+    #[test]
+    fn a_turn_over_you_have_not_seen_says_so_in_any_column() {
+        // David, 4 December 2026: blue is unread in every column, so the banner follows it.
+        let banners = banners(&vault(), &agents(), &[], |task| (task.as_str() == "shortcuts").then(|| "+3".into()));
+        let shortcuts = banners.iter().find(|banner| banner.task.as_str() == "shortcuts").expect("its banner");
+        assert_eq!(
+            said(shortcuts),
+            ("shortcuts", "Codex finished", "monom-core \u{b7} shortcuts", "its turn is over \u{b7} +3")
+        );
+        assert_eq!((shortcuts.kind, shortcuts.action()), (Kind::Finished, Action::OpenTask));
+        assert!(banners.iter().all(|banner| banner.task.as_str() != "exit-codes"), "seen: nothing");
     }
 
     #[test]
