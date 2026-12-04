@@ -549,6 +549,8 @@ impl Workspace {
     }
 
     /// Shows how the task's folder stands once a link or a clone is done, or why it failed.
+    /// A clone linked for a task, and its folder made again: how it stands now, or why it could
+    /// not be. Every open vault follows the clone from now, as clones are this Mac's, not a vault's.
     fn after_folder_job(&mut self, task: TaskId, job: Task<Result<Folder, String>>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let done = job.await;
@@ -556,6 +558,7 @@ impl Workspace {
                 match done {
                     Ok(folder) => {
                         workspace.folders.insert(task, folder);
+                        crate::vaults::clones_changed(cx);
                     }
                     Err(why) => {
                         let folder = workspace.folders.entry(task).or_default();

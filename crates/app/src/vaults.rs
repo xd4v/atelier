@@ -340,6 +340,17 @@ pub fn open_others(cx: &mut App) {
 }
 
 /// The open vault at `root`'s code state, its git: for what has the folder and not the vault.
+/// This Mac's clones changed (one linked, for any vault): each open vault follows them from now.
+pub fn clones_changed(cx: &mut App) {
+    let codes: Vec<Entity<CodeModel>> = cx
+        .try_global::<Vaults>()
+        .map(|vaults| vaults.all().iter().map(|open| open.code.clone()).collect())
+        .unwrap_or_default();
+    for code in codes {
+        code.update(cx, |code, cx| code.clones_changed(cx));
+    }
+}
+
 pub fn code(root: &Path, cx: &App) -> Option<Entity<CodeModel>> {
     let vaults = cx.try_global::<Vaults>()?;
     vaults.find(root).and_then(|index| vaults.get(index)).map(|open| open.code.clone())

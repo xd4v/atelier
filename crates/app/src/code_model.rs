@@ -16,6 +16,9 @@ use gpui::{Context, SharedString, Task};
 
 pub struct CodeModel {
     work: PathBuf,
+    /// The work folder as given, and this Mac's clones list: what following starts from.
+    wanted: PathBuf,
+    clones: PathBuf,
     code: HashMap<TaskId, Vec<RepoCode>>,
     /// Each task's folder holding worktrees, as last found.
     folders: HashMap<TaskId, PathBuf>,
@@ -34,8 +37,34 @@ pub struct CodeModel {
 impl CodeModel {
     /// Follows the worktrees under `work`, and the refs of the clones in `clones` (repos.json).
     pub fn new(work: PathBuf, clones: PathBuf, cx: &mut Context<Self>) -> CodeModel {
-        // The disk first, off the UI thread: the work folder made (watched from launch, even
-        // before its first task folder), the real paths file events name, the clones known.
+        let model = CodeModel {
+            work: PathBuf::new(),
+            wanted: work,
+            clones,
+            code: HashMap::new(),
+            folders: HashMap::new(),
+            dirty: HashSet::new(),
+            all: false,
+            burst: None,
+            reading: false,
+            trouble: None,
+            _timer: None,
+            _follow: None,
+            _watchers: Vec::new(),
+        };
+        model.start(cx);
+        model
+    }
+
+    /// This Mac's clones changed (one linked): their git folders followed from now.
+    pub fn clones_changed(&mut self, cx: &mut Context<Self>) {
+        self.start(cx);
+    }
+
+    /// The disk first, off the UI thread: the work folder made (watched from launch, even before
+    /// its first task folder), the real paths file events name, the clones known; then followed.
+    fn start(&self, cx: &mut Context<Self>) {
+        let (work, clones) = (self.wanted.clone(), self.clones.clone());
         let found = cx.background_executor().spawn(async move {
             let made = std::fs::create_dir_all(&work);
             let work = work.canonicalize().unwrap_or(work);
@@ -53,19 +82,6 @@ impl CodeModel {
             let _ = this.update(cx, |model, cx| model.follow(unmade, work, gits, cx));
         })
         .detach();
-        CodeModel {
-            work: PathBuf::new(),
-            code: HashMap::new(),
-            folders: HashMap::new(),
-            dirty: HashSet::new(),
-            all: false,
-            burst: None,
-            reading: false,
-            trouble: None,
-            _timer: None,
-            _follow: None,
-            _watchers: Vec::new(),
-        }
     }
 
     /// Follows the work folder and the clones' git folders, then reads every task's code.
@@ -279,6 +295,27 @@ mod tests {
         assert!(until(cx, |cx| model.read_with(cx, |model, _| model.trouble().is_some())));
         let said = model.read_with(cx, |model, _| model.trouble()).unwrap();
         assert!(said.contains("code is not followed"), "{said}");
+    }
+
+    #[gpui::test]
+    fn a_clone_linked_after_launch_is_followed_from_then(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (dir, clone, work, _tree) = worktree();
+        let clones = dir.0.join("repos.json");
+        std::fs::remove_file(&clones).unwrap();
+        let model = cx.new(|cx| CodeModel::new(work, clones.clone(), cx));
+        let task = TaskId::parse("drag-cards").unwrap();
+        let words = |cx: &mut TestAppContext| model.read_with(cx, |model, _| status_words(model.of(&task)));
+        assert!(until(cx, |cx| words(cx) == ["task/drag-cards"]), "{:?}", words(cx));
+        // Linked now, as a task's space links a clone it finds or makes.
+        let known = [("github.com/o/api".to_string(), clone.clone())].into();
+        atelier_core::task_folder::save_clones(&clones, &known).unwrap();
+        model.update(cx, |model, cx| model.clones_changed(cx));
+        cx.run_until_parked();
+        std::fs::write(clone.join("c.rs"), "main's\n").unwrap();
+        git(&clone, &["add", "."]);
+        git(&clone, &["commit", "-q", "-m", "main moves"]);
+        assert!(until(cx, |cx| words(cx) == ["task/drag-cards \u{b7} 1 behind main"]), "{:?}", words(cx));
     }
 
     #[gpui::test]
