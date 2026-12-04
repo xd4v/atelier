@@ -16,8 +16,8 @@ impl History {
     /// A window opening at `place`; a space or a sign-off opened at launch has its `board`
     /// behind it.
     pub fn new(place: Location, board: Option<String>) -> History {
-        match (place.task(), board) {
-            (Some(_), Some(board)) => History { places: vec![Location::Board(board), place], at: 1 },
+        match (place.behind_a_board(), board) {
+            (true, Some(board)) => History { places: vec![Location::Board(board), place], at: 1 },
             _ => History { places: vec![place], at: 0 },
         }
     }
@@ -100,6 +100,8 @@ mod tests {
         let mut history = History::new(signing.clone(), Some("core".into()));
         assert_eq!(history.current(), &signing);
         assert_eq!(history.back(ALL), Some(&board("core")), "a sign-off too");
+        let mut editing = History::new(Location::BoardFile("core".into()), Some("core".into()));
+        assert_eq!(editing.back(ALL), Some(&board("core")), "a board's file, its board");
     }
 
     #[test]

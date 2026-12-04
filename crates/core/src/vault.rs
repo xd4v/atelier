@@ -570,7 +570,8 @@ impl Board {
     }
 }
 
-pub(crate) fn config_path(board: &str) -> PathBuf {
+/// Where a board's `board.yml` is, relative to the vault root.
+pub fn config_path(board: &str) -> PathBuf {
     Path::new("boards").join(board).join("board.yml")
 }
 
