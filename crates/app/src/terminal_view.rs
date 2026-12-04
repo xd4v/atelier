@@ -236,6 +236,8 @@ impl TerminalView {
                         for command in ended {
                             cx.emit(CommandEnded(command));
                         }
+                        // And what runs now, for its task: a tab out of view is never painted.
+                        view.check_running(cx);
                         cx.notify();
                     });
                     if woken.is_err() {
