@@ -267,3 +267,20 @@ fn a_repo_that_looks_like_an_option_is_never_one() {
     assert!(clone_into(&evil, &dir.0).is_err());
     assert!(!marker.exists(), "nothing ran");
 }
+
+#[test]
+fn a_folder_on_this_mac_is_linked_as_the_repo_its_origin_names() {
+    let dir = TempDir::new();
+    let clones = dir.0.join("repos.json");
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    assert_eq!(atelier_core::task_folder::link_folder(&clones, &api).as_deref(), Ok("github.com/org/api"));
+    assert_eq!(load_clones(&clones).unwrap().get("github.com/org/api"), Some(&api), "known to this Mac from now");
+    let plain = dir.0.join("notes");
+    std::fs::create_dir_all(&plain).unwrap();
+    git(&plain, &["init", "-q"]);
+    let said = atelier_core::task_folder::link_folder(&clones, &plain).unwrap_err();
+    assert!(said.contains("no remote"), "{said}");
+    let odd = clone(&dir.0, "odd", "/somewhere/on/disk");
+    let said = atelier_core::task_folder::link_folder(&clones, &odd).unwrap_err();
+    assert!(said.contains("/somewhere/on/disk"), "an origin that is no address, said: {said}");
+}

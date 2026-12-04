@@ -227,6 +227,18 @@ fn default_base(clone: &Path) -> String {
 }
 
 /// Remembers `folder` as this machine's clone of `repo`, once its `origin` says it is that repo.
+/// A folder on this Mac, as the repo its `origin` names: linked as this Mac's clone of it, its
+/// name returned (`github.com/org/api`). A folder with no remote, or one whose origin is no
+/// address (a path on disk), is said.
+pub fn link_folder(clones_path: &Path, folder: &Path) -> Result<String, String> {
+    let origin = git::run(folder, &["remote", "get-url", "origin"])
+        .map_err(|_| format!("{} has no remote: a task names a repo by its address", folder.display()))?;
+    let repo = normalize_with(&origin, ssh_alias)
+        .ok_or_else(|| format!("{}'s origin, {origin}, is not an address a task can name", folder.display()))?;
+    link(clones_path, &repo, folder)?;
+    Ok(repo)
+}
+
 pub fn link(clones_path: &Path, repo: &str, folder: &Path) -> Result<(), String> {
     let is = origin_of(folder)?;
     if is != repo {
