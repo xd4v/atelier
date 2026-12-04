@@ -11,6 +11,7 @@ pub mod date;
 pub mod fs;
 pub mod git;
 pub mod history;
+pub mod hooks;
 pub mod json;
 pub mod merge;
 pub mod ops;
