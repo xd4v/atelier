@@ -22,7 +22,7 @@ use gpui::{
     Styled, Subscription, Window, actions, canvas, deferred, div, prelude::FluentBuilder, px, relative, svg,
 };
 
-use crate::agents_model::{AgentCommand, AgentsHandle};
+use crate::agents_model::{AgentCommand, AgentsModel};
 use crate::dot::{DotState, dot};
 use crate::menu;
 use crate::pane::Face;
@@ -295,7 +295,8 @@ impl SpaceView {
     ) -> SpaceView {
         let task = store.task.clone();
         let mut space = SpaceView::empty(program, cx);
-        if let Some(agents) = cx.try_global::<AgentsHandle>().map(|handle| handle.0.clone()) {
+        {
+            let agents = model.read(cx).agents().clone();
             space._agents = Some(cx.observe_in(&agents, window, |space, _, window, cx| space.show_agents(window, cx)));
             space._agent_commands = Some(cx.subscribe(&agents, |space, _, said: &AgentCommand, cx| match said {
                 AgentCommand::Started { task, pane, cwd } if space.task.as_ref() == Some(task) => {
@@ -1015,6 +1016,11 @@ impl SpaceView {
         self.layout.shown().into_iter().filter(|pane| self.panes.contains_key(pane)).collect()
     }
 
+    /// The agents of this space's vault (a space with no task has no vault).
+    fn agents_model(&self, cx: &App) -> Option<Entity<AgentsModel>> {
+        self.model.as_ref().map(|model| model.read(cx).agents().clone())
+    }
+
     /// The focused pane's terminal, which takes the keyboard.
     pub fn focused_terminal(&self) -> Option<&Entity<TerminalView>> {
         self.panes.get(&self.layout.focused())
@@ -1027,8 +1033,7 @@ impl SpaceView {
         let mut env = self.env.clone();
         // Which pane it is: `atl status` from its agent's hooks names it.
         env.insert(PANE_ENV.to_string(), pane.0.to_string());
-        if let (Some(task), Some(agents)) = (&self.task, cx.try_global::<AgentsHandle>()) {
-            let agents = agents.0.clone();
+        if let (Some(task), Some(agents)) = (&self.task, self.agents_model(cx)) {
             agents.update(cx, |agents, _| agents.opened(task, pane));
         }
         let text_size = self.text_size;
@@ -1075,21 +1080,18 @@ impl SpaceView {
                 // Its shell is back at its prompt: the agent it ran (`claude`, `pi`) has quit, and
                 // is not brought back. What an agent runs itself never reaches this shell.
                 space.agents.remove(&pane);
-                if let (Some(task), Some(agents)) = (space.task.clone(), cx.try_global::<AgentsHandle>()) {
-                    let agents = agents.0.clone();
+                if let (Some(task), Some(agents)) = (space.task.clone(), space.agents_model(cx)) {
                     agents.update(cx, |agents, cx| agents.quit(&task, pane, cx));
                 }
             }),
             cx.subscribe(&terminal, move |space, _, _: &Interrupted, cx| space.interrupted(pane, cx)),
             cx.subscribe(&terminal, move |space, _, changed: &RunningChanged, cx| {
-                if let (Some(task), Some(agents)) = (space.task.clone(), cx.try_global::<AgentsHandle>()) {
-                    let agents = agents.0.clone();
+                if let (Some(task), Some(agents)) = (space.task.clone(), space.agents_model(cx)) {
                     agents.update(cx, |agents, cx| agents.set_running(&task, pane, changed.0.clone(), cx));
                 }
             }),
             cx.subscribe(&terminal, move |space, _, _: &Answered, cx| {
-                if let (Some(task), Some(agents)) = (space.task.clone(), cx.try_global::<AgentsHandle>()) {
-                    let agents = agents.0.clone();
+                if let (Some(task), Some(agents)) = (space.task.clone(), space.agents_model(cx)) {
                     agents.update(cx, |agents, cx| agents.answered(&task, pane, std::time::SystemTime::now(), cx));
                 }
             }),
@@ -1108,16 +1110,15 @@ impl SpaceView {
 
     /// A pane's program is gone (it ended, or its pane closed): so is its agent.
     fn agent_gone(&self, pane: PaneId, cx: &mut Context<Self>) {
-        if let (Some(task), Some(agents)) = (&self.task, cx.try_global::<AgentsHandle>()) {
-            let agents = agents.0.clone();
+        if let (Some(task), Some(agents)) = (&self.task, self.agents_model(cx)) {
             agents.update(cx, |agents, cx| agents.closed(task, pane, cx));
         }
     }
 
     /// Tells each terminal what its pane's agent last said, for its header.
     fn show_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(task), Some(agents)) = (&self.task, cx.try_global::<AgentsHandle>()) else { return };
-        let agents = agents.0.read(cx).agents();
+        let (Some(task), Some(agents)) = (&self.task, self.agents_model(cx)) else { return };
+        let agents = agents.read(cx).agents();
         let shown: Vec<_> = self
             .panes
             .iter()
@@ -1182,8 +1183,7 @@ impl SpaceView {
         if let Some(terminal) = self.panes.get(&pane) {
             terminal.update(cx, |terminal, _| terminal.type_into(&format!("{command}\r")));
         }
-        if let (Some(task), Some(agents)) = (self.task.clone(), cx.try_global::<AgentsHandle>()) {
-            let agents = agents.0.clone();
+        if let (Some(task), Some(agents)) = (self.task.clone(), self.agents_model(cx)) {
             let detail = Detail {
                 harness: Some(agent.harness.clone()),
                 session: Some(agent.session.clone()),
@@ -2721,9 +2721,8 @@ mod tests {
     #[gpui::test]
     fn an_agent_in_a_hidden_tab_turns_its_tab_blue_within_a_frame(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
         let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let agents = space.read_with(cx, |space, cx| space.agents_model(cx)).unwrap();
         cx.simulate_keystrokes("ctrl-1 cmd-t cmd-t");
         settle(cx);
         let hidden = strips(&space, cx)[0][1];
@@ -2792,12 +2791,11 @@ mod tests {
     fn a_pane_s_agent_knows_its_pane_and_goes_when_the_pane_closes(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         with_keymap(cx);
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
         let program = Some(("/bin/sh".to_string(), vec!["-c".into(), "echo \"pane=$ATELIER_PANE\"; exec cat".into()]));
         let store = Store { vault: vault.0.clone(), task: task() };
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
         let model = model(cx, &vault.0);
+        let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
             SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
         });
@@ -2864,12 +2862,11 @@ mod tests {
         space_file::save(&vault.0, &task(), &SavedSpace { layout: Layout::default(), panes: Default::default() })
             .unwrap();
         with_keymap(cx);
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
         let program = Some(("/bin/sh".to_string(), vec!["-c".into(), "sleep 0.3".into()]));
         let store = Store { vault: vault.0.clone(), task: task() };
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
         let model = model(cx, &vault.0);
+        let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
             SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
         });
@@ -2895,14 +2892,13 @@ mod tests {
     fn an_agent_ends_with_the_command_it_ran_in_and_is_not_resumed(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         with_keymap(cx);
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
         // A shell running `pi` until it quits, then back at its prompt.
         let script = "printf '\\033]133;C;cmdline_url=pi\\007'; sleep 0.5; printf '\\033]133;D;0\\007'; sleep 30";
         let program = Some(("/bin/sh".to_string(), vec!["-c".into(), script.into()]));
         let store = Store { vault: vault.0.clone(), task: task() };
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
         let model = model(cx, &vault.0);
+        let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
             SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
         });
@@ -2961,11 +2957,10 @@ mod tests {
         let saved = SavedSpace { layout: Layout::default(), panes: [(PaneId(0), pane)].into() };
         space_file::save(&vault.0, &task(), &saved).unwrap();
         let program = with_keymap(cx);
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
         let store = Store { vault: vault.0.clone(), task: task() };
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
         let model = model(cx, &vault.0);
+        let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
             SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
         });
@@ -2988,13 +2983,12 @@ mod tests {
     fn a_command_running_in_a_pane_reaches_its_task(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         with_keymap(cx);
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
         let script = "printf '\\033]133;C;cmdline_url=cargo%%20test\\007'; sleep 5";
         let program = Some(("/bin/sh".to_string(), vec!["-c".into(), script.into()]));
         let store = Store { vault: vault.0.clone(), task: task() };
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
         let model = model(cx, &vault.0);
+        let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (_space, cx) = cx.add_window_view(move |window, cx| {
             SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
         });
@@ -3019,13 +3013,12 @@ mod tests {
         let panes = [(file, SavedPane { task_file: true, ..SavedPane::default() })].into();
         space_file::save(&vault.0, &task(), &SavedSpace { layout, panes }).unwrap();
         with_keymap(cx);
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
         let script = "printf '\\033]133;C;cmdline_url=cargo%%20test\\007'; sleep 5";
         let program = Some(("/bin/sh".to_string(), vec!["-c".into(), script.into()]));
         let store = Store { vault: vault.0.clone(), task: task() };
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
         let model = model(cx, &vault.0);
+        let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
             SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
         });
@@ -3607,12 +3600,11 @@ mod tests {
     ) -> (Entity<SpaceView>, Entity<crate::agents_model::AgentsModel>, &'a mut VisualTestContext) {
         cx.executor().allow_parking();
         with_keymap(cx);
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
         let program = Some(("/bin/sh".to_string(), vec!["-c".into(), crate::test_support::MARKING_SHELL.into()]));
         let store = Store { vault: vault.0.clone(), task: task() };
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
         let model = model(cx, &vault.0);
+        let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
             SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
         });

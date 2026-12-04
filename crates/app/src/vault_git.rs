@@ -13,18 +13,15 @@ use atelier_core::sync::{self, Phase, Said};
 use atelier_terminal::wakeup::Wakeup;
 use gpui::{Context, Entity, SharedString, Subscription, Task};
 
-use crate::agents_model::AgentsHandle;
+use crate::agents_model::AgentsModel;
 use crate::vault_model::{VaultChanged, VaultModel};
 
 gpui::actions!(vault_git, [SyncNow]);
 
-/// The vault's git, for what asks it from elsewhere ("Sync now").
-pub struct GitHandle(pub Entity<Committer>);
-
-impl gpui::Global for GitHandle {}
-
 pub struct Committer {
     root: PathBuf,
+    /// Its vault's agents: their writes are committed under their names.
+    agents: Entity<AgentsModel>,
     /// The first and last change of the burst waiting to be committed, if one waits.
     burst: Option<(Instant, Instant)>,
     /// A job running (a commit, then a sync): one at a time; a change meanwhile makes another
@@ -50,14 +47,13 @@ impl Committer {
     /// Commits the vault `model` holds as it changes; what waits from before (a change made while
     /// the app was closed) too, once it settles.
     pub fn new(model: Entity<VaultModel>, cx: &mut Context<Self>) -> Committer {
-        let root = model.read(cx).root().to_path_buf();
+        let (root, agents) = (model.read(cx).root().to_path_buf(), model.read(cx).agents().clone());
         let changes = cx.subscribe(&model, |committer, _, _: &VaultChanged, cx| committer.changed(cx));
         // Quitting commits what waits, as quitting saves a space: waited for, off the UI thread.
         cx.on_app_quit(|committer, cx| {
             let root = committer.root.clone();
             let waiting = committer.burst.take().is_some();
-            let writes =
-                cx.try_global::<AgentsHandle>().map(|agents| agents.0.read(cx).writes().clone()).unwrap_or_default();
+            let writes = committer.agents.read(cx).writes().clone();
             cx.background_executor().spawn(async move {
                 // Quitting, nothing can be shown: what fails stays uncommitted in the vault, and the
                 // next launch commits it, or says why.
@@ -78,6 +74,7 @@ impl Committer {
         });
         let mut committer = Committer {
             root,
+            agents,
             burst: None,
             busy: false,
             again: false,
@@ -187,8 +184,7 @@ impl Committer {
         }
         self.burst = None;
         self.busy = true;
-        let writes =
-            cx.try_global::<AgentsHandle>().map(|agents| agents.0.read(cx).writes().clone()).unwrap_or_default();
+        let writes = self.agents.read(cx).writes().clone();
         let root = self.root.clone();
         let phase = Arc::new(Mutex::new(None));
         let woken = Wakeup::new();
@@ -242,9 +238,7 @@ impl Committer {
         match committed {
             Ok(paths) => {
                 self.trouble = None;
-                if let Some(agents) = cx.try_global::<AgentsHandle>().map(|agents| agents.0.clone()) {
-                    agents.update(cx, |agents, _| agents.committed(&paths));
-                }
+                self.agents.update(cx, |agents, _| agents.committed(&paths));
             }
             Err(why) => self.trouble = Some(format!("vault changes not committed: {why}").into()),
         }
@@ -476,9 +470,8 @@ mod tests {
     fn an_agent_s_write_is_committed_under_its_name(cx: &mut TestAppContext) {
         use atelier_core::protocol::Request;
         use atelier_core::space::PaneId;
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(AgentsHandle(agents.clone())));
-        let (vault, _model, _committer) = committed_vault(cx, true);
+        let (vault, model, _committer) = committed_vault(cx, true);
+        let agents = model.read_with(cx, |model, _| model.agents().clone());
         let task = atelier_core::task::TaskId::parse("old").unwrap();
         agents.update(cx, |agents, cx| {
             agents.opened(&task, PaneId(0));

@@ -11,7 +11,9 @@ use atelier_core::task::{Task as TaskFile, TaskId};
 use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for, task_path};
 use atelier_core::watch::{Event, Watcher};
 use atelier_terminal::wakeup::Wakeup;
-use gpui::{Context, EventEmitter, SharedString, Task};
+use gpui::{AppContext, Context, Entity, EventEmitter, SharedString, Task};
+
+use crate::agents_model::AgentsModel;
 
 /// A board changed (its name), or the whole vault was read again (`None`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +36,9 @@ pub struct VaultModel {
     reloaded: u64,
     /// Tasks said gone (`TaskRemoved`), each once; one written again is no longer.
     said_gone: HashSet<TaskId>,
+    /// The agents in this vault's panes (decisions.md §7): a vault's own, as its tasks are, so an
+    /// agent is found by vault, then task, then pane (§4 Several vaults).
+    agents: Entity<AgentsModel>,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -112,6 +117,7 @@ impl VaultModel {
             applied: HashMap::new(),
             reloaded: 0,
             said_gone: HashSet::new(),
+            agents: cx.new(|_| AgentsModel::default()),
             _watcher: watcher,
             _follow: follow,
         }
@@ -202,6 +208,11 @@ impl VaultModel {
 
     pub fn root(&self) -> &std::path::Path {
         &self.root
+    }
+
+    /// The agents in this vault's panes.
+    pub fn agents(&self) -> &Entity<AgentsModel> {
+        &self.agents
     }
 
     /// Moves a task to the column `status` (a drag, ⌥← / ⌥→): on screen at once, then its

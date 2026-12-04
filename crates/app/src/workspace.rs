@@ -20,7 +20,6 @@ use gpui::{
     px,
 };
 
-use crate::agents_model::AgentsHandle;
 use crate::board::{BoardView, DeleteTask, NewTaskIn, OpenTask, SignOffTask};
 use crate::delete_sheet::{DeleteChoice, DeleteSheet};
 use crate::keymap::Scope;
@@ -314,7 +313,7 @@ impl Workspace {
     /// What you are looking at, for the agents (decisions.md §7): the tabs shown in the space on
     /// screen while the window is active. A turn over in one is seen, like a message read.
     fn look(&self, window: &Window, cx: &mut Context<Self>) {
-        let Some(agents) = cx.try_global::<AgentsHandle>().map(|agents| agents.0.clone()) else { return };
+        let agents = self.model.read(cx).agents().clone();
         let looking = match self.current() {
             Location::Space(task) if window.is_window_active() => {
                 self.spaces.get(task).map(|space| (task.clone(), space.read(cx).shown_panes()))
@@ -506,18 +505,13 @@ impl Workspace {
     /// ⇧⌘U, or the status bar's blue half: the next task waiting on you, longest waiting first, its
     /// space opened with the pane that waits focused.
     pub fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(agents) = cx.try_global::<AgentsHandle>() else { return };
         let current = self.current().task().cloned();
-        let Some((task, pane)) = agents.0.read(cx).agents().next_waiting(current.as_ref()) else { return };
+        let agents = self.model.read(cx).agents().read(cx).agents();
+        let Some((task, pane)) = agents.next_waiting(current.as_ref()) else { return };
         if self.sheet.is_some() {
             return;
         }
         self.open_task_at(task, pane, window, cx);
-    }
-
-    /// Where the app's socket brings what agents ask of their task's space: this window.
-    pub fn answer_live(window: gpui::AnyWindowHandle, workspace: gpui::WeakEntity<Workspace>, cx: &mut App) {
-        cx.set_global(Live { window, workspace });
     }
 
     /// A task landed in a column: that column's hooks run, off the UI thread, after any of its
@@ -650,10 +644,8 @@ impl Workspace {
         let Some(done) = config.columns.last().cloned() else { return };
         let root = self.model.read(cx).root().to_path_buf();
         let file = root.join(task_path(&board, &task));
-        let finished = cx.try_global::<AgentsHandle>().and_then(|agents| {
-            let agents = agents.0.read(cx).agents();
-            agents.last_in_task(&task).map(|(_, harness, at)| (harness.map(String::from), at))
-        });
+        let agents = self.model.read(cx).agents().read(cx).agents();
+        let finished = agents.last_in_task(&task).map(|(_, harness, at)| (harness.map(String::from), at));
         let machine = self.machine.clone();
         let load = {
             let task = task.clone();
@@ -690,10 +682,8 @@ impl Workspace {
             self.model.update(cx, |model, cx| model.move_task(task, &back, cx));
         }
         self.sign_offs.remove(task);
-        let pane = cx
-            .try_global::<AgentsHandle>()
-            .and_then(|agents| agents.0.read(cx).agents().last_in_task(task))
-            .map(|(pane, _, _)| pane);
+        let agents = self.model.read(cx).agents().read(cx).agents();
+        let pane = agents.last_in_task(task).map(|(pane, _, _)| pane);
         match pane {
             Some(pane) => self.open_task_at(task.clone(), pane, window, cx),
             None => self.open_task(task, window, cx),
@@ -777,14 +767,10 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let plan = planning.await;
             let _ = this.update_in(cx, |workspace, window, cx| {
-                let live = cx.try_global::<AgentsHandle>().map(|agents| {
-                    let agents = agents.0.read(cx).agents();
-                    (delete::agents_named(&agents.in_task(&task)), agents.of_task(&task).working > 0)
-                });
+                let agents = workspace.model.read(cx).agents().read(cx).agents();
+                let live = (delete::agents_named(&agents.in_task(&task)), agents.of_task(&task).working > 0);
                 match live {
-                    Some((Some(named), working)) if !asked => {
-                        workspace.ask_to_delete(task, named, working, plan, window, cx)
-                    }
+                    (Some(named), working) if !asked => workspace.ask_to_delete(task, named, working, plan, window, cx),
                     _ => workspace.trash_task(task, relative, plan, cx),
                 }
             });
@@ -1098,14 +1084,6 @@ fn load_sign_off(
 /// The most of a task's log sign-off reads: its last lines.
 const SIGN_OFF_LOG: usize = 10_000;
 
-/// The window agents' live requests reach, and its workspace (one window for now).
-pub struct Live {
-    pub window: gpui::AnyWindowHandle,
-    pub workspace: gpui::WeakEntity<Workspace>,
-}
-
-impl gpui::Global for Live {}
-
 /// Makes a task's folder and worktrees (git: off the UI thread), and reads its space's layout,
 /// its panes falling back to where the task's work is: the task's environment, and how its folder
 /// stands.
@@ -1201,11 +1179,11 @@ impl Render for Workspace {
             .key_context("Workspace")
             .track_focus(&self.focus)
             .on_action(cx.listener(|w, _: &GoTo, window, cx| w.open_palette(Mode::GoTo, window, cx)))
-            .on_action(|_: &crate::vault_git::SyncNow, _, cx| {
-                if let Some(git) = cx.try_global::<crate::vault_git::GitHandle>().map(|git| git.0.clone()) {
+            .on_action(cx.listener(|w, _: &crate::vault_git::SyncNow, _, cx| {
+                if let Some(git) = crate::vaults::git(w.model.read(cx).root(), cx) {
                     git.update(cx, |git, cx| git.sync_now(cx));
                 }
-            })
+            }))
             .on_action(cx.listener(|w, _: &ShowCommands, window, cx| w.open_palette(Mode::Commands, window, cx)))
             .on_action(cx.listener(|w, _: &GoBack, window, cx| w.step(false, window, cx)))
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
@@ -1851,9 +1829,8 @@ mod tests {
     fn a_turn_over_is_seen_in_the_space_you_look_at_and_waits_while_you_are_away(cx: &mut TestAppContext) {
         use atelier_core::agents::Report;
         let vault = TempDir::vault(FILES);
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
-        let (_workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
         let turn = |cx: &mut VisualTestContext| {
             agents.update(cx, |agents, cx| {
                 for report in [Report::Working, Report::Done] {
@@ -1966,9 +1943,8 @@ mod tests {
     #[gpui::test]
     fn a_task_with_a_live_agent_asks_first_and_cancel_leaves_everything(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
         let (workspace, cx) = workspace(cx, &vault, None);
+        let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
         let sent = fake_trash(cx, vault.0.join("../trash-of-the-test"), Default::default());
         agents.update(cx, |agents, cx| {
             agents.opened(&task("export-md"), PaneId(0));

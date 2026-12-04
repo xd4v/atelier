@@ -8,7 +8,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use atelier_core::agents::Agents;
 use atelier_core::board_view::{self, ColumnView, RowState, RowView, Side};
 use atelier_core::code_state;
 use atelier_core::selection::{self, Arrow};
@@ -20,8 +19,6 @@ use gpui::{
     prelude::FluentBuilder, px, relative,
 };
 
-use crate::agents_model::AgentsHandle;
-use crate::code_model::CodeHandle;
 use crate::dot::{DotState, dot};
 use crate::keymap::{self, Command};
 use crate::menu;
@@ -92,10 +89,10 @@ impl BoardView {
                 view.refresh(cx);
             }
         });
-        let agents = cx.try_global::<AgentsHandle>().map(|handle| handle.0.clone());
-        let agents = agents.map(|agents| cx.observe(&agents, |view, _, cx| view.refresh(cx)));
+        let agents = model.read(cx).agents().clone();
+        let agents = Some(cx.observe(&agents, |view, _, cx| view.refresh(cx)));
         // A task's code changing (a commit, an edit in its worktree) says itself on its card.
-        let code = cx.try_global::<CodeHandle>().map(|handle| handle.0.clone());
+        let code = crate::vaults::code(model.read(cx).root(), cx);
         let code = code.map(|code| cx.observe(&code, |view, _, cx| view.refresh(cx)));
         let ages = cx.spawn(async move |this, cx| {
             loop {
@@ -320,9 +317,9 @@ impl BoardView {
         let vault = self.model.read(cx).vault();
         let shown = self.board.as_deref().and_then(|name| vault.board(name)).or_else(|| vault.boards().next());
         let name = shown.map(|board| board.name().to_string());
-        let none = Agents::default();
-        let agents = cx.try_global::<AgentsHandle>().map_or(&none, |handle| handle.0.read(cx).agents());
-        let code = cx.try_global::<CodeHandle>().map(|handle| handle.0.read(cx));
+        let agents = self.model.read(cx).agents().read(cx).agents();
+        let code = crate::vaults::code(self.model.read(cx).root(), cx);
+        let code = code.as_ref().map(|code| code.read(cx));
         let code_words = |task: &TaskId| code.and_then(|code| code_state::card_words(code.of(task)));
         let columns: Vec<ColumnView> = shown
             .map_or(Vec::new(), |board| board_view::columns(board, SystemTime::now(), &self.rang, agents, &code_words));

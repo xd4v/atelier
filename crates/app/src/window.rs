@@ -4,19 +4,17 @@
 use std::path::{Path, PathBuf};
 
 use atelier_core::task::TaskId;
-use atelier_core::vault::Vault;
 use atelier_core::windows::{self, Location};
 use gpui::{
     App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use crate::agents_model::AgentsHandle;
+use crate::agents_model::AgentsModel;
 use crate::chrome::{Chrome, Slot};
 use crate::dot::{DotState, dot};
 use crate::first_run::{FirstRun, VaultReady};
 use crate::theme::{colour, layout, text};
-use crate::vault_model::VaultModel;
 use crate::workspace::{Folder, Note, Workspace};
 use atelier_core::agents::Lit;
 use atelier_core::code_state;
@@ -27,22 +25,15 @@ use atelier_core::sync::{self, Said};
 /// vault is read before the window first draws, so no frame waits on it.
 pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: &mut Context<Chrome>) -> Chrome {
     let mut notes: Vec<SharedString> = note.into_iter().map(SharedString::from).collect();
-    let vault = Vault::load(root).unwrap_or_else(|e| {
-        notes.push(format!("cannot read the vault at {}: {e}", root.display()).into());
-        Vault::default()
-    });
-    let start = match windows::load(root) {
-        Ok(saved) => saved.into_iter().next(),
-        Err(e) => {
-            notes.push(format!("where this window was is lost: {e}").into());
-            None
-        }
-    };
-    let model = cx.new(|cx| VaultModel::new(root.to_path_buf(), vault, cx));
+    // The vault, opened once for the app (several vaults): its files, agents, git and code.
+    let index = crate::vaults::open(root, cx);
+    let open = &cx.global::<crate::vaults::Vaults>().all()[index];
+    let (model, committer, code, machine) =
+        (open.model.clone(), open.git.clone(), open.code.clone(), open.machine.clone());
+    notes.extend(open.notes.iter().cloned());
+    let root = model.read(cx).root().to_path_buf();
     // The vault's changes committed as they settle (decisions.md §12); held by the status bar,
     // which says what could not be.
-    let committer = cx.new(|cx| crate::vault_git::Committer::new(model.clone(), cx));
-    cx.set_global(crate::vault_git::GitHandle(committer.clone()));
     cx.observe(&committer, |_, _, cx| cx.notify()).detach();
     // The window to the front: the vault syncs (at most once in a while).
     let focused = committer.clone();
@@ -51,22 +42,34 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         focused.update(cx, |committer, cx| committer.activated(active, cx));
     })
     .detach();
-    let machine = crate::workspace::Machine::here(root);
-    // Tasks' code, followed from their worktrees: made before the board, which shows it.
-    let code = cx.new(|cx| crate::code_model::CodeModel::new(machine.work.clone(), machine.clones.clone(), cx));
-    cx.set_global(crate::code_model::CodeHandle(code.clone()));
     cx.observe(&code, |_, _, cx| cx.notify()).detach();
-    let workspace = cx.new(|cx| Workspace::new(model.clone(), machine, start, window, cx));
-    // What agents ask of their tasks' spaces over the socket comes to this window.
-    Workspace::answer_live(window.window_handle(), workspace.downgrade(), cx);
+    // Its workspace: the one it had if this window showed it before, its spaces still running;
+    // else a new one where this window was. What agents ask of its spaces comes to it.
+    let shown = cx.global::<crate::vaults::Vaults>().all()[index].workspace.clone();
+    let workspace = match shown {
+        Some((_, workspace)) => workspace,
+        None => {
+            let start = match windows::load(&root) {
+                Ok(saved) => saved.into_iter().next(),
+                Err(e) => {
+                    notes.push(format!("where this window was is lost: {e}").into());
+                    None
+                }
+            };
+            let workspace = cx.new(|cx| Workspace::new(model.clone(), machine, start, window, cx));
+            if let Some(open) = cx.global_mut::<crate::vaults::Vaults>().get_mut(index) {
+                open.workspace = Some((window.window_handle(), workspace.clone()));
+            }
+            workspace
+        }
+    };
     // The slots read the workspace, its board and the vault: the chrome draws again when they change.
     let board = workspace.read(cx).board().clone();
     cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
     cx.observe(&board, |_, _, cx| cx.notify()).detach();
     cx.observe(&model, |_, _, cx| cx.notify()).detach();
-    if let Some(agents) = cx.try_global::<AgentsHandle>().map(|handle| handle.0.clone()) {
-        cx.observe(&agents, |_, _, cx| cx.notify()).detach();
-    }
+    let agents = model.read(cx).agents().clone();
+    cx.observe(&agents, |_, _, cx| cx.notify()).detach();
 
     let main: Slot = {
         let workspace = workspace.clone();
@@ -78,10 +81,9 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             let shown = workspace.read(cx).board().read(cx).board().map(String::from);
             let names: Vec<String> = model.read(cx).vault().boards().map(|b| b.name().to_string()).collect();
             // Every board's agents, in one pass.
-            let dots = cx.try_global::<AgentsHandle>().map_or_else(Default::default, |agents| {
-                let vault = model.read(cx).vault();
-                agents.0.read(cx).agents().dots_by(|task| vault.board_of(task).map(String::from))
-            });
+            let model = model.read(cx);
+            let vault = model.vault();
+            let dots = model.agents().read(cx).agents().dots_by(|task| vault.board_of(task).map(String::from));
             let entries = names.into_iter().map(|name| {
                 let selected = shown.as_deref() == Some(name.as_str());
                 let (workspace, open, selector) = (workspace.clone(), name.clone(), format!("sidebar-{name}"));
@@ -154,7 +156,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             .flex()
             .flex_wrap()
             .gap(px(layout::STATUS_BAR_GAP))
-            .children(agents_line(cx))
+            .children(agents_line(model.read(cx).agents(), cx))
             .children(repos)
             .child(
                 div()
@@ -298,11 +300,10 @@ fn board_dots(board: &str, lit: &[Lit], cx: &App) -> gpui::AnyElement {
     div().ml_auto().flex().gap(px(layout::DOT_GAP)).children(dots).into_any_element()
 }
 
-/// What the status bar says of agents, app-wide: how many work, how many wait on you; nothing of
+/// What the status bar says of a vault's agents: how many work, how many wait on you; nothing of
 /// what is none.
-pub fn agents_said(cx: &App) -> (Option<String>, Option<String>) {
-    let Some(agents) = cx.try_global::<AgentsHandle>() else { return (None, None) };
-    let (working, waiting) = agents.0.read(cx).agents().counts();
+pub fn agents_said(agents: &Entity<AgentsModel>, cx: &App) -> (Option<String>, Option<String>) {
+    let (working, waiting) = agents.read(cx).agents().counts();
     let working = match working {
         0 => None,
         1 => Some("1 agent working".to_string()),
@@ -313,8 +314,8 @@ pub fn agents_said(cx: &App) -> (Option<String>, Option<String>) {
 
 /// The status bar's line: "● 3 agents working · ● 4 waiting on you", the blue half a way to what
 /// waits (as ⇧⌘U).
-fn agents_line(cx: &App) -> Option<gpui::AnyElement> {
-    let (working, waiting) = agents_said(cx);
+fn agents_line(agents: &Entity<AgentsModel>, cx: &App) -> Option<gpui::AnyElement> {
+    let (working, waiting) = agents_said(agents, cx);
     if working.is_none() && waiting.is_none() {
         return None;
     }
@@ -467,11 +468,9 @@ mod tests {
         cx.debug_bounds(selector)
     }
 
-    /// The app's agents, as main makes them, for a window to show.
-    fn with_agents(cx: &mut TestAppContext) -> Entity<crate::agents_model::AgentsModel> {
-        let agents = cx.new(|_| crate::agents_model::AgentsModel::default());
-        cx.update(|cx| cx.set_global(crate::agents_model::AgentsHandle(agents.clone())));
-        agents
+    /// The agents of the vault the window opened.
+    fn vault_agents(cx: &mut VisualTestContext) -> Entity<crate::agents_model::AgentsModel> {
+        cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[0].model.read(cx).agents().clone())
     }
 
     fn report(
@@ -623,13 +622,13 @@ mod tests {
     fn agents_light_the_sidebar_and_the_status_bar_says_them(cx: &mut TestAppContext) {
         use atelier_core::agents::Report;
         let vault = TempDir::vault(FILES);
-        let agents = with_agents(cx);
         cx.update(|cx| {
             gpui_base::init(cx);
             let bindings = crate::keymap::key_bindings(crate::command_action, cx);
             cx.bind_keys(bindings);
         });
         let cx = open(cx, &vault);
+        let agents = vault_agents(cx);
         assert!(
             bounds(cx, "agents-working").is_none() && bounds(cx, "agents-waiting").is_none(),
             "none yet: nothing said"
@@ -638,7 +637,7 @@ mod tests {
         report(&agents, cx, "three", 0, Report::Done);
         assert!(bounds(cx, "sidebar-dot-beta-0").is_some() && bounds(cx, "sidebar-dot-beta-1").is_some());
         assert!(bounds(cx, "sidebar-dot-alpha-0").is_none(), "alpha has no agent");
-        let said = cx.update(|_, cx| crate::window::agents_said(cx));
+        let said = cx.update(|_, cx| crate::window::agents_said(&agents, cx));
         assert_eq!(said, (Some("1 agent working".into()), Some("1 waiting on you".into())));
         let waiting = bounds(cx, "agents-waiting").expect("the blue half");
         cx.simulate_click(waiting.center(), Modifiers::default());
@@ -658,11 +657,11 @@ mod tests {
             let bindings = crate::keymap::key_bindings(crate::command_action, cx);
             cx.bind_keys(bindings);
         });
-        let agents = with_agents(cx);
         let dir = crate::test_support::SocketDir::new();
         let socket = crate::socket_server::AppSocket::start(&dir.socket()).unwrap();
-        cx.update(|cx| crate::agents_model::serve(&socket, agents.clone(), cx));
+        cx.update(|cx| crate::agents_model::serve(&socket, cx));
         let cx = open(cx, &vault);
+        let agents = vault_agents(cx);
         let row = bounds(cx, "row-two").expect("a task");
         cx.simulate_click(row.center(), Modifiers::default());
         assert!(wait_for(cx, "task-file"), "its space");
@@ -688,12 +687,54 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(bounds(cx, "pane-agent").is_some(), "the pane's header");
         assert!(bounds(cx, "sidebar-dot-beta-0").is_some(), "the sidebar");
-        assert_eq!(cx.update(|_, cx| agents_said(cx)).0.as_deref(), Some("1 agent working"), "the status bar");
+        assert_eq!(cx.update(|_, cx| agents_said(&agents, cx)).0.as_deref(), Some("1 agent working"), "the status bar");
         assert!(bounds(cx, "agents-working").is_some());
         // The task's row, back on the board.
         cx.simulate_keystrokes("cmd-[");
         redraw(cx);
         assert!(bounds(cx, "row-dot-two-working").is_some(), "the task's row");
+    }
+
+    #[gpui::test]
+    fn an_agent_is_its_vault_s_even_when_another_vault_has_the_same_task(cx: &mut TestAppContext) {
+        use atelier_core::agents::Report;
+        use atelier_core::protocol::{Reply, Request, Sent};
+        use atelier_core::space::PaneId;
+        let (shown, other) = (TempDir::vault(FILES), TempDir::vault(FILES));
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let dir = crate::test_support::SocketDir::new();
+        let socket = crate::socket_server::AppSocket::start(&dir.socket()).unwrap();
+        cx.update(|cx| crate::agents_model::serve(&socket, cx));
+        let cx = open(cx, &shown);
+        let index = cx.update(|_, cx| crate::vaults::open(&other.0, cx));
+        let agents_of = |index: usize, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[index].model.read(cx).agents().clone())
+        };
+        let (here, there) = (agents_of(0, cx), agents_of(index, cx));
+        let two = TaskId::parse("two").unwrap();
+        there.update(cx, |agents, _| agents.opened(&two, PaneId(0)));
+        let status =
+            Request::Status { task: two.clone(), pane: PaneId(0), report: Report::Working, detail: Default::default() };
+        let sent = Sent { vault: Some(other.0.clone()), request: status };
+        let path = dir.socket();
+        let call =
+            std::thread::spawn(move || atelier_core::socket::call(&path, &sent, std::time::Duration::from_secs(5)));
+        while !call.is_finished() {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(call.join().unwrap().unwrap(), Ok(Reply::Noted));
+        let counts = |agents: &Entity<crate::agents_model::AgentsModel>, cx: &mut VisualTestContext| {
+            agents.read_with(cx, |agents, _| agents.agents().counts())
+        };
+        assert_eq!(counts(&there, cx), (1, 0), "lit in its vault");
+        assert_eq!(counts(&here, cx), (0, 0), "not in the vault shown, its task of the same name");
+        let said = cx.update(|_, cx| agents_said(&here, cx));
+        assert_eq!(said, (None, None), "the status bar counts the vault shown");
     }
 
     #[gpui::test]
@@ -706,10 +747,9 @@ mod tests {
             let bindings = crate::keymap::key_bindings(crate::command_action, cx);
             cx.bind_keys(bindings);
         });
-        let agents = with_agents(cx);
         let dir = crate::test_support::SocketDir::new();
         let socket = crate::socket_server::AppSocket::start(&dir.socket()).unwrap();
-        cx.update(|cx| crate::agents_model::serve(&socket, agents.clone(), cx));
+        cx.update(|cx| crate::agents_model::serve(&socket, cx));
         let cx = open(cx, &vault);
         let path = dir.socket();
         // Each request on a thread, as `atl mcp` makes it, the app's clock moving meanwhile.

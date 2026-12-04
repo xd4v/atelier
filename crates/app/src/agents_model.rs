@@ -8,10 +8,10 @@ use atelier_core::agents::{Agents, Detail, Finished, Report, Reported, Running};
 use atelier_core::protocol::{Code, Refusal, Reply, Request, Response};
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
-use gpui::{App, AppContext, Context, Entity, Global};
+use gpui::{App, AppContext, Context};
 
 use crate::socket_server::AppSocket;
-use crate::workspace::Live;
+use crate::vaults::{self, Vaults};
 
 /// An agent's own command began or ended, as its hooks said: for the command log of its task's
 /// space.
@@ -33,11 +33,6 @@ pub struct AgentsModel {
     /// The panes you are looking at: a space's shown tabs, in the active window.
     looking: Option<(TaskId, Vec<PaneId>)>,
 }
-
-/// The app's one model of agents.
-pub struct AgentsHandle(pub Entity<AgentsModel>);
-
-impl Global for AgentsHandle {}
 
 impl AgentsModel {
     /// The vault's files agents wrote and are not committed yet, by path, with the agent's name.
@@ -185,13 +180,36 @@ impl AgentsModel {
 }
 
 /// Answers, on the UI thread, what the socket asks of the app's state: woken when something
-/// waits, never polling; a batch in one go.
-pub fn serve(socket: &AppSocket, agents: Entity<AgentsModel>, cx: &mut App) {
+/// waits, never polling; a batch in one go. Each request goes to the vault it names (several
+/// vaults): its agents, or its workspace.
+pub fn serve(socket: &AppSocket, cx: &mut App) {
     let wakeup = socket.wakeup();
     let inbox = socket.inbox();
     cx.spawn(async move |cx| {
         while wakeup.wait().await {
             for asked in inbox.take() {
+                // Its vault, as the open ones are named: their real folders.
+                let named = asked.vault().map(|vault| vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf()));
+                let found = cx.update(|cx| {
+                    let vaults = cx.try_global::<Vaults>()?;
+                    let roots: Vec<_> =
+                        vaults.all().iter().map(|open| open.model.read(cx).root().to_path_buf()).collect();
+                    Some(vaults::route(&roots, named.as_deref()).map(|index| {
+                        let open = &vaults.all()[index];
+                        (open.model.read(cx).agents().clone(), open.workspace.clone())
+                    }))
+                });
+                let (agents, workspace) = match found {
+                    Some(Ok(found)) => found,
+                    Some(Err(refused)) => {
+                        asked.answer(Err(refused));
+                        continue;
+                    }
+                    None => {
+                        asked.answer(Err(Refusal::failed("Atelier has no vault open")));
+                        continue;
+                    }
+                };
                 match asked.request() {
                     Request::Status { .. } | Request::Ping | Request::Wrote { .. } => {
                         agents.update(cx, |agents, cx| {
@@ -199,13 +217,11 @@ pub fn serve(socket: &AppSocket, agents: Entity<AgentsModel>, cx: &mut App) {
                             asked.answer(response);
                         })
                     }
-                    // What runs in a task's space: the window's.
+                    // What runs in a task's space: its vault's window's.
                     _ => {
                         let (request, answer) = asked.into_parts();
-                        let live =
-                            cx.update(|cx| cx.try_global::<Live>().map(|live| (live.window, live.workspace.clone())));
-                        let no_window = || Err(Refusal::failed("Atelier has no window open for it"));
-                        let Some((window, workspace)) = live else {
+                        let no_window = || Err(Refusal::failed("Atelier has no window open on that vault"));
+                        let Some((window, workspace)) = workspace else {
                             answer(no_window());
                             continue;
                         };

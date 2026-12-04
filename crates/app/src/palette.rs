@@ -10,7 +10,6 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, EventEmitter, Focusable, MouseButton, SharedString, Subscription, Window, div, px};
 use gpui_base::input::{Input, InputEvent, InputState};
 
-use crate::agents_model::AgentsHandle;
 use crate::dot::{DotState, dot};
 use crate::form;
 use crate::keymap::{self, Command, Scope};
@@ -110,9 +109,8 @@ impl Palette {
         let query = self.field.read(cx).value().to_string();
         self.groups = match &self.source {
             Source::GoTo { model, recent } => {
-                let none = atelier_core::agents::Agents::default();
-                let agents = cx.try_global::<AgentsHandle>().map_or(&none, |handle| handle.0.read(cx).agents());
-                goto::sections(model.read(cx).vault(), agents, recent, &query)
+                let model = model.read(cx);
+                goto::sections(model.vault(), model.agents().read(cx).agents(), recent, &query)
                     .into_iter()
                     .map(|section| Group {
                         title: section.title,

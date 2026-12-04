@@ -32,6 +32,7 @@ mod theme;
 mod trash;
 mod vault_git;
 mod vault_model;
+mod vaults;
 mod window;
 mod workspace;
 
@@ -169,13 +170,10 @@ fn main() {
         // under a millisecond; only another app at the same path that does not answer makes it
         // wait, half a second at most.
         let support = std::env::home_dir().map_or_else(std::env::temp_dir, |home| settings::support_dir(&home));
-        // The agents the app hears of, app-wide, before any space opens a pane for one.
-        let agents = cx.new(|_| agents_model::AgentsModel::default());
-        cx.set_global(agents_model::AgentsHandle(agents.clone()));
         let socket_note = match socket_server::AppSocket::start(&socket::default_path(&support, &std::env::temp_dir()))
         {
             Ok(socket) => {
-                agents_model::serve(&socket, agents, cx);
+                agents_model::serve(&socket, cx);
                 cx.set_global(socket);
                 // Its file goes with the app, so the next launch finds no stale one to clear.
                 cx.on_app_quit(|cx| {

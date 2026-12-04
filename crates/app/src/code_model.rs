@@ -12,7 +12,7 @@ use atelier_core::task::TaskId;
 use atelier_core::task_folder;
 use atelier_core::watch::Watcher;
 use atelier_terminal::wakeup::Wakeup;
-use gpui::{Context, Entity, Global, SharedString, Task};
+use gpui::{Context, SharedString, Task};
 
 pub struct CodeModel {
     work: PathBuf,
@@ -30,11 +30,6 @@ pub struct CodeModel {
     _follow: Option<Task<()>>,
     _watchers: Vec<Watcher>,
 }
-
-/// The app's one model of tasks' code.
-pub struct CodeHandle(pub Entity<CodeModel>);
-
-impl Global for CodeHandle {}
 
 impl CodeModel {
     /// Follows the worktrees under `work`, and the refs of the clones in `clones` (repos.json).
