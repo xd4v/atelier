@@ -4,6 +4,7 @@ mod agents_model;
 mod assets;
 mod board;
 mod chrome;
+mod dock_icon;
 mod dot;
 mod first_run;
 mod form;
@@ -116,6 +117,7 @@ fn main() {
     gpui_platform::application().with_assets(Assets).run(|cx: &mut App| {
         gpui_base::init(cx);
         *gpui_base::Theme::global_mut(cx) = theme::base_theme();
+        dock_icon::set();
         if let Err(e) = cx.text_system().add_fonts(FONTS.map(Cow::Borrowed).to_vec()) {
             // No window exists yet to show it in; the app still runs on the system's fallback font.
             eprintln!("atelier: could not load the bundled JetBrains Mono: {e}");

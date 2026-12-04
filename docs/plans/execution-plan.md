@@ -223,15 +223,19 @@ regression is a number, not a feeling.
 ### M1.9 The app's icon in the Dock · GO · §2 App icon
 - Today `cargo run` starts a bare binary, so the Dock and ⌘-Tab show macOS's generic `exec`
   icon. At launch, the app sets `NSApplication.applicationIconImage` to the lit Grille
-  (`crates/app/icon/states/dock-working-1024.png`), compiled into the binary like the fonts: no
-  bundle needed, so every development build shows it. Through `objc2-app-kit`, already built
+  (`crates/app/icon/AppIcon.icns`, every size with the hand-tuned small ones), compiled into the
+  binary like the fonts: no bundle needed, so every development build shows it. Through `objc2-app-kit`, already built
   for GPUI: no new crate in the tree.
 - Set once, on the main thread, before the first window; never per frame. A bundled build
   (M6.1) gets the same icon from `AppIcon.icns` before launch, so the Dock never flashes the
   generic one there.
 - Only the lit icon (§2). The Dock following agent state stays an open item (§2 Open).
-- **Done when:** a test checks the compiled image is the 1024 px PNG; David runs the app and
-  sees the Grille in the Dock and in ⌘-Tab.
+- **Done when:** a test checks the compiled icon holds every size from 16 to 1024 px; David runs
+  the app and sees the Grille in the Dock and in ⌘-Tab.
+- *Built:* `crates/app/src/dock_icon.rs`, called first thing at launch. The icns rather than one
+  PNG, so macOS picks the hand-tuned 3 × 3 and 2 × 2 grilles where it draws small (680 KB in the
+  binary). The lockfile names `objc2`, `objc2-app-kit` and `objc2-foundation` for the app; all
+  three were already built for GPUI, at the same versions and features.
 
 ---
 

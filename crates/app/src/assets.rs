@@ -11,6 +11,10 @@ pub const FONTS: [&[u8]; 2] = [
     include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
 ];
 
+/// The app's icon, the lit Grille (decisions.md §2), as the bundle will carry it: every size, the
+/// small ones hand-tuned, so macOS picks the right one wherever it draws it.
+pub const APP_ICON: &[u8] = include_bytes!("../icon/AppIcon.icns");
+
 const ICONS: [(&str, &[u8]); 6] = [
     ("icons/sidebar.svg", include_bytes!("../assets/icons/sidebar.svg")),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
@@ -51,6 +55,23 @@ mod tests {
     fn the_fonts_are_truetype() {
         for font in FONTS {
             assert_eq!(&font[..4], &[0, 1, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn the_app_icon_holds_every_size_from_16_to_1024() {
+        let be = |bytes: &[u8]| u32::from_be_bytes(bytes.try_into().unwrap()) as usize;
+        assert_eq!(&APP_ICON[..4], b"icns");
+        assert_eq!(be(&APP_ICON[4..8]), APP_ICON.len(), "whole");
+        let mut kinds = Vec::new();
+        let mut at = 8;
+        while at < APP_ICON.len() {
+            kinds.push(std::str::from_utf8(&APP_ICON[at..at + 4]).unwrap());
+            at += be(&APP_ICON[at + 4..at + 8]);
+        }
+        // 16 and 32 pt, hand-tuned with fewer holes (icon/README.md), through 512 pt at 2x.
+        for kind in ["icp4", "icp5", "ic07", "ic08", "ic09", "ic10", "ic11", "ic12", "ic13", "ic14"] {
+            assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
         }
     }
 }
