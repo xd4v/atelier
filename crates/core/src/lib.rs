@@ -5,6 +5,7 @@ pub mod actions;
 pub mod agents;
 pub mod board;
 pub mod board_view;
+pub mod changes;
 pub mod command_log;
 pub mod connect;
 pub mod date;

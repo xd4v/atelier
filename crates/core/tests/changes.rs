@@ -1,0 +1,65 @@
+//! A task's changes read from a real repo and worktree: committed on its branch and not yet.
+
+mod common;
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use atelier_core::changes::{FileChange, read};
+use common::TempDir;
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn a_worktree_s_commits_and_files_since_its_branch_left_main() {
+    let dir = TempDir::new();
+    let repo = dir.0.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("a.rs"), "one\ntwo\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    let worktree = dir.0.join("work/x");
+    git(&repo, &["worktree", "add", "-q", "-b", "task/x", worktree.to_str().unwrap()]);
+    fs::write(worktree.join("a.rs"), "one\n2\nthree\n").unwrap();
+    git(&worktree, &["commit", "-q", "-am", "edit"]);
+    fs::write(worktree.join("b.rs"), "new\n").unwrap();
+    git(&worktree, &["add", "b.rs"]);
+    git(&worktree, &["commit", "-q", "-m", "add"]);
+    // main moves on meanwhile: its commits are not the task's.
+    fs::write(repo.join("c.rs"), "main's\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "main"]);
+
+    let changes = read(&worktree).unwrap();
+    assert_eq!((changes.branch.as_str(), changes.commits, changes.uncommitted), ("task/x", 2, false));
+    let file =
+        |path: &str, added, removed| FileChange { path: path.into(), added: Some(added), removed: Some(removed) };
+    assert_eq!(changes.files, [file("a.rs", 2, 1), file("b.rs", 1, 0)]);
+
+    // Work not committed yet counts, and is said.
+    fs::write(worktree.join("b.rs"), "new\nmore\n").unwrap();
+    let changes = read(&worktree).unwrap();
+    assert!(changes.uncommitted);
+    assert_eq!(changes.files[1], file("b.rs", 2, 0));
+    assert!(read(&dir.0).is_err(), "not a repo: said");
+}
