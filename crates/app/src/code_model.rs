@@ -12,7 +12,7 @@ use atelier_core::task::TaskId;
 use atelier_core::task_folder;
 use atelier_core::watch::Watcher;
 use atelier_terminal::wakeup::Wakeup;
-use gpui::{Context, Entity, Global, Task};
+use gpui::{Context, Entity, Global, SharedString, Task};
 
 pub struct CodeModel {
     work: PathBuf,
@@ -25,6 +25,7 @@ pub struct CodeModel {
     /// The first and last event of the burst waiting, and whether a read is running.
     burst: Option<(Instant, Instant)>,
     reading: bool,
+    trouble: Option<SharedString>,
     _timer: Option<Task<()>>,
     _follow: Option<Task<()>>,
     _watchers: Vec<Watcher>,
@@ -38,73 +39,96 @@ impl Global for CodeHandle {}
 impl CodeModel {
     /// Follows the worktrees under `work`, and the refs of the clones in `clones` (repos.json).
     pub fn new(work: PathBuf, clones: PathBuf, cx: &mut Context<Self>) -> CodeModel {
-        // Watched from launch, even before its first task folder.
-        let _ = std::fs::create_dir_all(&work);
-        // The real paths, as file events name them.
-        let work = work.canonicalize().unwrap_or(work);
-        let gits: Vec<PathBuf> = task_folder::load_clones(&clones)
-            .unwrap_or_default()
-            .into_values()
-            .map(|clone| clone.join(".git"))
-            .filter(|git| git.is_dir())
-            .filter_map(|git| git.canonicalize().ok())
-            .collect();
-        // Events are told apart on the watcher's thread; the UI hears of those that matter, once a
-        // batch, however many came.
-        let pending = Arc::new(Mutex::new(Vec::new()));
+        // The disk first, off the UI thread: the work folder made (watched from launch, even
+        // before its first task folder), the real paths file events name, the clones known.
+        let found = cx.background_executor().spawn(async move {
+            let made = std::fs::create_dir_all(&work);
+            let work = work.canonicalize().unwrap_or(work);
+            let gits: Vec<PathBuf> = task_folder::load_clones(&clones)
+                .unwrap_or_default()
+                .into_values()
+                .map(|clone| clone.join(".git"))
+                .filter(|git| git.is_dir())
+                .filter_map(|git| git.canonicalize().ok())
+                .collect();
+            (made.err(), work, gits)
+        });
+        cx.spawn(async move |this, cx| {
+            let (unmade, work, gits) = found.await;
+            let _ = this.update(cx, |model, cx| model.follow(unmade, work, gits, cx));
+        })
+        .detach();
+        CodeModel {
+            work: PathBuf::new(),
+            code: HashMap::new(),
+            folders: HashMap::new(),
+            dirty: HashSet::new(),
+            all: false,
+            burst: None,
+            reading: false,
+            trouble: None,
+            _timer: None,
+            _follow: None,
+            _watchers: Vec::new(),
+        }
+    }
+
+    /// Follows the work folder and the clones' git folders, then reads every task's code.
+    fn follow(&mut self, unmade: Option<std::io::Error>, work: PathBuf, gits: Vec<PathBuf>, cx: &mut Context<Self>) {
+        // Events are told apart on the watcher's thread; the UI hears of those that matter, each
+        // once a batch, however many came (an agent's build): bounded by the tasks.
+        let pending = Arc::new(Mutex::new(HashSet::new()));
         let woken = Wakeup::new();
         let watch = |root: &PathBuf| {
             let (pending, woken, work, gits) = (pending.clone(), woken.clone(), work.clone(), gits.clone());
             Watcher::new(root, move |events| {
-                let affected: Vec<Affected> = events
-                    .iter()
-                    .map(|event| match event.rescan {
-                        true => Affected::Clone(event.path.clone()),
-                        false => code_state::affected(&event.path, &work, &gits),
-                    })
-                    .filter(|affected| *affected != Affected::Nothing)
-                    .collect();
-                if !affected.is_empty() {
-                    pending.lock().unwrap_or_else(|e| e.into_inner()).extend(affected);
+                let affected = events.iter().map(|event| match event.rescan {
+                    // The system lost track below it: everything is read again.
+                    true => Affected::All,
+                    false => code_state::affected(&event.path, &work, &gits),
+                });
+                let mut pending = pending.lock().unwrap_or_else(|e| e.into_inner());
+                let before = pending.len();
+                pending.extend(affected.filter(|affected| *affected != Affected::Nothing));
+                if pending.len() > before {
                     woken.signal();
                 }
             })
-            .ok()
+            .map_err(|e| format!("{}: {e}", root.display()))
         };
-        let watchers: Vec<Watcher> = std::iter::once(&work).chain(&gits).filter_map(watch).collect();
-        let follow = cx.spawn(async move |this, cx| {
+        let (watchers, failed): (Vec<_>, Vec<_>) =
+            std::iter::once(&work).chain(&gits).map(watch).partition(Result::is_ok);
+        let why = unmade.map(|e| format!("{}: {e}", work.display())).or(failed.into_iter().find_map(Result::err));
+        self.trouble = why.map(|why| format!("tasks' code is not followed: {why}").into());
+        self._watchers = watchers.into_iter().flatten().collect();
+        self._follow = Some(cx.spawn(async move |this, cx| {
             while woken.wait().await {
                 let affected = std::mem::take(&mut *pending.lock().unwrap_or_else(|e| e.into_inner()));
                 if this.update(cx, |model, cx| model.touched(affected, cx)).is_err() {
                     return;
                 }
             }
-        });
-        let mut model = CodeModel {
-            work,
-            code: HashMap::new(),
-            folders: HashMap::new(),
-            dirty: HashSet::new(),
-            all: true,
-            burst: None,
-            reading: false,
-            _timer: None,
-            _follow: Some(follow),
-            _watchers: watchers,
-        };
-        model.read(cx);
-        model
+        }));
+        self.work = work;
+        self.all = true;
+        self.read(cx);
+        cx.notify();
     }
 
     /// Files changed: what they concern is read once they hold still.
-    fn touched(&mut self, affected: Vec<Affected>, cx: &mut Context<Self>) {
+    fn touched(&mut self, affected: HashSet<Affected>, cx: &mut Context<Self>) {
         for affected in affected {
             match affected {
                 Affected::Task(task) if self.folders.contains_key(&task) => {
                     self.dirty.insert(task);
                 }
-                // A task folder new since, or a clone's base moving: every task, found again.
-                Affected::Task(_) | Affected::Clone(_) => self.all = true,
+                // A clone's base moving: its tasks only.
+                Affected::Clone(git) => {
+                    let tasks = self.code.iter().map(|(task, code)| (task, code.as_slice()));
+                    self.dirty.extend(code_state::of_clone(tasks, &git));
+                }
+                // A task folder new since, or the system lost track: every task, found again.
+                Affected::Task(_) | Affected::All => self.all = true,
                 Affected::Nothing => {}
             }
         }
@@ -182,6 +206,11 @@ impl CodeModel {
         .detach();
     }
 
+    /// Why tasks' code is not followed, for the status bar.
+    pub fn trouble(&self) -> Option<SharedString> {
+        self.trouble.clone()
+    }
+
     /// A task's worktrees, by repo name.
     pub fn of(&self, task: &TaskId) -> &[RepoCode] {
         self.code.get(task).map_or(&[], Vec::as_slice)
@@ -243,6 +272,18 @@ mod tests {
             cx.run_until_parked();
             done(cx)
         })
+    }
+
+    #[gpui::test]
+    fn a_work_folder_that_cannot_be_followed_is_said(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = TempDir::new();
+        std::fs::write(dir.0.join("a-file"), "not a folder").unwrap();
+        let work = dir.0.join("a-file/work");
+        let model = cx.new(|cx| CodeModel::new(work, dir.0.join("repos.json"), cx));
+        assert!(until(cx, |cx| model.read_with(cx, |model, _| model.trouble().is_some())));
+        let said = model.read_with(cx, |model, _| model.trouble()).unwrap();
+        assert!(said.contains("code is not followed"), "{said}");
     }
 
     #[gpui::test]

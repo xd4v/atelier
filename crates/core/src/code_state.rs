@@ -17,14 +17,32 @@ pub const CODE_MAX_WAIT: Duration = Duration::from_secs(5);
 
 /// How long until a burst's code is read, given how long since its first and its last event.
 pub fn wait(since_first: Duration, since_last: Duration) -> Duration {
-    CODE_SETTLE.saturating_sub(since_last).min(CODE_MAX_WAIT.saturating_sub(since_first))
+    crate::burst::wait(CODE_SETTLE, CODE_MAX_WAIT, since_first, since_last)
 }
 
-/// One worktree of a task: the repo's name in the task folder (`api`), and its changes.
+/// One worktree of a task: the repo's name in the task folder (`api`), its changes, and the git
+/// folder of the clone it is a worktree of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoCode {
     pub repo: String,
     pub changes: Changes,
+    pub clone: Option<PathBuf>,
+}
+
+/// The clone's git folder a worktree's `.git` file points into
+/// (`gitdir: /code/api/.git/worktrees/api` is `/code/api/.git`).
+pub fn clone_of(dot_git: &str) -> Option<PathBuf> {
+    let gitdir = Path::new(dot_git.trim().strip_prefix("gitdir:")?.trim());
+    let worktrees = gitdir.parent()?;
+    (worktrees.file_name()? == "worktrees").then(|| worktrees.parent().map(Path::to_path_buf))?
+}
+
+/// The tasks with a worktree of the clone whose git folder is `git`: what its base moving changes.
+pub fn of_clone<'a>(code: impl IntoIterator<Item = (&'a TaskId, &'a [RepoCode])>, git: &Path) -> Vec<TaskId> {
+    code.into_iter()
+        .filter(|(_, repos)| repos.iter().any(|repo| repo.clone.as_deref() == Some(git)))
+        .map(|(task, _)| task.clone())
+        .collect()
 }
 
 /// The card's word for a task's code: every worktree's lines added and removed (`+184 −22`);
@@ -40,7 +58,7 @@ pub fn card_words(code: &[RepoCode]) -> Option<String> {
 pub fn status_words(code: &[RepoCode]) -> Vec<String> {
     let several = code.len() > 1;
     code.iter()
-        .map(|RepoCode { repo, changes }| {
+        .map(|RepoCode { repo, changes, .. }| {
             let ahead = (changes.commits > 0).then(|| format!("{} ahead", changes.commits));
             let behind = (changes.behind > 0).then(|| format!("{} behind {}", changes.behind, changes.base));
             let parts: Vec<String> = [Some(changes.branch.clone()), ahead, behind].into_iter().flatten().collect();
@@ -51,12 +69,14 @@ pub fn status_words(code: &[RepoCode]) -> Vec<String> {
 }
 
 /// What a file event changes the code of.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Affected {
     /// One task's: a file in its worktree, or its branch moving.
     Task(TaskId),
-    /// Every task's from that clone: its default branch, or its packed refs, moved.
+    /// Every task's from that clone (its git folder): its default branch, or its packed refs, moved.
     Clone(PathBuf),
+    /// Every task's: the system lost track of what changed.
+    All,
     Nothing,
 }
 
@@ -93,7 +113,12 @@ pub fn read_task(dir: &Path) -> Vec<RepoCode> {
         .filter(|entry| entry.path().join(".git").exists())
         .filter_map(|entry| {
             let changes = crate::changes::read(&entry.path()).ok()?;
-            Some(RepoCode { repo: entry.file_name().to_string_lossy().into_owned(), changes })
+            // As file events name it: its real path.
+            let clone = std::fs::read_to_string(entry.path().join(".git"))
+                .ok()
+                .and_then(|dot_git| clone_of(&dot_git))
+                .map(|git| git.canonicalize().unwrap_or(git));
+            Some(RepoCode { repo: entry.file_name().to_string_lossy().into_owned(), changes, clone })
         })
         .collect();
     code.sort_by(|a, b| a.repo.cmp(&b.repo));
@@ -129,7 +154,22 @@ mod tests {
             files: if lines == (0, 0) { vec![] } else { files },
             uncommitted: false,
         };
-        RepoCode { repo: name.into(), changes }
+        RepoCode { repo: name.into(), changes, clone: Some(PathBuf::from(format!("/code/{name}/.git"))) }
+    }
+
+    #[test]
+    fn a_worktree_names_its_clone_and_a_clone_its_tasks() {
+        assert_eq!(clone_of("gitdir: /code/api/.git/worktrees/api\n"), Some(PathBuf::from("/code/api/.git")));
+        assert_eq!(clone_of("gitdir: /code/api/.git/worktrees/api1"), Some(PathBuf::from("/code/api/.git")));
+        assert_eq!(clone_of("gitdir: /code/api/.git"), None, "a clone's own checkout");
+        assert_eq!(clone_of("not git"), None);
+        let (a, b) = (TaskId::parse("a").unwrap(), TaskId::parse("b").unwrap());
+        let (of_a, of_b) =
+            (vec![repo("api", 0, 0, (0, 0))], vec![repo("web", 0, 0, (0, 0)), repo("api", 0, 0, (0, 0))]);
+        let code = [(&a, of_a.as_slice()), (&b, of_b.as_slice())];
+        assert_eq!(of_clone(code, Path::new("/code/api/.git")), [a.clone(), b.clone()]);
+        assert_eq!(of_clone(code, Path::new("/code/web/.git")), std::slice::from_ref(&b));
+        assert_eq!(of_clone(code, Path::new("/code/other/.git")), Vec::<TaskId>::new());
     }
 
     #[test]

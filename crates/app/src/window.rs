@@ -129,11 +129,17 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         let folder = here.and_then(|task| workspace.read(cx).folder(&task).cloned().map(|folder| (task, folder)));
         let folder_errors: Vec<SharedString> =
             folder.iter().flat_map(|(_, folder)| folder.errors.iter().cloned().map(SharedString::from)).collect();
-        let said = [vault.trouble(), vault.problems(), workspace.read(cx).trouble(), committer.read(cx).trouble()]
-            .into_iter()
-            .chain([space.and_then(|space| space.read(cx).trouble(cx))])
-            .flatten()
-            .chain(folder_errors);
+        let said = [
+            vault.trouble(),
+            vault.problems(),
+            workspace.read(cx).trouble(),
+            committer.read(cx).trouble(),
+            code.read(cx).trouble(),
+        ]
+        .into_iter()
+        .chain([space.and_then(|space| space.read(cx).trouble(cx))])
+        .flatten()
+        .chain(folder_errors);
         let repos = folder.map(|(task, folder)| repo_lines(&workspace, &task, &folder)).unwrap_or_default();
         let noted = workspace.read(cx).note().cloned().map(|note| note_element(note, &workspace));
         let synced = committer.read(cx).said().map(|said| sync_element(said, &workspace));
