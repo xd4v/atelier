@@ -12,8 +12,8 @@ use gpui::{
 use gpui_base::input::{Input, InputState};
 
 use crate::form::{self, Confirm, NextField, PreviousField};
-use crate::paths::tilde;
 use crate::theme::{colour, layout, text};
+use atelier_core::paths::tilde;
 
 /// The board a fresh vault starts with, so the window has one to show (a New board screen is
 /// still to be designed, decisions.md §18).

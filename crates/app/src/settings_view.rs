@@ -13,8 +13,8 @@ use gpui::{
 };
 
 use crate::chrome::Chrome;
-use crate::paths::tilde;
 use crate::theme::{colour, layout, space, text};
+use atelier_core::paths::tilde;
 
 gpui::actions!(settings, [OpenSettings]);
 

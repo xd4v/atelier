@@ -116,7 +116,7 @@ pub fn scroll_for(line: u32, context: u32, row_height: f32) -> f32 {
 pub fn title(path: &Path, folder: Option<&Path>, home: Option<&Path>) -> String {
     match folder.and_then(|folder| path.strip_prefix(folder).ok()) {
         Some(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
-        _ => crate::paths::tilde(path, home),
+        _ => atelier_core::paths::tilde(path, home),
     }
 }
 

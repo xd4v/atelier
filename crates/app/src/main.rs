@@ -13,7 +13,6 @@ mod keymap;
 mod new_task;
 mod own_thread;
 mod pane;
-mod paths;
 mod reader;
 mod settings_view;
 mod shell;

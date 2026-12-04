@@ -478,7 +478,7 @@ impl SpaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let title = title.unwrap_or_else(|| crate::paths::tilde(&path, std::env::home_dir().as_deref()));
+        let title = title.unwrap_or_else(|| atelier_core::paths::tilde(&path, std::env::home_dir().as_deref()));
         let view = cx.new(|cx| ReaderView::new(path, title, line, column, window, cx));
         self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify())]);
         self.files.insert(pane, FilePane::Reader(view));
