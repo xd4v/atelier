@@ -80,7 +80,7 @@ impl Gathering {
         }
         let text = self.paragraph.join(" ");
         // The line that heads a reading list (`review::reading_order`) is quiet, as drawn.
-        let quiet = self.quote || text.to_lowercase().contains("read in this order");
+        let quiet = self.quote || crate::review::heads_reading_list(&text);
         self.blocks.push(Block::Paragraph { text: spans(&text), quiet });
         self.paragraph.clear();
         self.quote = false;
@@ -186,15 +186,36 @@ fn item(line: &str) -> Option<(String, &str)> {
     (digits > 0).then(|| (format!("{}.", &line[..digits]), text.trim()))
 }
 
+/// Where each marker a span may close on starts in a line's text, found in one pass each: the
+/// next one is then a binary search, so markers never closed (a pasted log's `[INFO]`) cost no
+/// more than the rest.
+struct Marks {
+    positions: Vec<(&'static [char], Vec<usize>)>,
+}
+
+const COMMENT_END: &[char] = &['-', '-', '>'];
+const MARKS: [&[char]; 8] = [COMMENT_END, &['`'], &['*', '*'], &['_', '_'], &[']'], &[')'], &['*'], &['_']];
+
+impl Marks {
+    fn new(chars: &[char]) -> Marks {
+        let at = |needle: &[char]| (0..chars.len()).filter(|at| chars[*at..].starts_with(needle)).collect();
+        Marks { positions: MARKS.iter().map(|needle| (*needle, at(needle))).collect() }
+    }
+
+    /// The first `needle` starting at `from` or after.
+    fn next(&self, needle: &[char], from: usize) -> Option<usize> {
+        let (_, at) = self.positions.iter().find(|(mark, _)| *mark == needle)?;
+        at.get(at.partition_point(|at| *at < from)).copied()
+    }
+}
+
 /// A line's text as spans: `code`, **strong**, the rest plain; emphasis markers, a link's address
 /// and comments left out. A marker never closed is text.
 fn spans(text: &str) -> Vec<Span> {
     let chars: Vec<char> = text.chars().collect();
+    let marks = Marks::new(&chars);
     let mut spans: Vec<Span> = Vec::new();
     let mut plain = String::new();
-    let find = |from: usize, needle: &[char]| {
-        (from..=chars.len().saturating_sub(needle.len())).find(|at| chars[*at..].starts_with(needle))
-    };
     let word = |at: Option<&char>| at.is_some_and(|c| c.is_alphanumeric());
     let push = |spans: &mut Vec<Span>, plain: &mut String, span: Option<Span>| {
         if !plain.is_empty() {
@@ -205,32 +226,34 @@ fn spans(text: &str) -> Vec<Span> {
     let mut at = 0;
     while at < chars.len() {
         let rest = &chars[at..];
-        let starts = |marker: &str| rest.starts_with(&marker.chars().collect::<Vec<_>>());
-        if starts("<!--")
-            && let Some(end) = find(at + 4, &['-', '-', '>'])
+        if rest.starts_with(&['<', '!', '-', '-'])
+            && let Some(end) = marks.next(COMMENT_END, at + 4)
         {
             at = end + 3;
             continue;
         }
         if rest[0] == '`'
-            && let Some(end) = find(at + 1, &['`'])
+            && let Some(end) = marks.next(&['`'], at + 1)
         {
             let code: String = chars[at + 1..end].iter().collect();
             push(&mut spans, &mut plain, Some(Span { text: code, style: Style::Code }));
             at = end + 1;
             continue;
         }
-        if (starts("**") || starts("__"))
-            && let Some(end) = find(at + 2, &rest[..2]).filter(|end| *end > at + 2)
+        let strong = [&['*', '*'][..], &['_', '_'][..]].into_iter().find(|mark| rest.starts_with(mark));
+        if let Some(mark) = strong
+            && let Some(end) = marks.next(mark, at + 2).filter(|end| *end > at + 2)
         {
             let strong: String = chars[at + 2..end].iter().collect();
             push(&mut spans, &mut plain, Some(Span { text: strong, style: Style::Strong }));
             at = end + 2;
             continue;
         }
+        // `[text](address)`: its own `]` followed by `(`, else the bracket is text.
         if rest[0] == '['
-            && let Some(close) = find(at + 1, &[']', '('])
-            && let Some(end) = find(close + 2, &[')'])
+            && let Some(close) = marks.next(&[']'], at + 1)
+            && chars.get(close + 1) == Some(&'(')
+            && let Some(end) = marks.next(&[')'], close + 2)
         {
             plain.extend(&chars[at + 1..close]);
             at = end + 1;
@@ -238,10 +261,11 @@ fn spans(text: &str) -> Vec<Span> {
         }
         // Emphasis reads plain (two weights, no italic, §16): its markers go. An underscore inside
         // a word (`a_b_c`) is the word's.
+        let opens = |mark: char| chars.get(at + 1).is_some_and(|next| !next.is_whitespace() && *next != mark);
         let emphasis = match rest[0] {
-            '*' => find(at + 1, &['*']).filter(|end| *end > at + 1 && !chars[at + 1].is_whitespace()),
-            '_' if !word(at.checked_sub(1).map(|before| &chars[before])) => {
-                find(at + 1, &['_']).filter(|end| *end > at + 1 && !word(chars.get(end + 1)))
+            '*' if opens('*') => marks.next(&['*'], at + 1),
+            '_' if opens('_') && !word(at.checked_sub(1).map(|before| &chars[before])) => {
+                marks.next(&['_'], at + 1).filter(|end| !word(chars.get(end + 1)))
             }
             _ => None,
         };
@@ -304,6 +328,25 @@ mod tests {
         );
         assert_eq!(preview("---\n---\na `b\n"), [paragraph("a `b")], "a tick never closed is text");
         assert_eq!(preview("---\n---\n[the plan](docs/plan.md) and <!-- x --> on\n"), [paragraph("the plan and  on")]);
+    }
+
+    #[test]
+    fn a_bracket_is_a_link_only_when_its_own_closing_one_says_so() {
+        assert_eq!(
+            preview("---\n---\n[INFO] start, see [the plan](p.md) [x]\n"),
+            [paragraph("[INFO] start, see the plan [x]")],
+            "never a link from one bracket to another's address"
+        );
+    }
+
+    #[test]
+    fn markers_never_closed_cost_one_pass_not_one_per_marker() {
+        // A log pasted into a task: thousands of brackets and comment openers, none closed.
+        let line = "[INFO] <!-- *a _b `c ".repeat(20_000);
+        let started = std::time::Instant::now();
+        let blocks = preview(&format!("---\n---\n{line}\n"));
+        assert!(started.elapsed() < std::time::Duration::from_millis(500), "{:?}", started.elapsed());
+        assert_eq!(blocks.len(), 1);
     }
 
     #[test]
