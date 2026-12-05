@@ -37,10 +37,23 @@ pub struct RowView {
     pub title: String,
     pub state: RowState,
     pub assignee: Option<String>,
-    /// `<id> · <age>`: what happened last, and when.
+    /// Its quiet meta line: `<id>`, what its code changed, `bell`, and when it last changed while
+    /// nothing is doing (`small-task · +2 −2 · 13m ago`).
     pub meta: String,
+    /// What is doing in it now, and for how long, said after `meta` (`testing 16s`): the word in
+    /// the primary tone (`atelier-board-calm`).
+    pub doing: Option<Doing>,
     /// In review, waiting to be signed off: its row offers it (`review and sign off ↵`).
     pub to_sign: bool,
+}
+
+/// What a task's agents or commands are doing, as its card says it: `testing`, `running`,
+/// `thinking`, `needs permission`, `needs you`, `done`, `quiet`, or for several agents
+/// `2 agents, 1 needs you`; and for how long (`16s`, `4m`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Doing {
+    pub word: String,
+    pub time: String,
 }
 
 /// `rang`: tasks whose pane rang the bell while their space was out of view: their meta line says
@@ -66,14 +79,32 @@ pub fn columns(
         // Its agents first: they are live. Without, the column says.
         let working = agents.of_task(&task.id);
         let state = state(working.lit(), index == last);
-        // What it is doing, most yours first: an agent waiting on you, else a command running
-        // (`cargo test · 4m`), else its agents; then when that last changed, else its file.
-        let since = working.since.or(task.modified);
-        let age = since.map(|since| date::ago(now.duration_since(since).unwrap_or_default()));
-        let waits = working.needs_you + working.done > 0;
-        let (words, age) = match agents.running(&task.id).filter(|_| !waits) {
-            Some(running) => (Some(running.label(now)), None),
-            None => (working.words(), age),
+        // What is doing in it, most yours first: an agent waiting on you or a turn over not seen,
+        // or several agents, say themselves; else a command running (`testing` for a test run);
+        // else an agent at work thinks. Nothing doing: when it last changed.
+        let for_how_long = |since: SystemTime| date::short(now.duration_since(since).unwrap_or_default());
+        let agents_say = |since: Option<SystemTime>| {
+            Some(Doing { word: working.words()?, time: since.map(for_how_long).unwrap_or_default() })
+        };
+        let several = working.working + working.needs_you + working.done > 1;
+        let doing = match agents.running(&task.id) {
+            _ if working.needs_you + working.done > 0 || several => agents_say(working.since),
+            Some(running) => Some(match running.quiet_since {
+                Some(quiet) => Doing { word: "quiet".into(), time: for_how_long(quiet) },
+                None => {
+                    let line = running.line.as_deref().unwrap_or_default();
+                    let word = if crate::results::might_say(line) { "testing" } else { "running" };
+                    Doing { word: word.into(), time: for_how_long(running.started) }
+                }
+            }),
+            None if working.working > 0 => {
+                Some(Doing { word: "thinking".into(), time: working.since.map(for_how_long).unwrap_or_default() })
+            }
+            None => None,
+        };
+        let age = match doing {
+            Some(_) => None,
+            None => task.modified.map(|since| date::ago(now.duration_since(since).unwrap_or_default())),
         };
         columns[index].rows.push(RowView {
             id: task.id.clone(),
@@ -84,16 +115,33 @@ pub fn columns(
                 let bell = rang.contains(&task.id).then_some("bell");
                 let code = code(&task.id);
                 let parts: Vec<&str> =
-                    [Some(task.id.as_str()), code.as_deref(), bell, words.as_deref(), age.as_deref()]
-                        .into_iter()
-                        .flatten()
-                        .collect();
+                    [Some(task.id.as_str()), code.as_deref(), bell, age.as_deref()].into_iter().flatten().collect();
                 parts.join(" \u{b7} ")
             },
             to_sign: to_sign(column),
+            doing,
         });
     }
     columns
+}
+
+/// The tasks to review in `vault`, every board's, the one waiting longest first: what the status
+/// bar counts (`3 to review`), and where a click on it goes, one after another.
+pub fn to_review(vault: &crate::vault::Vault) -> Vec<TaskId> {
+    let mut waiting: Vec<(Option<SystemTime>, &TaskId)> = vault
+        .boards()
+        .flat_map(|board| board.tasks().filter(move |task| to_sign(board.column_of(task))))
+        .map(|task| (task.modified, &task.id))
+        .collect();
+    // Oldest first; a tie, or no time, by id.
+    waiting.sort();
+    waiting.into_iter().map(|(_, id)| id.clone()).collect()
+}
+
+/// The one after `current` among `tasks`, round to the first; the first from anywhere else.
+pub fn after<'a>(tasks: &'a [TaskId], current: Option<&TaskId>) -> Option<&'a TaskId> {
+    let at = current.and_then(|current| tasks.iter().position(|task| task == current));
+    tasks.get(at.map_or(0, |at| (at + 1) % tasks.len()))
 }
 
 /// Whether a task in `column` is to sign off: its card offers it, and an agent that finished it
@@ -217,19 +265,18 @@ mod tests {
         agents.report(&id("pane-layout"), PaneId(0), Report::Done, minutes_ago(6));
         let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None);
         let row = |id: &str| columns.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == id).unwrap().clone();
+        let doing = |word: &str, time: &str| Some(Doing { word: word.into(), time: time.into() });
         let drag = row("drag-cards");
-        assert_eq!(
-            (drag.state, drag.meta.as_str()),
-            (RowState::Working, "drag-cards \u{b7} 2 agents, 1 needs you \u{b7} 12m ago")
-        );
+        assert_eq!((drag.state, drag.meta.as_str()), (RowState::Working, "drag-cards"));
+        assert_eq!(drag.doing, doing("2 agents, 1 needs you", "12m"), "its agents, and since when: no age");
         let layout = row("pane-layout");
-        assert_eq!(
-            (layout.state, layout.meta.as_str()),
-            (RowState::Signed, "pane-layout \u{b7} done \u{b7} 6m ago"),
-            "a turn over lights no dot: said in its words until seen"
-        );
+        assert_eq!((layout.state, layout.meta.as_str()), (RowState::Signed, "pane-layout"));
+        assert_eq!(layout.doing, doing("done", "6m"), "a turn over lights no dot: said in its words until seen");
         let quiet = row("quiet");
-        assert_eq!((quiet.state, quiet.meta.as_str()), (RowState::Idle, "quiet \u{b7} 30m ago"), "no agent: as before");
+        assert_eq!(
+            (quiet.state, quiet.meta.as_str(), quiet.doing.clone()),
+            (RowState::Idle, "quiet \u{b7} 30m ago", None)
+        );
 
         // A command running says itself, unless an agent waits on you.
         let running =
@@ -238,8 +285,38 @@ mod tests {
         agents.set_running(&id("drag-cards"), PaneId(0), Some(running));
         let again = super::columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None);
         let row = |id: &str| again.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == id).unwrap().clone();
-        assert_eq!(row("quiet").meta, "quiet \u{b7} cargo test \u{b7} 4m");
-        assert_eq!(row("drag-cards").meta, "drag-cards \u{b7} 2 agents, 1 needs you \u{b7} 12m ago", "you first");
+        assert_eq!((row("quiet").meta.as_str(), row("quiet").doing), ("quiet", doing("testing", "4m")), "a test run");
+        assert_eq!(row("drag-cards").doing, doing("2 agents, 1 needs you", "12m"), "an agent waiting on you first");
+        // One agent at work: what it runs says the word, else it thinks.
+        agents.report(&id("quiet"), PaneId(1), Report::Working, minutes_ago(3));
+        agents.set_running(&id("quiet"), PaneId(0), None);
+        let thinking = super::columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None);
+        let quiet = thinking.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == "quiet").unwrap();
+        assert_eq!(quiet.doing, doing("thinking", "3m"));
+        let build =
+            crate::agents::Running { line: Some("cargo build".into()), started: minutes_ago(1), quiet_since: None };
+        agents.set_running(&id("quiet"), PaneId(2), Some(build));
+        let running = super::columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None);
+        let quiet = running.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == "quiet").unwrap();
+        assert_eq!(quiet.doing, doing("running", "1m"), "another command");
+    }
+
+    #[test]
+    fn the_tasks_to_review_are_every_board_s_the_longest_waiting_first() {
+        let (vault, _) = board(&[
+            ("boards/a/new.md", "---\nstatus: review\n---\n", 5),
+            ("boards/b/old.md", "---\nstatus: review\n---\n", 90),
+            ("boards/b/doing.md", "---\nstatus: in-progress\n---\n", 200),
+            ("boards/b/middle.md", "---\nstatus: review\n---\n", 30),
+        ]);
+        let id = |s: &str| TaskId::parse(s).unwrap();
+        let tasks = to_review(&vault);
+        assert_eq!(tasks, [id("old"), id("middle"), id("new")]);
+        assert_eq!(after(&tasks, None), Some(&id("old")));
+        assert_eq!(after(&tasks, Some(&id("old"))), Some(&id("middle")));
+        assert_eq!(after(&tasks, Some(&id("new"))), Some(&id("old")), "round to the first");
+        assert_eq!(after(&tasks, Some(&id("doing"))), Some(&id("old")), "from elsewhere: the first");
+        assert_eq!(after(&[], None), None);
     }
 
     #[test]
