@@ -29,6 +29,15 @@ impl std::error::Error for ParseError {}
 pub(crate) enum Node {
     Text(String),
     List(Vec<String>),
+    /// A block list some of whose items are maps (`- name: x` and keys under it): a board's hooks.
+    Items(Vec<Item>),
+    Map(Vec<Entry>),
+}
+
+/// An item of a block list with maps in it: text, or keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Item {
+    Text(String),
     Map(Vec<Entry>),
 }
 
@@ -161,16 +170,59 @@ impl<'a> Reader<'_, 'a> {
                 }
                 self.take(&line);
                 let item = content[1..].trim_start();
+                // `- key: value`: an item that is keys, the rest of them lined up under its first.
+                if let Some((key, rest)) = map_key(item) {
+                    let column = item_at + content.len() - item.len();
+                    let rest = rest.trim_start();
+                    let value_start = line.start + line.content.len() - rest.len();
+                    let (text, len) = scalar(rest, false, number)?;
+                    let layout = inline(value_start, rest, len.unwrap_or(rest.len()));
+                    let first = Entry {
+                        key: key.to_string(),
+                        value: Node::Text(text),
+                        line: number,
+                        span: line.start..line.end,
+                        layout,
+                    };
+                    let mut keys = vec![first];
+                    if self.peek()?.is_some_and(|(_, _, next)| next == column) {
+                        for entry in self.entries(column)? {
+                            if keys.iter().any(|kept| kept.key == entry.key) {
+                                return Err(error(entry.line, &format!("`{}` appears twice", entry.key)));
+                            }
+                            keys.push(entry);
+                        }
+                    }
+                    items.push(Item::Map(keys));
+                    continue;
+                }
                 let (value, _) = if item.is_empty() { (String::new(), None) } else { scalar(item, false, number)? };
-                items.push(value);
+                items.push(Item::Text(value));
             }
-            return Ok((Node::List(items), Layout::Block { indent: " ".repeat(at) }));
+            let layout = Layout::Block { indent: " ".repeat(at) };
+            // Text only: the plain list everything else reads.
+            if items.iter().all(|item| matches!(item, Item::Text(_))) {
+                let texts = items.into_iter().filter_map(|item| match item {
+                    Item::Text(text) => Some(text),
+                    Item::Map(_) => None,
+                });
+                return Ok((Node::List(texts.collect()), layout));
+            }
+            return Ok((Node::Items(items), layout));
         }
         if at > indent {
             return Ok((Node::Map(self.entries(at)?), Layout::Nested));
         }
         Ok(empty)
     }
+}
+
+/// An item's text as the first key of a map (`name: merge into main`): a key of letters, digits,
+/// `_` and `-`, a colon, then a space or nothing. A command that reads so is quoted.
+fn map_key(item: &str) -> Option<(&str, &str)> {
+    let (key, rest) = item.split_once(':')?;
+    let is_key = !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    (is_key && (rest.is_empty() || rest.starts_with([' ', '\t']))).then_some((key, rest))
 }
 
 fn is_item(content: &str) -> bool {
@@ -354,6 +406,7 @@ mod tests {
         match node {
             Node::Text(t) => format!("{t:?}"),
             Node::List(items) => format!("{items:?}"),
+            Node::Items(items) => format!("{} items", items.len()),
             Node::Map(entries) => {
                 let inner: Vec<String> = entries.iter().map(|e| format!("{}: {}", e.key, describe(&e.value))).collect();
                 format!("{{{}}}", inner.join(", "))

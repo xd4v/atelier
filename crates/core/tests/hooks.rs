@@ -22,8 +22,8 @@ fn here(dir: &TempDir) -> Vec<Place> {
     vec![Place { dir: dir.0.clone(), repo: None }]
 }
 
-fn hooks(commands: &[&str]) -> Vec<String> {
-    commands.iter().map(|c| c.to_string()).collect()
+fn hooks(commands: &[&str]) -> Vec<atelier_core::board::Hook> {
+    commands.iter().map(|c| atelier_core::board::Hook { name: None, cmd: c.to_string() }).collect()
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn a_hook_whose_place_is_gone_says_it_could_not_start() {
         ran[0].outcome
     );
     assert_eq!(ran[1].outcome, Outcome::NotRun);
-    let _ = Step { command: String::new(), place: missing[0].clone() };
+    let _ = Step { command: String::new(), name: None, place: missing[0].clone() };
 }
 
 /// This Mac, all of it in `dir`: its task folders, its clones (none), `/bin/sh` for hooks, and its

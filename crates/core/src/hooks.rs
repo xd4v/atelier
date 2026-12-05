@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::board::BoardConfig;
+use crate::board::{BoardConfig, Hook};
 use crate::machine::Machine;
 use crate::task::TaskId;
 use crate::task_folder;
@@ -28,6 +28,8 @@ pub struct Place {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     pub command: String,
+    /// What `board.yml` names it (`merge into main`), when it does.
+    pub name: Option<String>,
     pub place: Place,
 }
 
@@ -65,7 +67,7 @@ pub struct Runner {
 
 /// The hooks a column runs: its board's, when the board says (`[]` is saying none), else the
 /// app's defaults'.
-pub fn hooks_for(board: &BoardConfig, defaults: Option<&BoardConfig>, status: &str) -> Vec<String> {
+pub fn hooks_for(board: &BoardConfig, defaults: Option<&BoardConfig>, status: &str) -> Vec<Hook> {
     let said = |config: &BoardConfig| {
         config.on_status.iter().find(|(column, _)| column == status).map(|(_, hooks)| hooks.clone())
     };
@@ -85,10 +87,12 @@ pub fn places(plan: &crate::task_folder::Plan) -> Vec<Place> {
 
 /// The steps for `hooks` in `places`: hook by hook, each in every place, so every repo's tests
 /// run before any repo's push.
-pub fn steps(hooks: &[String], places: &[Place]) -> Vec<Step> {
+pub fn steps(hooks: &[Hook], places: &[Place]) -> Vec<Step> {
     hooks
         .iter()
-        .flat_map(|command| places.iter().map(|place| Step { command: command.clone(), place: place.clone() }))
+        .flat_map(|hook| {
+            places.iter().map(|place| Step { command: hook.cmd.clone(), name: hook.name.clone(), place: place.clone() })
+        })
         .collect()
 }
 
@@ -291,6 +295,11 @@ pub fn run_for_status(root: &Path, machine: &Machine, run: &Run) -> Option<Strin
 mod tests {
     use super::*;
 
+    /// The commands of `hooks`, in order.
+    fn cmds(hooks: Vec<Hook>) -> Vec<String> {
+        hooks.into_iter().map(|hook| hook.cmd).collect()
+    }
+
     fn board(yaml: &str) -> BoardConfig {
         BoardConfig::from_raw(yaml).unwrap()
     }
@@ -301,11 +310,11 @@ mod tests {
         let own = board(
             "columns: [todo, in-progress, review, done]\nhooks:\n  on_status:\n    in-progress: [\"make\", \"make check\"]\n    review: []\n",
         );
-        assert_eq!(hooks_for(&own, Some(&defaults), "in-progress"), ["make", "make check"]);
+        assert_eq!(cmds(hooks_for(&own, Some(&defaults), "in-progress")), ["make", "make check"]);
         assert!(hooks_for(&own, Some(&defaults), "review").is_empty(), "[] says none");
         assert!(hooks_for(&own, Some(&defaults), "todo").is_empty());
         let silent = board("columns: [todo, in-progress, review, done]\n");
-        assert_eq!(hooks_for(&silent, Some(&defaults), "in-progress"), ["git fetch"], "the app's default");
+        assert_eq!(cmds(hooks_for(&silent, Some(&defaults), "in-progress")), ["git fetch"], "the app's default");
         assert!(hooks_for(&silent, None, "in-progress").is_empty());
     }
 
@@ -313,6 +322,7 @@ mod tests {
     fn a_failure_is_said_with_its_task_column_hook_and_place() {
         let step = |command: &str, repo: Option<&str>| Step {
             command: command.into(),
+            name: None,
             place: Place { dir: "/w/fix-auth".into(), repo: repo.map(String::from) },
         };
         let ran = |command, repo, outcome| Ran {
@@ -352,7 +362,7 @@ mod tests {
         assert_eq!(load_defaults(&dir.join("none.yml")), Ok(None));
         std::fs::write(dir.join("hooks.yml"), "hooks:\n  on_status:\n    review: [\"cargo test\"]\n").unwrap();
         let defaults = load_defaults(&dir.join("hooks.yml")).unwrap().expect("read");
-        assert_eq!(hooks_for(&defaults, None, "review"), ["cargo test"]);
+        assert_eq!(cmds(hooks_for(&defaults, None, "review")), ["cargo test"]);
         std::fs::write(dir.join("bad.yml"), "hooks: [nope\n").unwrap();
         assert!(load_defaults(&dir.join("bad.yml")).is_err_and(|why| why.contains("bad.yml")));
         let _ = std::fs::remove_dir_all(&dir);
@@ -378,7 +388,8 @@ mod tests {
             Place { dir: "/w/api".into(), repo: Some("api".into()) },
             Place { dir: "/w/web".into(), repo: Some("web".into()) },
         ];
-        let steps = steps(&["cargo test".into(), "gh pr create".into()], &places);
+        let plain = |cmd: &str| Hook { name: None, cmd: cmd.into() };
+        let steps = steps(&[plain("cargo test"), plain("gh pr create")], &places);
         let said: Vec<(&str, &str)> =
             steps.iter().map(|s| (s.command.as_str(), s.place.repo.as_deref().unwrap())).collect();
         assert_eq!(

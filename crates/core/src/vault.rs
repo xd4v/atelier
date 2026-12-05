@@ -533,6 +533,9 @@ impl Vault {
         }
         for board in self.boards.values() {
             let columns = &board.config.columns;
+            for (line, why) in &board.config.bad_hooks {
+                add(config_path(&board.name), format!("line {line}: {why}"));
+            }
             for (key, line) in &board.config.unknown_hooks {
                 add(
                     config_path(&board.name),
@@ -889,6 +892,10 @@ mod tests {
         assert_eq!(problems[0].path, PathBuf::from("boards/b/board.yml"));
         assert_eq!(problems[0].message, "line 3: `on_open` is not a hook Atelier runs (it knows `on_status`)");
         assert_eq!(vault.board("b").unwrap().config().columns, ["todo", "done"], "its columns kept");
+        let named = "columns: [todo, done]\nhooks:\n  on_status:\n    done:\n      - name: push\n";
+        let vault = Vault::from_raw([("boards/b/board.yml", named)]);
+        let said: Vec<String> = vault.problems().into_iter().map(|problem| problem.message).collect();
+        assert_eq!(said, ["line 5: a hook named `push` has no `cmd` to run"]);
     }
 
     #[test]

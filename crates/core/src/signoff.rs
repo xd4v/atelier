@@ -162,8 +162,11 @@ mod tests {
 
     #[test]
     fn a_hook_is_named_by_its_command_and_its_repo_among_several() {
-        let step =
-            Step { command: "cargo test".into(), place: Place { dir: "/w/api".into(), repo: Some("api".into()) } };
+        let step = Step {
+            command: "cargo test".into(),
+            name: None,
+            place: Place { dir: "/w/api".into(), repo: Some("api".into()) },
+        };
         assert_eq!(hook_label(&step, false), "cargo test");
         assert_eq!(hook_label(&step, true), "cargo test \u{b7} api");
         let folder = Step { place: Place { dir: "/w".into(), repo: None }, ..step };

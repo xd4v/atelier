@@ -75,6 +75,7 @@ pub(crate) fn parse(raw: &str) -> Result<Frontmatter, ParseError> {
         let value = match entry.value {
             Node::Text(text) => Value::Text(text),
             Node::List(items) => Value::List(items),
+            Node::Items(_) => return Err(error(entry.line, "a list in a task file holds text, not keys")),
             Node::Map(children) => {
                 let line = children.first().map_or(entry.line, |c| c.line);
                 return Err(error(

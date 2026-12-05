@@ -5,17 +5,20 @@ use std::ops::Range;
 use crate::task::EditError;
 use crate::task::frontmatter::{self, Value};
 use crate::text::{line_ending, lines_from, splice};
-use crate::yaml::{self, Entry, Node, ParseError, error};
+use crate::yaml::{self, Entry, Item, Node, ParseError, error};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardConfig {
     /// Column names, in order. A task's `status` names one of them.
     pub columns: Vec<String>,
-    /// Commands to run when a task lands in a status, in order (`hooks.on_status`).
-    pub on_status: Vec<(String, Vec<String>)>,
+    /// The hooks to run when a task lands in a status, in order (`hooks.on_status`).
+    pub on_status: Vec<(String, Vec<Hook>)>,
     /// Keys under `hooks:` Atelier does not run (`on_open`), each with its line: said, never
     /// refused, so a board keeps its columns whatever its hooks say.
     pub unknown_hooks: Vec<(String, usize)>,
+    /// Hooks that cannot run (a `name` with no `cmd`), each with its line and why: said, the
+    /// others kept.
+    pub bad_hooks: Vec<(usize, String)>,
 }
 
 impl Default for BoardConfig {
@@ -25,6 +28,7 @@ impl Default for BoardConfig {
             columns: ["todo", "in-progress", "review", "done"].map(String::from).to_vec(),
             on_status: Vec::new(),
             unknown_hooks: Vec::new(),
+            bad_hooks: Vec::new(),
         }
     }
 }
@@ -60,10 +64,18 @@ impl BoardConfig {
                         match (hook.key.as_str(), hook.value) {
                             ("on_status", Node::Map(statuses)) => {
                                 for status in statuses {
+                                    let plain = |cmd: String| Hook { name: None, cmd };
                                     let commands = match status.value {
-                                        Node::List(commands) => commands,
+                                        Node::List(commands) => commands.into_iter().map(plain).collect(),
                                         Node::Text(command) if command.is_empty() => Vec::new(),
-                                        Node::Text(command) => vec![command],
+                                        Node::Text(command) => vec![plain(command)],
+                                        Node::Items(items) => items
+                                            .into_iter()
+                                            .filter_map(|item| match item {
+                                                Item::Text(cmd) => Some(plain(cmd)),
+                                                Item::Map(keys) => hook_of(&keys, &mut config.bad_hooks),
+                                            })
+                                            .collect(),
                                         Node::Map(_) => {
                                             return Err(error(status.line, "a status's hooks are a list of commands"));
                                         }
@@ -83,6 +95,36 @@ impl BoardConfig {
             }
         }
         Ok(config)
+    }
+}
+
+/// A hook: the command it runs, and a name to say it by (`merge into main`), when it has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hook {
+    pub name: Option<String>,
+    pub cmd: String,
+}
+
+/// A hook written as keys: `cmd`, and a `name` to say it by. One with no `cmd`, or a key it does
+/// not know, is kept in `bad` with its line and why, and left out.
+fn hook_of(keys: &[Entry], bad: &mut Vec<(usize, String)>) -> Option<Hook> {
+    let text = |key: &str| match keys.iter().find(|entry| entry.key == key).map(|entry| &entry.value) {
+        Some(Node::Text(text)) if !text.trim().is_empty() => Some(text.clone()),
+        _ => None,
+    };
+    let line = keys.first().map_or(0, |entry| entry.line);
+    if let Some(odd) = keys.iter().find(|entry| !matches!(entry.key.as_str(), "name" | "cmd")) {
+        bad.push((odd.line, format!("`{}` is not part of a hook (it has `name` and `cmd`)", odd.key)));
+        return None;
+    }
+    let name = text("name");
+    match text("cmd") {
+        Some(cmd) => Some(Hook { name, cmd }),
+        None => {
+            let said = name.map_or("a hook".to_string(), |name| format!("a hook named `{name}`"));
+            bad.push((line, format!("{said} has no `cmd` to run")));
+            None
+        }
     }
 }
 
@@ -118,7 +160,7 @@ pub fn rename_column(raw: &str, from: &str, to: &str) -> Result<String, EditErro
         text = splice(&text, key..key + length, &frontmatter::scalar_text(to, false));
     }
     let on_status = config.on_status.iter().map(|(status, hooks)| (renamed(status), hooks.clone())).collect();
-    verified(text, &BoardConfig { columns, on_status, unknown_hooks: config.unknown_hooks.clone() })
+    verified(text, &BoardConfig { columns, on_status, ..config.clone() })
 }
 
 /// `raw` (a `board.yml`) without column `name`: its entry in `columns:` and its hooks. The last
@@ -146,8 +188,8 @@ pub fn delete_column(raw: &str, name: &str) -> Result<String, EditError> {
         Some(span) => splice(&text, span, ""),
         None => text,
     };
-    let on_status = config.on_status.into_iter().filter(|(status, _)| status != name).collect();
-    verified(text, &BoardConfig { columns, on_status, unknown_hooks: config.unknown_hooks.clone() })
+    let on_status = config.on_status.iter().filter(|(status, _)| status != name).cloned().collect();
+    verified(text, &BoardConfig { columns, on_status, ..config.clone() })
 }
 
 /// `raw` read as a board, or why it cannot be edited.
@@ -212,13 +254,18 @@ mod tests {
     use super::*;
     use crate::hooks::hooks_for;
 
+    /// The commands of `hooks`, in order.
+    fn cmds(hooks: Vec<Hook>) -> Vec<String> {
+        hooks.into_iter().map(|hook| hook.cmd).collect()
+    }
+
     #[test]
     fn reads_columns_and_hooks() {
         let raw = "# the board\ncolumns: [backlog, todo, in-progress, review, done]\nhooks:\n  on_status:\n    in-progress: [\"git worktree add ...\", \"npm run dev\"]\n    done:\n      - cargo test\n      - gh pr create --fill\n";
         let config = BoardConfig::from_raw(raw).unwrap();
         assert_eq!(config.columns, ["backlog", "todo", "in-progress", "review", "done"]);
-        assert_eq!(hooks_for(&config, None, "in-progress"), ["git worktree add ...", "npm run dev"]);
-        assert_eq!(hooks_for(&config, None, "done"), ["cargo test", "gh pr create --fill"]);
+        assert_eq!(cmds(hooks_for(&config, None, "in-progress")), ["git worktree add ...", "npm run dev"]);
+        assert_eq!(cmds(hooks_for(&config, None, "done")), ["cargo test", "gh pr create --fill"]);
         assert!(hooks_for(&config, None, "todo").is_empty());
         assert_eq!(config.done(), Some("done"), "the last column, whatever its name");
         let renamed = BoardConfig::from_raw("columns: [todo, shipped]\n").unwrap();
@@ -274,9 +321,28 @@ mod tests {
     }
 
     #[test]
+    fn a_hook_is_a_command_or_a_name_and_its_cmd() {
+        let raw = "columns: [todo, done]\nhooks:\n  on_status:\n    done:\n      - name: merge into main\n        cmd: git merge --no-edit \"task/$TASK_ID\"\n      - git push\n      - name: no command\n";
+        let config = BoardConfig::from_raw(raw).unwrap();
+        let hook = |name: Option<&str>, cmd: &str| Hook { name: name.map(String::from), cmd: cmd.into() };
+        assert_eq!(
+            hooks_for(&config, None, "done"),
+            [hook(Some("merge into main"), "git merge --no-edit \"task/$TASK_ID\""), hook(None, "git push")],
+            "both forms in one list, in order; one with no cmd left out"
+        );
+        assert_eq!(config.bad_hooks, [(8, "a hook named `no command` has no `cmd` to run".to_string())]);
+        assert_eq!(config.columns, ["todo", "done"], "the board keeps its columns");
+        let renamed = rename_column(raw, "done", "shipped").unwrap();
+        assert!(
+            renamed.contains("    shipped:\n      - name: merge into main\n        cmd: git merge"),
+            "kept as written:\n{renamed}"
+        );
+    }
+
+    #[test]
     fn a_single_hook_may_be_written_as_text() {
         let config = BoardConfig::from_raw("hooks:\n  on_status:\n    done: cargo test\n").unwrap();
-        assert_eq!(hooks_for(&config, None, "done"), ["cargo test"]);
+        assert_eq!(cmds(hooks_for(&config, None, "done")), ["cargo test"]);
     }
 
     #[test]
