@@ -32,6 +32,7 @@ pub mod process;
 pub mod protocol;
 pub mod quote;
 pub mod results;
+pub mod review;
 pub mod runs;
 pub mod search;
 pub mod selection;
