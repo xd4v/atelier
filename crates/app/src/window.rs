@@ -659,7 +659,7 @@ mod tests {
             "none yet: nothing said"
         );
         report(&agents, cx, "two", 0, Report::Working);
-        report(&agents, cx, "three", 0, Report::Done);
+        report(&agents, cx, "three", 0, Report::NeedsYou);
         assert!(bounds(cx, "sidebar-dot-beta-0").is_some() && bounds(cx, "sidebar-dot-beta-1").is_some());
         assert!(bounds(cx, "sidebar-dot-alpha-0").is_none(), "alpha has no agent");
         let said = cx.update(|_, cx| crate::window::agents_said(&agents, cx));
@@ -1213,7 +1213,7 @@ mod tests {
         let x = TaskId::parse("x").unwrap();
         agents.update(cx, |agents, cx| {
             agents.opened(&x, PaneId(0));
-            agents.report(&x, PaneId(0), Report::Done, std::time::SystemTime::now(), cx).unwrap();
+            agents.report(&x, PaneId(0), Report::NeedsYou, std::time::SystemTime::now(), cx).unwrap();
         });
         redraw(cx);
         assert!(bounds(cx, "vault-switcher-dot").is_some(), "another vault waits on you: its dot");
@@ -1312,13 +1312,13 @@ mod tests {
                 }
             });
             redraw(cx);
-            agents.read_with(cx, |a, _| a.agents().counts())
+            agents.read_with(cx, |a, _| a.agents().unseen())
         };
-        assert_eq!(turn(cx), (0, 1), "just switched away: not seen");
+        assert_eq!(turn(cx), 1, "just switched away: not seen");
         cx.deactivate_window();
         cx.update(|window, _| window.activate_window());
         redraw(cx);
-        assert_eq!(turn(cx), (0, 1), "a vault not shown sees nothing");
+        assert_eq!(turn(cx), 1, "a vault not shown sees nothing");
         cx.simulate_keystrokes("ctrl-cmd-1");
         redraw(cx);
         assert!(bounds(cx, "crumb-alpha").is_some(), "back");

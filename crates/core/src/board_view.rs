@@ -225,8 +225,8 @@ mod tests {
         let layout = row("pane-layout");
         assert_eq!(
             (layout.state, layout.meta.as_str()),
-            (RowState::Waiting, "pane-layout \u{b7} done \u{b7} 6m ago"),
-            "even signed: an agent waits"
+            (RowState::Signed, "pane-layout \u{b7} done \u{b7} 6m ago"),
+            "a turn over lights no dot: said in its words until seen"
         );
         let quiet = row("quiet");
         assert_eq!((quiet.state, quiet.meta.as_str()), (RowState::Idle, "quiet \u{b7} 30m ago"), "no agent: as before");

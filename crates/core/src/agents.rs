@@ -90,16 +90,6 @@ impl Report {
         [Report::Working, Report::NeedsYou, Report::Done].into_iter().find(|report| report.as_str() == word)
     }
 
-    /// Whether it waits on you (blue): stuck, or its turn over.
-    pub fn waits(self) -> bool {
-        self != Report::Working
-    }
-
-    /// The dot it lights.
-    pub fn lit(self) -> Lit {
-        if self.waits() { Lit::Waiting } else { Lit::Working }
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Report::Working => "working",
@@ -324,13 +314,20 @@ impl Agent {
         self.report == Report::NeedsYou && self.message.as_deref().is_some_and(|message| message.contains("permission"))
     }
 
-    /// Its dot: lime while it works, blue while it waits on you: stuck on you until you answer,
-    /// its turn over until you have seen it; then unlit, quiet, like a message read.
+    /// Its dot: lime while it works, blue while it is stuck on you (a permission, a question) until
+    /// you answer. Its turn over lights nothing (David, 5 December 2026): its banner and its card's
+    /// words say it, until you have seen it.
     pub fn lit(&self) -> Option<Lit> {
         match self.report {
-            Report::Done if self.seen => None,
-            report => Some(report.lit()),
+            Report::Working => Some(Lit::Working),
+            Report::NeedsYou => Some(Lit::Waiting),
+            Report::Done => None,
         }
+    }
+
+    /// Whether its card says it: it works or waits on you, or its turn is over and not seen yet.
+    pub fn shows(&self) -> bool {
+        self.lit().is_some() || !self.seen
     }
 
     /// Whether it waits on you (blue).
@@ -358,11 +355,12 @@ pub struct TaskAgents {
 }
 
 impl TaskAgents {
-    /// The task's dot: lime while any agent works, else blue while any waits; unlit with none.
+    /// The task's dot: lime while any agent works, else blue while any is stuck on you; unlit
+    /// otherwise.
     pub fn lit(&self) -> Option<Lit> {
         match () {
             _ if self.working > 0 => Some(Lit::Working),
-            _ if self.needs_you + self.done > 0 => Some(Lit::Waiting),
+            _ if self.needs_you > 0 => Some(Lit::Waiting),
             _ => None,
         }
     }
@@ -650,7 +648,7 @@ impl Agents {
     /// A task's agents that show: one quiet (its turn over and seen) says nothing on its row.
     pub fn of_task(&self, task: &TaskId) -> TaskAgents {
         let mut counted = TaskAgents::default();
-        for (_, agent) in self.task_range(task).filter(|(_, agent)| agent.lit().is_some()) {
+        for (_, agent) in self.task_range(task).filter(|(_, agent)| agent.shows()) {
             match agent.report {
                 Report::Working => counted.working += 1,
                 Report::NeedsYou => {
@@ -683,6 +681,11 @@ impl Agents {
     pub fn counts(&self) -> (usize, usize) {
         let count = |lit| self.panes.values().filter(|agent| agent.lit() == Some(lit)).count();
         (count(Lit::Working), count(Lit::Waiting))
+    }
+
+    /// Turns over that you have not seen yet: what the banners told you, its cards say.
+    pub fn unseen(&self) -> usize {
+        self.panes.values().filter(|agent| agent.report == Report::Done && !agent.seen).count()
     }
 
     /// The task to go to next for what waits on you (⇧⌘U), and its pane that has waited longest:
@@ -1064,12 +1067,10 @@ mod tests {
         agents.report(&task("c"), PaneId(0), Report::Working, at(4));
         let board_of = |id: &TaskId| if id.as_str() == "c" { Some("other") } else { Some("main") };
         let dots = agents.dots_by(board_of);
-        assert_eq!(dots["main"], [Lit::Working, Lit::Waiting, Lit::Waiting], "working first");
+        assert_eq!(dots["main"], [Lit::Working, Lit::Waiting], "working first; a turn over has no dot");
         assert_eq!(dots["other"], [Lit::Working]);
         assert_eq!(agents.dots_by(|_| None::<&str>).len(), 0, "a task on no board shows nowhere");
-        assert_eq!(Report::Done.lit(), Lit::Waiting);
-        assert_eq!(Report::Working.lit(), Lit::Working);
-        assert_eq!(agents.counts(), (2, 2), "2 working, 2 waiting on you");
+        assert_eq!(agents.counts(), (2, 1), "2 working, 1 waiting on you: the one asking");
     }
 
     #[test]
@@ -1157,28 +1158,29 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_over_you_have_seen_goes_quiet_until_the_next() {
+    fn a_turn_over_is_never_blue_and_is_seen_once_you_look() {
+        // David, 5 December 2026: blue is an agent stuck on you; a turn over is said by its banner
+        // and its card's words, its dot unlit. Seen still counts, for the banner.
         let mut agents = Agents::default();
         let (a, pane) = (task("a"), PaneId(0));
         agents.report(&a, pane, Report::Done, at(1));
         agents.report(&task("elsewhere"), PaneId(0), Report::Done, at(2));
+        let over = agents.of_pane(&a, pane).unwrap();
+        assert_eq!((over.lit(), over.words(), over.seen), (None, "done", false), "unlit, said, not seen yet");
+        assert_eq!((agents.counts(), agents.unseen()), ((0, 0), 2), "nothing waits on you; two unseen");
+        assert_eq!(agents.of_task(&a).words().as_deref(), Some("done"), "its card says it");
+        assert!(agents.dots_by(|_| Some(())).is_empty(), "no dot in the sidebar");
+        assert_eq!(agents.next_waiting(None), None);
         assert!(!agents.look(&a, &[PaneId(1)]), "another pane: nothing seen");
-        assert_eq!(agents.counts(), (0, 2));
         assert!(agents.look(&a, &[PaneId(1), pane]));
-        let quiet = agents.of_pane(&a, pane).unwrap();
-        assert_eq!((quiet.lit(), quiet.words()), (None, "done"), "unlit, its header still says it");
-        assert_eq!(agents.counts(), (0, 1), "waits on you no more");
-        assert_eq!((agents.of_task(&a).lit(), agents.of_task(&a).words()), (None, None), "its row goes quiet");
-        assert_eq!(agents.dots_by(|_| Some(())).get(&()).map(Vec::len), Some(1), "only the other's dot");
-        assert_eq!(agents.next_waiting(None), Some((task("elsewhere"), PaneId(0))));
+        assert!(agents.of_pane(&a, pane).unwrap().seen);
+        assert_eq!(agents.unseen(), 1);
+        assert_eq!(agents.of_task(&a).words(), None, "seen: its card goes quiet");
         assert!(!agents.look(&a, &[pane]), "seen once");
-        agents.report(&a, pane, Report::Done, at(3));
-        assert_eq!(agents.of_pane(&a, pane).unwrap().lit(), None, "said again: nothing new");
         agents.report(&a, pane, Report::Working, at(4));
         assert_eq!(agents.of_pane(&a, pane).unwrap().lit(), Some(Lit::Working));
-        assert!(!agents.look(&a, &[pane]), "a working agent is not waiting to be seen");
         agents.report(&a, pane, Report::Done, at(5));
-        assert_eq!(agents.of_pane(&a, pane).unwrap().lit(), Some(Lit::Waiting), "a new turn over: unseen");
+        assert!(!agents.of_pane(&a, pane).unwrap().seen, "a new turn over: unseen");
     }
 
     #[test]
@@ -1195,11 +1197,13 @@ mod tests {
     fn the_next_waiting_is_the_longest_waiting_and_goes_round() {
         let mut agents = Agents::default();
         assert_eq!(agents.next_waiting(None), None);
-        agents.report(&task("recent"), PaneId(3), Report::Done, at(300));
+        agents.report(&task("recent"), PaneId(3), Report::NeedsYou, at(300));
         agents.report(&task("oldest"), PaneId(1), Report::NeedsYou, at(100));
-        agents.report(&task("oldest"), PaneId(2), Report::Done, at(50));
-        agents.report(&task("middle"), PaneId(0), Report::Done, at(200));
+        agents.report(&task("oldest"), PaneId(2), Report::NeedsYou, at(50));
+        agents.report(&task("middle"), PaneId(0), Report::NeedsYou, at(200));
         agents.report(&task("busy"), PaneId(0), Report::Working, at(10));
+        // A turn over is not waiting on you: ⇧⌘U goes to what asks.
+        agents.report(&task("finished"), PaneId(0), Report::Done, at(1));
         let next = |current: Option<&str>| agents.next_waiting(current.map(task).as_ref());
         assert_eq!(next(None), Some((task("oldest"), PaneId(2))), "its pane that waited longest");
         assert_eq!(next(Some("oldest")), Some((task("middle"), PaneId(0))));

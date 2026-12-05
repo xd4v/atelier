@@ -293,13 +293,13 @@ mod tests {
             model.look(Some((task(), vec![PaneId(0)])), cx);
             model.report(&task(), PaneId(0), Report::Done, now, cx).unwrap();
             model.report(&task(), PaneId(1), Report::Done, now, cx).unwrap();
-            assert_eq!(model.agents().counts(), (0, 1), "the one you watched end is seen");
+            assert_eq!(model.agents().unseen(), 1, "the one you watched end is seen");
             model.look(None, cx);
             model.report(&task(), PaneId(0), Report::Working, now, cx).unwrap();
             model.report(&task(), PaneId(0), Report::Done, now, cx).unwrap();
-            assert_eq!(model.agents().counts(), (0, 2), "away: both wait on you");
+            assert_eq!(model.agents().unseen(), 2, "away: both unseen");
             model.look(Some((task(), vec![PaneId(0), PaneId(1)])), cx);
-            assert_eq!(model.agents().counts(), (0, 0), "looked at: seen");
+            assert_eq!(model.agents().unseen(), 0, "looked at: seen");
         });
     }
 }

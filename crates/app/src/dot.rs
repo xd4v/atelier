@@ -127,12 +127,12 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_s_agent_seen_done_is_the_quiet_ring() {
+    fn a_pane_s_agent_done_is_the_quiet_ring_seen_or_not() {
         let mut agents = atelier_core::agents::Agents::default();
         let (task, pane) = (atelier_core::task::TaskId::parse("a").unwrap(), atelier_core::space::PaneId(0));
         let state = |agents: &atelier_core::agents::Agents| DotState::of_agent(agents.of_pane(&task, pane).unwrap());
         agents.report(&task, pane, atelier_core::agents::Report::Done, std::time::SystemTime::now());
-        assert_eq!(state(&agents), DotState::Waiting);
+        assert_eq!(state(&agents), DotState::Idle, "a turn over lights nothing (David, 5 December 2026)");
         agents.look(&task, &[pane]);
         assert_eq!(state(&agents), DotState::Idle);
     }

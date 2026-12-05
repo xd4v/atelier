@@ -1144,7 +1144,7 @@ impl SpaceView {
                     session: session.clone(),
                     profile: agent.profile.clone(),
                     // Its turn over and seen: it comes back quiet.
-                    seen: agent.lit().is_none(),
+                    seen: agent.seen,
                 };
                 self.agents.insert(pane, session);
             }
@@ -2941,8 +2941,8 @@ mod tests {
     #[gpui::test]
     fn an_agent_comes_back_by_its_own_resume_command_waiting_on_you(cx: &mut TestAppContext) {
         let (agent, _) = resumed(cx, false);
-        assert_eq!(agent.report, atelier_core::agents::Report::Done, "back blue: your move");
-        assert!(agent.waits());
+        assert_eq!(agent.report, atelier_core::agents::Report::Done, "back unseen: your move");
+        assert!(!agent.seen);
         assert_eq!(agent.session.as_deref(), Some("abc123"));
     }
 
