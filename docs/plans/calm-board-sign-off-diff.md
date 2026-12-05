@@ -1,6 +1,6 @@
 # A calmer board, the new sign-off, and the diff: plan
 
-- **Status:** PLAN, waiting on David's calls below. Drawn by David's design agent, 5 December
+- **Status:** PLAN, every call made (David, 5 December 2026); ready to build in the order below. Drawn by David's design agent, 5 December
   2026: `atelier-board-calm`, `atelier-sign-off` (replacing the M3.8 drawing),
   `atelier-diff-all`, `atelier-diff-file`, `atelier-diff-split`, `atelier-diff-palette`. This is M5.8, and the calm board
   comes with it.
@@ -66,7 +66,7 @@
 
 ## Calls (David)
 
-1. **"3 to review" and the blue dot.** The calm board has no blue card and its status bar counts
+1. ~~**"3 to review" and the blue dot.**~~ Decided (David, 5 December 2026), as recommended: The calm board has no blue card and its status bar counts
    tasks in review, where §7 and CLAUDE.md say the line that matters is `· 1 waiting on you`,
    blue for an agent's turn you have not seen. Recommended: the status bar says both when there
    are both, `2 agents working · 1 waiting on you · 3 to review`: an agent stuck on a permission
@@ -78,14 +78,26 @@
    already has), `running` for another command, `thinking` with nothing running; `editing`
    waits, as it needs the agents' edit tools hooked (a change to their config, plan first). The
    time is since that began, in seconds then minutes.
-3. **Where a hook's name comes from** (`merge into main`). Recommended: a comment at the end of
-   its line in `board.yml` (`- git push  # push`): the file stays plain, nothing new to learn; a
-   hook without one shows its command alone, as today.
+3. ~~**Where a hook's name comes from**~~ Decided (David, 5 December 2026): not a comment. A hook
+   is either a command, as today, or a map with an optional `name` and its `cmd`:
+
+   ```yaml
+   hooks:
+     on_status:
+       done:
+         - name: merge into main
+           cmd: git -C "$(git worktree list | head -1 | cut -d' ' -f1)" merge --no-edit "task/$TASK_ID"
+         - git push   # a plain command still works, shown as its command
+   ```
+
+   Both forms mix in one list. A map without `cmd` is a problem on `board.yml` (said, its other
+   hooks kept), as an unknown hook key is. Atelier's own YAML reader learns list items that are
+   maps (today a list holds text only), and renaming a column keeps both forms as written.
 4. ~~**Unified, not side by side.**~~ Decided (David, 5 December 2026): both, drawn in
    `atelier-diff-split`.
-5. **`27 more`.** Recommended: a click shows the whole column until you leave the board.
-6. **The quiet decision.** What makes a decision quiet: a decision not to do something? Recommended:
-   none until there is a rule; all decisions in the primary tone.
+5. ~~**`27 more`.**~~ Decided (David, 5 December 2026), as recommended: a click shows the whole
+   column until you leave the board.
+6. **The quiet decision.** No rule given: all decisions in the primary tone until there is one.
 7. ~~**`atelier-sign-off-failed`**~~ Decided (David, 5 December 2026), as recommended: built as the
    new sign-off with the M3.8 failed state (coral header, output tail, retry).
 
@@ -100,11 +112,12 @@
    (from the hunks' starts and the file's length); a binary, renamed or deleted file said, not
    drawn. Read off the UI thread; a fold's lines come from the file at the base or in the
    worktree, on a click.
-3. **The board, calm:** items 1, 2, 4, 5, 6 need no call; 3 and 7 after calls 1 and 2. Every value
+3. **The board, calm,** and the status bar's `· 1 waiting on you · 3 to review` (§7 amended in
+   the same commit: blue only for an agent stuck on a question or a permission). Every value
    from the theme; the four new greys (`#191B22`, `#141519`, `#767985`, `#111216`) become tokens
    and join §16's list.
 4. **Sign-off, as drawn:** `checks`, the file rows (folder and name, `image`, selectable), `all
-   files`, named hooks (after call 3), the sentence.
+   files`, named hooks (`name` and `cmd` in `board.yml`, call 3), the footer its two buttons.
 5. **The diff view:** unified and split, one model of paired rows under both;
    `Location::Changes(task, file)` (saved and restored like a sign-off, its
    sign-off behind it for back); only visible lines laid out, so a 5,000-line diff opens at once;
