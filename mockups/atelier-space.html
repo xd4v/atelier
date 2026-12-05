@@ -51,7 +51,7 @@ a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
 
 <div style="display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); gap: 1px; min-height: 832px">
 <section style="display: flex; flex-direction: column; background: #0e0f13; min-height: 0">
-<div class="tabs" role="tablist"><button type="button" role="tab" class="tab" aria-selected="true"><span class="dot thinking"></span>Claude Opus 5.5 high</button><button type="button" role="tab" class="tab" aria-selected="false">zsh</button><button type="button" class="ic" aria-label="New tab" title="New tab  ⌘T" style="width: 34px; height: 34px; border-radius: 0"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button><span style="margin-left: auto; padding: 0 16px; display: flex; align-items: center">thinking</span></div>
+<div class="tabs" role="tablist"><button type="button" role="tab" class="tab" aria-selected="true"><span class="dot thinking"></span>Claude Opus 5.5 high</button><button type="button" role="tab" class="tab" aria-selected="false">zsh</button><span style="margin-left: auto; padding: 0 16px; display: flex; align-items: center">thinking</span></div>
 <pre class="term" style="flex: 1; min-height: 0"><span class="m">$</span> claude "Drag tasks between columns"
 
 <span class="m">read</span>   src/board/mod.rs
@@ -69,7 +69,7 @@ a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
 <span style="color: #c9ff3b">thinking</span> <span class="m">· drop-target highlight</span> <span class="caret" style="background: #c9ff3b"></span></pre>
 </section>
 <section style="display: flex; flex-direction: column; background: #0e0f13; min-height: 0">
-<div class="tabs" role="tablist"><button type="button" role="tab" class="tab" aria-selected="true"><span class="dot waiting"></span>Claude Haiku 5.5</button><button type="button" class="ic" aria-label="New tab" title="New tab  ⌘T" style="width: 34px; height: 34px; border-radius: 0"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button><span style="margin-left: auto; padding: 0 16px; display: flex; align-items: center">needs permission</span></div>
+<div class="tabs" role="tablist"><button type="button" role="tab" class="tab" aria-selected="true"><span class="dot waiting"></span>Claude Haiku 5.5</button><span style="margin-left: auto; padding: 0 16px; display: flex; align-items: center">needs permission</span></div>
 <pre class="term" style="flex: 1; min-height: 0"><span class="m">$</span> claude --model haiku "Write tests for DragState"
 
 <span class="m">write</span>  tests/board/drag_test.rs  <span class="m">+64</span>
@@ -83,7 +83,7 @@ Allow Bash: cargo test board::drag ?
 
 <div style="display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 1px">
 <section style="display: flex; flex-direction: column; background: #0e0f13">
-<div class="tabs" role="tablist"><button type="button" role="tab" class="tab" aria-selected="true">drag-cards.md</button><button type="button" role="tab" class="tab" aria-selected="false">README.md</button><button type="button" class="ic" aria-label="New tab" title="New tab  ⌘T" style="width: 34px; height: 34px; border-radius: 0"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button><span role="group" aria-label="View" style="margin-left: auto; padding-right: 6px; align-items: center; display: flex; gap: 2px"><button type="button" class="ic" aria-label="Edit" aria-pressed="true" style="color: #e6e6ea"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"></path><path d="M9 4l3 3"></path></svg></button><button type="button" class="ic" aria-label="Preview" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"></path><circle cx="8" cy="8" r="2"></circle></svg></button></span></div>
+<div class="tabs" role="tablist"><button type="button" role="tab" class="tab" aria-selected="true">drag-cards.md</button><button type="button" role="tab" class="tab" aria-selected="false">README.md</button><span role="group" aria-label="View" style="margin-left: auto; padding-right: 6px; align-items: center; display: flex; gap: 2px"><button type="button" class="ic" aria-label="Edit" aria-pressed="true" style="color: #e6e6ea"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"></path><path d="M9 4l3 3"></path></svg></button><button type="button" class="ic" aria-label="Preview" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"></path><circle cx="8" cy="8" r="2"></circle></svg></button></span></div>
 <pre class="term"><span class="m">---
 id: drag-cards
 status: in-progress
@@ -102,7 +102,7 @@ is kept.
 </pre>
 </section>
 <section style="display: flex; flex-direction: column; background: #0e0f13">
-<div class="tabs" role="tablist"><button type="button" role="tab" class="tab" aria-selected="false">zsh</button><button type="button" role="tab" class="tab" aria-selected="false">cargo test</button><button type="button" role="tab" class="tab" aria-selected="true">drag.rs</button><button type="button" class="ic" aria-label="New tab" title="New tab  ⌘T" style="width: 34px; height: 34px; border-radius: 0"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button><span style="margin-left: auto; padding: 0 16px; display: flex; align-items: center"><span>src/board · modified</span></span></div>
+<div class="tabs" role="tablist"><button type="button" role="tab" class="tab" aria-selected="false">zsh</button><button type="button" role="tab" class="tab" aria-selected="false">cargo test</button><button type="button" role="tab" class="tab" aria-selected="true">drag.rs</button><span style="margin-left: auto; padding: 0 16px; display: flex; align-items: center"><span>src/board · modified</span></span></div>
 <pre class="term" style="white-space: pre"><span class="ln">1</span><span class="m">use</span> gpui::{Pixels, Point};
 <span class="ln">2</span>
 <span class="ln">3</span><span class="m">/// A task being dragged between columns.</span>

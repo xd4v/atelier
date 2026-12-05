@@ -2003,7 +2003,7 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, None);
         // Claude Code not on this Mac: the first agent that is.
         let found = Harness::ALL.map(|harness| (harness, harness != Harness::Claude)).to_vec();
-        cx.update(|_, cx| cx.set_global(crate::tab_menu::Installed(Some(found))));
+        cx.update(|_, cx| cx.set_global(crate::installed::Installed(Some(found))));
         cx.simulate_keystrokes("cmd-n");
         cx.simulate_input("Undo moves");
         settle(cx);

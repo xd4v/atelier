@@ -24,10 +24,10 @@ a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
 .idle{box-shadow:inset 0 0 0 1px #5c5f6b}
 .failed{background:#ff7a6b}
 .pane{display:flex;flex-direction:column;background:#0e0f13;min-height:0;min-width:0}
-.tabs{display:flex;align-items:center;gap:20px;height:37px;box-sizing:border-box;padding:0 16px;border-bottom:1px solid #1d1e24;font-size:12px;color:#8b8d98;flex:none}
-.tab{display:inline-flex;align-items:center;gap:8px;height:100%;box-sizing:border-box;white-space:nowrap}
-.tab.on{color:#e6e6ea;box-shadow:inset 0 -1px 0 #e6e6ea}
-.tabs .r{margin-left:auto;display:flex;align-items:center;gap:16px}
+.tabs{display:flex;align-items:stretch;height:34px;flex:none;background:#0b0c0f;border-bottom:1px solid #1d1e24;font-size:12px;color:#8b8d98}
+.tab{display:flex;align-items:center;gap:8px;padding:0 14px;border-right:1px solid #1d1e24;position:relative;white-space:nowrap}
+.tab.on{color:#e6e6ea;background:#0e0f13}.tab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;background:#0e0f13}
+.tabs .r{margin-left:auto;display:flex;align-items:center;gap:16px;padding:0 16px}
 .md{padding:20px 24px;font-size:14px;line-height:1.6;overflow:auto;flex:1;min-height:0}
 .md h3{margin:24px 0 8px;font-size:12px;font-weight:400;color:#8b8d98;padding-bottom:6px;border-bottom:1px solid #1d1e24}
 .md h3:first-child{margin-top:0}
@@ -85,7 +85,7 @@ a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
 </ol>
 <h3>Open questions</h3>
 <ul><li>Should a closed agent pane come back as a shell, or stay closed?</li></ul>
-</div></section><section class="pane"><div class="tabs" role="tablist"><span class="tab on" role="tab" aria-selected="true"><span class="dot waiting"></span>Claude Opus 5.5</span><span class="tab" role="tab" aria-selected="false">zsh</span><span class="r"><button type="button" class="ic" aria-label="Split" style="width: 24px; height: 24px;"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M8 2.5v11"></path></svg></button></span></div><pre class="term" style="flex: 1; min-height: 0"><span class="m">edit</span>   pane-layout.md  <span class="m">## Implementation</span>
+</div></section><section class="pane"><div class="tabs" role="tablist"><span class="tab on" role="tab" aria-selected="true"><span class="dot waiting"></span>Claude Opus 5.5</span><span class="tab" role="tab" aria-selected="false">zsh</span></div><pre class="term" style="flex: 1; min-height: 0"><span class="m">edit</span>   pane-layout.md  <span class="m">## Implementation</span>
 <span class="m">run</span>    cargo test  <span class="m">ok · 41 passed</span>
 
 Done. Summary is in the task file.

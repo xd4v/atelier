@@ -98,9 +98,9 @@ impl NewTaskSheet {
         let title = cx.new(|cx| form::input(InputState::new(window, cx)));
         let branch = cx.new(|cx| form::input(InputState::new(window, cx)));
         // The first agent this Mac has, chosen; those it has once your terminal says.
-        let agents = crate::tab_menu::offered(installed(cx).as_deref());
+        let agents = crate::installed::offered(installed(cx).as_deref());
         let agent = cx.new(|cx| Select::new("agent", agent_options(&agents), usize::from(!agents.is_empty()), cx));
-        if let Some(asking) = crate::tab_menu::ask_installed(cx) {
+        if let Some(asking) = crate::installed::ask_installed(cx) {
             cx.spawn(async move |this, cx| {
                 asking.await;
                 let _ = this.update(cx, |sheet, cx| sheet.offer_agents(cx));
@@ -284,7 +284,7 @@ impl NewTaskSheet {
     /// if it is there, else the first.
     fn offer_agents(&mut self, cx: &mut Context<Self>) {
         let current = self.chosen_agent(cx);
-        let agents = crate::tab_menu::offered(installed(cx).as_deref());
+        let agents = crate::installed::offered(installed(cx).as_deref());
         let chosen = agent_kept(&agents, current);
         self.agent.update(cx, |select, cx| select.set_options(agent_options(&agents), chosen, cx));
         self.agents = agents;
@@ -427,7 +427,7 @@ fn agent_options(agents: &[Harness]) -> Vec<SharedString> {
 
 /// The agents your terminal finds, once it has said.
 fn installed(cx: &App) -> Option<Vec<(Harness, bool)>> {
-    cx.try_global::<crate::tab_menu::Installed>().and_then(|installed| installed.0.clone())
+    cx.try_global::<crate::installed::Installed>().and_then(|installed| installed.0.clone())
 }
 
 impl Focusable for NewTaskSheet {

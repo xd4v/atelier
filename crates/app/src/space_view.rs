@@ -24,10 +24,8 @@ use crate::agents_model::AgentsModel;
 use crate::check_pane::{CheckEvent, CheckPane};
 use crate::diff_pane::{DiffEvent, DiffPane};
 use crate::dot::{DotState, dot};
-use crate::menu;
 use crate::pane::Face;
 use crate::reader::ReaderView;
-use crate::tab_menu::{self, Installed, Pick, Row};
 use crate::task_file::{Previewed, TaskFileView};
 use crate::terminal_view::{
     Answered, Bell, CommandEnded, Exited, Interrupted, OpenFile, Renamed, RunningChanged, TerminalView,
@@ -177,9 +175,6 @@ pub struct SpaceView {
     /// The tab being dragged, veiled where it was, and where it would land if let go now.
     dragging_tab: Option<PaneId>,
     drop: Option<Drop>,
-    /// The pane whose `+` menu is open, by the tab it shows; the menu has the keyboard.
-    menu: Option<PaneId>,
-    menu_focus: FocusHandle,
 }
 
 /// A tab closed, where it goes back, and what it comes back as.
@@ -748,8 +743,6 @@ impl SpaceView {
             hovered_tab: None,
             dragging_tab: None,
             drop: None,
-            menu: None,
-            menu_focus: cx.focus_handle(),
             diff_source: None,
         }
     }
@@ -1438,7 +1431,7 @@ impl SpaceView {
     }
 
     /// An agent's tab at the end of the focused pane's strip: your shell in the focused tab's
-    /// folder with the agent's command typed, as resuming one is (⌥⌘T, the `+` menu).
+    /// folder with the agent's command typed, as resuming one is (⌥⌘T).
     fn agent_tab(&mut self, harness: Harness, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.folder_of(self.layout.focused(), cx);
         let tab = self.layout.new_tab();
@@ -1469,56 +1462,6 @@ impl SpaceView {
         let Some(shell) = shell else { return false };
         self.start_agent(shell, harness, cx);
         true
-    }
-
-    /// The task file as a tab at the end of the focused pane's strip; if it is open, it is shown.
-    fn task_file_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(open) = self.file_pane(false) {
-            self.focus_pane_at(open, window, cx);
-            return;
-        }
-        if self.model.is_none() {
-            return;
-        }
-        let tab = self.layout.new_tab();
-        self.open_task_file(tab, window, cx);
-        self.focus_pane(window, cx);
-        cx.notify();
-    }
-
-    /// Opens the `+` menu of the pane showing `shown`, and asks once which agents your terminal
-    /// finds (off the UI thread), so each says if it is not installed.
-    fn open_menu(&mut self, shown: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = Some(shown);
-        window.focus(&self.menu_focus, cx);
-        if let Some(asking) = tab_menu::ask_installed(cx) {
-            cx.spawn(async move |this, cx| {
-                asking.await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
-        }
-        cx.notify();
-    }
-
-    /// Closes the `+` menu; the focused tab has the keyboard again.
-    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.take().is_some() {
-            self.focus_pane(window, cx);
-            cx.notify();
-        }
-    }
-
-    /// A row of the `+` menu of the pane showing `shown`, chosen: its tab opens in that pane.
-    fn pick(&mut self, shown: PaneId, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
-        self.layout.focus(shown);
-        match pick {
-            Pick::Terminal => self.new_tab(&NewTab, window, cx),
-            Pick::File => self.choose_file(&ChooseFile, window, cx),
-            Pick::TaskFile => self.task_file_tab(window, cx),
-            Pick::Agent(harness) => self.agent_tab(harness, window, cx),
-        }
     }
 
     /// Asks for a file (⌘O, the system's panel) and opens it in a tab of the focused pane.
@@ -1769,34 +1712,6 @@ impl SpaceView {
             (None, Some(FilePane::Check(_))) => None,
             (None, None) => None,
         };
-        let plus_group = SharedString::from(format!("tab-plus-group-{}", shown.0));
-        let menu_open = self.menu == Some(shown);
-        let menu = menu_open.then(|| self.menu_element(shown, cx));
-        let plus = div()
-            .id(("tab-plus", shown.0))
-            .debug_selector(move || format!("tab-plus-{}", shown.0))
-            .group(plus_group.clone())
-            .flex_none()
-            .size(px(layout::TAB_STRIP_HEIGHT))
-            .flex()
-            .items_center()
-            .justify_center()
-            .relative()
-            .cursor_pointer()
-            .hover(|style| style.bg(colour::HOVER))
-            .when(menu_open, |plus| plus.bg(colour::HOVER))
-            .on_click(cx.listener(move |space, _, window, cx| match space.menu == Some(shown) {
-                true => space.close_menu(window, cx),
-                false => space.open_menu(shown, window, cx),
-            }))
-            .child(
-                svg()
-                    .path("icons/tab-plus.svg")
-                    .size(px(layout::TAB_PLUS_ICON))
-                    .text_color(if menu_open { colour::TEXT } else { colour::TEXT_SECONDARY })
-                    .group_hover(plus_group, |style| style.text_color(colour::TEXT)),
-            )
-            .children(menu);
         let measured = self.measured.clone();
         div()
             .debug_selector(|| "tab-strip".into())
@@ -1812,7 +1727,6 @@ impl SpaceView {
             .line_height(relative(text::LINE_HEIGHT))
             .text_color(colour::TEXT_SECONDARY)
             .children(items)
-            .child(plus)
             .child(
                 div()
                     .flex_1()
@@ -1892,49 +1806,6 @@ impl SpaceView {
             self.focus_pane(window, cx);
         }
         cx.notify();
-    }
-
-    /// The `+` menu (`atelier-tabs`): under the `+`, starting at its middle, kept in the window.
-    fn menu_element(&self, shown: PaneId, cx: &mut Context<Self>) -> AnyElement {
-        let task_file = self.model.as_ref().and(self.task.as_ref()).map(|task| format!("{task}.md"));
-        let installed = cx.try_global::<Installed>().and_then(|installed| installed.0.clone());
-        let rows = tab_menu::rows(task_file.as_deref(), installed.as_deref());
-        let rows = rows.into_iter().map(|row| match row {
-            Row::Rule => menu::rule().into_any_element(),
-            Row::Label(label) => menu::label(label).into_any_element(),
-            Row::Item { pick, title, right } => {
-                menu::item(format!("tab-menu-{title}"), title, right, pick.is_some(), false)
-                    .when_some(pick, |item, pick| {
-                        item.on_click(cx.listener(move |space, _, window, cx| space.pick(shown, pick, window, cx)))
-                    })
-                    .into_any_element()
-            }
-        });
-        let menu = menu::panel(layout::MENU_WIDTH)
-            .debug_selector(|| "tab-menu".into())
-            .track_focus(&self.menu_focus)
-            .on_key_down(cx.listener(|space, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    space.close_menu(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .on_mouse_down_out(cx.listener(|space, _, window, cx| space.close_menu(window, cx)))
-            .children(rows);
-        // Under the strip's hairline, from the middle of the `+`.
-        let below = gpui::point(
-            px(layout::TAB_STRIP_HEIGHT / 2.0),
-            px(layout::TAB_STRIP_HEIGHT + layout::HAIRLINE + layout::MENU_BELOW),
-        );
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .child(
-                deferred(gpui::anchored().offset(below).snap_to_window_with_margin(px(layout::MENU_BELOW)).child(menu))
-                    .with_priority(2),
-            )
-            .into_any_element()
     }
 
     /// One tab of a strip. Its label is white when it is shown, under the pointer, or its agent
@@ -2497,12 +2368,6 @@ mod tests {
         cx.debug_bounds(Box::leak(selector.into_boxed_str()))
     }
 
-    /// Clicks the middle of what is drawn with `selector`.
-    fn click(cx: &mut VisualTestContext, selector: String) {
-        let at = found(cx, selector.clone()).unwrap_or_else(|| panic!("{selector} is not drawn")).center();
-        cx.simulate_click(at, Modifiers::default());
-    }
-
     /// Whether `tab`'s view has the keyboard.
     fn has_keyboard(space: &Entity<SpaceView>, tab: u64, cx: &mut VisualTestContext) -> bool {
         let terminal = space.read_with(cx, |space, _| space.panes[&PaneId(tab)].clone());
@@ -2585,6 +2450,7 @@ mod tests {
         settle(cx);
         assert_eq!(focused(&space, cx), a);
         assert!(has_keyboard(&space, a, cx));
+        assert!(found(cx, format!("tab-plus-{a}")).is_none(), "no + (David, 5 December 2026): \u{2318}T, then type");
         assert!(found(cx, format!("tab-close-{b}")).is_none(), "its close shows under the pointer");
         let tab_b = found(cx, format!("tab-{b}")).unwrap().center();
         cx.simulate_mouse_move(tab_b, None, Modifiers::default());
@@ -2655,48 +2521,12 @@ mod tests {
         let (a, b) = (found(cx, format!("tab-{first}")).unwrap(), found(cx, format!("tab-{second}")).unwrap());
         assert_eq!((a.origin.x, a.size.height), (strip.origin.x, px(34.)));
         assert_eq!(b.origin.x, a.origin.x + a.size.width, "side by side, each with its hairline");
-        let plus = found(cx, format!("tab-plus-{second}")).unwrap();
-        assert_eq!((plus.origin.x, plus.size), (b.origin.x + b.size.width, gpui::size(px(34.), px(34.))));
     }
 
-    /// Every agent found, so the menu offers them without asking a shell.
+    /// Every agent found, so none is asked of a shell.
     fn all_installed(cx: &mut VisualTestContext) {
         let found = atelier_core::agents::Harness::ALL.map(|harness| (harness, true)).to_vec();
-        cx.update(|_, cx| cx.set_global(crate::tab_menu::Installed(Some(found))));
-    }
-
-    #[gpui::test]
-    fn the_plus_opens_its_menu_and_a_row_opens_its_tab(cx: &mut TestAppContext) {
-        let (space, cx) = space(cx);
-        all_installed(cx);
-        cx.simulate_keystrokes("cmd-t");
-        settle(cx);
-        let [a, b] = strips(&space, cx)[0][..] else { panic!("two tabs") };
-        assert!(cx.debug_bounds("tab-menu").is_none());
-        let plus = found(cx, format!("tab-plus-{b}")).unwrap();
-        cx.simulate_click(plus.center(), Modifiers::default());
-        settle(cx);
-        let menu = cx.debug_bounds("tab-menu").expect("open");
-        assert_eq!(menu.origin.y, plus.origin.y + plus.size.height + px(layout::HAIRLINE + layout::MENU_BELOW));
-        assert_eq!(menu.size.width, px(layout::MENU_WIDTH));
-        cx.simulate_keystrokes("escape");
-        settle(cx);
-        assert!(cx.debug_bounds("tab-menu").is_none(), "escape closes it");
-        cx.simulate_click(plus.center(), Modifiers::default());
-        settle(cx);
-        let terminal = cx.debug_bounds("tab-menu-Terminal").unwrap().center();
-        cx.simulate_click(terminal, Modifiers::default());
-        settle(cx);
-        assert!(cx.debug_bounds("tab-menu").is_none(), "a choice closes it");
-        let [_, _, c] = strips(&space, cx)[0][..] else { panic!("three tabs") };
-        assert!(has_keyboard(&space, c, cx));
-        // A click anywhere else closes it too.
-        cx.simulate_click(plus.center(), Modifiers::default());
-        settle(cx);
-        let elsewhere = found(cx, format!("tab-{a}")).unwrap().center();
-        cx.simulate_click(elsewhere, Modifiers::default());
-        settle(cx);
-        assert!(cx.debug_bounds("tab-menu").is_none());
+        cx.update(|_, cx| cx.set_global(crate::installed::Installed(Some(found))));
     }
 
     #[gpui::test]
@@ -2734,33 +2564,6 @@ mod tests {
         }
         let screen: String = screen_of(&terminal, cx).lines().map(str::trim_end).collect();
         assert!(screen.contains("claude \"Your task is in $(atl task path). When you stop"), "{screen}");
-    }
-
-    #[gpui::test]
-    fn the_menu_opens_the_task_file_as_a_tab_or_goes_to_it(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
-        let empty = SavedSpace { layout: Layout::default(), panes: Default::default(), arrange: None };
-        space_file::save(&vault.0, &task(), &empty).unwrap();
-        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
-        all_installed(cx);
-        cx.simulate_keystrokes("cmd-t");
-        settle(cx);
-        let tab = focused(&space, cx);
-        click(cx, format!("tab-plus-{tab}"));
-        settle(cx);
-        click(cx, "tab-menu-Task file".into());
-        settle(cx);
-        let file = space.read_with(cx, |space, _| space.file_pane(false)).expect("open");
-        assert_eq!(strips(&space, cx), [vec![0, tab, file.0]], "a tab of the pane");
-        cx.simulate_keystrokes("ctrl-1");
-        settle(cx);
-        // The `+` is named after the tab its pane shows.
-        click(cx, "tab-plus-0".into());
-        settle(cx);
-        click(cx, "tab-menu-Task file".into());
-        settle(cx);
-        assert_eq!(strips(&space, cx), [vec![0, tab, file.0]], "once");
-        assert_eq!(focused(&space, cx), file.0);
     }
 
     /// Presses on a tab, drags it to `to` in a few moves, and lets go there (or not, if `escape`

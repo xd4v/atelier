@@ -332,18 +332,15 @@ pub mod layout {
     pub const TAB_CLOSE_GAP: f32 = 2.0;
     /// What a click on a tab's close may hit: a square the icon sits in the middle of.
     pub const TAB_CLOSE_TARGET: f32 = 20.0;
-    /// The `+`'s icon; the `+` itself is as wide as the strip is tall.
-    pub const TAB_PLUS_ICON: f32 = 12.0;
     /// A tab dragged this near a pane's side, as a share of the pane, lands as a pane of its own
     /// there; nearer the middle, in the pane's strip. A feel dial (not in a mockup).
     pub const TAB_DROP_EDGE: f32 = 0.25;
     /// The field a tab's name is typed into (⌘R) in a strip (not in a mockup).
     pub const TAB_RENAME_WIDTH: f32 = 160.0;
-    /// A menu (the `+`'s): its width, padding, corners, how far below what opened it, the space
-    /// between an item and what it says at the right, its shadow (`0 16px 40px rgba(0,0,0,.45)`:
-    /// offset down, blur, strength), a section label's padding (vertical, horizontal) and the
-    /// margin around its rule.
-    pub const MENU_WIDTH: f32 = 260.0;
+    /// A menu (a task's, a column's, the vaults'): its padding, corners, how far below what opened
+    /// it, the space between an item and what it says at the right, its shadow (`0 16px 40px
+    /// rgba(0,0,0,.45)`: offset down, blur, strength), a section label's padding (vertical,
+    /// horizontal) and the margin around its rule.
     pub const MENU_PAD: f32 = S4;
     pub const MENU_RADIUS: f32 = 6.0;
     pub const MENU_BELOW: f32 = S4;
@@ -791,10 +788,10 @@ mod tests {
         use layout::*;
         assert_eq!((hex_string(colour::STRIP), hex_string(colour::TAB_HOVER)), ("#0B0C0F".into(), "#121318".into()));
         assert_eq!((TAB_STRIP_HEIGHT, TAB_PAD_X, TAB_GAP), (34.0, 14.0, 8.0));
-        assert_eq!((TAB_CLOSE_ICON, TAB_CLOSE_GAP, TAB_PLUS_ICON), (10.0, 2.0, 12.0));
+        assert_eq!((TAB_CLOSE_ICON, TAB_CLOSE_GAP, TAB_CLOSE_TARGET), (10.0, 2.0, 20.0));
         // Two tabs or one, the pane's top is as tall: the strip is the one-tab header's height.
         assert_eq!(TAB_STRIP_HEIGHT, PANE_HEADER_PAD.0 * 2.0 + text::META * text::LINE_HEIGHT);
-        assert_eq!((MENU_WIDTH, MENU_PAD, MENU_RADIUS, MENU_BELOW, MENU_ITEM_GAP), (260.0, 4.0, 6.0, 4.0, 16.0));
+        assert_eq!((MENU_PAD, MENU_RADIUS, MENU_BELOW, MENU_ITEM_GAP), (4.0, 6.0, 4.0, 16.0));
         assert_eq!((MENU_SHADOW, MENU_LABEL_PAD, MENU_RULE_MARGIN), ((16.0, 40.0, 0.45), (4.0, 10.0), 4.0));
     }
 

@@ -15,13 +15,12 @@ pub const FONTS: [&[u8]; 2] = [
 /// small ones hand-tuned, so macOS picks the right one wherever it draws it.
 pub const APP_ICON: &[u8] = include_bytes!("../icon/AppIcon.icns");
 
-const ICONS: [(&str, &[u8]); 10] = [
+const ICONS: [(&str, &[u8]); 9] = [
     ("icons/sidebar.svg", include_bytes!("../assets/icons/sidebar.svg")),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
     ("icons/settings.svg", include_bytes!("../assets/icons/settings.svg")),
     ("icons/file.svg", include_bytes!("../assets/icons/file.svg")),
-    // A tab's `+` and close (`atelier-tabs`), drawn heavier than the 1.2 px of the others.
-    ("icons/tab-plus.svg", include_bytes!("../assets/icons/tab-plus.svg")),
+    // A tab's close (`atelier-tabs`), drawn heavier than the 1.2 px of the others.
     ("icons/close.svg", include_bytes!("../assets/icons/close.svg")),
     // The vault switcher's (`atelier-vault-menu`), and a column's `···` (`atelier-board-column-menu`).
     ("icons/chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),

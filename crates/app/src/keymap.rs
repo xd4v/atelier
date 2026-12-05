@@ -617,7 +617,7 @@ mod tests {
         assert_eq!(shown(MoveTaskLeft), "\u{2325}\u{2190}");
         assert_eq!(shown(Board1), "\u{2318}1");
         assert_eq!(shown(EvenOut), "\u{2303}\u{21E7}\u{2318}=");
-        assert_eq!(shown(NewAgentTab), "\u{2325}\u{2318}T", "the + menu writes it");
+        assert_eq!(shown(NewAgentTab), "\u{2325}\u{2318}T");
         assert_eq!(
             (shown(OpenSelected), shown(DeleteSelected)),
             ("\u{21B5}".into(), "\u{2318}\u{232B}".into()),

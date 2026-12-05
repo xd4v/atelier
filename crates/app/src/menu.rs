@@ -1,5 +1,5 @@
-//! A menu as the mockups draw them (the `+` of `atelier-tabs`, the task menu of
-//! `atelier-task-menu`): a panel a step above the ground, its items, rules and section labels.
+//! A menu as the mockups draw them (the task menu of `atelier-task-menu`, a column's, the
+//! vaults'): a panel a step above the ground, its items, rules and section labels.
 //! Views add what each item does.
 
 use gpui::{
