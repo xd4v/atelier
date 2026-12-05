@@ -118,7 +118,7 @@ impl Render for CheckPane {
                 .hover(|link| link.text_color(colour::YOU_HOVER))
                 .on_click(cx.listener(|pane, _, _, cx| pane.send(cx)))
                 .child(format!("send to {agent}"))
-                .child(crate::chrome::key_hint("\u{2318}L"))
+                .child(crate::chrome::key_hint(crate::keymap::shown(crate::keymap::Command::SendOutput)))
                 .into_any_element(),
             None => div().ml_auto().child("no agent in this space").into_any_element(),
         };

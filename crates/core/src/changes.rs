@@ -79,13 +79,6 @@ pub fn added_lines(mut file: impl std::io::Read) -> std::io::Result<Option<u64>>
 /// How far into a file git looks for a NUL to call it binary.
 const BINARY_SNIFF: usize = 8000;
 
-/// A changed file's folder and name, as its row says them: the folder in the secondary tone
-/// (`crates/app/src/`), the name in the primary (`new_task.rs`).
-pub fn file_parts(path: &str) -> (&str, &str) {
-    let at = path.rfind('/').map_or(0, |at| at + 1);
-    path.split_at(at)
-}
-
 /// Whether `path` names a picture (`.png`, `.jpg`…): a binary file said as an image.
 pub fn is_picture(path: &str) -> bool {
     const PICTURES: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "tiff", "heic"];
@@ -151,12 +144,6 @@ fn default_branch(dir: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_changed_file_is_its_folder_and_its_name() {
-        assert_eq!(file_parts("crates/app/src/new_task.rs"), ("crates/app/src/", "new_task.rs"));
-        assert_eq!(file_parts("README.md"), ("", "README.md"));
-    }
 
     #[test]
     fn a_new_file_s_lines_are_counted_as_git_counts_them() {

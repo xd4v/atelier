@@ -295,7 +295,7 @@ fn stopped_elements(
                 .hover(|link| link.text_color(colour::YOU_HOVER))
                 .on_click(move |_, window, cx| to_retry.update(cx, |w, cx| w.retry_move(&retry, window, cx)))
                 .child("retry")
-                .child(crate::chrome::key_hint("\u{2318}\u{21b5}")),
+                .child(crate::chrome::key_hint(crate::keymap::shown(crate::keymap::Command::MoveOn))),
         )
         .children(moving.from.is_some().then(|| {
             div()
@@ -324,7 +324,7 @@ fn move_on_element(to: &str) -> gpui::AnyElement {
         .hover(|link| link.text_color(colour::YOU_HOVER))
         .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::MoveOn), cx))
         .child(format!("move to {to}"))
-        .child(crate::chrome::key_hint("\u{2318}\u{21b5}"))
+        .child(crate::chrome::key_hint(crate::keymap::shown(crate::keymap::Command::MoveOn)))
         .into_any_element()
 }
 
