@@ -707,16 +707,17 @@ impl Render for BoardView {
                 )
         });
         // What scrolls sideways clips, so it reaches past the columns by as much as a selected
-        // row's ring does, and is padded back in: the first and last columns' rings stay whole.
+        // row's ring does, and is padded back in: the first and last columns' rings stay whole,
+        // and so do a column's icons, whose square hover reaches above its header.
         let outset = px(layout::ROW_SELECTED_OUTSET + layout::HAIRLINE);
         let scroll = div()
             .id("board-scroll")
             .debug_selector(|| "board-scroll".into())
             .flex_1()
             .h_full()
-            .mx(-outset)
+            .m(-outset)
             .overflow_x_scroll()
-            .child(div().h_full().min_w_full().px(outset).flex().gap(px(layout::COLUMN_GAP)).children(columns));
+            .child(div().h_full().min_w_full().p(outset).flex().gap(px(layout::COLUMN_GAP)).children(columns));
         div()
             .id("board")
             .key_context("Board")
@@ -1250,6 +1251,20 @@ mod tests {
 
     fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
         cx.debug_bounds(selector).unwrap_or_else(|| panic!("no element `{selector}`"))
+    }
+
+    #[gpui::test]
+    fn a_column_s_icons_hover_as_squares_their_icon_in_the_middle(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (_, cx) = board(cx, &vault, 1400.);
+        for button in ["column-more-1", "column-new-task-1"] {
+            let drawn = bounds(cx, button);
+            assert_eq!(drawn.size.width, drawn.size.height, "{button}: a square, {drawn:?}");
+            // What scrolls sideways clips: the square drawn whole inside it.
+            let shown = bounds(cx, "board-scroll");
+            let inside = drawn.origin.y >= shown.origin.y && drawn.bottom() <= shown.bottom();
+            assert!(inside, "{button}: its hover whole, {drawn:?} in {shown:?}");
+        }
     }
 
     #[gpui::test]
