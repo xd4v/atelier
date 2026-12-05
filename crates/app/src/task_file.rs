@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
+use atelier_core::markdown::{self, Block};
 use atelier_core::merge::{Edit, merge_edits};
 use atelier_core::state;
 use atelier_core::task::TaskId;
@@ -15,15 +16,21 @@ use atelier_core::vault::task_path;
 use gpui::{
     App, AppContext, Context, Edges, Entity, FocusHandle, Focusable, HighlightStyle, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
+    relative,
 };
 use gpui_base::input::{
     Editor, EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputEvent, InputHighlighter,
     InputHighlighterFactory, Rope,
 };
 
-use crate::pane;
-use crate::theme::{colour, motion, space, terminal, text};
+use crate::theme::{colour, layout, motion, space, terminal, text};
 use crate::vault_model::{VaultChanged, VaultModel};
+use crate::{chrome, pane, preview};
+
+/// Its preview was shown or left: the space saves it.
+pub struct Previewed;
+
+impl gpui::EventEmitter<Previewed> for TaskFileView {}
 
 /// How a stretch of the file is drawn: like any text, or quieter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +167,11 @@ pub struct TaskFileView {
     trouble: Option<SharedString>,
     /// One of two or more tabs in its pane: the strip is its header.
     in_strip: bool,
+    /// Showing its preview, not the editor; the preview's blocks, read again only once the text
+    /// changed; its focus, while the editor is not drawn.
+    preview: bool,
+    blocks: Option<Rc<Vec<Block>>>,
+    focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -181,6 +193,7 @@ impl TaskFileView {
         let subscriptions = vec![
             cx.subscribe(&editor, |view, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
+                    view.blocks = None;
                     view.edited(cx);
                 }
             }),
@@ -206,6 +219,9 @@ impl TaskFileView {
             saving: false,
             trouble: board.is_none().then(|| "this task is gone".into()),
             in_strip: false,
+            preview: false,
+            blocks: None,
+            focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         view.read_disk(window, cx);
@@ -236,10 +252,23 @@ impl TaskFileView {
         pane::Face { label: self.title(), dot: None, unsaved: false }
     }
 
-    /// What its header says at the right: an agent's edit clashing with yours, and the choice.
+    /// What its header says at the right: an agent's edit clashing with yours, and the choice;
+    /// then edit and preview, the one shown pressed.
     pub fn header_right_element(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let size = (layout::PANE_ICON_BUTTON, layout::PANE_ICON);
+        let modes = div()
+            .flex()
+            .items_center()
+            .gap(px(layout::PANE_ICON_GAP))
+            .child(
+                chrome::toggle_button_sized("task-file-edit", "icons/edit.svg", !self.preview, size)
+                    .on_click(cx.listener(|view, _, window, cx| view.set_preview(false, window, cx))),
+            )
+            .child(
+                chrome::toggle_button_sized("task-file-preview", "icons/preview.svg", self.preview, size)
+                    .on_click(cx.listener(|view, _, window, cx| view.set_preview(true, window, cx))),
+            );
         let clash = div()
-            .ml_auto()
             .flex()
             .gap(px(space::S16))
             .child(div().text_color(colour::FAILED).child("changed on disk"))
@@ -259,7 +288,45 @@ impl TaskFileView {
                     .on_click(cx.listener(|view, _, window, cx| view.take_theirs(window, cx)))
                     .child("take theirs"),
             );
-        self.clashing().then(|| clash.into_any_element())
+        let right = div()
+            .ml_auto()
+            .flex()
+            .items_center()
+            .gap(px(layout::PANE_ICON_GAP))
+            .children(self.clashing().then_some(clash))
+            .child(modes);
+        Some(right.into_any_element())
+    }
+
+    /// Whether it shows its preview, not the editor.
+    pub fn previewing(&self) -> bool {
+        self.preview
+    }
+
+    /// Shows its preview (`true`) or the editor; focused before, it keeps the focus.
+    pub fn set_preview(&mut self, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if preview == self.preview {
+            return;
+        }
+        let focused = self.focus_handle(cx).contains_focused(window, cx);
+        self.preview = preview;
+        if focused {
+            window.focus(&self.focus_handle(cx), cx);
+        }
+        cx.emit(Previewed);
+        cx.notify();
+    }
+
+    /// The blocks its preview draws: read from the text it holds, again only once it changed.
+    fn preview_blocks_now(&mut self, cx: &App) -> Rc<Vec<Block>> {
+        let text = || markdown::preview(&self.editor.read(cx).value());
+        self.blocks.get_or_insert_with(|| Rc::new(text())).clone()
+    }
+
+    /// The blocks its preview draws, for tests.
+    #[cfg(test)]
+    pub fn preview_blocks(&self) -> Vec<Block> {
+        self.blocks.as_deref().cloned().unwrap_or_default()
     }
 
     /// What went wrong saving, for the status bar.
@@ -500,7 +567,7 @@ impl InputHighlighter for Tones {
 
 impl Focusable for TaskFileView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.editor.read(cx).focus_handle(cx)
+        if self.preview { self.focus.clone() } else { self.editor.read(cx).focus_handle(cx) }
     }
 }
 
@@ -509,16 +576,34 @@ impl Render for TaskFileView {
         // In a strip of tabs, the strip says all this.
         let header =
             (!self.in_strip).then(|| pane::header().child(self.title()).children(self.header_right_element(cx)));
-        div().size_full().flex().flex_col().bg(colour::GROUND).children(header).child(
-            div()
+        let body = match self.preview {
+            true => div()
+                .id("task-preview")
+                .debug_selector(|| "task-preview".into())
+                .track_focus(&self.focus)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .py(px(layout::PREVIEW_PAD.0))
+                .px(px(layout::PREVIEW_PAD.1))
+                .font_family(text::FAMILY)
+                .text_size(px(text::BODY))
+                .line_height(relative(layout::PREVIEW_LINE_HEIGHT))
+                .text_color(colour::TEXT)
+                .children(preview::blocks(&self.preview_blocks_now(cx)))
+                .into_any_element(),
+            false => div()
+                .debug_selector(|| "task-file-editor".into())
                 .flex_1()
                 .min_h_0()
                 .font_family(text::FAMILY)
                 .text_size(px(terminal::TEXT_SIZE))
                 .line_height(px(terminal::ROW_HEIGHT))
                 .text_color(colour::TEXT)
-                .child(Editor::new(&self.editor)),
-        )
+                .child(Editor::new(&self.editor))
+                .into_any_element(),
+        };
+        div().size_full().flex().flex_col().bg(colour::GROUND).children(header).child(body)
     }
 }
 
@@ -604,6 +689,40 @@ mod tests {
             std::fs::read_dir(dir).map_or(Vec::new(), |entries| {
                 entries.map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect()
             })
+        }
+
+        fn redraw(cx: &mut VisualTestContext) {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+
+        #[gpui::test]
+        fn the_preview_draws_the_file_follows_it_and_the_icons_switch_back(cx: &mut TestAppContext) {
+            use atelier_core::markdown::Block;
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+            let (view, cx) = pane(cx, &vault);
+            redraw(cx);
+            assert!(cx.debug_bounds("task-file-editor").is_some() && cx.debug_bounds("task-preview").is_none());
+            let preview = cx.debug_bounds("task-file-preview").expect("the preview icon").center();
+            cx.simulate_click(preview, gpui::Modifiers::none());
+            redraw(cx);
+            assert!(view.read_with(cx, |view, _| view.previewing()), "previewing");
+            assert!(cx.debug_bounds("task-preview").is_some() && cx.debug_bounds("task-file-editor").is_none());
+            let headings = |cx: &mut VisualTestContext| {
+                view.read_with(cx, |view, _| {
+                    view.preview_blocks().iter().filter(|block| matches!(block, Block::Heading(_))).count()
+                })
+            };
+            assert_eq!(headings(cx), 1, "## Spec");
+            std::thread::sleep(Duration::from_millis(200));
+            vault.write("boards/b/fix-auth.md", &format!("{TASK}\n## Implementation\nDone.\n"));
+            assert!(until(cx, |cx| headings(cx) == 2), "an agent's edit shows as it lands");
+            redraw(cx);
+            let edit = cx.debug_bounds("task-file-edit").expect("the edit icon").center();
+            cx.simulate_click(edit, gpui::Modifiers::none());
+            redraw(cx);
+            assert!(!view.read_with(cx, |view, _| view.previewing()), "editing again");
+            assert!(cx.debug_bounds("task-file-editor").is_some());
         }
 
         #[gpui::test]

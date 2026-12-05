@@ -254,13 +254,23 @@ fn status_bar(said: Option<AnyElement>) -> impl IntoElement {
 /// A 28 px icon button that turns something on and off: its glyph primary while on, secondary when
 /// off, as the mockup's edit and preview buttons.
 pub fn toggle_button(id: &'static str, icon: &'static str, on: bool) -> Stateful<Div> {
+    toggle_button_sized(id, icon, on, (ICON_BUTTON, ICON))
+}
+
+/// A toggle drawn at `(button, icon)` sizes: a pane header's (`PANE_ICON_BUTTON`, `PANE_ICON`).
+pub fn toggle_button_sized(
+    id: &'static str,
+    icon: &'static str,
+    on: bool,
+    (button, size): (f32, f32),
+) -> Stateful<Div> {
     let group = format!("{id}-group");
     div()
         .id(id)
         .debug_selector(move || id.into())
         .group(group.clone())
         .flex_none()
-        .size(px(ICON_BUTTON))
+        .size(px(button))
         .flex()
         .items_center()
         .justify_center()
@@ -271,7 +281,7 @@ pub fn toggle_button(id: &'static str, icon: &'static str, on: bool) -> Stateful
         .child(
             svg()
                 .path(icon)
-                .size(px(ICON))
+                .size(px(size))
                 .text_color(if on { colour::TEXT } else { colour::TEXT_SECONDARY })
                 .group_hover(group, |style| style.text_color(colour::TEXT)),
         )

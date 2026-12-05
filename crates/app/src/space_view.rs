@@ -28,7 +28,7 @@ use crate::menu;
 use crate::pane::Face;
 use crate::reader::ReaderView;
 use crate::tab_menu::{self, Installed, Pick, Row};
-use crate::task_file::TaskFileView;
+use crate::task_file::{Previewed, TaskFileView};
 use crate::terminal_view::{
     Answered, Bell, CommandEnded, Exited, Interrupted, OpenFile, Renamed, RunningChanged, TerminalView,
 };
@@ -42,6 +42,7 @@ actions!(
     space,
     [
         ShowTaskFile,
+        TogglePreview,
         ShowDiff,
         SplitRight,
         SplitDown,
@@ -263,9 +264,11 @@ impl FilePane {
 
 struct Saving {
     store: Store,
-    /// The layout last saved, or about to be, and its panes' agent sessions.
+    /// The layout last saved, or about to be, its panes' agent sessions, and whether the task file
+    /// showed its preview.
     written: Layout,
     written_agents: BTreeMap<PaneId, AgentSession>,
+    written_preview: bool,
     /// When the layout last changed, and whether a timer is armed to save it once it holds still.
     changed_at: Instant,
     armed: bool,
@@ -326,6 +329,11 @@ impl SpaceView {
                     let saved = panes.remove(&pane).unwrap_or_default();
                     if saved.task_file && space.task_file().is_none() {
                         space.open_task_file(pane, window, cx);
+                        if saved.preview
+                            && let Some(view) = space.task_file().cloned()
+                        {
+                            view.update(cx, |view, cx| view.set_preview(true, window, cx));
+                        }
                     } else if saved.diff && space.diff_pane().is_none() && space.diff_source.is_some() {
                         space.open_diff(pane, cx);
                     } else if let Some(file) = saved.file {
@@ -342,6 +350,7 @@ impl SpaceView {
                     store,
                     written: space.layout.clone(),
                     written_agents: space.agents.clone(),
+                    written_preview: space.previewing(cx),
                     changed_at: cx.background_executor().now(),
                     armed: false,
                     jobs: 0,
@@ -449,6 +458,11 @@ impl SpaceView {
         if let Some(tab) = made.task_file {
             self.open_task_file(tab, window, cx);
         }
+        if preset.previews_task_file()
+            && let Some(view) = self.task_file().cloned()
+        {
+            view.update(cx, |view, cx| view.set_preview(true, window, cx));
+        }
         if let Some(tab) = made.diff {
             self.open_diff(tab, cx);
         }
@@ -551,6 +565,21 @@ impl SpaceView {
         })
     }
 
+    /// Whether the task file shows its preview.
+    fn previewing(&self, cx: &App) -> bool {
+        self.task_file().is_some_and(|view| view.read(cx).previewing())
+    }
+
+    /// ⇧⌘V: the task file's editor or its preview, the other; opened in its preview if it is not
+    /// open.
+    fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.task_file().is_none() {
+            self.toggle_task_file(window, cx);
+        }
+        let Some(view) = self.task_file().cloned() else { return };
+        view.update(cx, |view, cx| view.set_preview(!view.previewing(), window, cx));
+    }
+
     /// Closes the task file's pane, or opens it beside the focused pane (the title bar's toggle).
     pub fn toggle_task_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(pane) = self.file_pane(false) {
@@ -570,8 +599,13 @@ impl SpaceView {
     fn open_task_file(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(model), Some(task)) = (self.model.clone(), self.task.clone()) else { return };
         let view = cx.new(|cx| TaskFileView::new(model, task, window, cx));
-        // The status bar reads its trouble; the space draws again when it changes.
-        self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify())]);
+        // The status bar reads its trouble; the space draws again when it changes. Its preview
+        // shown or not is saved with the space.
+        let subscriptions = vec![
+            cx.observe(&view, |_, _, cx| cx.notify()),
+            cx.subscribe(&view, |space, _, _: &Previewed, cx| space.note_changes(cx)),
+        ];
+        self._subscriptions.insert(pane, subscriptions);
         self.files.insert(pane, FilePane::Task(view));
     }
 
@@ -734,12 +768,15 @@ impl SpaceView {
     /// Notes a layout that differs from the one last saved, and arms one timer to save it once it
     /// holds still for `SAVE_SETTLE`.
     fn note_changes(&mut self, cx: &mut Context<Self>) {
+        let previewing = self.previewing(cx);
         let Some(saving) = &mut self.saving else { return };
-        if saving.written == self.layout && saving.written_agents == self.agents {
+        if saving.written == self.layout && saving.written_agents == self.agents && saving.written_preview == previewing
+        {
             return;
         }
         saving.written = self.layout.clone();
         saving.written_agents = self.agents.clone();
+        saving.written_preview = previewing;
         saving.changed_at = cx.background_executor().now();
         if !saving.armed {
             saving.armed = true;
@@ -794,6 +831,7 @@ impl SpaceView {
             .collect();
         let agents = self.agents.clone();
         let task_file = self.file_pane(false);
+        let previewing = self.previewing(cx);
         let diff = self.diff_pane();
         let read: HashMap<PaneId, PathBuf> =
             self.readers().map(|(tab, reader)| (tab, reader.read(cx).path().to_path_buf())).collect();
@@ -814,6 +852,7 @@ impl SpaceView {
                             task_file: task_file == Some(pane),
                             file: read.get(&pane).cloned(),
                             diff: diff == Some(pane),
+                            preview: previewing && task_file == Some(pane),
                         },
                     )
                 })
@@ -2098,6 +2137,7 @@ impl Render for SpaceView {
             .on_action(cx.listener(Self::split_right))
             // Show task file (⇧⌘P), as the title bar's toggle.
             .on_action(cx.listener(|space, _: &ShowTaskFile, window, cx| space.toggle_task_file(window, cx)))
+            .on_action(cx.listener(|space, _: &TogglePreview, window, cx| space.toggle_preview(window, cx)))
             .on_action(cx.listener(|space, _: &ShowDiff, window, cx| space.show_diff(window, cx)))
             .on_action(cx.listener(Self::split_down))
             .on_action(cx.listener(Self::close_tab))
@@ -2818,6 +2858,37 @@ mod tests {
         assert!(cx.debug_bounds("tab-strip").is_some());
     }
 
+    fn previewing(space: &Entity<SpaceView>, cx: &mut VisualTestContext) -> bool {
+        space.read_with(cx, |space, cx| space.task_file().is_some_and(|view| view.read(cx).previewing()))
+    }
+
+    #[gpui::test]
+    fn the_task_file_s_preview_comes_back_and_command_shift_v_switches_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let mut layout = Layout::default();
+        let (shell, file) = (layout.new_tab(), layout.new_tab());
+        layout.focus(shell);
+        let panes = [(file, SavedPane { task_file: true, preview: true, ..SavedPane::default() })].into();
+        space_file::save(&vault.0, &task(), &SavedSpace { layout, panes, arrange: None }).unwrap();
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        assert!(previewing(&space, cx), "as it was left");
+        let saved_preview = |cx: &mut VisualTestContext| {
+            settle(cx);
+            let saved = space_file::load(&vault.0, &task()).unwrap().unwrap();
+            saved.panes.values().any(|pane| pane.preview)
+        };
+        cx.simulate_keystrokes("cmd-shift-v");
+        settle(cx);
+        assert!(!previewing(&space, cx), "\u{21e7}\u{2318}V: editing");
+        assert!((0..200).any(|_| !saved_preview(cx)), "saved");
+        // Clicked in its header, as well.
+        space.update_in(cx, |space, window, cx| {
+            let view = space.task_file().cloned().unwrap();
+            view.update(cx, |view, cx| view.set_preview(true, window, cx));
+        });
+        assert!((0..200).any(|_| saved_preview(cx)), "saved too");
+    }
+
     #[gpui::test]
     fn command_shift_t_brings_three_closed_tabs_back_as_they_were(cx: &mut TestAppContext) {
         let (space, cx) = space(cx);
@@ -2919,6 +2990,7 @@ mod tests {
             space.read_with(cx, |space, _| (space.diff_pane(), space.file_pane(false), space.layout.shown().len()));
         assert!(diff.is_some() && task_file.is_some(), "the diff made, the task file kept");
         assert_eq!(shown, 3, "the task file over the shell, the diff beside");
+        assert!(previewing(&space, cx), "in review, the task file is read: its preview");
         assert_eq!(space.read_with(cx, |space, _| space.panes.len()), 1, "its shell kept");
         // Done: saved without it, so it is not arranged again.
         let saved = (0..200).any(|_| {
@@ -3786,11 +3858,25 @@ mod tests {
         let mut panes = BTreeMap::new();
         panes.insert(
             PaneId(0),
-            SavedPane { cwd: Some("/gone/away".into()), agent: None, task_file: false, file: None, diff: false },
+            SavedPane {
+                cwd: Some("/gone/away".into()),
+                agent: None,
+                task_file: false,
+                file: None,
+                diff: false,
+                preview: false,
+            },
         );
         panes.insert(
             right,
-            SavedPane { cwd: Some(api.clone()), agent: None, task_file: false, file: None, diff: false },
+            SavedPane {
+                cwd: Some(api.clone()),
+                agent: None,
+                task_file: false,
+                file: None,
+                diff: false,
+                preview: false,
+            },
         );
         let saved = SavedSpace { layout: layout.clone(), panes, arrange: None };
         space_file::save(&vault.0, &task(), &saved).unwrap();

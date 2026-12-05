@@ -25,6 +25,7 @@ pub mod hooks;
 pub mod json;
 pub mod looked;
 pub mod machine;
+pub mod markdown;
 pub mod merge;
 pub mod moving;
 pub mod notify;

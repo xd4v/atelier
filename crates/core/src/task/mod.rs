@@ -276,7 +276,7 @@ impl Task {
         &self.raw[..self.frontmatter.body_start]
     }
 
-    fn body_text(&self) -> &str {
+    pub(crate) fn body_text(&self) -> &str {
         &self.raw[self.frontmatter.body_start..]
     }
 

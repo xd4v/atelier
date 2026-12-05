@@ -23,7 +23,14 @@ fn sample() -> SavedSpace {
     let mut panes = BTreeMap::new();
     panes.insert(
         right,
-        SavedPane { cwd: Some("/work/api".into()), agent: None, task_file: false, file: None, diff: false },
+        SavedPane {
+            cwd: Some("/work/api".into()),
+            agent: None,
+            task_file: false,
+            file: None,
+            diff: false,
+            preview: false,
+        },
     );
     SavedSpace { layout, panes, arrange: None }
 }
@@ -68,9 +75,12 @@ fn every_pane_reopens_in_a_folder_that_is_there() {
     let mut panes = BTreeMap::new();
     panes.insert(
         PaneId(0),
-        SavedPane { cwd: Some(api.clone()), agent: None, task_file: false, file: None, diff: false },
+        SavedPane { cwd: Some(api.clone()), agent: None, task_file: false, file: None, diff: false, preview: false },
     );
-    panes.insert(second, SavedPane { cwd: Some(gone), agent: None, task_file: false, file: None, diff: false });
+    panes.insert(
+        second,
+        SavedPane { cwd: Some(gone), agent: None, task_file: false, file: None, diff: false, preview: false },
+    );
     panes.insert(third, SavedPane { file: Some(api.join("notes.md")), ..SavedPane::default() });
     space_file::save(&vault.0, &task(), &SavedSpace { layout: layout.clone(), panes, arrange: None }).unwrap();
     let reopened = space_file::load_to_reopen(&vault.0, &task(), fallback).unwrap();

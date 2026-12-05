@@ -214,6 +214,34 @@ pub mod layout {
     /// horizontal).
     pub const DIFF_CHECKS_PAD: (f32, f32) = (10.0, S16);
     pub const DIFF_CHECKS_GAP: (f32, f32) = (S4, S24);
+    /// A pane header's icon buttons (the task file's edit and preview): 24 px, a 14 px icon, 16 px
+    /// apart (`atelier-review`'s `.ic` in `.r`).
+    pub const PANE_ICON_BUTTON: f32 = 24.0;
+    pub const PANE_ICON: f32 = 14.0;
+    pub const PANE_ICON_GAP: f32 = S16;
+
+    /// The task file's preview (`atelier-review`'s `.md`): its padding (vertical, horizontal), line
+    /// height as a multiple of the size, and measure (62 characters of 14 px JetBrains Mono, whose
+    /// advance is 0.6 em).
+    pub const PREVIEW_PAD: (f32, f32) = (20.0, S24);
+    pub const PREVIEW_LINE_HEIGHT: f32 = 1.6;
+    pub const PREVIEW_MEASURE: f32 = 62.0 * 0.6 * 14.0;
+    /// Under the fields' line, and between two fields.
+    pub const PREVIEW_FIELDS_AFTER: f32 = S16;
+    pub const PREVIEW_FIELDS_GAP: f32 = S16;
+    /// A heading: above it (none first), under it, and between its text and its hairline.
+    pub const PREVIEW_HEADING_BEFORE: f32 = S24;
+    pub const PREVIEW_HEADING_AFTER: f32 = S8;
+    pub const PREVIEW_HEADING_PAD: f32 = 6.0;
+    /// Under a paragraph or a list; under the quiet line heading a reading list.
+    pub const PREVIEW_BLOCK_AFTER: f32 = 10.0;
+    pub const PREVIEW_LEAD_AFTER: f32 = S4;
+    /// A list's indent (its marker sits in it, ending a gap before the text), between items.
+    pub const PREVIEW_LIST_INDENT: f32 = 22.0;
+    pub const PREVIEW_MARKER_GAP: f32 = S8;
+    pub const PREVIEW_ITEM_GAP: f32 = 2.0;
+    /// A fenced block's inset (not drawn: terminal-sized text, inset like a list).
+    pub const PREVIEW_CODE_INSET: f32 = S16;
     /// A line: its height, its number's column and the space after it, its `+` / `−` column, the
     /// blue rule of a line selected.
     pub const DIFF_LINE_HEIGHT: f32 = 22.0;

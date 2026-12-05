@@ -1,0 +1,354 @@
+//! A task file as its preview draws it (decisions.md §6 Markdown pane, `atelier-review`): our own
+//! small reading of markdown, enough for what agents and people write in a task: headings,
+//! paragraphs, lists, fenced code, inline code and strong text. Anything else reads as the text
+//! it is. Pure: the pane parses the text it already holds.
+
+use crate::task::{Task, Value};
+
+/// A stretch of a line's text, and how it is drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    pub style: Style,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    Plain,
+    /// `` `code` ``.
+    Code,
+    /// `**strong**`: the second weight.
+    Strong,
+}
+
+/// One item of a list: its marker as written (`1.`) or a bullet, how deep, its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub marker: String,
+    pub depth: usize,
+    pub text: Vec<Span>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Block {
+    /// The frontmatter's keys and values, in their order (`status: review`).
+    Fields(Vec<(String, String)>),
+    Heading(Vec<Span>),
+    /// A paragraph; quiet for a quote, or the "Read in this order" line that heads a reading list.
+    Paragraph {
+        text: Vec<Span>,
+        quiet: bool,
+    },
+    List(Vec<Item>),
+    /// A fenced block, verbatim.
+    Code(String),
+    Rule,
+}
+
+/// A task file's blocks as its preview draws them: its fields, then its body without its title
+/// (the window's breadcrumb says it) and without comments.
+pub fn preview(raw: &str) -> Vec<Block> {
+    let Ok(task) = Task::from_raw(raw) else { return blocks(raw) };
+    let fields: Vec<(String, String)> = task
+        .fields()
+        .map(|(key, value)| {
+            let value = match value {
+                Value::Text(text) => text.clone(),
+                Value::List(items) => items.join(", "),
+            };
+            (key.to_string(), value)
+        })
+        .collect();
+    let fields = (!fields.is_empty()).then_some(Block::Fields(fields));
+    fields.into_iter().chain(blocks(task.body_text())).collect()
+}
+
+/// What is being gathered as the lines go by.
+#[derive(Default)]
+struct Gathering {
+    blocks: Vec<Block>,
+    paragraph: Vec<String>,
+    quote: bool,
+    items: Vec<(String, usize, String)>,
+    title_skipped: bool,
+}
+
+impl Gathering {
+    fn end_paragraph(&mut self) {
+        if self.paragraph.is_empty() {
+            return;
+        }
+        let text = self.paragraph.join(" ");
+        // The line that heads a reading list (`review::reading_order`) is quiet, as drawn.
+        let quiet = self.quote || text.to_lowercase().contains("read in this order");
+        self.blocks.push(Block::Paragraph { text: spans(&text), quiet });
+        self.paragraph.clear();
+        self.quote = false;
+    }
+
+    fn end_list(&mut self) {
+        if self.items.is_empty() {
+            return;
+        }
+        let items = self.items.drain(..).map(|(marker, depth, text)| Item { marker, depth, text: spans(&text) });
+        self.blocks.push(Block::List(items.collect()));
+    }
+
+    fn end(&mut self) {
+        self.end_paragraph();
+        self.end_list();
+    }
+}
+
+/// The body's blocks, its first `# heading` (the title) left out.
+fn blocks(body: &str) -> Vec<Block> {
+    let mut at = Gathering::default();
+    let mut code: Option<(String, Vec<&str>)> = None;
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if let Some((fence, lines)) = &mut code {
+            if trimmed.starts_with(fence.as_str()) {
+                at.blocks.push(Block::Code(lines.join("\n")));
+                code = None;
+            } else {
+                lines.push(line);
+            }
+            continue;
+        }
+        if let Some(fence) = ["```", "~~~"].into_iter().find(|fence| trimmed.starts_with(fence)) {
+            at.end();
+            code = Some((fence.to_string(), Vec::new()));
+        } else if trimmed.is_empty() || crate::task::lone_comment(trimmed) {
+            at.end();
+        } else if let Some((level, text)) = heading(trimmed) {
+            at.end();
+            if level == 1 && !at.title_skipped {
+                at.title_skipped = true;
+            } else {
+                at.blocks.push(Block::Heading(spans(text)));
+            }
+        } else if rule(trimmed) {
+            at.end();
+            at.blocks.push(Block::Rule);
+        } else if let Some((marker, text)) = item(trimmed) {
+            at.end_paragraph();
+            let indent = line.len() - line.trim_start().len();
+            at.items.push((marker, indent / 2, text.to_string()));
+        } else if let Some(quoted) = trimmed.strip_prefix('>') {
+            at.end_list();
+            if !at.quote {
+                at.end_paragraph();
+            }
+            at.quote = true;
+            at.paragraph.push(quoted.trim().to_string());
+        } else if let Some(last) = at.items.last_mut().filter(|_| line.starts_with(char::is_whitespace)) {
+            // An item's text running on, indented under it.
+            last.2.push(' ');
+            last.2.push_str(trimmed);
+        } else {
+            at.end_list();
+            if at.quote {
+                at.end_paragraph();
+            }
+            at.paragraph.push(trimmed.to_string());
+        }
+    }
+    if let Some((_, lines)) = code {
+        at.blocks.push(Block::Code(lines.join("\n")));
+    }
+    at.end();
+    at.blocks
+}
+
+/// `## Spec`: its level and text.
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let level = line.chars().take_while(|c| *c == '#').count();
+    let rest = &line[level..];
+    ((1..=6).contains(&level) && (rest.is_empty() || rest.starts_with(' '))).then(|| (level, rest.trim()))
+}
+
+/// `---`, `***` or `___`, spaces allowed between.
+fn rule(line: &str) -> bool {
+    let marks: Vec<char> = line.chars().filter(|c| !c.is_whitespace()).collect();
+    marks.len() >= 3 && ['-', '*', '_'].iter().any(|mark| marks.iter().all(|c| c == mark))
+}
+
+/// `- a`, `* a`, `+ a` (a bullet) or `1. a`, `1) a` (its number as written): the marker and text.
+fn item(line: &str) -> Option<(String, &str)> {
+    for bullet in ["- ", "* ", "+ "] {
+        if let Some(text) = line.strip_prefix(bullet) {
+            return Some(("\u{2022}".into(), text.trim()));
+        }
+    }
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    let rest = &line[digits..];
+    let text = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") "))?;
+    (digits > 0).then(|| (format!("{}.", &line[..digits]), text.trim()))
+}
+
+/// A line's text as spans: `code`, **strong**, the rest plain; emphasis markers, a link's address
+/// and comments left out. A marker never closed is text.
+fn spans(text: &str) -> Vec<Span> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut spans: Vec<Span> = Vec::new();
+    let mut plain = String::new();
+    let find = |from: usize, needle: &[char]| {
+        (from..=chars.len().saturating_sub(needle.len())).find(|at| chars[*at..].starts_with(needle))
+    };
+    let word = |at: Option<&char>| at.is_some_and(|c| c.is_alphanumeric());
+    let push = |spans: &mut Vec<Span>, plain: &mut String, span: Option<Span>| {
+        if !plain.is_empty() {
+            spans.push(Span { text: std::mem::take(plain), style: Style::Plain });
+        }
+        spans.extend(span);
+    };
+    let mut at = 0;
+    while at < chars.len() {
+        let rest = &chars[at..];
+        let starts = |marker: &str| rest.starts_with(&marker.chars().collect::<Vec<_>>());
+        if starts("<!--")
+            && let Some(end) = find(at + 4, &['-', '-', '>'])
+        {
+            at = end + 3;
+            continue;
+        }
+        if rest[0] == '`'
+            && let Some(end) = find(at + 1, &['`'])
+        {
+            let code: String = chars[at + 1..end].iter().collect();
+            push(&mut spans, &mut plain, Some(Span { text: code, style: Style::Code }));
+            at = end + 1;
+            continue;
+        }
+        if (starts("**") || starts("__"))
+            && let Some(end) = find(at + 2, &rest[..2]).filter(|end| *end > at + 2)
+        {
+            let strong: String = chars[at + 2..end].iter().collect();
+            push(&mut spans, &mut plain, Some(Span { text: strong, style: Style::Strong }));
+            at = end + 2;
+            continue;
+        }
+        if rest[0] == '['
+            && let Some(close) = find(at + 1, &[']', '('])
+            && let Some(end) = find(close + 2, &[')'])
+        {
+            plain.extend(&chars[at + 1..close]);
+            at = end + 1;
+            continue;
+        }
+        // Emphasis reads plain (two weights, no italic, §16): its markers go. An underscore inside
+        // a word (`a_b_c`) is the word's.
+        let emphasis = match rest[0] {
+            '*' => find(at + 1, &['*']).filter(|end| *end > at + 1 && !chars[at + 1].is_whitespace()),
+            '_' if !word(at.checked_sub(1).map(|before| &chars[before])) => {
+                find(at + 1, &['_']).filter(|end| *end > at + 1 && !word(chars.get(end + 1)))
+            }
+            _ => None,
+        };
+        if let Some(end) = emphasis {
+            plain.extend(&chars[at + 1..end]);
+            at = end + 1;
+            continue;
+        }
+        plain.push(rest[0]);
+        at += 1;
+    }
+    push(&mut spans, &mut plain, None);
+    spans
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plain(text: &str) -> Span {
+        Span { text: text.into(), style: Style::Plain }
+    }
+
+    fn paragraph(text: &str) -> Block {
+        Block::Paragraph { text: vec![plain(text)], quiet: false }
+    }
+
+    #[test]
+    fn a_task_reads_as_its_fields_then_its_sections_without_its_title_or_comments() {
+        let raw = "---\nstatus: review\ntags: [a, b]\n---\n\n# Persist pane layout\n\n## Spec\nReopening a task\nbrings back its panes.\n\n## Implementation\n<!-- the agent rewrites this when it stops -->\n\n## Open questions\n";
+        assert_eq!(
+            preview(raw),
+            [
+                Block::Fields(vec![("status".into(), "review".into()), ("tags".into(), "a, b".into())]),
+                Block::Heading(vec![plain("Spec")]),
+                paragraph("Reopening a task brings back its panes."),
+                Block::Heading(vec![plain("Implementation")]),
+                Block::Heading(vec![plain("Open questions")]),
+            ],
+            "lines of a paragraph join; the hint says nothing"
+        );
+    }
+
+    #[test]
+    fn inline_code_and_strong_text_are_their_own_spans() {
+        let blocks = preview("---\n---\nSaves to `.atelier/x.json` on **every** change, a_b_c *kept*.\n");
+        assert_eq!(
+            blocks,
+            [Block::Paragraph {
+                text: vec![
+                    plain("Saves to "),
+                    Span { text: ".atelier/x.json".into(), style: Style::Code },
+                    plain(" on "),
+                    Span { text: "every".into(), style: Style::Strong },
+                    plain(" change, a_b_c kept."),
+                ],
+                quiet: false,
+            }],
+            "emphasis reads plain: two weights, no italic (§16)"
+        );
+        assert_eq!(preview("---\n---\na `b\n"), [paragraph("a `b")], "a tick never closed is text");
+        assert_eq!(preview("---\n---\n[the plan](docs/plan.md) and <!-- x --> on\n"), [paragraph("the plan and  on")]);
+    }
+
+    #[test]
+    fn lists_keep_their_markers_and_depth_and_an_item_may_run_on() {
+        let raw =
+            "---\n---\nRead in this order:\n1. `a.rs`: the tree\n2. b.rs\n   and more\n\n- one\n  - under it\n* two\n";
+        assert_eq!(
+            preview(raw),
+            [
+                Block::Paragraph { text: vec![plain("Read in this order:")], quiet: true },
+                Block::List(vec![
+                    Item {
+                        marker: "1.".into(),
+                        depth: 0,
+                        text: vec![Span { text: "a.rs".into(), style: Style::Code }, plain(": the tree")],
+                    },
+                    Item { marker: "2.".into(), depth: 0, text: vec![plain("b.rs and more")] },
+                ]),
+                Block::List(vec![
+                    Item { marker: "\u{2022}".into(), depth: 0, text: vec![plain("one")] },
+                    Item { marker: "\u{2022}".into(), depth: 1, text: vec![plain("under it")] },
+                    Item { marker: "\u{2022}".into(), depth: 0, text: vec![plain("two")] },
+                ]),
+            ]
+        );
+    }
+
+    #[test]
+    fn code_is_kept_verbatim_quotes_are_quiet_and_rules_are_rules() {
+        let raw =
+            "---\n---\n```rust\nfn a() {\n    # not a heading\n}\n```\n> a quote\n> on two lines\n\n---\n### Deeper\n";
+        assert_eq!(
+            preview(raw),
+            [
+                Block::Code("fn a() {\n    # not a heading\n}".into()),
+                Block::Paragraph { text: vec![plain("a quote on two lines")], quiet: true },
+                Block::Rule,
+                Block::Heading(vec![plain("Deeper")]),
+            ]
+        );
+        assert_eq!(preview("---\n---\n```\nnever closed\n"), [Block::Code("never closed".into())]);
+    }
+
+    #[test]
+    fn a_file_whose_frontmatter_does_not_read_is_all_body() {
+        assert_eq!(preview("no frontmatter\n# Title\nbody\n"), [paragraph("no frontmatter"), paragraph("body")]);
+    }
+}

@@ -175,6 +175,11 @@ impl Preset {
         }
     }
 
+    /// Whether the task file shows its preview: in review you read it, the agent's summary first.
+    pub fn previews_task_file(self) -> bool {
+        self == Preset::Review
+    }
+
     pub fn parse(name: &str) -> Option<Preset> {
         Preset::ALL.into_iter().find(|preset| preset.name() == name)
     }
@@ -890,6 +895,12 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_review_shows_the_task_file_as_its_preview() {
+        assert!(Preset::Review.previews_task_file(), "`atelier-review`: read, not edited");
+        assert!(!Preset::AgentTask.previews_task_file(), "the spec, being written");
+    }
 
     /// A pane's tabs, and the one it shows.
     fn group(node: &Node) -> (Vec<u64>, u64) {

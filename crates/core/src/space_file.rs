@@ -51,6 +51,8 @@ pub struct SavedPane {
     pub file: Option<PathBuf>,
     /// The task's diff (revamp item 5), not a terminal.
     pub diff: bool,
+    /// The task file, showing its preview.
+    pub preview: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +90,9 @@ impl SavedSpace {
             }
             if let Some(file) = &saved.file {
                 fields.push(("file".into(), Json::str(file.to_string_lossy())));
+            }
+            if saved.preview {
+                fields.push(("preview".into(), Json::Bool(true)));
             }
             if saved.diff {
                 fields.push(("diff".into(), Json::Bool(true)));
@@ -135,7 +140,8 @@ impl SavedSpace {
             let file = entry.get("file").and_then(Json::as_str).map(PathBuf::from);
             let diff = entry.get("diff") == Some(&Json::Bool(true));
             if cwd.is_some() || agent.is_some() || task_file || file.is_some() || diff {
-                panes.insert(id, SavedPane { cwd, agent, task_file, file, diff });
+                let preview = task_file && entry.get("preview") == Some(&Json::Bool(true));
+                panes.insert(id, SavedPane { cwd, agent, task_file, file, diff, preview });
             }
         }
         let layout = Layout::restore(root, focused, names).map_err(|why| invalid(&why))?;
@@ -276,7 +282,14 @@ mod tests {
         let mut panes = BTreeMap::new();
         panes.insert(
             PaneId(0),
-            SavedPane { cwd: Some("/work/api".into()), agent: None, task_file: false, file: None, diff: false },
+            SavedPane {
+                cwd: Some("/work/api".into()),
+                agent: None,
+                task_file: false,
+                file: None,
+                diff: false,
+                preview: false,
+            },
         );
         panes.insert(
             below,
@@ -291,6 +304,7 @@ mod tests {
                 task_file: false,
                 diff: false,
                 file: None,
+                preview: false,
             },
         );
         SavedSpace { layout, panes, arrange: None }
@@ -400,6 +414,18 @@ mod tests {
         let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
         assert!(back.panes[&pane].diff);
         assert!(!back.panes.values().any(|saved| saved.diff && saved.task_file));
+    }
+
+    #[test]
+    fn the_task_file_s_preview_is_remembered() {
+        let mut space = sample();
+        let pane = space.layout.tabs()[0];
+        space.panes.insert(pane, SavedPane { task_file: true, preview: true, ..SavedPane::default() });
+        let json = space.to_json().to_string();
+        let back = SavedSpace::from_json(&Json::parse(&json).unwrap()).unwrap();
+        assert!(back.panes[&pane].task_file && back.panes[&pane].preview);
+        space.panes.insert(pane, SavedPane { task_file: true, ..SavedPane::default() });
+        assert!(!space.to_json().to_string().contains("preview"), "editing, as by default: nothing written");
     }
 
     #[test]
