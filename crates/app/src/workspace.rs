@@ -952,6 +952,19 @@ impl Workspace {
         stopped.collect()
     }
 
+    /// The status bar's `3 to review`: the sign-off of the task waiting longest in review, and from
+    /// one, the next.
+    pub fn next_to_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tasks = atelier_core::board_view::to_review(self.model.read(cx).vault());
+        let current = match self.current() {
+            Location::SignOff(task) => Some(task.clone()),
+            _ => None,
+        };
+        if let Some(next) = atelier_core::board_view::after(&tasks, current.as_ref()).cloned() {
+            self.open_sign_off(&next, window, cx);
+        }
+    }
+
     /// The board shown, as it is now: what a column's rename or delete works from.
     fn board_shown(&self, cx: &App) -> Option<atelier_core::vault::Board> {
         let name = self.board.read(cx).board()?;

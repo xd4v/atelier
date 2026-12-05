@@ -192,7 +192,8 @@ pub mod layout {
     pub const COLUMN_LIST_PAD_TOP: f32 = S4;
     /// How far the selected row's grey reaches past its column on each side (`margin: 0 -8px`).
     pub const ROW_SELECTED_OUTSET: f32 = S8;
-    pub const AVATAR: f32 = 18.0;
+    /// The last column's cards shown before `27 more` (`atelier-board-calm`): it is quiet.
+    pub const QUIET_COLUMN_SHOWN: usize = 8;
     /// Rows a list lays out beyond the visible ones, so a fast scroll never shows a gap.
     pub const LIST_OVERDRAW: f32 = 400.0;
 

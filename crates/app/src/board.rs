@@ -68,6 +68,8 @@ pub struct BoardView {
     renaming: Option<(usize, Entity<InputState>, Subscription)>,
     /// A rename asked and not yet in the files: its header says the new name meanwhile.
     renamed: Option<(String, String)>,
+    /// The last column shown whole (`27 more` clicked), until another board is shown.
+    whole_last: bool,
     /// The task last opened from this board, which the first arrow selects.
     last_opened: Option<TaskId>,
     /// Each row's middle, as last drawn: an arrow to the side lands nearest the same height.
@@ -123,6 +125,7 @@ impl BoardView {
             column_menu: None,
             renaming: None,
             renamed: None,
+            whole_last: false,
             last_opened: None,
             heights: Rc::default(),
             dragging: None,
@@ -455,6 +458,7 @@ impl BoardView {
         if name != self.board {
             self.board = name;
             self.lists.clear();
+            self.whole_last = false;
             // Another board: nothing of this one is selected.
             self.selected = None;
             self.heights.borrow_mut().clear();
@@ -465,27 +469,60 @@ impl BoardView {
                 columns.iter().map(|column| column.rows.iter().map(|row| row.id.clone()).collect()).collect();
             self.selected = selection::after_change(&self.ids(), &now, selected);
         }
+        let count = columns.len();
+        let list_len = |index: usize, column: &ColumnView| self.list_len(index, count, column.rows.len());
         if self.lists.len() != columns.len() {
             self.lists = columns
                 .iter()
-                .map(|c| ListState::new(c.rows.len(), ListAlignment::Top, px(layout::LIST_OVERDRAW)))
+                .enumerate()
+                .map(|(index, c)| ListState::new(list_len(index, c), ListAlignment::Top, px(layout::LIST_OVERDRAW)))
                 .collect();
         } else {
             if self.columns.iter().map(|c| c.as_ref()).eq(columns.iter()) {
                 return;
             }
-            for ((list, old), new) in self.lists.iter().zip(&self.columns).zip(&columns) {
+            for (index, ((list, old), new)) in self.lists.iter().zip(&self.columns).zip(&columns).enumerate() {
                 if old.rows != new.rows {
                     // Laid out again, the scroll kept as near as the rows allow.
                     let top = list.logical_scroll_top();
-                    list.splice(0..old.rows.len(), new.rows.len());
-                    let item_ix = top.item_ix.min(new.rows.len().saturating_sub(1));
+                    let (before, after) = (list_len(index, old), list_len(index, new));
+                    list.splice(0..before, after);
+                    let item_ix = top.item_ix.min(after.saturating_sub(1));
                     list.scroll_to(ListOffset { item_ix, ..top });
                 }
             }
         }
         self.columns = columns.into_iter().map(Rc::new).collect();
         cx.notify();
+    }
+}
+
+impl BoardView {
+    /// How many items column `index` of `count` lays out for its `rows`: the last one quiet, its
+    /// newest few and a `27 more` row, unless shown whole.
+    fn list_len(&self, index: usize, count: usize, rows: usize) -> usize {
+        let (shown, more) = quiet_shown(rows, index + 1 == count, self.whole_last);
+        shown + usize::from(more.is_some())
+    }
+
+    /// `27 more` clicked: the last column whole, until you leave the board.
+    fn show_whole_last(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.whole_last, true) {
+            return;
+        }
+        if let (Some(list), Some(column)) = (self.lists.last_mut(), self.columns.last()) {
+            *list = ListState::new(column.rows.len(), ListAlignment::Top, px(layout::LIST_OVERDRAW));
+        }
+        cx.notify();
+    }
+}
+
+/// How many of a column's `rows` show, and how many more it says there are: the last column
+/// (`quiet`) shows its newest `QUIET_COLUMN_SHOWN` (`atelier-board-calm`), unless shown `whole`.
+fn quiet_shown(rows: usize, quiet: bool, whole: bool) -> (usize, Option<usize>) {
+    match quiet && !whole && rows > layout::QUIET_COLUMN_SHOWN {
+        true => (layout::QUIET_COLUMN_SHOWN, Some(rows - layout::QUIET_COLUMN_SHOWN)),
+        false => (rows, None),
     }
 }
 
@@ -504,10 +541,12 @@ impl Render for BoardView {
         let dragged = self.dragging.as_ref().map(|dragged| dragged.id.clone());
         // Each column's place, recorded as it is painted: a dragged row's copy keeps its width.
         self.placed.borrow_mut().resize(self.columns.len(), Bounds::default());
-        let selected = self.selected.clone();
+        let (selected, hovered, whole_last, count) =
+            (self.selected.clone(), self.hovered.clone(), self.whole_last, self.columns.len());
         let columns = self.columns.iter().zip(&self.lists).enumerate().map(|(index, (column, state))| {
             let (rows, this, dragged, placed) = (column.clone(), this.clone(), dragged.clone(), self.placed.clone());
-            let (selected, heights) = (selected.clone(), self.heights.clone());
+            let (selected, hovered, heights) = (selected.clone(), hovered.clone(), self.heights.clone());
+            let quiet = index + 1 == count;
             let group = SharedString::from(format!("column-group-{index}"));
             let record = self.placed.clone();
             let field = self.renaming.as_ref().filter(|(at, _, _)| *at == index).map(|(_, field, _)| field.clone());
@@ -539,6 +578,10 @@ impl Render for BoardView {
                 ))
                 .child(
                     list(state.clone(), move |ix, _, cx| {
+                        let (shown, more) = quiet_shown(rows.rows.len(), quiet, whole_last);
+                        if ix >= shown {
+                            return rest(index, more.unwrap_or_default(), this.clone());
+                        }
                         let row_view = &rows.rows[ix];
                         let veiled = dragged.as_ref() == Some(&row_view.id);
                         let width = placed
@@ -547,7 +590,9 @@ impl Render for BoardView {
                             .map(|placed| placed.size.width)
                             .filter(|width| *width > px(0.))
                             .unwrap_or(px(layout::COLUMN_MIN_WIDTH));
-                        let shown = Shown { veiled, selected: selected.as_ref() == Some(&row_view.id), width };
+                        let is_selected = selected.as_ref() == Some(&row_view.id);
+                        let hovered = hovered.as_ref() == Some(&row_view.id);
+                        let shown = Shown { veiled, selected: is_selected, hovered, quiet, width };
                         row(row_view, index, shown, heights.clone(), this.clone(), cx.reduce_motion())
                     })
                     // Wider than its column by the selected row's ring, which a list clips.
@@ -709,7 +754,7 @@ impl Render for DragPreview {
             .font_family(text::FAMILY)
             .text_size(px(text::META))
             .line_height(relative(text::LINE_HEIGHT))
-            .child(row_body(&self.row, None, cx.reduce_motion()))
+            .child(row_body(&self.row, None, Face { active: true, quiet: false }, cx.reduce_motion()))
     }
 }
 
@@ -804,6 +849,10 @@ struct TaskMenu {
 struct Shown {
     veiled: bool,
     selected: bool,
+    /// Under the pointer: on the selected ground, and a task in review offers its sign-off.
+    hovered: bool,
+    /// In the last column: its title quiet, no meta line.
+    quiet: bool,
     width: Pixels,
 }
 
@@ -817,7 +866,7 @@ fn row(
     board: WeakEntity<BoardView>,
     reduce_motion: bool,
 ) -> AnyElement {
-    let Shown { veiled, selected, width } = shown;
+    let Shown { veiled, selected, hovered, quiet, width } = shown;
     let task = row.id.clone();
     let measured = row.id.clone();
     let id = row.id.to_string();
@@ -830,11 +879,16 @@ fn row(
         .debug_selector(move || selector)
         .relative()
         .on_hover(move |hovered, _, cx| {
-            let _ = board.update(cx, |board, _| {
+            let _ = board.update(cx, |board, cx| {
+                let before = board.hovered.clone();
                 if *hovered {
                     board.hovered = Some(task.clone());
                 } else if board.hovered.as_ref() == Some(&task) {
                     board.hovered = None;
+                }
+                // Its ground and its link follow the pointer.
+                if board.hovered != before {
+                    cx.notify();
                 }
             });
         })
@@ -895,9 +949,25 @@ fn row(
                     ),
             )
         })
+        .when(hovered && !selected, |row| {
+            // The selected grey under the pointer (`atelier-board-calm`), the selection ring's shape.
+            let inset = px(layout::HAIRLINE);
+            row.child(
+                div()
+                    .debug_selector(|| "hover-ground".into())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(inset)
+                    .right(inset)
+                    .bg(colour::SELECTED)
+                    .rounded(px(layout::RADIUS)),
+            )
+        })
         .child(div().mx(px(layout::ROW_SELECTED_OUTSET + layout::HAIRLINE)).child(row_body(
             row,
             Some(link_board),
+            Face { active: hovered || selected, quiet },
             reduce_motion,
         )))
         .child(
@@ -930,10 +1000,11 @@ fn row(
 
 /// What a row shows: its dot, title and assignee, then the meta line, over a hairline.
 /// With `reduce_motion` (macOS's setting), a working task's dot holds still.
-fn row_body(row: &RowView, board: Option<WeakEntity<BoardView>>, reduce_motion: bool) -> impl IntoElement {
+fn row_body(row: &RowView, board: Option<WeakEntity<BoardView>>, face: Face, reduce_motion: bool) -> impl IntoElement {
     let id = row.id.to_string();
-    // In review: `review and sign off ↵`, which a click on takes to its sign-off, not its space.
-    let link = row.to_sign.then(|| {
+    // In review: `review and sign off ↵` on the card under the pointer or selected, which a click
+    // on takes to its sign-off, not its space (`atelier-board-calm`).
+    let link = (row.to_sign && face.active).then(|| {
         let (selector, task) = (format!("sign-off-link-{id}"), row.id.clone());
         div()
             .id(SharedString::from(selector.clone()))
@@ -951,11 +1022,40 @@ fn row_body(row: &RowView, board: Option<WeakEntity<BoardView>>, reduce_motion: 
             })
     });
     let state = DotState::from(row.state);
-    let title_colour = if row.state == RowState::Signed { colour::TEXT_SECONDARY } else { colour::TEXT };
+    let quiet = face.quiet || row.state == RowState::Signed;
+    let title_colour = if quiet { colour::TEXT_SECONDARY } else { colour::TEXT };
+    let (title_selector, meta_selector, doing_selector) =
+        (format!("row-title-{id}"), format!("row-meta-{id}"), format!("row-doing-{id}"));
+    // One line, never wrapped: the quiet part cut with `…` first, what is doing kept whole.
+    let meta = (!face.quiet).then(|| {
+        div()
+            .debug_selector(move || meta_selector)
+            .pl(px(layout::DOT + layout::ROW_COLUMN_GAP))
+            .flex()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_color(colour::TEXT_SECONDARY)
+            .child(div().min_w_0().truncate().child(SharedString::from(row.meta.clone())))
+            .children(row.doing.as_ref().map(|doing| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .child(SharedString::from(" \u{b7} "))
+                    .child(
+                        div()
+                            .debug_selector(move || doing_selector)
+                            .text_color(colour::TEXT)
+                            .child(SharedString::from(doing.word.clone())),
+                    )
+                    .child(SharedString::from(format!(" {}", doing.time)))
+            }))
+    });
     div()
         .py(px(layout::ROW_PAD))
         .border_b(px(layout::HAIRLINE))
-        .border_color(colour::HAIRLINE)
+        // On a ground, its hairline gives way.
+        .border_color(if face.active { gpui::transparent_black().into() } else { colour::HAIRLINE })
         .flex()
         .flex_col()
         .gap(px(layout::ROW_GAP))
@@ -974,38 +1074,42 @@ fn row_body(row: &RowView, board: Option<WeakEntity<BoardView>>, reduce_motion: 
                 })
                 .child(
                     div()
+                        .debug_selector(move || title_selector)
                         .flex_1()
                         .min_w_0()
-                        .font_weight(text::SEMIBOLD)
+                        .line_clamp(2)
+                        .font_weight(if face.quiet { text::REGULAR } else { text::SEMIBOLD })
                         .text_color(title_colour)
                         .child(SharedString::from(row.title.clone())),
-                )
-                .when_some(row.assignee.as_deref(), |line, name| line.child(avatar(&id, name))),
+                ),
         )
-        .child(
-            div()
-                .pl(px(layout::DOT + layout::ROW_COLUMN_GAP))
-                .text_color(colour::TEXT_SECONDARY)
-                .child(SharedString::from(row.meta.clone())),
-        )
+        .children(meta)
         .children(link)
 }
 
-/// The assignee as their initial in a circle: there is no picture of anyone yet.
-fn avatar(id: &str, name: &str) -> impl IntoElement {
-    let selector = format!("avatar-{id}");
-    let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+/// How a card is drawn beyond its task: on a ground (under the pointer, or selected), and in the
+/// quiet last column.
+#[derive(Clone, Copy)]
+struct Face {
+    active: bool,
+    quiet: bool,
+}
+
+/// The last column's `27 more`, under its newest cards: a click shows them all.
+fn rest(index: usize, more: usize, board: WeakEntity<BoardView>) -> AnyElement {
     div()
-        .debug_selector(move || selector)
-        .flex_none()
-        .size(px(layout::AVATAR))
-        .rounded_full()
-        .bg(colour::HAIRLINE)
-        .flex()
-        .items_center()
-        .justify_center()
+        .id(("column-rest", index))
+        .debug_selector(move || format!("column-rest-{index}"))
+        .pt(px(layout::ROW_PAD))
+        .pl(px(layout::ROW_SELECTED_OUTSET + layout::HAIRLINE + layout::DOT + layout::ROW_COLUMN_GAP))
         .text_color(colour::TEXT_SECONDARY)
-        .child(SharedString::from(initial))
+        .cursor_pointer()
+        .hover(|style| style.text_color(colour::TEXT))
+        .on_click(move |_, _, cx| {
+            let _ = board.update(cx, |board, cx| board.show_whole_last(cx));
+        })
+        .child(format!("{more} more"))
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -1077,8 +1181,50 @@ mod tests {
         assert_eq!(row.origin.y, header.bottom() + px(layout::COLUMN_LIST_PAD_TOP), "a little air for a ring");
         // Padding, an 18 px title line, the gap, an 18 px meta line, padding, a hairline.
         assert_eq!(row.size.height, px(2. * layout::ROW_PAD + 18. + layout::ROW_GAP + 18. + layout::HAIRLINE));
-        let avatar = bounds(cx, "avatar-drag-cards");
-        assert_eq!((avatar.size.width, avatar.right()), (px(layout::AVATAR), progress.right()), "at its column's edge");
+        assert!(cx.debug_bounds("avatar-drag-cards").is_none(), "calm: no avatars");
+    }
+
+    #[gpui::test]
+    fn a_card_is_calm_two_lines_of_title_one_of_meta_and_the_last_column_quiet(cx: &mut TestAppContext) {
+        let long = "A title long enough to need more than two lines in a narrow column, and then some more words";
+        let mut files: Vec<(String, String)> = vec![
+            ("boards/b/board.yml".into(), "columns: [todo, in-progress, review, done]\n".into()),
+            ("boards/b/long.md".into(), format!("---\nstatus: todo\n---\n# {long}\n")),
+            ("boards/b/busy.md".into(), "---\nstatus: in-progress\n---\n# Busy\n".into()),
+        ];
+        for n in 0..10 {
+            files.push((format!("boards/b/shipped-{n}.md"), format!("---\nstatus: done\n---\n# Shipped {n}\n")));
+        }
+        let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let vault = TempDir::vault(&files);
+        let (view, cx) = board(cx, &vault, 900.);
+        let title = bounds(cx, "row-title-long");
+        assert_eq!(title.size.height, px(2. * 18.), "two lines, then cut");
+        let meta = bounds(cx, "row-meta-long");
+        assert_eq!(meta.size.height, px(18.), "one line, never wrapped");
+        // An agent at work: its word after the quiet meta.
+        let model = view.read_with(cx, |view, _| view.model.clone());
+        let agents = cx.update(|_, cx| model.read(cx).agents().clone());
+        let busy = TaskId::parse("busy").unwrap();
+        agents.update(cx, |agents, cx| {
+            agents.opened(&busy, atelier_core::space::PaneId(0));
+            let working = atelier_core::agents::Report::Working;
+            agents.report(&busy, atelier_core::space::PaneId(0), working, SystemTime::now(), cx).unwrap();
+        });
+        drawn(cx);
+        assert!(cx.debug_bounds("row-doing-busy").is_some(), "thinking, in the primary tone");
+        // The last column: its 8 newest, quiet (no meta line), then how many more; a click shows all.
+        assert_eq!(ids(&view, cx, 3).len(), 10);
+        let shown = (0..10)
+            .filter(|n| cx.debug_bounds(Box::leak(format!("row-shipped-{n}").into_boxed_str())).is_some())
+            .count();
+        assert_eq!(shown, 8);
+        assert!(cx.debug_bounds("row-meta-shipped-0").is_none(), "quiet: no meta line");
+        click(cx, "column-rest-3");
+        let shown = (0..10)
+            .filter(|n| cx.debug_bounds(Box::leak(format!("row-shipped-{n}").into_boxed_str())).is_some())
+            .count();
+        assert_eq!(shown, 10, "all of it, until you leave the board");
     }
 
     fn ids(view: &Entity<BoardView>, cx: &mut VisualTestContext, column: usize) -> Vec<String> {
@@ -1278,8 +1424,19 @@ mod tests {
             cx.subscribe(&view, move |_, open: &OpenTask, _| opening.borrow_mut().push(format!("open {}", open.0)))
                 .detach();
         });
+        assert!(cx.debug_bounds("sign-off-link-pane-layout").is_none(), "calm: not on every card");
+        // On the card under the pointer (`atelier-board-calm`), on the selected ground.
+        let card = bounds(cx, "row-pane-layout").center();
+        cx.simulate_mouse_move(card, None, gpui::Modifiers::default());
+        drawn(cx);
         assert!(cx.debug_bounds("sign-off-link-pane-layout").is_some(), "review and sign off");
+        assert!(cx.debug_bounds("hover-ground").is_some());
+        let other = bounds(cx, "row-drag-cards").center();
+        cx.simulate_mouse_move(other, None, gpui::Modifiers::default());
+        drawn(cx);
         assert!(cx.debug_bounds("sign-off-link-drag-cards").is_none(), "only in review");
+        cx.simulate_mouse_move(card, None, gpui::Modifiers::default());
+        drawn(cx);
         click(cx, "sign-off-link-pane-layout");
         assert_eq!(*said.borrow(), ["sign pane-layout"], "the link signs off, it does not open the space");
         // ↵ on a task in review: its sign-off; on another: its space. (The pointer is on its row:

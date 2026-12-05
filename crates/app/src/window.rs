@@ -172,7 +172,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             .flex()
             .flex_wrap()
             .gap(px(layout::STATUS_BAR_GAP))
-            .children(agents_line(model.read(cx).agents(), cx))
+            .children(agents_line(&workspace, cx))
             .children(repos)
             .child(
                 div()
@@ -328,37 +328,59 @@ pub fn agents_said(agents: &Entity<AgentsModel>, cx: &App) -> (Option<String>, O
     (working, (waiting > 0).then(|| format!("{waiting} waiting on you")))
 }
 
-/// The status bar's line: "● 3 agents working · ● 4 waiting on you", the blue half a way to what
-/// waits (as ⇧⌘U).
-fn agents_line(agents: &Entity<AgentsModel>, cx: &App) -> Option<gpui::AnyElement> {
-    let (working, waiting) = agents_said(agents, cx);
-    if working.is_none() && waiting.is_none() {
+/// What the status bar says is to review in the vault shown (`3 to review`); nothing at none.
+pub fn to_review_said(workspace: &Entity<Workspace>, cx: &App) -> Option<String> {
+    let count = atelier_core::board_view::to_review(workspace.read(cx).model().read(cx).vault()).len();
+    (count > 0).then(|| format!("{count} to review"))
+}
+
+/// The status bar's line: "● 3 agents working · ● 1 waiting on you · 3 to review"
+/// (`atelier-board-calm`), the blue parts ways to what waits (as ⇧⌘U) and to what is to review.
+fn agents_line(workspace: &Entity<Workspace>, cx: &App) -> Option<gpui::AnyElement> {
+    let agents = workspace.read(cx).model().read(cx).agents().clone();
+    let (working, waiting) = agents_said(&agents, cx);
+    let to_review = to_review_said(workspace, cx);
+    if working.is_none() && waiting.is_none() && to_review.is_none() {
         return None;
     }
     let reduce_motion = cx.reduce_motion();
     let part = |text: String, state: DotState, id: &'static str| {
         div().flex().items_center().gap(px(layout::STATUS_DOT_GAP)).child(dot(state, id, reduce_motion)).child(text)
     };
-    let both = working.is_some() && waiting.is_some();
-    Some(
+    let mut parts: Vec<gpui::AnyElement> = Vec::new();
+    parts.extend(working.map(|text| {
+        part(text, DotState::Thinking, "status-dot-working")
+            .debug_selector(|| "agents-working".into())
+            .into_any_element()
+    }));
+    parts.extend(waiting.map(|text| {
+        part(text, DotState::Waiting, "status-dot-waiting")
+            .id("agents-waiting")
+            .debug_selector(|| "agents-waiting".into())
+            .text_color(colour::YOU)
+            .cursor_pointer()
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NextWaiting), cx))
+            .into_any_element()
+    }));
+    parts.extend(to_review.map(|text| {
+        let workspace = workspace.clone();
         div()
-            .flex()
-            .items_center()
-            .gap(px(layout::STATUS_BAR_GAP))
-            .children(working.map(|text| {
-                part(text, DotState::Thinking, "status-dot-working").debug_selector(|| "agents-working".into())
-            }))
-            .children(both.then(|| div().text_color(colour::QUIET).child("\u{b7}")))
-            .children(waiting.map(|text| {
-                part(text, DotState::Waiting, "status-dot-waiting")
-                    .id("agents-waiting")
-                    .debug_selector(|| "agents-waiting".into())
-                    .text_color(colour::YOU)
-                    .cursor_pointer()
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NextWaiting), cx))
-            }))
-            .into_any_element(),
-    )
+            .id("to-review")
+            .debug_selector(|| "to-review".into())
+            .text_color(colour::YOU)
+            .cursor_pointer()
+            .on_click(move |_, window, cx| workspace.update(cx, |workspace, cx| workspace.next_to_review(window, cx)))
+            .child(text)
+            .into_any_element()
+    }));
+    let mut line = div().flex().items_center().gap(px(layout::STATUS_BAR_GAP));
+    for (at, part) in parts.into_iter().enumerate() {
+        if at > 0 {
+            line = line.child(div().text_color(colour::QUIET).child("\u{b7}"));
+        }
+        line = line.child(part);
+    }
+    Some(line.into_any_element())
 }
 
 /// A task's repos not on this Mac, each with what to do (link a folder, clone), and those being
@@ -641,6 +663,40 @@ mod tests {
         cx.simulate_click(link, Modifiers::default());
         redraw(cx);
         assert!(bounds(cx, "crumb-title-one").is_some(), "its space open");
+    }
+
+    #[gpui::test]
+    fn the_status_bar_says_what_is_to_review_and_goes_there(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/alpha/old.md", "---\nstatus: review\n---\n# Old\n"),
+            ("boards/alpha/new.md", "---\nstatus: review\n---\n# New\n"),
+            ("boards/alpha/todo.md", "---\nstatus: todo\n---\n# Todo\n"),
+        ]);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options()
+            .write(true)
+            .open(vault.0.join("boards/alpha/old.md"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let cx = open(cx, &vault);
+        let said = bounds(cx, "to-review").expect("said, in blue");
+        let workspace = shown_workspace(cx);
+        let words = cx.update(|_, cx| crate::window::to_review_said(&workspace, cx));
+        assert_eq!(words.as_deref(), Some("2 to review"));
+        cx.simulate_click(said.center(), Modifiers::default());
+        redraw(cx);
+        let here = shown_workspace(cx).read_with(cx, |w, _| w.current().clone());
+        assert_eq!(
+            here,
+            atelier_core::windows::Location::SignOff(TaskId::parse("old").unwrap()),
+            "the longest waiting"
+        );
+        let said = bounds(cx, "to-review").unwrap();
+        cx.simulate_click(said.center(), Modifiers::default());
+        redraw(cx);
+        let here = shown_workspace(cx).read_with(cx, |w, _| w.current().clone());
+        assert_eq!(here, atelier_core::windows::Location::SignOff(TaskId::parse("new").unwrap()), "then the next");
     }
 
     #[gpui::test]
