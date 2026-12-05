@@ -52,13 +52,25 @@ impl TaskId {
     }
 
     /// Any name a task's file can have (every markdown file in a board is a task): not empty, no
-    /// `/`, no control character, not hidden (`.name`), at most 255 bytes, as a file name.
+    /// `/`, no control character, not hidden (`.name`), at most 255 bytes, as a file name. A name
+    /// on two boards is told apart by its board: `infra/README`.
     pub fn parse(raw: &str) -> Result<TaskId, InvalidId> {
-        let named = !raw.is_empty()
-            && raw.len() <= 255
-            && !raw.starts_with('.')
-            && !raw.chars().any(|c| c == '/' || c.is_control());
+        let file_name = |name: &str| {
+            !name.is_empty()
+                && name.len() <= 255
+                && !name.starts_with('.')
+                && !name.chars().any(|c| c == '/' || c.is_control())
+        };
+        let named = match raw.split_once('/') {
+            Some((board, name)) => file_name(board) && file_name(name),
+            None => file_name(raw),
+        };
         if named { Ok(TaskId(raw.to_string())) } else { Err(InvalidId(raw.to_string())) }
+    }
+
+    /// Its file's name, without `.md`: the id, or the part after its board.
+    pub fn name(&self) -> &str {
+        self.0.split_once('/').map_or(&self.0, |(_, name)| name)
     }
 
     /// Suggests an id from a title, URL-slug style (§3): the first three words that are not

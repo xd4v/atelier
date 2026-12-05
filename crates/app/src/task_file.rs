@@ -239,7 +239,7 @@ impl TaskFileView {
 
     /// The file name, for the header.
     pub fn title(&self) -> SharedString {
-        format!("{}.md", self.task).into()
+        format!("{}.md", self.task.name()).into()
     }
 
     /// One of two or more tabs in its pane (`true`), or alone in it, drawing its header.

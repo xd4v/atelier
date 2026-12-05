@@ -114,7 +114,8 @@ pub struct Plan {
 /// Plans a task's folder: `<work>/<board>/<task>/`, a worktree per repo named after it (its owner
 /// too, when two share a name), panes in the worktree when there is exactly one.
 pub fn plan(work: &Path, board: &str, task: &TaskId, repos: &[&str], clones: &Clones) -> Plan {
-    let dir = work.join(board).join(task.as_str());
+    // Its board's folder holds it: by its name, as its file is.
+    let dir = work.join(board).join(task.name());
     let (mut valid, mut invalid) = (Vec::new(), Vec::new());
     for repo in repos {
         match normalize(repo) {
@@ -471,6 +472,10 @@ mod tests {
         let env = env(Path::new("/v"), "core", &notes, &plan);
         assert_eq!((env["TASK_ID"].as_str(), env["TASK_BRANCH"].as_str()), ("My notes", "task/my-notes"));
         assert_eq!(env["TASK_FILE"], "/v/boards/core/My notes.md");
+        let readme = TaskId::parse("core/README").unwrap();
+        let plan = plan_for(Path::new("/w"), "core", &readme);
+        assert_eq!((plan.dir.as_path(), plan.branch.as_str()), (Path::new("/w/core/README"), "task/core-readme"));
+        assert_eq!(super::env(Path::new("/v"), "core", &readme, &plan)["TASK_FILE"], "/v/boards/core/README.md");
     }
 
     fn plan_for(root: &Path, board: &str, task: &TaskId) -> Plan {

@@ -352,10 +352,11 @@ impl Vault {
         match kind(path) {
             Kind::Task(board, stem) => {
                 self.forget_task(board, stem);
-                let task = TaskId::parse(stem).ok().and_then(|id| from.boards.get(board)?.tasks.get(&id));
+                let task = from.boards.get(board).and_then(|b| b.tasks.values().find(|task| task.id.name() == stem));
                 if let Some(task) = task {
                     self.ids.entry(task.id.clone()).or_default().insert(board.to_string());
                     self.board_mut(board).tasks.insert(task.id.clone(), task.clone());
+                    self.qualify(stem);
                 } else if from.problems.contains_key(path) {
                     self.board_mut(board);
                 }
@@ -394,6 +395,7 @@ impl Vault {
                         self.problems.remove(&path);
                         self.ids.entry(summary.id.clone()).or_default().insert(board.clone());
                         self.board_mut(&board).tasks.insert(summary.id.clone(), summary);
+                        self.qualify(&stem);
                     }
                     Err(message) => {
                         self.problems.insert(path, message);
@@ -412,6 +414,7 @@ impl Vault {
                 let board = self.boards.remove(name)?;
                 for id in board.tasks.keys() {
                     self.forget_id(id, name);
+                    self.qualify(id.name());
                 }
                 self.problems.retain(|problem, _| !problem.starts_with(path));
                 Some(board.name)
@@ -443,9 +446,39 @@ impl Vault {
 
     /// Drops the task a board holds under a file name, if any.
     fn forget_task(&mut self, board: &str, stem: &str) {
-        let Ok(id) = TaskId::parse(stem) else { return };
+        let Some(id) = self.boards.get(board).and_then(|b| b.tasks.keys().find(|id| id.name() == stem)).cloned() else {
+            return;
+        };
         if self.boards.get_mut(board).and_then(|b| b.tasks.remove(&id)).is_some() {
             self.forget_id(&id, board);
+            self.qualify(stem);
+        }
+    }
+
+    /// Gives the tasks named `name` their ids: the name while one board has it, the board and the
+    /// name (`infra/README`) while several do, so an id always names one task.
+    fn qualify(&mut self, name: &str) {
+        let holders: Vec<(String, TaskId)> = self
+            .boards
+            .values()
+            .filter_map(|board| {
+                board.tasks.keys().find(|id| id.name() == name).map(|id| (board.name.clone(), id.clone()))
+            })
+            .collect();
+        let shared = holders.len() > 1;
+        for (board, old) in holders {
+            let wanted = if shared { format!("{board}/{name}") } else { name.to_string() };
+            let Ok(new) = TaskId::parse(&wanted) else { continue };
+            if new == old {
+                continue;
+            }
+            let tasks = &mut self.boards.get_mut(&board).expect("a board just listed").tasks;
+            if let Some(mut task) = tasks.remove(&old) {
+                task.id = new.clone();
+                tasks.insert(new.clone(), task);
+            }
+            self.forget_id(&old, &board);
+            self.ids.entry(new).or_default().insert(board);
         }
     }
 
@@ -471,11 +504,11 @@ impl Vault {
         else {
             return None;
         };
-        let id = TaskId::parse(file.strip_suffix(".md")?).ok()?;
+        let name = file.strip_suffix(".md")?;
         let board = self.board(board)?;
-        let task = board.tasks().find(|task| task.id == id)?;
+        let task = board.tasks().find(|task| task.id.name() == name)?;
         let column = board.column_of(task).to_string();
-        Some((board, id, column))
+        Some((board, task.id.clone(), column))
     }
 
     pub fn board(&self, name: &str) -> Option<&Board> {
@@ -501,22 +534,29 @@ impl Vault {
     /// The task a reference names: `id`, `board/id` when an id is in several boards, or a task's
     /// branch, `task/<id>`.
     pub fn resolve(&self, reference: &str) -> Result<(&Board, &TaskSummary), FindError> {
-        let Some((board, id)) = reference.split_once('/') else {
-            return self.find(&TaskId::parse(reference).map_err(|_| FindError::Missing)?);
-        };
-        let id = TaskId::parse(id).map_err(|_| FindError::Missing)?;
-        // A task's branch, `task/<id>`, names it, unless a board is named `task`: its id, or its
-        // name as cleaned up for git (`task/my-notes`).
-        if board == "task" && !self.boards.contains_key(board) {
-            return self.find(&id).or_else(|missing| {
-                let branch = reference;
-                let mut named = self.boards.values().flat_map(|b| b.tasks.values().map(move |t| (b, t)));
-                named.find(|(_, task)| task.id.branch() == branch).ok_or(missing)
-            });
+        // Its id (`README`, or `infra/README` for a name on several boards).
+        if let Some(found) = TaskId::parse(reference).ok().and_then(|id| self.find(&id).ok()) {
+            return Ok(found);
         }
-        let board = self.boards.get(board).ok_or(FindError::Missing)?;
-        let task = board.tasks.get(&id).ok_or(FindError::Missing)?;
-        Ok((board, task))
+        let tasks = || self.boards.values().flat_map(|b| b.tasks.values().map(move |t| (b, t)));
+        let Some((board, name)) = reference.split_once('/') else {
+            // A name several boards have: which one is said.
+            let boards: Vec<String> =
+                tasks().filter(|(_, task)| task.id.name() == reference).map(|(b, _)| b.name.clone()).collect();
+            return Err(if boards.len() > 1 { FindError::Ambiguous(boards) } else { FindError::Missing });
+        };
+        // A board and a name: the task of that name on that board.
+        if let Some(board) = self.boards.get(board) {
+            return board
+                .tasks
+                .values()
+                .find(|task| task.id.name() == name)
+                .map(|task| (board, task))
+                .ok_or(FindError::Missing);
+        }
+        // A task's branch, `task/<id>`, its name cleaned up for git (`task/my-notes`).
+        let mut branched = tasks().filter(|_| board == "task");
+        branched.find(|(_, task)| task.id.branch() == reference).ok_or(FindError::Missing)
     }
 
     /// Whether an id is used anywhere in the vault: new ids must not be (§3).
@@ -531,15 +571,6 @@ impl Vault {
         let mut add = |path: PathBuf, message: String| {
             problems.entry(path).and_modify(|m| *m = format!("{m}; {message}")).or_insert(message);
         };
-        for (id, boards) in self.ids.iter().filter(|(_, boards)| boards.len() > 1) {
-            for board in boards {
-                let others: Vec<&str> = boards.iter().filter(|b| *b != board).map(String::as_str).collect();
-                add(
-                    task_path(board, id),
-                    format!("`{id}` is also a task in {}: ids are unique across the vault", others.join(", ")),
-                );
-            }
-        }
         for board in self.boards.values() {
             let columns = &board.config.columns;
             for (line, why) in board.config.bad_hooks.iter().chain(&board.config.bad_layouts) {
@@ -613,7 +644,7 @@ pub fn config_path(board: &str) -> PathBuf {
 
 /// Where a task's file is, relative to the vault root: `boards/<board>/<id>.md`.
 pub fn task_path(board: &str, id: &TaskId) -> PathBuf {
-    Path::new("boards").join(board).join(format!("{id}.md"))
+    Path::new("boards").join(board).join(format!("{}.md", id.name()))
 }
 
 #[cfg(test)]
@@ -827,15 +858,34 @@ mod tests {
     }
 
     #[test]
-    fn an_id_in_two_boards_is_reported_on_both_until_one_goes() {
+    fn a_name_on_two_boards_is_told_apart_by_its_board_while_it_is() {
         let t = task("T", "todo");
-        let mut vault = Vault::from_raw([("boards/a/copied.md", t.as_str()), ("boards/b/copied.md", t.as_str())]);
-        assert_eq!(vault.find(&id("copied")), Err(FindError::Ambiguous(vec!["a".into(), "b".into()])));
-        assert_eq!(problem_paths(&vault), ["boards/a/copied.md", "boards/b/copied.md"]);
+        let mut vault = Vault::from_raw([
+            ("boards/a/README.md", t.as_str()),
+            ("boards/b/README.md", t.as_str()),
+            ("boards/a/solo.md", t.as_str()),
+        ]);
+        let ids = |vault: &Vault, board: &str| -> Vec<String> {
+            vault.board(board).unwrap().tasks().map(|task| task.id.to_string()).collect()
+        };
+        assert_eq!(
+            (ids(&vault, "a"), ids(&vault, "b")),
+            (vec!["a/README".into(), "solo".into()], vec!["b/README".into()])
+        );
+        assert_eq!(vault.find(&id("a/README")).unwrap().0.name(), "a", "each its own task");
+        assert_eq!(vault.resolve("b/README").unwrap().0.name(), "b");
+        assert!(matches!(vault.resolve("README"), Err(FindError::Ambiguous(_))), "which one: said");
+        assert_eq!(task_path("a", &id("a/README")), Path::new("boards/a/README.md"), "its file, by its name");
+        assert!(vault.problems().is_empty(), "nothing to fix");
 
-        vault.apply(Change::Removed { path: "boards/b/copied.md".into() });
-        assert_eq!(vault.find(&id("copied")).unwrap().0.name(), "a");
-        assert!(vault.problems().is_empty());
+        vault.apply(written("boards/c/README.md", &t));
+        assert_eq!(ids(&vault, "c"), ["c/README"]);
+        vault.apply(Change::Removed { path: "boards/b/README.md".into() });
+        vault.apply(Change::Removed { path: "boards/c/README.md".into() });
+        assert_eq!(ids(&vault, "a"), ["README", "solo"], "alone again: its name");
+        assert_eq!(vault.find(&id("README")).unwrap().0.name(), "a");
+        let (board, task, _) = vault.column_at(Path::new("boards/a/README.md")).unwrap();
+        assert_eq!((board.name(), task.as_str()), ("a", "README"));
     }
 
     #[test]

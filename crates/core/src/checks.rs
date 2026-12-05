@@ -246,11 +246,22 @@ pub fn save(vault: &Path, task: &TaskId, checks: &Checks) -> Result<(), StateFil
 pub fn load_all(vault: &Path) -> (BTreeMap<TaskId, Checks>, Vec<String>) {
     let (mut all, mut said) = (BTreeMap::new(), Vec::new());
     let Ok(entries) = std::fs::read_dir(vault.join(STATE_DIR).join("checks")) else { return (all, said) };
+    // Each task's file; a name on several boards, in its board's folder (`infra/README.json`).
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        let Some(task) = path.file_stem().and_then(|stem| TaskId::parse(&stem.to_string_lossy()).ok()) else {
-            continue;
-        };
+        let name = |path: &Path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned());
+        match std::fs::read_dir(&path) {
+            Ok(inner) => {
+                let board = entry.file_name().to_string_lossy().into_owned();
+                let inner = inner.flatten().map(|file| file.path());
+                files.extend(inner.filter_map(|file| Some((file.clone(), format!("{board}/{}", name(&file)?)))));
+            }
+            Err(_) => files.extend(name(&path).map(|name| (path, name))),
+        }
+    }
+    for (path, name) in files {
+        let Ok(task) = TaskId::parse(&name) else { continue };
         let read = std::fs::read_to_string(&path)
             .map_err(StateFileError::Io)
             .and_then(|text| Json::parse(&text).map_err(StateFileError::Json))
@@ -406,6 +417,9 @@ mod tests {
         let task = TaskId::parse("pane-layout").unwrap();
         let checks = Checks::started("review", at(5), &titles(&["cargo test"]));
         save(&dir, &task, &checks).unwrap();
+        // A name on two boards: its board's folder.
+        let readme = TaskId::parse("infra/README").unwrap();
+        save(&dir, &readme, &checks).unwrap();
         std::fs::write(dir.join(".atelier/checks/broken.json"), "{").unwrap();
         let (all, said) = load_all(&dir);
         // Read back by an app that is not running them: a run left half way ran no further.
@@ -413,6 +427,7 @@ mod tests {
         interrupted.stopped();
         assert_eq!(all.get(&task), Some(&interrupted), "never running forever");
         assert_eq!(all[&task].card_words("review"), Some(("0 of 1 checks ran".into(), false)));
+        assert!(all.contains_key(&readme), "read from its board's folder");
         assert_eq!(said.len(), 1, "the broken one said: {said:?}");
         assert!(path(&dir, &task).is_file());
         std::fs::remove_dir_all(&dir).unwrap();
