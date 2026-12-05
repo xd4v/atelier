@@ -21,6 +21,7 @@ use gpui::{
 };
 
 use crate::agents_model::AgentsModel;
+use crate::diff_pane::DiffPane;
 use crate::dot::{DotState, dot};
 use crate::menu;
 use crate::pane::Face;
@@ -40,6 +41,7 @@ actions!(
     space,
     [
         ShowTaskFile,
+        ShowDiff,
         SplitRight,
         SplitDown,
         CloseTab,
@@ -150,9 +152,11 @@ pub struct SpaceView {
     model: Option<Entity<VaultModel>>,
     task: Option<TaskId>,
     /// The task file's pane, while it is open: at most one.
-    /// The panes showing a file rather than a terminal: the task's markdown, the file reader;
-    /// at most one of each.
+    /// The panes showing something other than a terminal: the task's markdown, the file reader,
+    /// the diff; at most one task file and one diff.
     files: BTreeMap<PaneId, FilePane>,
+    /// How the task's diff is read, for a diff pane.
+    diff_source: Option<DiffSource>,
     _subscriptions: HashMap<PaneId, Vec<Subscription>>,
     _on_quit: Option<Subscription>,
     /// The agents' states, shown in the panes' headers.
@@ -191,6 +195,31 @@ enum Reopens {
     Agent(AgentSession, Option<PathBuf>),
     TaskFile,
     File(PathBuf),
+    Diff,
+}
+
+/// How a space reads its task's diff (`diff_pane`): a job for the background, and the vault's
+/// code state, whose moves read it again.
+#[derive(Clone)]
+pub struct DiffSource {
+    pub load: crate::diff_pane::Load,
+    pub code: Option<Entity<crate::code_model::CodeModel>>,
+}
+
+/// What a task's space opens with: its saved layout (or why it cannot be read), its task's
+/// environment for its shells, and how its diff is read.
+pub struct Opened {
+    pub loaded: Result<SavedSpace, StateFileError>,
+    pub env: HashMap<String, String>,
+    pub diff: Option<DiffSource>,
+}
+
+impl Opened {
+    /// A saved layout alone: no environment, no diff.
+    #[cfg(test)]
+    pub fn bare(loaded: Result<SavedSpace, StateFileError>) -> Opened {
+        Opened { loaded, env: HashMap::new(), diff: None }
+    }
 }
 
 /// A run, and whether its pane was made for it (it closes when it folds away) or is a pane it
@@ -207,11 +236,12 @@ struct Waiter {
     answer: Answer,
 }
 
-/// A pane showing a file.
+/// A pane showing something other than a terminal: the task's markdown, a file, the diff.
 #[derive(Clone)]
 enum FilePane {
     Task(Entity<TaskFileView>),
     Reader(Entity<ReaderView>),
+    Diff(Entity<DiffPane>),
 }
 
 impl FilePane {
@@ -219,6 +249,7 @@ impl FilePane {
         match self {
             FilePane::Task(view) => view.focus_handle(cx),
             FilePane::Reader(view) => view.focus_handle(cx),
+            FilePane::Diff(view) => view.focus_handle(cx),
         }
     }
 }
@@ -264,13 +295,14 @@ impl SpaceView {
         program: Program,
         store: Store,
         model: Entity<VaultModel>,
-        loaded: Result<SavedSpace, StateFileError>,
-        env: HashMap<String, String>,
+        opened: Opened,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> SpaceView {
+        let Opened { loaded, env, diff } = opened;
         let task = store.task.clone();
         let mut space = SpaceView::empty(program, cx);
+        space.diff_source = diff;
         {
             let agents = model.read(cx).agents().clone();
             space._agents = Some(cx.observe_in(&agents, window, |space, _, window, cx| space.show_agents(window, cx)));
@@ -286,6 +318,8 @@ impl SpaceView {
                     let saved = panes.remove(&pane).unwrap_or_default();
                     if saved.task_file && space.task_file().is_none() {
                         space.open_task_file(pane, window, cx);
+                    } else if saved.diff && space.diff_pane().is_none() && space.diff_source.is_some() {
+                        space.open_diff(pane, cx);
                     } else if let Some(file) = saved.file {
                         space.open_reader(pane, file, None, None, None, window, cx);
                     } else {
@@ -339,13 +373,56 @@ impl SpaceView {
     pub fn task_file(&self) -> Option<&Entity<TaskFileView>> {
         self.files.values().find_map(|file| match file {
             FilePane::Task(view) => Some(view),
-            FilePane::Reader(_) => None,
+            FilePane::Reader(_) | FilePane::Diff(_) => None,
         })
+    }
+
+    /// The pane showing the task's diff, while one does.
+    pub fn diff_pane(&self) -> Option<PaneId> {
+        self.files.iter().find(|(_, file)| matches!(file, FilePane::Diff(_))).map(|(pane, _)| *pane)
     }
 
     /// Which pane shows the task file, or the reader.
     fn file_pane(&self, reader: bool) -> Option<PaneId> {
-        self.files.iter().find(|(_, file)| matches!(file, FilePane::Reader(_)) == reader).map(|(pane, _)| *pane)
+        let wanted = |file: &FilePane| match file {
+            FilePane::Reader(_) => reader,
+            FilePane::Task(_) => !reader,
+            FilePane::Diff(_) => false,
+        };
+        self.files.iter().find(|(_, file)| wanted(file)).map(|(pane, _)| *pane)
+    }
+
+    /// ⇧⌘G: the task's diff, shown where it is, else a tab at the end of the focused pane's strip.
+    fn show_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = self.diff_pane() {
+            self.focus_pane_at(open, window, cx);
+            return;
+        }
+        if self.diff_source.is_none() {
+            return;
+        }
+        let tab = self.layout.new_tab();
+        self.open_diff(tab, cx);
+        self.focus_pane(window, cx);
+        cx.notify();
+    }
+
+    /// Opens the task's diff in a pane of the tree.
+    fn open_diff(&mut self, pane: PaneId, cx: &mut Context<Self>) {
+        let Some(source) = self.diff_source.clone() else { return };
+        let view = cx.new(|cx| DiffPane::new(source.load, source.code, cx));
+        // Its tab says its branch once read: the space draws again when it changes.
+        self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify())]);
+        self.files.insert(pane, FilePane::Diff(view));
+    }
+
+    /// The diff pane's view, for tests.
+    #[cfg(test)]
+    pub fn diff_view(&self) -> Option<&Entity<DiffPane>> {
+        self.files.values().find_map(|file| match file {
+            FilePane::Diff(view) => Some(view),
+            _ => None,
+        })
     }
 
     /// Closes the task file's pane, or opens it beside the focused pane (the title bar's toggle).
@@ -382,7 +459,7 @@ impl SpaceView {
     fn readers(&self) -> impl Iterator<Item = (PaneId, &Entity<ReaderView>)> {
         self.files.iter().filter_map(|(tab, file)| match file {
             FilePane::Reader(view) => Some((*tab, view)),
-            FilePane::Task(_) => None,
+            FilePane::Task(_) | FilePane::Diff(_) => None,
         })
     }
 
@@ -524,6 +601,7 @@ impl SpaceView {
             drop: None,
             menu: None,
             menu_focus: cx.focus_handle(),
+            diff_source: None,
         }
     }
 
@@ -586,6 +664,7 @@ impl SpaceView {
             .collect();
         let agents = self.agents.clone();
         let task_file = self.file_pane(false);
+        let diff = self.diff_pane();
         let read: HashMap<PaneId, PathBuf> =
             self.readers().map(|(tab, reader)| (tab, reader.read(cx).path().to_path_buf())).collect();
         Some(move || {
@@ -604,6 +683,7 @@ impl SpaceView {
                             agent: agents.get(&pane).cloned(),
                             task_file: task_file == Some(pane),
                             file: read.get(&pane).cloned(),
+                            diff: diff == Some(pane),
                         },
                     )
                 })
@@ -838,6 +918,7 @@ impl SpaceView {
                     }
                     (None, Some(FilePane::Task(_))) => "the task's file".to_string(),
                     (None, Some(FilePane::Reader(_))) => "a file, read only".to_string(),
+                    (None, Some(FilePane::Diff(_))) => "the task's diff".to_string(),
                     (None, None) => "empty".to_string(),
                 };
                 let seen = if self.layout.tabs().contains(&pane) { "" } else { " \u{b7} out of view" };
@@ -895,6 +976,7 @@ impl SpaceView {
         Some(match self.files.get(&tab)? {
             FilePane::Task(view) => view.read(cx).face(),
             FilePane::Reader(view) => view.read(cx).face(),
+            FilePane::Diff(view) => view.read(cx).face(),
         })
     }
 
@@ -903,6 +985,7 @@ impl SpaceView {
         match self.files.get(&tab) {
             Some(FilePane::Task(_)) => Reopens::TaskFile,
             Some(FilePane::Reader(view)) => Reopens::File(view.read(cx).path().to_path_buf()),
+            Some(FilePane::Diff(_)) => Reopens::Diff,
             None => {
                 let folder = self.folder_of(tab, cx);
                 match self.agents.get(&tab) {
@@ -1179,7 +1262,7 @@ impl SpaceView {
         match self.files.get(&self.layout.focused()) {
             Some(FilePane::Reader(view)) => view.update(cx, |view, cx| view.save(cx)),
             Some(FilePane::Task(view)) => view.update(cx, |view, cx| view.save_in_background(cx)).detach(),
-            None => {}
+            Some(FilePane::Diff(_)) | None => {}
         }
     }
 
@@ -1302,7 +1385,12 @@ impl SpaceView {
     /// agent resumed, a file. The task file, open again meanwhile, is only focused.
     fn reopen_tab(&mut self, _: &ReopenTab, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ClosedTab { closed, reopens }) = self.closed.pop() else { return };
-        if let (Reopens::TaskFile, Some(open)) = (&reopens, self.file_pane(false)) {
+        let open = match reopens {
+            Reopens::TaskFile => self.file_pane(false),
+            Reopens::Diff => self.diff_pane(),
+            _ => None,
+        };
+        if let Some(open) = open {
             self.focus_pane_at(open, window, cx);
             return;
         }
@@ -1319,6 +1407,7 @@ impl SpaceView {
             }
             Reopens::TaskFile => self.open_task_file(tab, window, cx),
             Reopens::File(path) => self.open_reader(tab, path, None, None, None, window, cx),
+            Reopens::Diff => self.open_diff(tab, cx),
         }
         self.focus_pane(window, cx);
         cx.notify();
@@ -1406,6 +1495,7 @@ impl SpaceView {
                 (Some(terminal), _) => terminal.update(cx, |view, cx| view.set_in_strip(in_strip, cx)),
                 (None, Some(FilePane::Task(view))) => view.update(cx, |view, cx| view.set_in_strip(in_strip, cx)),
                 (None, Some(FilePane::Reader(view))) => view.update(cx, |view, cx| view.set_in_strip(in_strip, cx)),
+                (None, Some(FilePane::Diff(view))) => view.update(cx, |view, cx| view.set_in_strip(in_strip, cx)),
                 (None, None) => {}
             }
         }
@@ -1449,6 +1539,11 @@ impl SpaceView {
                                 .into_any_element(),
                             FilePane::Reader(view) => div()
                                 .debug_selector(|| "file-reader".into())
+                                .size_full()
+                                .child(view.clone())
+                                .into_any_element(),
+                            FilePane::Diff(view) => div()
+                                .debug_selector(|| "diff".into())
                                 .size_full()
                                 .child(view.clone())
                                 .into_any_element(),
@@ -1506,6 +1601,7 @@ impl SpaceView {
             (Some(terminal), _) => terminal.read(cx).header_right_element(),
             (None, Some(FilePane::Task(view))) => view.update(cx, |view, cx| view.header_right_element(cx)),
             (None, Some(FilePane::Reader(view))) => view.read(cx).header_right_element(),
+            (None, Some(FilePane::Diff(view))) => view.read(cx).header_right_element(),
             (None, None) => None,
         };
         let plus_group = SharedString::from(format!("tab-plus-group-{}", shown.0));
@@ -1865,6 +1961,7 @@ impl Render for SpaceView {
             .on_action(cx.listener(Self::split_right))
             // Show task file (⇧⌘P), as the title bar's toggle.
             .on_action(cx.listener(|space, _: &ShowTaskFile, window, cx| space.toggle_task_file(window, cx)))
+            .on_action(cx.listener(|space, _: &ShowDiff, window, cx| space.show_diff(window, cx)))
             .on_action(cx.listener(Self::split_down))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(|space, _: &FocusLeft, window, cx| space.focus_toward(Direction::Left, window, cx)))
@@ -2657,6 +2754,37 @@ mod tests {
         assert_eq!(face(cx).and_then(|face| face.dot), Some(DotState::Waiting), "within a frame");
     }
 
+    #[gpui::test]
+    fn a_diff_pane_comes_back_with_its_space_and_twice_is_once(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let mut layout = Layout::default();
+        let right = layout.split(Axis::Row);
+        let panes = [(right, SavedPane { diff: true, ..SavedPane::default() })].into();
+        space_file::save(&vault.0, &task(), &SavedSpace { layout, panes }).unwrap();
+        let program = with_keymap(cx);
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let model = model(cx, &vault.0);
+        let load: crate::diff_pane::Load = Arc::new(|| crate::diff_pane::Loaded {
+            branch: "task/fix-auth".into(),
+            base: Some("main".into()),
+            files: Vec::new(),
+            trouble: None,
+        });
+        let source = DiffSource { load, code: None };
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source) };
+            SpaceView::reopen(program, store, model, opened, window, cx)
+        });
+        settle(cx);
+        assert!(space.read_with(cx, |space, _| space.diff_pane()) == Some(right), "where it was");
+        assert!(cx.debug_bounds("diff-empty").is_some(), "nothing changed on the branch, said");
+        cx.simulate_keystrokes("cmd-shift-g");
+        settle(cx);
+        let described = space.read_with(cx, |space, cx| space.describe(cx));
+        assert_eq!(described.matches("the task's diff").count(), 1, "{described}");
+    }
+
     /// A space of `/bin/cat` panes saved in `vault`, drawn, with the app's keymap bound.
     fn saved_space<'a>(
         cx: &'a mut TestAppContext,
@@ -2668,7 +2796,7 @@ mod tests {
         let loaded = space_file::load_to_reopen(vault, &task(), fallback);
         let model = model(cx, vault);
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+            SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
         });
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("a pane");
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
@@ -2713,7 +2841,7 @@ mod tests {
         let model = model(cx, &vault.0);
         let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+            SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
         });
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
         for _ in 0..300 {
@@ -2784,7 +2912,7 @@ mod tests {
         let model = model(cx, &vault.0);
         let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+            SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
         });
         agents.update(cx, |agents, cx| {
             agents.report(&task(), PaneId(0), atelier_core::agents::Report::Working, SystemTime::now(), cx).unwrap()
@@ -2816,7 +2944,7 @@ mod tests {
         let model = model(cx, &vault.0);
         let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+            SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
         });
         agents.update(cx, |agents, cx| {
             let pi = Detail { harness: Some("pi".into()), session: Some("s1".into()), ..Detail::default() };
@@ -2878,7 +3006,7 @@ mod tests {
         let model = model(cx, &vault.0);
         let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+            SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
         });
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
         let typed = "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume abc123";
@@ -2906,7 +3034,7 @@ mod tests {
         let model = model(cx, &vault.0);
         let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (_space, cx) = cx.add_window_view(move |window, cx| {
-            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+            SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
         });
         let line = |cx: &mut VisualTestContext| {
             agents.read_with(cx, |agents, _| agents.agents().running(&task()).and_then(|running| running.line.clone()))
@@ -2936,7 +3064,7 @@ mod tests {
         let model = model(cx, &vault.0);
         let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+            SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
         });
         assert_eq!(space.read_with(cx, |space, _| space.layout.shown()), [file], "the shell is hidden");
         let line = |cx: &mut VisualTestContext| {
@@ -3415,9 +3543,14 @@ mod tests {
         layout.rename(right, "server");
         layout.focus(PaneId(0));
         let mut panes = BTreeMap::new();
-        panes
-            .insert(PaneId(0), SavedPane { cwd: Some("/gone/away".into()), agent: None, task_file: false, file: None });
-        panes.insert(right, SavedPane { cwd: Some(api.clone()), agent: None, task_file: false, file: None });
+        panes.insert(
+            PaneId(0),
+            SavedPane { cwd: Some("/gone/away".into()), agent: None, task_file: false, file: None, diff: false },
+        );
+        panes.insert(
+            right,
+            SavedPane { cwd: Some(api.clone()), agent: None, task_file: false, file: None, diff: false },
+        );
         let saved = SavedSpace { layout: layout.clone(), panes };
         space_file::save(&vault.0, &task(), &saved).unwrap();
 
@@ -3574,7 +3707,7 @@ mod tests {
         let model = model(cx, &vault.0);
         let agents = model.read_with(cx, |model, _| model.agents().clone());
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            SpaceView::reopen(program, store, model, loaded, HashMap::new(), window, cx)
+            SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
         });
         (space, agents, cx)
     }

@@ -87,7 +87,7 @@ pub enum Command {
     NextField,
     PreviousField,
     ConfirmDelete,
-    ShowChanges,
+    ShowDiff,
     GoTo,
     ShowCommands,
     SearchVault,
@@ -244,8 +244,7 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::NextField, "tab", Scope::Form),
     bind(Command::PreviousField, "shift-tab", Scope::Form),
     bind(Command::ConfirmDelete, "cmd-backspace", Scope::Dialog),
-    // A task's changes, from its space (until the diff is a pane, revamp item 5).
-    bind(Command::ShowChanges, "cmd-shift-g", Scope::Space),
+    bind(Command::ShowDiff, "cmd-shift-g", Scope::Space),
     // Go to and commands, and their keys while open.
     bind(Command::GoTo, "cmd-p", Scope::App),
     // Several vaults (§4): the switcher's order. ⌃1 to ⌃9 are tabs', ⇧⌘3 and ⇧⌘4 macOS's.
@@ -311,7 +310,7 @@ impl Command {
             Settings => "Settings",
             SyncNow => "Sync now",
             ShowTaskFile => "Show task file",
-            ShowChanges => "Show changes",
+            ShowDiff => "Diff",
             _ => return None,
         })
     }
@@ -536,8 +535,7 @@ mod tests {
             (PreviousField, "shift-tab", Scope::Form),
             // The delete dialog's own: in its scope only, never a text field's.
             (ConfirmDelete, "cmd-backspace", Scope::Dialog),
-            // A task's changes, from its space (until the diff is a pane, revamp item 5).
-            (ShowChanges, "cmd-shift-g", Scope::Space),
+            (ShowDiff, "cmd-shift-g", Scope::Space),
             // Go to and commands (§6), and the palette's own keys.
             (GoTo, "cmd-p", Scope::App),
             (Vault1, "ctrl-cmd-1", Scope::App),

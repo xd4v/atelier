@@ -46,10 +46,8 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | ~~`atelier-sign-off`~~ | | removed by the simplify revamp, item 3 ([plan](simplify-revamp.md)) | M3.8 |
 | ~~`atelier-sign-off-failed`~~ | | removed by the simplify revamp, item 3 | M3.8 |
 | [`atelier-board-calm`](../../mockups/atelier-board-calm.html) | [png](../../screenshots/atelier-board-calm.png) | the board, calmer: one-line meta, the last column quiet | M5.8 |
-| [`atelier-diff-all`](../../mockups/atelier-diff-all.html) | [png](../../screenshots/atelier-diff-all.png) | a task's changes, every file | M5.8 |
-| [`atelier-diff-file`](../../mockups/atelier-diff-file.html) | [png](../../screenshots/atelier-diff-file.png) | a task's changes, one file | M5.8 |
-| [`atelier-diff-split`](../../mockups/atelier-diff-split.html) | [png](../../screenshots/atelier-diff-split.png) | a task's changes, side by side | M5.8 |
-| [`atelier-diff-palette`](../../mockups/atelier-diff-palette.html) | [png](../../screenshots/atelier-diff-palette.png) | the changes from go to, on a sign-off | M5.8 |
+| [`atelier-review`](../../mockups/atelier-review.html) | [png](../../screenshots/atelier-review.png) | review: the task file, the agent, the diff pane | revamp 4, 5 |
+| ~~`atelier-diff-all`, `-file`, `-split`, `-palette`~~ | | replaced by the diff pane (revamp item 5, [plan](simplify-revamp.md)) | M5.8 |
 | [`atelier-sync-states`](../../mockups/atelier-sync-states.html) | [png](../../screenshots/atelier-sync-states.png) | the status bar's sync states | M4.2 |
 | [`atelier-sync-resolve`](../../mockups/atelier-sync-resolve.html) | [png](../../screenshots/atelier-sync-resolve.png) | settling a sync conflict, piece by piece | Later: multiplayer |
 | [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html) | [png](../../screenshots/atelier-vault-menu.png) | the vault switcher open | M4.5 |

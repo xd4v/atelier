@@ -67,7 +67,7 @@ pub fn refresh(cx: &mut App) {
     let looking = workspace.and_then(|(handle, workspace)| {
         let active = handle.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false);
         match workspace.read(cx).current() {
-            Location::Space(task) | Location::Changes(task, _) if active => Some(task.clone()),
+            Location::Space(task) if active => Some(task.clone()),
             _ => None,
         }
     });

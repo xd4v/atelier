@@ -251,7 +251,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Open / delete the selected task | ↵ / ⌘⌫ |
   | Move task left / right (the selected one, else under the pointer) | ⌥← / ⌥→ |
   | New view (on a board) | ⌘F |
-  | Show the task's changes (in a space) | ⇧⌘G |
+  | Diff: the task's, as a tab, or where it is (in a space) | ⇧⌘G |
   | **panes** | |
   | Split right / down | ⌘D / ⇧⌘D |
   | Close tab (its pane with the last) | ⌘W |
@@ -339,7 +339,7 @@ Atelier gives building blocks, not a process (David, 5 December 2026; `docs/plan
 - An agent that finishes moves its task to **review** (MCP `update_task`), or you drag it there. Its dot follows the one rule of every task (§7); away from the window, a banner says `Ready for review` and opens its space at the agent's pane.
 - **Moving a task on is the sign-off.** A task you move into the last column in the app (a drag, the menu, ⌥← →) runs its hooks (§11) in order, stopping at the first failure, which the status bar says. Only a move made in the app, as signing off was: a file arriving there another way (a pull from another Mac, `atl`, an agent, an editor) runs none, so a move synced from a teammate never merges or pushes twice. Until revamp item 6 (⌘↵, its confirmation, a failure keeping the task where it was, and which moves run hooks), nothing asks first.
 - **Moving into done is the push button** for code: the `done` hooks merge, push and open the PRs.
-- **The diff** (M5.8, `atelier-diff-all`, `-file`, `-split`, `-palette`; built): a place in the window, `<board> / <task> / changes`, and `/ <file>` for one file; esc goes back to the task's space, past each file shown, ⌘[ steps back one. At the left the files: `changes · 2 commits`, `all files` and its counts, each file by name with its counts (`image`, `binary`), the one shown on the selected grey, then `unified | split` and the keys (↑ ↓ file, n p next change, s unified or split, esc back). At the right each file is a card: its header (folder, name, `3 of 5` when alone, counts), then its lines, unified (old and new numbers, `+` / `−`, added on `#191B22`, removed on `#141519` in `#767985`) or split (old beside new, a change's removals beside its additions, the shorter side hatched); unchanged lines before, between and after hunks fold into `··· 57 unchanged lines`, a click showing them from the file as it is now. What a file cannot show it says (`an image: not shown`, `binary: not shown`, `too many lines changed to show here` past 20,000, a rename alone). New files never added are wholly added. Read off the UI thread, followed as the task's code moves, only the rows in view laid out. Unified or split is kept per Mac (`.atelier/changes.json`). From a task's space, ⇧⌘G or `Show changes` among the commands (until revamp item 5 makes it a pane). Not yet: the card's header sticking as it scrolls, the sidebar hiding in split, the change within a line.
+- **The diff is a pane** (revamp item 5, `atelier-review`; it replaces M5.8's place of its own, its file list, split view and folds): ⇧⌘G or the command `Diff` opens it as a tab of the focused pane, or shows it where it is: one diff a space, saved with its layout and back with it. Its tab says `diff · task/pane-layout ← main`. A section per changed file: its header (`▾ src/space/layout.rs   +7 −1`, a click opening or closing it), then its hunks, each under git's `@@` line naming where it is (`@@ fn split`), its lines with one number (the new side's, a removed line's old one), `+` / `−`, on the diff tints; what a file cannot show it says (an image, binary, too many lines past 20,000, a rename alone). New files never added are wholly added. At the end `5 files · +196 −25 on the branch`. Read off the UI thread, its repos from the task's file each time, read again as the task's code moves; only the rows in view laid out. A window left on a task's changes reopens on its space.
 - Removed with the screen (`atelier-sign-off`, `atelier-sign-off-failed`): Sign off (⌘↵) and Send back (⇧⌘↵), the board's `review and sign off ↵`, the status bar's `3 to review` (David: it says agents, not columns), and the `Sign-off stopped` banner. A window left on a sign-off reopens on its task's space.
 
 ---
@@ -484,6 +484,10 @@ From `mockups/atelier-type-and-colour.html`. Dark first, Monom's palette, Rams' 
 | agent | `#C9FF3B` |
 | you | `#7C9CFF` |
 | failed | `#FF7A6B` |
+| diff + | `#131C16` |
+| diff − | `#1E1517` |
+
+The two diff tints are the only filled grounds (revamp item 5, `atelier-type-and-colour`): barely there. A removed line's text is `#A9ABB4`, a hunk's `@@` line `#111217`.
 
 Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `#2A2B32`, `#1A1B21`, `#16171C`. Link hover `#A3B8FF`.
 
@@ -568,7 +572,7 @@ Still to draw:
 2. **New board** (the sidebar's way to add one).
 3. **Markdown preview** (only the edit · preview icons exist).
 4. ~~**The full work log**~~: gone with the work log (revamp item 3).
-5. **The diff** (from a task's space, ⇧⌘G). The brief (David, 4 December 2026; M5.8): a view of its own, read only (no staging, reverting or committing: not a git panel, §6), side by side against where the task's branch left the default branch, committed, uncommitted and untracked work alike. Two scopes: every file the task changed, their list beside, or one file. Like the file reader it lives two ways: a tab in a space, following the worktree live as an agent works, and a place from sign-off (`board / task title / changes`, ⌘[ back to it), where `open diff` opens every file, a file's row that file, and a key opens it (not ⌘D, split right). To draw: the two sides and how a removal lines up with what replaced it, the change inside a line, the file list, a window too narrow for two sides (one column then), a long line, a large or generated file (a lockfile) folded, a binary or renamed file, and the tones of added and removed lines (§16 keeps lime for agents and coral for failure).
+5. **The diff** (a pane of a task's space, ⇧⌘G; revamp item 5). The brief (David, 4 December 2026; M5.8): a view of its own, read only (no staging, reverting or committing: not a git panel, §6), side by side against where the task's branch left the default branch, committed, uncommitted and untracked work alike. Two scopes: every file the task changed, their list beside, or one file. Like the file reader it lives two ways: a tab in a space, following the worktree live as an agent works, and a place from sign-off (`board / task title / changes`, ⌘[ back to it), where `open diff` opens every file, a file's row that file, and a key opens it (not ⌘D, split right). To draw: the two sides and how a removal lines up with what replaced it, the change inside a line, the file list, a window too narrow for two sides (one column then), a long line, a large or generated file (a lockfile) folded, a binary or renamed file, and the tones of added and removed lines (§16 keeps lime for agents and coral for failure).
 6. **Empty board**, and **no agents connected**.
 7. ~~**Away from the window:** the macOS notification and Dock badge when an agent starts waiting.~~ Drawn: `atelier-notifications` (§7).
 8. **Settings → General.**

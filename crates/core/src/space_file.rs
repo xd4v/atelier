@@ -49,6 +49,8 @@ pub struct SavedPane {
     pub task_file: bool,
     /// The file reader, showing this file, not a terminal.
     pub file: Option<PathBuf>,
+    /// The task's diff (revamp item 5), not a terminal.
+    pub diff: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +86,9 @@ impl SavedSpace {
             }
             if let Some(file) = &saved.file {
                 fields.push(("file".into(), Json::str(file.to_string_lossy())));
+            }
+            if saved.diff {
+                fields.push(("diff".into(), Json::Bool(true)));
             }
             Json::Object(fields)
         });
@@ -122,8 +127,9 @@ impl SavedSpace {
             let cwd = entry.get("cwd").and_then(Json::as_str).map(PathBuf::from);
             let task_file = entry.get("task_file") == Some(&Json::Bool(true));
             let file = entry.get("file").and_then(Json::as_str).map(PathBuf::from);
-            if cwd.is_some() || agent.is_some() || task_file || file.is_some() {
-                panes.insert(id, SavedPane { cwd, agent, task_file, file });
+            let diff = entry.get("diff") == Some(&Json::Bool(true));
+            if cwd.is_some() || agent.is_some() || task_file || file.is_some() || diff {
+                panes.insert(id, SavedPane { cwd, agent, task_file, file, diff });
             }
         }
         let layout = Layout::restore(root, focused, names).map_err(|why| invalid(&why))?;
@@ -214,8 +220,8 @@ pub fn load_to_reopen(vault: &Path, task: &TaskId, fallback: &Path) -> Result<Sa
     let mut space = load(vault, task)?.unwrap_or_else(fresh);
     for pane in space.layout.tabs() {
         let saved = space.panes.entry(pane).or_default();
-        // The task file and the file reader show a file, not a folder.
-        if !saved.task_file && saved.file.is_none() {
+        // The task file, the file reader and the diff show no folder.
+        if !saved.task_file && saved.file.is_none() && !saved.diff {
             saved.cwd = Some(reopen_in(saved.cwd.as_deref(), Path::is_dir, fallback));
         }
     }
@@ -252,7 +258,10 @@ mod tests {
         layout.rename(right, "server");
         layout.focus(right);
         let mut panes = BTreeMap::new();
-        panes.insert(PaneId(0), SavedPane { cwd: Some("/work/api".into()), agent: None, task_file: false, file: None });
+        panes.insert(
+            PaneId(0),
+            SavedPane { cwd: Some("/work/api".into()), agent: None, task_file: false, file: None, diff: false },
+        );
         panes.insert(
             below,
             SavedPane {
@@ -264,6 +273,7 @@ mod tests {
                     seen: true,
                 }),
                 task_file: false,
+                diff: false,
                 file: None,
             },
         );
@@ -352,6 +362,16 @@ mod tests {
         space.panes.entry(pane).or_default().task_file = true;
         let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
         assert!(back.panes[&pane].task_file);
+    }
+
+    #[test]
+    fn the_diff_pane_is_remembered_and_needs_no_folder() {
+        let mut space = sample();
+        let pane = space.layout.tabs()[0];
+        space.panes.insert(pane, SavedPane { diff: true, ..SavedPane::default() });
+        let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
+        assert!(back.panes[&pane].diff);
+        assert!(!back.panes.values().any(|saved| saved.diff && saved.task_file));
     }
 
     #[test]

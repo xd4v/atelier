@@ -139,7 +139,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     let status: Slot = Box::new(move |_, cx| {
         let space = match workspace.read(cx).current() {
             Location::Space(task) => workspace.read(cx).space(task).cloned(),
-            Location::Board(_) | Location::BoardFile(_) | Location::Changes(..) => None,
+            Location::Board(_) | Location::BoardFile(_) => None,
         };
         let vault = model.read(cx);
         let here = workspace.read(cx).current().task().cloned();
@@ -438,7 +438,7 @@ fn breadcrumb(
                 )
                 .into_any_element()
         }
-        Location::Space(_) | Location::BoardFile(_) | Location::Changes(..) => {
+        Location::Space(_) | Location::BoardFile(_) => {
             // A task's title, or the board's file.
             let title = match here.task() {
                 Some(_) => title.clone().into_any_element(),
@@ -462,33 +462,9 @@ fn breadcrumb(
                 )
                 .child(div().text_color(colour::QUIET).child("/"))
                 .child(title)
-                .children(changes_crumbs(&here))
                 .into_any_element()
         }
     }
-}
-
-/// After a task's title, in its changes: `/ changes`, and `/ workspace.rs` for one file, the last
-/// in the primary tone (`atelier-diff-all`, `atelier-diff-file`).
-fn changes_crumbs(here: &Location) -> Vec<gpui::AnyElement> {
-    let Location::Changes(_, file) = here else { return Vec::new() };
-    let slash = || div().text_color(colour::QUIET).child("/").into_any_element();
-    let mut crumbs = vec![
-        slash(),
-        div()
-            .debug_selector(|| "crumb-changes".into())
-            .when(file.is_some(), |crumb| crumb.text_color(colour::TEXT_SECONDARY))
-            .child("changes")
-            .into_any_element(),
-    ];
-    if let Some(file) = file {
-        let (_, name) = atelier_core::changes::file_parts(file);
-        crumbs.push(slash());
-        crumbs.push(
-            div().debug_selector(|| "crumb-file".into()).child(SharedString::from(name.to_string())).into_any_element(),
-        );
-    }
-    crumbs
 }
 
 #[cfg(test)]

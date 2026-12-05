@@ -53,7 +53,6 @@ actions!(
         GoForward,
         NewTask,
         NextWaiting,
-        ShowChanges,
         OpenBoard1,
         OpenBoard2,
         OpenBoard3,
@@ -115,8 +114,6 @@ pub struct Workspace {
     /// Boards' `board.yml`, each in Atelier's editor once opened (Edit board.yml…): kept while you
     /// are elsewhere, with what you have not saved.
     board_files: HashMap<String, Entity<ReaderView>>,
-    /// Tasks' changes, each once opened (`atelier-diff-all`): kept while you are elsewhere.
-    pub(crate) changes_views: HashMap<TaskId, (Entity<crate::changes_view::ChangesView>, Vec<Subscription>)>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -138,10 +135,6 @@ impl Workspace {
                 Some(board) => (Location::Space(task), Some(board)),
                 None => (first(), None),
             },
-            Some(Location::Changes(task, file)) => match board_of(&task) {
-                Some(board) => (Location::Changes(task, file), Some(board)),
-                None => (first(), None),
-            },
             Some(Location::Board(board)) if vault.board(&board).is_some() => (Location::Board(board), None),
             Some(Location::BoardFile(board)) if vault.board(&board).is_some() => {
                 (Location::BoardFile(board.clone()), Some(board))
@@ -150,7 +143,7 @@ impl Workspace {
         };
         let shown = match &place {
             Location::Board(board) | Location::BoardFile(board) => Some(board.clone()),
-            Location::Space(_) | Location::Changes(..) => behind.clone(),
+            Location::Space(_) => behind.clone(),
         };
         let board = cx.new(|cx| BoardView::new(model.clone(), shown, cx));
         let subscriptions = vec![
@@ -199,7 +192,6 @@ impl Workspace {
             remove_vault: None,
             recent: Vec::new(),
             board_files: HashMap::new(),
-            changes_views: HashMap::new(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -337,7 +329,7 @@ impl Workspace {
                 let scopes = match self.current() {
                     Location::Board(_) => vec![Scope::Board, Scope::App],
                     Location::Space(_) => vec![Scope::Terminal, Scope::Space, Scope::App],
-                    Location::BoardFile(_) | Location::Changes(..) => vec![Scope::App],
+                    Location::BoardFile(_) => vec![Scope::App],
                 };
                 cx.new(|cx| Palette::commands(scopes, window, cx))
             }
@@ -758,7 +750,7 @@ impl Workspace {
         let vault = self.model.read(cx).vault();
         let exists = |place: &Location| match place {
             Location::Board(board) | Location::BoardFile(board) => vault.board(board).is_some(),
-            Location::Space(task) | Location::Changes(task, _) => vault.find(task).is_ok(),
+            Location::Space(task) => vault.find(task).is_ok(),
         };
         let moved = if forward { self.history.forward(exists).is_some() } else { self.history.back(exists).is_some() };
         if moved {
@@ -873,74 +865,6 @@ impl Workspace {
             });
         })
         .detach();
-    }
-
-    /// Opens `task`'s changes, `file` alone or every file (`atelier-diff-all`, `atelier-diff-file`).
-    pub fn open_changes(&mut self, task: &TaskId, file: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.read(cx).vault().find(task).is_ok() {
-            self.go(Location::Changes(task.clone(), file), window, cx);
-        }
-    }
-
-    /// What reading `task`'s changes needs, as a job for the background: its worktrees made where
-    /// they are not, as opening its space does, then each one's diff.
-    fn changes_load(
-        &self,
-        task: &TaskId,
-        cx: &App,
-    ) -> Option<impl FnOnce() -> crate::changes_view::Loaded + Send + 'static> {
-        let vault = self.model.read(cx).vault();
-        let (board, summary) = vault.find(task).ok()?;
-        let (board, repos) = (board.name().to_string(), summary.repos.clone());
-        let root = self.model.read(cx).root().to_path_buf();
-        let (machine, task) = (self.machine.clone(), task.clone());
-        Some(move || load_changes(&root, &machine, &board, &task, &repos))
-    }
-
-    /// Starts `task`'s changes view: read off the UI thread, followed as its code moves.
-    fn start_changes(&mut self, task: TaskId, file: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(load) = self.changes_load(&task, cx) else { return };
-        let view = cx.new(|cx| crate::changes_view::ChangesView::new(task.clone(), file, load, cx));
-        let root = self.model.read(cx).root().to_path_buf();
-        let mut subscriptions = vec![cx.subscribe_in(&view, window, {
-            let root = root.clone();
-            move |workspace, _, event: &crate::changes_view::ChangesEvent, window, cx| match event {
-                crate::changes_view::ChangesEvent::Show(file) => {
-                    let task = match workspace.current() {
-                        Location::Changes(task, _) => task.clone(),
-                        _ => return,
-                    };
-                    workspace.go(Location::Changes(task, file.clone()), window, cx);
-                }
-                crate::changes_view::ChangesEvent::Back => workspace.leave_changes(window, cx),
-                crate::changes_view::ChangesEvent::Split(split) => keep_split(&root, *split, cx),
-            }
-        })];
-        // Its code moving (a commit, an edit): read again.
-        if let Some(code) = crate::vaults::code(&root, cx) {
-            let following = task.clone();
-            subscriptions.push(cx.observe(&code, move |workspace, _, cx| {
-                let Some(load) = workspace.changes_load(&following, cx) else { return };
-                if let Some((view, _)) = workspace.changes_views.get(&following) {
-                    view.update(cx, |view, cx| view.reload(load, cx));
-                }
-            }));
-        }
-        self.changes_views.insert(task, (view, subscriptions));
-    }
-
-    /// Esc in a task's changes: back to where you came from (its space), past each file shown.
-    fn leave_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        while matches!(self.current(), Location::Changes(..)) {
-            let before = self.current().clone();
-            self.step(false, window, cx);
-            if *self.current() == before {
-                // Nothing behind (opened at launch): its task's board.
-                let board = self.board.read(cx).board().map(String::from).unwrap_or_default();
-                self.go(Location::Board(board), window, cx);
-                break;
-            }
-        }
     }
 
     /// The board shown, as it is now: what a column's rename or delete works from.
@@ -1104,19 +1028,6 @@ impl Workspace {
                     .or_insert_with(|| cx.new(|cx| ReaderView::new(path, "board.yml".into(), None, None, window, cx)));
                 window.focus(&reader.focus_handle(cx), cx);
             }
-            Location::Changes(task, file) => {
-                let board = self.model.read(cx).vault().board_of(&task).map(String::from);
-                if let Some(board) = board {
-                    self.board.update(cx, |view, cx| view.open(&board, cx));
-                }
-                match self.changes_views.get(&task) {
-                    Some((view, _)) => view.update(cx, |view, cx| view.show(file, cx)),
-                    None => self.start_changes(task.clone(), file, window, cx),
-                }
-                if let Some((view, _)) = self.changes_views.get(&task) {
-                    window.focus(&view.focus_handle(cx), cx);
-                }
-            }
             Location::Space(task) => {
                 self.remember(&task, cx);
                 // Seen: its bell is said no more.
@@ -1136,6 +1047,22 @@ impl Workspace {
         }
         self.look(window, cx);
         cx.notify();
+    }
+
+    /// How `task`'s diff pane reads its changes: its repos from its file each time (one added
+    /// since shows), then each worktree's diff, off the UI thread; read again as the code moves.
+    fn diff_source(&self, task: &TaskId, cx: &App) -> Option<crate::space_view::DiffSource> {
+        let (board, _) = self.model.read(cx).vault().find(task).ok()?;
+        let root = self.model.read(cx).root().to_path_buf();
+        let (board, machine, task) = (board.name().to_string(), self.machine.clone(), task.clone());
+        let code = crate::vaults::code(&root, cx);
+        let load: crate::diff_pane::Load = std::sync::Arc::new(move || {
+            let file = atelier_core::task::Task::load(&root.join(task_path(&board, &task)));
+            let repos: Vec<String> =
+                file.map(|file| file.repos().into_iter().map(String::from).collect()).unwrap_or_default();
+            load_diff(&root, &machine, &board, &task, &repos)
+        });
+        Some(crate::space_view::DiffSource { load, code })
     }
 
     /// Starts a task's space: its saved layout read off the UI thread, then its panes.
@@ -1159,9 +1086,11 @@ impl Workspace {
             let _ = this.update_in(cx, |workspace, window, cx| {
                 workspace.starting.remove(&task);
                 workspace.folders.insert(task.clone(), folder);
+                let diff = workspace.diff_source(&task, cx);
                 let store = Store { vault: root, task: task.clone() };
                 let model = workspace.model.clone();
-                let space = cx.new(|cx| SpaceView::reopen(None, store, model, loaded, env, window, cx));
+                let opened = crate::space_view::Opened { loaded, env, diff };
+                let space = cx.new(|cx| SpaceView::reopen(None, store, model, opened, window, cx));
                 // The status bar reads the space, and the agents what it shows: both follow it.
                 workspace._subscriptions.push(cx.observe_in(&space, window, |workspace, _, window, cx| {
                     workspace.look(window, cx);
@@ -1215,65 +1144,30 @@ impl Workspace {
     }
 }
 
-/// What a column renamed says: `renamed in-progress to doing, with its 2 tasks`.
-/// A task's changes, read: its worktrees made where they are not, each one's diff, its commits, and
-/// whether you left the view split (`.atelier/changes.json`, this Mac's own). Git: off the UI thread.
-fn load_changes(
-    root: &Path,
-    machine: &Machine,
-    board: &str,
-    task: &TaskId,
-    repos: &[String],
-) -> crate::changes_view::Loaded {
+/// A task's diff, read for its diff pane: its worktrees made where they are not, as opening its
+/// space does, then each one's changes on its branch. Git: off the UI thread.
+fn load_diff(root: &Path, machine: &Machine, board: &str, task: &TaskId, repos: &[String]) -> crate::diff_pane::Loaded {
     let (plan, _, _) = task_folder::make(root, machine, board, task, repos);
     let several = plan.worktrees.len() > 1;
-    let (mut files, mut commits, mut trouble) = (Vec::new(), 0, None);
+    let (mut files, mut trouble, mut base) = (Vec::new(), None, None);
     for worktree in plan.worktrees.iter().filter(|worktree| worktree.path.exists()) {
         let repo = worktree.repo.rsplit('/').next().unwrap_or(&worktree.repo).to_string();
         match atelier_core::diff::read(&worktree.path, atelier_core::diff::MAX_LINES) {
-            Ok(diffs) => files.extend(diffs.into_iter().map(|diff| crate::changes_view::Changed {
-                worktree: worktree.path.clone(),
-                shown: crate::changes_view::shown_path(several.then_some(worktree.repo.as_str()), &diff.path),
+            Ok(diffs) => files.extend(diffs.into_iter().map(|diff| crate::diff_pane::Changed {
+                shown: crate::diff_pane::shown_path(several.then_some(worktree.repo.as_str()), &diff.path),
                 diff,
             })),
             Err(why) => trouble = Some(format!("{repo}: {why}")),
         }
-        commits += atelier_core::changes::read(&worktree.path).map_or(0, |changes| changes.commits);
+        base = base.or_else(|| atelier_core::changes::base(&worktree.path).ok().map(|(default, _)| default));
     }
     if plan.worktrees.is_empty() {
         trouble = Some("this task works in no repo: there is no code to compare".into());
     }
-    let kept = std::fs::read_to_string(root.join(atelier_core::state::STATE_DIR).join(CHANGES_STATE)).ok();
-    let split = kept
-        .and_then(|text| atelier_core::json::Json::parse(&text).ok())
-        .is_some_and(|json| matches!(json.get("split"), Some(atelier_core::json::Json::Bool(true))));
-    crate::changes_view::Loaded { commits, files, trouble, split }
+    crate::diff_pane::Loaded { branch: plan.branch.clone(), base, files, trouble }
 }
 
-/// Where this Mac keeps how you left a task's changes, in the vault's own state.
-const CHANGES_STATE: &str = "changes.json";
-
-/// Keeps whether the changes view is split, for next time, off the UI thread; one that cannot be
-/// written is said.
-fn keep_split(root: &Path, split: bool, cx: &mut Context<Workspace>) {
-    let root = root.to_path_buf();
-    let writing = cx.background_executor().spawn(async move {
-        let text = atelier_core::json::Json::object([("split", atelier_core::json::Json::Bool(split))]).to_string();
-        let path = atelier_core::state::prepare(&root, Path::new(CHANGES_STATE))?;
-        atelier_core::fs::write_atomic(&path, text.as_bytes())
-    });
-    cx.spawn(async move |workspace, cx| {
-        if let Err(e) = writing.await {
-            let _ = workspace.update(cx, |workspace, cx| {
-                workspace.note =
-                    Some(Note::Done { said: "unified or split not kept".into(), failed: Some(e.to_string()) });
-                cx.notify();
-            });
-        }
-    })
-    .detach();
-}
-
+/// What a column renamed says: `renamed in-progress to doing, with its 2 tasks`.
 fn renamed_words(from: &str, to: &str, tasks: usize) -> String {
     match tasks {
         0 => format!("renamed {from} to {to}"),
@@ -1323,7 +1217,6 @@ impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen = match self.current() {
             Location::Space(task) => self.spaces.get(task).cloned().map(|space| space.into_any_element()),
-            Location::Changes(task, _) => self.changes_views.get(task).map(|(view, _)| view.clone().into_any_element()),
             // In the window as a space's one pane: its ⌘S and ⌘W, a space's keys.
             Location::BoardFile(board) => self.board_files.get(board).map(|reader| {
                 let (saving, closing) = (reader.clone(), reader.clone());
@@ -1380,11 +1273,6 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
             .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
             .on_action(cx.listener(|w, _: &NextWaiting, window, cx| w.next_waiting(window, cx)))
-            .on_action(cx.listener(|w, _: &ShowChanges, window, cx| {
-                if let Location::Space(task) = w.current().clone() {
-                    w.open_changes(&task, None, window, cx);
-                }
-            }))
             .on_action(cx.listener(|w, _: &OpenBoard1, window, cx| w.open_nth(0, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard2, window, cx| w.open_nth(1, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard3, window, cx| w.open_nth(2, window, cx)))
@@ -1866,94 +1754,21 @@ mod tests {
         worktree
     }
 
-    /// The task's changes view, once it has read them.
-    fn changes_shown(
-        workspace: &Entity<Workspace>,
-        cx: &mut VisualTestContext,
-    ) -> Entity<crate::changes_view::ChangesView> {
+    /// The task's diff pane in its space, once it has read the branch.
+    fn diff_shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<crate::diff_pane::DiffPane> {
         for _ in 0..300 {
             settle(cx);
-            let view =
-                workspace.read_with(cx, |w, _| w.changes_views.get(&task("api-task")).map(|(view, _)| view.clone()));
+            let space = workspace.read_with(cx, |w, _| w.space(&task("api-task")).cloned());
+            let view = space.and_then(|space| space.read_with(cx, |space, _| space.diff_view().cloned()));
             if let Some(view) = view.filter(|view| view.read_with(cx, |view, _| view.is_loaded())) {
                 return view;
             }
         }
-        panic!("the changes never showed");
+        panic!("the diff never showed");
     }
 
     #[gpui::test]
-    fn a_task_s_changes_show_every_file_folded_and_a_fold_opens(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(&[(
-            "boards/b/api-task.md",
-            "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
-        )]);
-        a_task_with_changes(&vault);
-        let (workspace, cx) = workspace(cx, &vault, None);
-        workspace.update_in(cx, |w, window, cx| w.go(Location::Changes(task("api-task"), None), window, cx));
-        let view = changes_shown(&workspace, cx);
-        assert!(
-            cx.debug_bounds("diff-header-0").is_some() && cx.debug_bounds("diff-header-1").is_some(),
-            "a card per file"
-        );
-        assert!(
-            cx.debug_bounds("changes-all").is_some() && cx.debug_bounds("changes-file-1").is_some(),
-            "the files at the left"
-        );
-        let before = view.read_with(cx, |view, _| view.item_count());
-        let fold = cx.debug_bounds("diff-fold-1").expect("long.txt's lines before its change, folded");
-        cx.simulate_click(fold.center(), gpui::Modifiers::default());
-        assert!(
-            (0..300).any(|_| {
-                settle(cx);
-                view.read_with(cx, |view, _| view.item_count()) > before
-            }),
-            "opened: its lines read from the file"
-        );
-    }
-
-    #[gpui::test]
-    fn a_file_alone_the_keys_and_unified_or_split_kept(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(&[(
-            "boards/b/api-task.md",
-            "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
-        )]);
-        a_task_with_changes(&vault);
-        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("api-task"))));
-        workspace.update_in(cx, |w, window, cx| w.go(Location::Changes(task("api-task"), None), window, cx));
-        changes_shown(&workspace, cx);
-        let file = cx.debug_bounds("changes-file-1").unwrap().center();
-        cx.simulate_click(file, gpui::Modifiers::default());
-        settle(cx);
-        assert_eq!(here(&workspace, cx), Location::Changes(task("api-task"), Some("new.rs".into())), "one file");
-        assert!(cx.debug_bounds("changes-of").is_some(), "2 of 2");
-        cx.simulate_keystrokes("up");
-        settle(cx);
-        assert_eq!(
-            here(&workspace, cx),
-            Location::Changes(task("api-task"), Some("long.txt".into())),
-            "↑: the file before"
-        );
-        cx.simulate_keystrokes("s");
-        settle(cx);
-        assert!(cx.debug_bounds("diff-pair-2").is_some(), "split: both sides, after its fold");
-        cx.simulate_keystrokes("escape");
-        settle(cx);
-        assert_eq!(here(&workspace, cx), Location::Space(task("api-task")), "esc: back to its space, past each file");
-        // Split is kept for the next time, in this Mac's own state.
-        let kept = vault.0.join(".atelier/changes.json");
-        assert!(
-            (0..300).any(|_| {
-                settle(cx);
-                std::fs::read_to_string(&kept).is_ok_and(|text| text.contains("\"split\":true"))
-            }),
-            "kept: {:?}",
-            std::fs::read_to_string(&kept)
-        );
-    }
-
-    #[gpui::test]
-    fn a_space_shows_its_task_s_changes_by_a_key_or_a_command(cx: &mut TestAppContext) {
+    fn the_diff_is_a_pane_of_the_space_its_files_each_a_section(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[(
             "boards/b/api-task.md",
             "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
@@ -1962,16 +1777,27 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("api-task"))));
         settle(cx);
         cx.simulate_keystrokes("cmd-shift-g");
+        let view = diff_shown(&workspace, cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("api-task")), "a pane, not a place");
+        let label = view.read_with(cx, |view, _| view.face().label.to_string());
+        assert_eq!(label, "diff \u{b7} task/api-task \u{2190} main");
+        assert!(cx.debug_bounds("diff-file-0").is_some() && cx.debug_bounds("diff-file-1").is_some(), "a file each");
+        assert!(cx.debug_bounds("diff-hunk-0-0").is_some(), "long.txt's change, under its @@ line");
+        assert!(cx.debug_bounds("diff-line-1-0-0").is_some(), "new.rs, never added, wholly added");
+        assert!(cx.debug_bounds("diff-footer").is_some());
+        // Its header closes it, and opens it again.
+        let header = cx.debug_bounds("diff-file-0").unwrap().center();
+        cx.simulate_click(header, gpui::Modifiers::default());
         settle(cx);
-        assert_eq!(here(&workspace, cx), Location::Changes(task("api-task"), None), "⇧⌘G");
-        cx.simulate_keystrokes("escape");
+        assert!(cx.debug_bounds("diff-hunk-0-0").is_none(), "closed");
+        // Asked again, the same pane: one diff a space.
+        cx.simulate_keystrokes("cmd-shift-g");
         settle(cx);
-        assert_eq!(here(&workspace, cx), Location::Space(task("api-task")));
-        cx.simulate_keystrokes("cmd-shift-p");
-        cx.simulate_input("show changes");
-        cx.simulate_keystrokes("enter");
-        settle(cx);
-        assert_eq!(here(&workspace, cx), Location::Changes(task("api-task"), None), "among the commands");
+        let diffs = workspace.read_with(cx, |w, cx| {
+            let space = w.space(&task("api-task")).unwrap().read(cx);
+            space.describe(cx).matches("the task's diff").count()
+        });
+        assert_eq!(diffs, 1);
     }
 
     #[gpui::test]

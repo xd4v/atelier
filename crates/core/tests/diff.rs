@@ -65,7 +65,6 @@ fn a_worktree_s_diff_is_its_branch_s_work_committed_or_not_new_files_included() 
         ],
         "in path order; a file past the most lines is said, not drawn"
     );
-    assert_eq!(files[0].new_lines, Some(29), "its length now, for the last fold");
     let removed: Vec<&str> = files[0]
         .hunks
         .iter()

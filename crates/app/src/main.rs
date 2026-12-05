@@ -4,10 +4,10 @@ mod add_vault;
 mod agents_model;
 mod assets;
 mod board;
-mod changes_view;
 mod chrome;
 mod code_model;
 mod delete_sheet;
+mod diff_pane;
 mod dock_icon;
 mod dot;
 mod first_run;
@@ -134,7 +134,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         NextField => Box::new(form::NextField),
         PreviousField => Box::new(form::PreviousField),
         ConfirmDelete => Box::new(delete_sheet::ConfirmDelete),
-        ShowChanges => Box::new(workspace::ShowChanges),
+        ShowDiff => Box::new(space_view::ShowDiff),
         GoTo => Box::new(workspace::GoTo),
         Vault1 => Box::new(workspace::SwitchVault1),
         Vault2 => Box::new(workspace::SwitchVault2),

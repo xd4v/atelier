@@ -1,7 +1,6 @@
-//! A task's changes, line by line (M5.8, `docs/plans/calm-board-sign-off-diff.md`,
-//! `mockups/atelier-diff-all.html`, `atelier-diff-split.html`): `git diff` text read into files,
-//! hunks and lines with both line numbers; the unchanged lines between hunks folded and counted;
-//! and the rows the view draws, unified or split. Pure: `read` runs git, off the UI thread.
+//! A task's changes, line by line (`mockups/atelier-review.html`, revamp item 5): `git diff` text
+//! read into files, hunks and lines with both line numbers, and the rows the diff pane draws.
+//! Pure: `read` runs git, off the UI thread.
 
 /// What a line of a hunk is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,13 +19,15 @@ pub struct Line {
     pub text: String,
 }
 
-/// A run of lines around a change, as git cuts them (`@@ -58,7 +58,12 @@`).
+/// A run of lines around a change, as git cuts them (`@@ -58,7 +58,12 @@ fn split`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hunk {
     pub old_start: u32,
     pub old_len: u32,
     pub new_start: u32,
     pub new_len: u32,
+    /// What git names the code it is in (`fn split`), empty when it names none.
+    pub section: String,
     pub lines: Vec<Line>,
 }
 
@@ -49,8 +50,6 @@ pub struct FileDiff {
     /// Too many lines changed to show (`MAX_LINES`): said, not drawn.
     pub large: bool,
     pub hunks: Vec<Hunk>,
-    /// How many lines the file has now, when read: the fold after its last hunk needs it.
-    pub new_lines: Option<u32>,
     /// A file too large to show: its counts, as git said them.
     pub counted: Option<(u64, u64)>,
 }
@@ -108,7 +107,6 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
                 binary: false,
                 large: false,
                 hunks: Vec::new(),
-                new_lines: None,
                 counted: None,
             });
             continue;
@@ -138,9 +136,11 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
     files
 }
 
-/// `-58,7 +58,12 @@ …`: where a hunk starts and how long it is on each side (a length left out is 1).
+/// `-58,7 +58,12 @@ fn split`: where a hunk starts and how long it is on each side (a length left
+/// out is 1), and the code it is in.
 fn hunk_header(header: &str) -> Option<Hunk> {
-    let mut sides = header.split(' ');
+    let (sides, section) = header.split_once(" @@").unwrap_or((header, ""));
+    let mut sides = sides.split(' ');
     let side = |text: Option<&str>, sign: char| -> Option<(u32, u32)> {
         let text = text?.strip_prefix(sign)?;
         let (start, len) = text.split_once(',').unwrap_or((text, "1"));
@@ -148,7 +148,8 @@ fn hunk_header(header: &str) -> Option<Hunk> {
     };
     let (old_start, old_len) = side(sides.next(), '-')?;
     let (new_start, new_len) = side(sides.next(), '+')?;
-    Some(Hunk { old_start, old_len, new_start, new_len, lines: Vec::new() })
+    let section = section.trim().to_string();
+    Some(Hunk { old_start, old_len, new_start, new_len, section, lines: Vec::new() })
 }
 
 /// A side's first line: an empty side names the line before it.
@@ -166,17 +167,9 @@ pub fn wholly_added(path: &str, text: &str) -> FileDiff {
     let new_len = lines.len() as u32;
     let hunks = match lines.is_empty() {
         true => Vec::new(),
-        false => vec![Hunk { old_start: 0, old_len: 0, new_start: 1, new_len, lines }],
+        false => vec![Hunk { old_start: 0, old_len: 0, new_start: 1, new_len, section: String::new(), lines }],
     };
-    FileDiff {
-        path: path.to_string(),
-        status: Status::Added,
-        binary: false,
-        large: false,
-        hunks,
-        new_lines: Some(new_len),
-        counted: None,
-    }
+    FileDiff { path: path.to_string(), status: Status::Added, binary: false, large: false, hunks, counted: None }
 }
 
 /// The most lines a file may change and still be shown; past it, it is said as too large.
@@ -196,7 +189,6 @@ pub fn read(dir: &std::path::Path, max_lines: u64) -> Result<Vec<FileDiff>, Stri
         binary: false,
         large: true,
         hunks: Vec::new(),
-        new_lines: None,
         counted: Some((added, removed)),
     };
     // Counted first: a file too large to show is left out of the diff, so it never loads whole.
@@ -224,187 +216,41 @@ pub fn read(dir: &std::path::Path, max_lines: u64) -> Result<Vec<FileDiff>, Stri
             }
         });
     }
-    // Each file's length now, for the fold after its last hunk.
-    for file in files.iter_mut().filter(|file| file.new_lines.is_none() && !file.binary && !file.large) {
-        if file.status != Status::Deleted {
-            let lines = std::fs::File::open(dir.join(&file.path)).and_then(changes::added_lines).ok().flatten();
-            file.new_lines = lines.map(|lines| lines as u32);
-        }
-    }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
 }
 
-/// A row of the unified view: a line, or unchanged lines folded (`··· 57 unchanged lines`), from
-/// where on each side they start.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A row of the diff pane (`atelier-review`): a file's header, what it says in place of its lines,
+/// a hunk's `@@` line, a line of it, and the files' count at the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
-    Fold { hidden: u32, old_from: u32, new_from: u32 },
-    Line(Line),
+    File(usize),
+    Said(usize),
+    Hunk(usize, usize),
+    Line(usize, usize, usize),
+    Footer,
 }
 
-/// A row of the split view: the old side and the new, either empty (the shorter of a change, or
-/// a line only one side has), or a fold across both.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SplitRow {
-    Fold { hidden: u32, old_from: u32, new_from: u32 },
-    Pair(Option<Line>, Option<Line>),
-}
-
-/// The unified rows of `file`, the unchanged lines before, between and after its hunks folded (the
-/// fold after the last only when its length is known).
-pub fn rows(file: &FileDiff) -> Vec<Row> {
+/// The pane's rows for `files`, each file's header then, while `open` says it is, its hunks line
+/// by line, or what it says instead.
+pub fn rows(files: &[&FileDiff], open: &dyn Fn(usize) -> bool) -> Vec<Row> {
     let mut rows = Vec::new();
-    for gap_or_hunk in walk(file) {
-        match gap_or_hunk {
-            Walk::Fold { hidden, old_from, new_from } => rows.push(Row::Fold { hidden, old_from, new_from }),
-            Walk::Hunk(hunk) => rows.extend(hunk.lines.iter().cloned().map(Row::Line)),
-        }
-    }
-    rows
-}
-
-/// The split rows of `file`: unchanged lines on both sides, a run of removals beside the additions
-/// after it, the shorter side empty; folds as in `rows`.
-pub fn split_rows(file: &FileDiff) -> Vec<SplitRow> {
-    let mut rows = Vec::new();
-    for gap_or_hunk in walk(file) {
-        let hunk = match gap_or_hunk {
-            Walk::Fold { hidden, old_from, new_from } => {
-                rows.push(SplitRow::Fold { hidden, old_from, new_from });
-                continue;
-            }
-            Walk::Hunk(hunk) => hunk,
-        };
-        // A change's removals, then its additions: paired in order, the shorter side empty.
-        let (mut removed, mut added): (Vec<Line>, Vec<Line>) = (Vec::new(), Vec::new());
-        let flush = |rows: &mut Vec<SplitRow>, removed: &mut Vec<Line>, added: &mut Vec<Line>| {
-            let longest = removed.len().max(added.len());
-            let (mut old, mut new) = (removed.drain(..), added.drain(..));
-            for _ in 0..longest {
-                rows.push(SplitRow::Pair(old.next(), new.next()));
-            }
-        };
-        for line in &hunk.lines {
-            match line.kind {
-                Kind::Removed if !added.is_empty() => {
-                    flush(&mut rows, &mut removed, &mut added);
-                    removed.push(line.clone());
-                }
-                Kind::Removed => removed.push(line.clone()),
-                Kind::Added => added.push(line.clone()),
-                Kind::Context => {
-                    flush(&mut rows, &mut removed, &mut added);
-                    rows.push(SplitRow::Pair(Some(line.clone()), Some(line.clone())));
-                }
-            }
-        }
-        flush(&mut rows, &mut removed, &mut added);
-    }
-    rows
-}
-
-/// A file's hunks in order, with the unchanged lines before, between and after them as folds.
-enum Walk<'a> {
-    Fold { hidden: u32, old_from: u32, new_from: u32 },
-    Hunk(&'a Hunk),
-}
-
-fn walk(file: &FileDiff) -> Vec<Walk<'_>> {
-    let mut walked = Vec::new();
-    // Where the unchanged lines not yet shown start, on each side.
-    let (mut old_from, mut new_from) = (1u32, 1u32);
-    for hunk in &file.hunks {
-        let hidden = first(hunk.old_start, hunk.old_len).saturating_sub(old_from);
-        if hidden > 0 {
-            walked.push(Walk::Fold { hidden, old_from, new_from });
-        }
-        walked.push(Walk::Hunk(hunk));
-        old_from = first(hunk.old_start, hunk.old_len) + hunk.old_len;
-        new_from = first(hunk.new_start, hunk.new_len) + hunk.new_len;
-    }
-    if let Some(total) = file.new_lines.filter(|_| !file.hunks.is_empty()) {
-        let hidden = (total + 1).saturating_sub(new_from);
-        if hidden > 0 {
-            walked.push(Walk::Fold { hidden, old_from, new_from });
-        }
-    }
-    walked
-}
-
-/// What the changes view lays out, top to bottom: each file's card (its header, then its rows or
-/// what it says instead), a gap between cards. `file` indexes the files given.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Item {
-    Header(usize),
-    Line(usize, Row),
-    Pair(usize, SplitRow),
-    /// What a file says in place of its lines: `an image: not shown`.
-    Said(usize, String),
-    Gap,
-}
-
-/// The items for `files`, unified or `split`, every file or `only` one; a fold `opened` (by its
-/// file and where it starts on the new side) shows its lines, read from the file as it is now.
-pub fn items(
-    files: &[FileDiff],
-    split: bool,
-    only: Option<usize>,
-    opened: &dyn Fn(usize, u32) -> Option<std::sync::Arc<Vec<String>>>,
-) -> Vec<Item> {
-    let shown: Vec<usize> = match only {
-        Some(one) => (one < files.len()).then_some(one).into_iter().collect(),
-        None => (0..files.len()).collect(),
-    };
-    let mut items = Vec::new();
-    for (n, at) in shown.into_iter().enumerate() {
-        let file = &files[at];
-        if n > 0 {
-            items.push(Item::Gap);
-        }
-        items.push(Item::Header(at));
-        if let Some(words) = said(file) {
-            items.push(Item::Said(at, words));
+    for (at, file) in files.iter().enumerate() {
+        rows.push(Row::File(at));
+        if !open(at) {
             continue;
         }
-        // A fold opened: its unchanged lines, numbered on both sides, from the file now.
-        let unfolded = |hidden: u32, old_from: u32, new_from: u32| -> Option<Vec<Line>> {
-            let text = opened(at, new_from)?;
-            let line = |k: u32| Line {
-                kind: Kind::Context,
-                old: Some(old_from + k),
-                new: Some(new_from + k),
-                text: text.get((new_from + k - 1) as usize).cloned().unwrap_or_default(),
-            };
-            Some((0..hidden).map(line).collect())
-        };
-        if split {
-            for row in split_rows(file) {
-                match row {
-                    SplitRow::Fold { hidden, old_from, new_from } => match unfolded(hidden, old_from, new_from) {
-                        Some(lines) => items.extend(
-                            lines
-                                .into_iter()
-                                .map(|line| Item::Pair(at, SplitRow::Pair(Some(line.clone()), Some(line)))),
-                        ),
-                        None => items.push(Item::Pair(at, row)),
-                    },
-                    row => items.push(Item::Pair(at, row)),
-                }
-            }
-        } else {
-            for row in rows(file) {
-                match row {
-                    Row::Fold { hidden, old_from, new_from } => match unfolded(hidden, old_from, new_from) {
-                        Some(lines) => items.extend(lines.into_iter().map(|line| Item::Line(at, Row::Line(line)))),
-                        None => items.push(Item::Line(at, row)),
-                    },
-                    row => items.push(Item::Line(at, row)),
-                }
-            }
+        if said(file).is_some() {
+            rows.push(Row::Said(at));
+            continue;
+        }
+        for (hunk_at, hunk) in file.hunks.iter().enumerate() {
+            rows.push(Row::Hunk(at, hunk_at));
+            rows.extend((0..hunk.lines.len()).map(|line| Row::Line(at, hunk_at, line)));
         }
     }
-    items
+    rows.push(Row::Footer);
+    rows
 }
 
 /// What a file says in place of its lines, when it has none to show.
@@ -418,21 +264,6 @@ pub fn said(file: &FileDiff) -> Option<String> {
             _ => None,
         },
     }
-}
-
-/// Where each file's card starts among `items`, and where each change does (a run of added or
-/// removed lines): where ↑ ↓ and n p go.
-pub fn starts(items: &[Item]) -> (Vec<usize>, Vec<usize>) {
-    let changed = |item: &Item| match item {
-        Item::Line(_, Row::Line(line)) => line.kind != Kind::Context,
-        Item::Pair(_, SplitRow::Pair(old, new)) => {
-            [old, new].iter().any(|side| side.as_ref().is_some_and(|line| line.kind != Kind::Context))
-        }
-        _ => false,
-    };
-    let cards = items.iter().enumerate().filter(|(_, item)| matches!(item, Item::Header(_))).map(|(at, _)| at);
-    let changes = (0..items.len()).filter(|&at| changed(&items[at]) && (at == 0 || !changed(&items[at - 1])));
-    (cards.collect(), changes.collect())
 }
 
 #[cfg(test)]
@@ -524,97 +355,43 @@ index 6666666..0000000
     }
 
     #[test]
-    fn unchanged_lines_are_folded_before_between_and_after_hunks() {
-        let mut file = parse(DIFF).remove(0);
-        file.new_lines = Some(30);
-        let rows = rows(&file);
-        let folds: Vec<&Row> = rows.iter().filter(|row| matches!(row, Row::Fold { .. })).collect();
-        assert_eq!(
-            folds,
-            [
-                &Row::Fold { hidden: 2, old_from: 1, new_from: 1 },
-                &Row::Fold { hidden: 13, old_from: 7, new_from: 8 },
-                &Row::Fold { hidden: 7, old_from: 22, new_from: 24 },
-            ],
-            "the 2 before, the 13 between, the 7 after (30 lines now)"
-        );
-        assert_eq!(rows.len(), 3 + 6 + 3);
-        file.new_lines = None;
-        assert!(!matches!(super::rows(&file).last(), Some(Row::Fold { .. })), "the length unknown: no fold after");
-        let mut deleted = parse(DIFF).remove(3);
-        deleted.new_lines = Some(0);
-        assert!(!super::rows(&deleted).iter().any(|row| matches!(row, Row::Fold { .. })), "nothing hidden");
-    }
-
-    #[test]
-    fn the_view_lays_out_each_file_s_card_one_or_all_unified_or_split() {
+    fn a_hunk_keeps_the_section_git_names_it_in() {
         let files = parse(DIFF);
-        let none = |_: usize, _: u32| None;
-        let all = items(&files, false, None, &none);
-        assert_eq!(all[0], Item::Header(0));
-        assert_eq!(all.iter().filter(|item| matches!(item, Item::Header(_))).count(), 4);
-        assert_eq!(all.iter().filter(|item| **item == Item::Gap).count(), 3, "between cards");
-        assert!(all.contains(&Item::Said(1, "an image: not shown".into())));
-        let one = items(&files, true, Some(3), &none);
-        assert_eq!(one[0], Item::Header(3));
-        assert!(one[1..].iter().all(|item| matches!(item, Item::Pair(3, _))), "the one file, split");
-        let (cards, changes) = starts(&all);
-        assert_eq!(cards.len(), 4);
-        assert_eq!(cards[0], 0);
-        // new_task.rs's two changes, the rename's, the deletion's.
-        assert_eq!(changes.len(), 4, "{changes:?}");
-        assert!(matches!(all[changes[0]], Item::Line(0, Row::Line(Line { kind: Kind::Removed, .. }))));
+        let sections: Vec<&str> = files[0].hunks.iter().map(|hunk| hunk.section.as_str()).collect();
+        assert_eq!(sections, ["fn sheet() {", "impl NewTask {"]);
+        assert_eq!(files[2].hunks[0].section, "", "none named");
     }
 
     #[test]
-    fn a_fold_opened_shows_its_lines_from_the_file_as_it_is() {
-        let mut files = vec![parse(DIFF).remove(0)];
-        files[0].new_lines = Some(30);
-        let text: std::sync::Arc<Vec<String>> = std::sync::Arc::new((1..=30).map(|n| format!("line {n}")).collect());
-        let opened = |file: usize, new_from: u32| (file == 0 && new_from == 8).then(|| text.clone());
-        let shown = items(&files, false, None, &opened);
-        let lines: Vec<&Row> = shown
-            .iter()
-            .filter_map(|item| match item {
-                Item::Line(0, row) => Some(row),
-                _ => None,
-            })
-            .collect();
-        assert!(lines.contains(&&Row::Line(Line {
-            kind: Kind::Context,
-            old: Some(7),
-            new: Some(8),
-            text: "line 8".into()
-        })));
-        assert!(!lines.iter().any(|row| matches!(row, Row::Fold { new_from: 8, .. })), "opened: no longer folded");
-        assert!(lines.iter().any(|row| matches!(row, Row::Fold { new_from: 1, .. })), "the others still are");
-        assert_eq!(said(&wholly_added("a.png", "")), None, "an empty file says nothing in place of lines");
-    }
-
-    #[test]
-    fn split_rows_put_a_change_s_removals_beside_its_additions() {
-        let file = &parse(DIFF)[0];
-        let rows = split_rows(file);
-        let pair = |old: Option<(u32, &str)>, new: Option<(u32, &str)>, kinds: (Kind, Kind)| {
-            SplitRow::Pair(
-                old.map(|(at, text)| {
-                    line(kinds.0, Some(at), if kinds.0 == Kind::Context { new.map(|(n, _)| n) } else { None }, text)
-                }),
-                new.map(|(at, text)| {
-                    line(kinds.1, if kinds.1 == Kind::Context { old.map(|(o, _)| o) } else { None }, Some(at), text)
-                }),
-            )
-        };
-        assert_eq!(rows[0], SplitRow::Fold { hidden: 2, old_from: 1, new_from: 1 });
-        assert_eq!(rows[1], pair(Some((3, "three")), Some((3, "three")), (Kind::Context, Kind::Context)));
-        assert_eq!(rows[2], pair(Some((4, "four")), Some((4, "4")), (Kind::Removed, Kind::Added)), "beside each other");
+    fn the_pane_shows_each_file_s_header_then_its_hunks_while_it_is_open() {
+        let files = parse(DIFF);
+        let files: Vec<&FileDiff> = files.iter().collect();
+        let rows = rows(&files, &|file| file != 2);
         assert_eq!(
-            rows[3],
-            pair(None, Some((5, "four and a half")), (Kind::Removed, Kind::Added)),
-            "the shorter side empty"
+            rows,
+            [
+                Row::File(0),
+                Row::Hunk(0, 0),
+                Row::Line(0, 0, 0),
+                Row::Line(0, 0, 1),
+                Row::Line(0, 0, 2),
+                Row::Line(0, 0, 3),
+                Row::Line(0, 0, 4),
+                Row::Line(0, 0, 5),
+                Row::Hunk(0, 1),
+                Row::Line(0, 1, 0),
+                Row::Line(0, 1, 1),
+                Row::Line(0, 1, 2),
+                Row::File(1),
+                Row::Said(1),
+                Row::File(2),
+                Row::File(3),
+                Row::Hunk(3, 0),
+                Row::Line(3, 0, 0),
+                Row::Line(3, 0, 1),
+                Row::Footer,
+            ],
+            "a folded file is its header; a binary one says so"
         );
-        assert_eq!(rows[4], pair(Some((5, "five")), Some((6, "five")), (Kind::Context, Kind::Context)));
-        let deleted = split_rows(&parse(DIFF)[3]);
-        assert_eq!(deleted[1], pair(Some((2, "y")), None, (Kind::Removed, Kind::Added)), "only the old side");
     }
 }
