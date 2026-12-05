@@ -210,7 +210,9 @@ pub fn save(vault: &Path, task: &TaskId, checks: &Checks) -> Result<(), StateFil
     crate::fs::write_atomic(&path, format!("{}\n", checks.to_json()).as_bytes()).map_err(StateFileError::Io)
 }
 
-/// Every task's checks in a vault, by task; one that cannot be read is left out, and said.
+/// Every task's checks in a vault, by task, as an app that is not running them reads them: a run
+/// left half way (the app quit mid-hook) ran no further. One that cannot be read is left out, and
+/// said.
 pub fn load_all(vault: &Path) -> (BTreeMap<TaskId, Checks>, Vec<String>) {
     let (mut all, mut said) = (BTreeMap::new(), Vec::new());
     let Ok(entries) = std::fs::read_dir(vault.join(STATE_DIR).join("checks")) else { return (all, said) };
@@ -224,7 +226,8 @@ pub fn load_all(vault: &Path) -> (BTreeMap<TaskId, Checks>, Vec<String>) {
             .and_then(|text| Json::parse(&text).map_err(StateFileError::Json))
             .and_then(|json| Checks::from_json(&json));
         match read {
-            Ok(checks) => {
+            Ok(mut checks) => {
+                checks.stopped();
                 all.insert(task, checks);
             }
             Err(why) => said.push(format!("{task}'s checks are not read: {why}")),
@@ -344,7 +347,11 @@ mod tests {
         save(&dir, &task, &checks).unwrap();
         std::fs::write(dir.join(".atelier/checks/broken.json"), "{").unwrap();
         let (all, said) = load_all(&dir);
-        assert_eq!(all.get(&task), Some(&checks));
+        // Read back by an app that is not running them: a run left half way ran no further.
+        let mut interrupted = checks.clone();
+        interrupted.stopped();
+        assert_eq!(all.get(&task), Some(&interrupted), "never running forever");
+        assert_eq!(all[&task].card_words("review"), Some(("0 of 1 checks ran".into(), false)));
         assert_eq!(said.len(), 1, "the broken one said: {said:?}");
         assert!(path(&dir, &task).is_file());
         std::fs::remove_dir_all(&dir).unwrap();
