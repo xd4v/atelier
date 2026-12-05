@@ -256,21 +256,17 @@ impl TaskFileView {
     }
 
     /// What its header says at the right: an agent's edit clashing with yours, and the choice;
-    /// then edit and preview, the one shown pressed.
+    /// then one icon to the other mode (David, 5 December 2026): the eye while editing, the
+    /// pencil while previewing.
     pub fn header_right_element(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let size = (layout::PANE_ICON_BUTTON, layout::PANE_ICON);
-        let modes = div()
-            .flex()
-            .items_center()
-            .gap(px(layout::PANE_ICON_GAP))
-            .child(
-                chrome::toggle_button_sized("task-file-edit", "icons/edit.svg", !self.preview, size)
-                    .on_click(cx.listener(|view, _, window, cx| view.set_preview(false, window, cx))),
-            )
-            .child(
-                chrome::toggle_button_sized("task-file-preview", "icons/preview.svg", self.preview, size)
-                    .on_click(cx.listener(|view, _, window, cx| view.set_preview(true, window, cx))),
-            );
+        let (id, icon) = if self.preview {
+            ("task-file-edit", "icons/edit.svg")
+        } else {
+            ("task-file-preview", "icons/preview.svg")
+        };
+        let switch = chrome::toggle_button_sized(id, icon, false, size)
+            .on_click(cx.listener(|view, _, window, cx| view.set_preview(!view.preview, window, cx)));
         let clash = div()
             .flex()
             .gap(px(space::S16))
@@ -297,7 +293,7 @@ impl TaskFileView {
             .items_center()
             .gap(px(layout::PANE_ICON_GAP))
             .children(self.clashing().then_some(clash))
-            .child(modes);
+            .child(switch);
         Some(right.into_any_element())
     }
 
@@ -715,6 +711,7 @@ mod tests {
             let (view, cx) = pane(cx, &vault);
             redraw(cx);
             assert!(cx.debug_bounds("task-file-editor").is_some() && cx.debug_bounds("task-preview").is_none());
+            assert!(cx.debug_bounds("task-file-edit").is_none(), "one icon: editing, the eye alone");
             let preview = cx.debug_bounds("task-file-preview").expect("the preview icon").center();
             cx.simulate_click(preview, gpui::Modifiers::none());
             redraw(cx);
@@ -730,6 +727,7 @@ mod tests {
             vault.write("boards/b/fix-auth.md", &format!("{TASK}\n## Implementation\nDone.\n"));
             assert!(until(cx, |cx| headings(cx) == 2), "an agent's edit shows as it lands");
             redraw(cx);
+            assert!(cx.debug_bounds("task-file-preview").is_none(), "previewing, the pencil alone");
             let edit = cx.debug_bounds("task-file-edit").expect("the edit icon").center();
             cx.simulate_click(edit, gpui::Modifiers::none());
             redraw(cx);
