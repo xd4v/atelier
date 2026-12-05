@@ -21,7 +21,7 @@ pub(crate) struct Tool {
 pub(crate) const TASK: (&str, &str, &str, bool) =
     ("task", "string", "The task's id (`fix-auth`) or board/id; defaults to this Atelier pane's task.", false);
 
-const TOOLS: [Tool; 8] = [
+const TOOLS: [Tool; 6] = [
     Tool { name: "list_boards", description: "The boards, their columns and how many tasks each holds.", takes: &[] },
     Tool {
         name: "create_board",
@@ -38,7 +38,7 @@ const TOOLS: [Tool; 8] = [
     },
     Tool {
         name: "get_task",
-        description: "A task: its fields, spec, work log, decisions and commands.",
+        description: "A task: its file's path, its fields, spec, implementation and open questions.",
         takes: &[TASK],
     },
     Tool {
@@ -54,26 +54,13 @@ const TOOLS: [Tool; 8] = [
     },
     Tool {
         name: "update_task",
-        description: "Changes a task in one write: its title, fields, status. Moving it to review \
-                      needs a summary of what you did, written to its work log for the person to \
-                      sign off.",
+        description: "Changes a task in one write: its title, fields, status.",
         takes: &[
             TASK,
             ("status", "string", "Its new column (`review` when you are done).", false),
-            ("summary", "string", "What you did, for the work log; needed to move to review.", false),
             ("title", "string", "Its new title.", false),
             ("fields", "object", "Front matter fields to set: a string, or a list of strings.", false),
         ],
-    },
-    Tool {
-        name: "append_log",
-        description: "Adds a dated line to the task's work log: what was done.",
-        takes: &[TASK, ("text", "string", "What was done.", true)],
-    },
-    Tool {
-        name: "add_decision",
-        description: "Adds a dated line to the task's decisions: what was chosen, and why.",
-        takes: &[TASK, ("text", "string", "The decision.", true)],
     },
 ];
 
@@ -179,7 +166,6 @@ fn action(name: &str, arguments: &Json, here: Option<&str>) -> Result<Action, St
             .or_else(|| here.map(String::from))
             .ok_or_else(|| "name the `task`: outside an Atelier pane there is none of its own".to_string())
     };
-    let edit = |change: Change| Ok(Action::TaskEdit { task: task()?, edits: vec![change] });
     match name {
         "list_boards" => Ok(Action::BoardList),
         "create_board" => {
@@ -199,13 +185,11 @@ fn action(name: &str, arguments: &Json, here: Option<&str>) -> Result<Action, St
             spec: optional("spec")?,
         }),
         "update_task" => update(arguments, task()?),
-        "append_log" => edit(Change::Log(required("text")?)),
-        "add_decision" => edit(Change::Decision(required("text")?)),
         _ => unreachable!("checked against TOOLS"),
     }
 }
 
-/// `update_task`: its changes in one write, a move to review only with what was done.
+/// `update_task`: its changes in one write.
 fn update(arguments: &Json, task: String) -> Result<Action, String> {
     let mut edits = Vec::new();
     if let Some(title) = arg(arguments, "title")? {
@@ -221,18 +205,11 @@ fn update(arguments: &Json, task: String) -> Result<Action, String> {
             edits.push(Change::Field(key.clone(), value));
         }
     }
-    let summary = arg(arguments, "summary")?;
     if let Some(status) = arg(arguments, "status")? {
-        if status == "review" && summary.is_none() {
-            return Err("moving to review needs a `summary` of what you did: it goes to the task's work log, \
-                        for the person to sign off"
-                .into());
-        }
         edits.push(Change::Field("status".into(), Value::Text(status)));
     }
-    edits.extend(summary.map(Change::Log));
     if edits.is_empty() {
-        return Err("nothing to update: give a status, summary, title or fields".into());
+        return Err("nothing to update: give a status, title or fields".into());
     }
     Ok(Action::TaskEdit { task, edits })
 }

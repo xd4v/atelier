@@ -111,19 +111,20 @@ fn trust_rules() -> impl Iterator<Item = String> {
     server::TRUSTED.iter().map(|tool| format!("mcp__{}__{tool}", server::NAME))
 }
 
-/// The rule an older Atelier wrote, trusting the whole server: taken out, and read as out of date.
-const LEGACY_TRUST: &str = "mcp__atelier";
+/// The rules an older Atelier wrote: trusting the whole server, and the tools it no longer has
+/// (the work log's, revamp item 3). Still its own, so taken out, and read as out of date.
+const RETIRED: [&str; 3] = ["mcp__atelier", "mcp__atelier__append_log", "mcp__atelier__add_decision"];
 
-/// Whether a rule in `permissions.allow` is one of Atelier's.
+/// Whether a rule in `permissions.allow` is one of Atelier's, now or once.
 fn ours_rule(rule: &Json) -> bool {
-    rule.as_str().is_some_and(|rule| rule == LEGACY_TRUST || trust_rules().any(|ours| ours == rule))
+    rule.as_str().is_some_and(|rule| RETIRED.contains(&rule) || trust_rules().any(|ours| ours == rule))
 }
 
 /// Whether a config's `permissions.allow` trusts Atelier's tools as it does now.
 fn trusts(fields: &[(String, Json)]) -> bool {
     let allow = fields.iter().find(|(key, _)| key == "permissions").and_then(|(_, p)| p.get("allow"));
     let rules: Vec<&str> = allow.and_then(Json::as_array).unwrap_or_default().iter().filter_map(Json::as_str).collect();
-    !rules.contains(&LEGACY_TRUST) && trust_rules().all(|ours| rules.contains(&ours.as_str()))
+    !rules.iter().any(|rule| RETIRED.contains(rule)) && trust_rules().all(|ours| rules.contains(&ours.as_str()))
 }
 
 /// Takes the trust in Atelier's tools out, with the `allow` and `permissions` it leaves empty.
@@ -156,7 +157,7 @@ fn trust(fields: &mut Vec<(String, Json)>) -> Result<(), String> {
     let Some((_, Json::Array(allow))) = permissions.iter_mut().find(|(key, _)| key == "allow") else {
         return Err("its `permissions.allow` is not a JSON list".into());
     };
-    allow.retain(|rule| rule.as_str() != Some(LEGACY_TRUST));
+    allow.retain(|rule| !rule.as_str().is_some_and(|rule| RETIRED.contains(&rule)));
     for rule in trust_rules() {
         if !allow.iter().any(|known| known.as_str() == Some(&rule)) {
             allow.push(Json::str(rule));
@@ -1157,6 +1158,14 @@ mod tests {
         let mended = add_hooks(Some(&legacy), atl(), Harness::Claude).unwrap();
         assert!(!mended.contains("\"mcp__atelier\""), "{mended}");
         assert_eq!(hooked(Some(&mended), atl(), Harness::Claude), Hooked::Yes);
+        // A tool Atelier no longer has (the work log's, revamp item 3): out of date, its rule
+        // taken out by connecting again and by disconnecting, never left behind.
+        let retired =
+            added.replace("mcp__atelier__list_boards", "mcp__atelier__append_log\", \"mcp__atelier__list_boards");
+        assert!(retired.contains("mcp__atelier__append_log"), "{retired}");
+        assert_eq!(hooked(Some(&retired), atl(), Harness::Claude), Hooked::Stale);
+        assert!(!add_hooks(Some(&retired), atl(), Harness::Claude).unwrap().contains("append_log"));
+        assert_eq!(json(&remove_hooks(&retired).unwrap()), json(yours), "ours out, the retired one too");
         assert_eq!(add_hooks(Some(&added), atl(), Harness::Claude).unwrap(), added, "once");
         assert_eq!(json(&remove_hooks(&added).unwrap()), json(yours), "yours kept, ours out");
         // Hooked, but not trusting the tools: an older Atelier's, to connect again.
@@ -1202,7 +1211,8 @@ mod tests {
         // One at a time, in pi's order: separate processes would arrive in any order.
         assert!(extension.contains("queue = queue.then("), "{extension}");
         assert!(extension.contains("on(\"exit\", done)"));
-        // What a command did, for the command log: where, how it ended, how long it took.
+        // How a command ended (pi names none: an exit or a time says it), and where (no longer
+        // read, said by extensions already written).
         for flag in ["--cwd", "--exit", "--duration-ms"] {
             assert!(extension.contains(flag), "{flag}");
         }

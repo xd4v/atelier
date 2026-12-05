@@ -1,7 +1,7 @@
 # The simplify revamp
 
 - **Status:** in progress, one checklist item per commit, each stopped for David's review.
-  Items 1, 2 and 3a built (5 December 2026).
+  Items 1, 2 and 3 built (5 December 2026).
 - **Source:** David's handover of 5 December 2026, kept below as given (em dashes made colons).
   Its screens are the reference for spacing, type and colour; their HTML is not ported.
 - **Mockups:** the handover's HTML was drawn over an older copy of some of `mockups/` (its vault
@@ -16,10 +16,12 @@
 2. [x] The file's path and the instruction when an agent starts; `atl task path`, `atl task section`.
    - [x] 2a. `atl task path [<task>]`, `atl task section <name> [<task>]`.
    - [x] 2b. Starting an agent from the new task sheet, with the path and the instruction.
-3. [ ] The sign-off view, Send back, the work log and the command log removed.
+3. [x] The sign-off view, Send back, the work log and the command log removed.
    - [x] 3a. The sign-off screen, Send back, the review link, `to review`, the sign-off banners;
      the last column's hooks run on arrival; the diff reached from a space (⇧⌘G).
-   - [ ] 3b. The work log, decisions, the command log, `## Commands` and their tools.
+   - [x] 3b. The work log, decisions, the command log, `## Commands` and their tools; the agents'
+     hooks' test counts and the command they ran in a folder; Claude's trust rules for the two
+     retired tools still read as Atelier's, so disconnecting takes them out.
 4. [ ] A column's layout, opened when a task arrives.
 5. [ ] The diff pane as `atelier-review` draws it.
 6. [ ] Moving to the next status, its confirmation, failures.

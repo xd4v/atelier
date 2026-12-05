@@ -1,5 +1,5 @@
 //! The vault's folder of derived, per-machine state (decisions.md §3): saved spaces, window
-//! locations, later the command log. Never synced, and ignoring itself in git whatever the vault's
+//! locations, a task's changes as you left them. Never synced, and ignoring itself in git whatever the vault's
 //! own `.gitignore` says. Its files are versioned JSON and share one error.
 
 use std::path::{Path, PathBuf};

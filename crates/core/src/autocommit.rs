@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::git;
-use crate::task::{Section, Task, TaskId};
+use crate::task::{Task, TaskId};
 
 /// How long the vault holds still after a change before it is committed.
 pub const COMMIT_SETTLE: Duration = Duration::from_secs(5);
@@ -107,10 +107,13 @@ fn changes(old: &Task, new: &Task) -> Option<String> {
             said.push(key.to_string());
         }
     }
-    for section in Section::ALL {
-        // A blank line moved is not an edit.
-        if old.section(section).map(str::trim_end) != new.section(section).map(str::trim_end) {
-            said.push(section.heading().to_lowercase());
+    // Every section either has, by name, in the order the new file has them, then those it lost; a
+    // blank line moved is not an edit.
+    let mut names: Vec<&str> = new.sections().map(|(name, _)| name).collect();
+    names.extend(old.sections().map(|(name, _)| name).filter(|name| new.section_named(name).is_none()));
+    for name in names {
+        if old.section_named(name).map(str::trim_end) != new.section_named(name).map(str::trim_end) {
+            said.push(name.to_lowercase());
         }
     }
     (!said.is_empty()).then(|| said.join(" \u{b7} "))
@@ -267,7 +270,7 @@ mod tests {
     }
 
     const BEFORE: &str =
-        "---\nstatus: review\nassignee: david\n---\n\n# Persist pane layout\n\n## Work log\n- 2026-12-04: saved\n";
+        "---\nstatus: review\nassignee: david\n---\n\n# Persist pane layout\n\n## Implementation\nIt saves.\n";
 
     fn id(name: &str) -> Option<TaskId> {
         TaskId::parse(name).ok()
@@ -284,13 +287,20 @@ mod tests {
         );
         assert_eq!(line(None, Some(BEFORE)).words, "pane-layout: created in review");
         assert_eq!(line(Some(BEFORE), None).words, "pane-layout: deleted");
-        let signed = format!("{}\n## Commands\n- `cargo test` \u{b7} ok\n", moved);
-        assert_eq!(line(Some(BEFORE), Some(&signed)).words, "pane-layout: review \u{2192} done \u{b7} commands");
+        let asked = format!("{}\n## Open questions\n- Why?\n", moved);
+        assert_eq!(
+            line(Some(BEFORE), Some(&asked)).words,
+            "pane-layout: review \u{2192} done \u{b7} open questions",
+            "any section, by its name"
+        );
         let edited = BEFORE
             .replace("# Persist pane layout", "# Persist the layout")
             .replace("assignee: david", "assignee: marie");
         assert_eq!(line(Some(BEFORE), Some(&edited)).words, "pane-layout: title \u{b7} assignee");
-        assert_eq!(line(Some(BEFORE), Some(&format!("{BEFORE}- 2026-12-05: more\n"))).words, "pane-layout: work log");
+        let rewritten = BEFORE.replace("It saves.", "It saves on every change.");
+        assert_eq!(line(Some(BEFORE), Some(&rewritten)).words, "pane-layout: implementation");
+        let gone = BEFORE.replace("## Implementation\nIt saves.\n", "");
+        assert_eq!(line(Some(BEFORE), Some(&gone)).words, "pane-layout: implementation", "one taken out too");
         assert_eq!(line(Some(BEFORE), Some(BEFORE)).words, "pane-layout: edited", "nothing to name");
         assert_eq!(line(Some(BEFORE), Some("---\nstatus: [\n")).words, "pane-layout: edited", "unreadable now");
     }

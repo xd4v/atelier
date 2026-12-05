@@ -1,6 +1,7 @@
 # The command log (M3.6): plan
 
-- **Status:** built (M3.6).
+- **Status:** built (M3.6), then removed by the simplify revamp, item 3 (5 December 2026): what
+  runs in a pane is shown, never kept (decisions.md §8).
 - **Spec:** decisions.md §8 (fields, local only, never synced, no output, redacted), execution plan
   M3.6.
 

@@ -5,9 +5,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use atelier_core::task::{EditError, Section, Task, Value};
-
-type Edit = Box<dyn Fn(&mut Task) -> Result<(), EditError>>;
+use atelier_core::task::{Task, Value};
 
 fn fixtures(kind: &str) -> Vec<(String, String)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(kind);
@@ -81,8 +79,8 @@ fn changing_a_status_back_restores_the_file() {
 #[test]
 fn new_lines_use_the_file_s_line_ending() {
     for (name, mut task, raw) in valid() {
-        task.append_decision("2026-12-02", "kept").unwrap_or_else(|e| panic!("{name}: {e}"));
-        task.set_field("assignee", Value::Text("marie".into())).unwrap();
+        task.set_title("A new title").unwrap_or_else(|e| panic!("{name}: {e}"));
+        task.set_field("reviewer", Value::Text("marie".into())).unwrap();
         let crlf = raw.starts_with("---\r\n") || raw.starts_with("\u{feff}---\r\n");
         let (_, added) = line_changes(&raw, task.to_raw());
         for line in added.iter().filter(|l| l.ends_with('\n')) {
@@ -92,21 +90,13 @@ fn new_lines_use_the_file_s_line_ending() {
 }
 
 #[test]
-fn every_body_edit_succeeds_and_leaves_the_frontmatter_alone() {
+fn a_title_edit_succeeds_and_leaves_the_frontmatter_alone() {
     for (name, task, raw) in valid() {
         let frontmatter_end = raw.match_indices("---").nth(1).map(|(i, _)| i).unwrap();
-        let edits: [(&str, Edit); 4] = [
-            ("decision", Box::new(|t| t.append_decision("2026-12-02", "a new decision"))),
-            ("commands", Box::new(|t| t.write_section(Section::Commands, "- `cargo test` · ok · 43 passed"))),
-            ("work log", Box::new(|t| t.write_section(Section::WorkLog, "Did the thing."))),
-            ("title", Box::new(|t| t.set_title("A new title"))),
-        ];
-        for (what, edit) in edits {
-            let mut edited = task.clone();
-            edit(&mut edited).unwrap_or_else(|e| panic!("{name}, {what}: {e}"));
-            assert_eq!(&edited.to_raw()[..frontmatter_end], &raw[..frontmatter_end], "{name}, {what}");
-            assert_eq!(edited.status(), task.status(), "{name}, {what}");
-        }
+        let mut edited = task.clone();
+        edited.set_title("A new title").unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(&edited.to_raw()[..frontmatter_end], &raw[..frontmatter_end], "{name}");
+        assert_eq!(edited.status(), task.status(), "{name}");
     }
 }
 

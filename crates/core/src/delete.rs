@@ -13,14 +13,12 @@ use crate::task::TaskId;
 pub struct Facts {
     /// Its saved layout (`.atelier/spaces/<task>.json`), if there is one.
     pub layout: Option<PathBuf>,
-    /// Its command log (`.atelier/log/<task>.jsonl`), if there is one.
-    pub log: Option<PathBuf>,
     /// Its task folder, if there is one, and how many worktrees are in it.
     pub folder: Option<PathBuf>,
     pub worktrees: usize,
 }
 
-/// Looks at what a task has on disk beside its file: its layout, its log, its folder under `work`
+/// Looks at what a task has on disk beside its file: its layout, its folder under `work`
 /// and the worktrees in it. Disk work: off the UI thread.
 pub fn facts(vault: &Path, work: &Path, board: &str, task: &TaskId) -> Facts {
     let there = |path: PathBuf| path.is_file().then_some(path);
@@ -29,18 +27,13 @@ pub fn facts(vault: &Path, work: &Path, board: &str, task: &TaskId) -> Facts {
     let worktrees = std::fs::read_dir(&folder)
         .map(|entries| entries.flatten().filter(|entry| entry.path().join(".git").is_file()).count())
         .unwrap_or(0);
-    Facts {
-        layout: there(crate::space_file::path(vault, task)),
-        log: there(crate::command_log::path(vault, task)),
-        folder: folder.is_dir().then_some(folder),
-        worktrees,
-    }
+    Facts { layout: there(crate::space_file::path(vault, task)), folder: folder.is_dir().then_some(folder), worktrees }
 }
 
 /// A task's deletion, planned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    /// To the Trash, in order: the task's file first, then its layout and its log.
+    /// To the Trash, in order: the task's file first, then its layout.
     pub trash: Vec<PathBuf>,
     pub facts: Facts,
 }
@@ -48,16 +41,15 @@ pub struct Plan {
 /// Plans deleting the task whose file is `file`, from what is on disk.
 pub fn plan(file: PathBuf, facts: Facts) -> Plan {
     let mut trash = vec![file];
-    trash.extend(facts.layout.iter().chain(&facts.log).cloned());
+    trash.extend(facts.layout.iter().cloned());
     Plan { trash, facts }
 }
 
 impl Plan {
-    /// What goes, as the dialog says it: `drag-cards.md · saved layout · command log`.
+    /// What goes, as the dialog says it: `drag-cards.md · saved layout`.
     pub fn goes(&self) -> String {
         let mut goes = vec![self.file_name()];
         goes.extend(self.facts.layout.as_ref().map(|_| "saved layout".to_string()));
-        goes.extend(self.facts.log.as_ref().map(|_| "command log".to_string()));
         goes.join(" \u{b7} ")
     }
 
@@ -88,7 +80,7 @@ impl Plan {
         &self.trash[..1]
     }
 
-    /// What goes once the task's file has: its layout and its log.
+    /// What goes once the task's file has: its layout.
     pub fn rest(&self) -> &[PathBuf] {
         &self.trash[1..]
     }
@@ -193,13 +185,12 @@ mod tests {
         assert_eq!((none.goes(), none.stays()), ("drag-cards.md".into(), None));
         let all = Facts {
             layout: Some("/v/.atelier/spaces/drag-cards.json".into()),
-            log: Some("/v/.atelier/log/drag-cards.jsonl".into()),
             folder: Some("/v/work/b/drag-cards".into()),
             worktrees: 1,
         };
         let plan = plan(file(), all.clone());
-        assert_eq!(plan.trash, [file(), all.layout.clone().unwrap(), all.log.clone().unwrap()]);
-        assert_eq!(plan.goes(), "drag-cards.md \u{b7} saved layout \u{b7} command log");
+        assert_eq!(plan.trash, [file(), all.layout.clone().unwrap()]);
+        assert_eq!(plan.goes(), "drag-cards.md \u{b7} saved layout");
         assert_eq!(plan.stays().as_deref(), Some("task folder \u{b7} worktree \u{b7} its branch"));
         assert_eq!(plan.file_name(), "drag-cards.md");
     }
@@ -248,11 +239,7 @@ mod tests {
 
     #[test]
     fn the_trash_is_called_in_order_and_stops_at_the_first_refusal() {
-        let all = Facts {
-            layout: Some("/v/.atelier/spaces/drag-cards.json".into()),
-            log: Some("/v/.atelier/log/drag-cards.jsonl".into()),
-            ..Facts::default()
-        };
+        let all = Facts { layout: Some("/v/.atelier/spaces/drag-cards.json".into()), ..Facts::default() };
         let plan = plan(file(), all);
         let called = RefCell::new(Vec::new());
         let fine = |path: &Path| {
@@ -264,12 +251,12 @@ mod tests {
         assert_eq!(plan.file(), [file()]);
         // One will not go: those after it are not tried.
         called.borrow_mut().clear();
-        let refused = run(plan.rest(), |path| {
+        let refused = run(&plan.trash, |path| {
             called.borrow_mut().push(path.to_path_buf());
             Err(io::Error::from(io::ErrorKind::PermissionDenied))
         })
         .unwrap_err();
-        assert_eq!((refused.path.clone(), called.borrow().len()), (plan.rest()[0].clone(), 1));
+        assert_eq!((refused.path.clone(), called.borrow().len()), (file(), 1));
         // Gone already counts as gone.
         assert!(run(&plan.trash, |_| Err(io::Error::from(io::ErrorKind::NotFound))).is_ok());
     }
@@ -282,17 +269,14 @@ mod tests {
         std::fs::create_dir_all(&vault).unwrap();
         assert_eq!(facts(&vault, &work, "b", &task()), Facts::default(), "nothing beside its file");
         let layout = crate::space_file::path(&vault, &task());
-        let log = crate::command_log::path(&vault, &task());
-        for file in [&layout, &log] {
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, "{}").unwrap();
-        }
+        std::fs::create_dir_all(layout.parent().unwrap()).unwrap();
+        std::fs::write(&layout, "{}").unwrap();
         let folder = work.join("b/drag-cards");
         std::fs::create_dir_all(folder.join("api")).unwrap();
         std::fs::write(folder.join("api/.git"), "gitdir: /clones/api/.git/worktrees/drag-cards\n").unwrap();
         std::fs::create_dir_all(folder.join("notes")).unwrap();
         let found = facts(&vault, &work, "b", &task());
-        assert_eq!(found, Facts { layout: Some(layout), log: Some(log), folder: Some(folder), worktrees: 1 });
+        assert_eq!(found, Facts { layout: Some(layout), folder: Some(folder), worktrees: 1 });
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

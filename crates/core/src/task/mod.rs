@@ -11,7 +11,6 @@ use std::ops::Range;
 use std::path::Path;
 use std::{fmt, io};
 
-pub use body::Section;
 pub use frontmatter::{ParseError, Value};
 pub use id::{InvalidId, TaskId, is_slug};
 
@@ -20,12 +19,11 @@ use body::Body;
 use frontmatter::Frontmatter;
 
 /// Where a task file's parts are, as byte ranges of its text: its body's start, its `# title`
-/// line, each section's `##` line, and the `## Commands` list.
+/// line, and each section's `##` line.
 pub(crate) struct Parts {
     pub body_start: usize,
     pub title: Option<Range<usize>>,
     pub headings: Vec<Range<usize>>,
-    pub commands: Option<Range<usize>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,7 +132,6 @@ impl Task {
             body_start: self.frontmatter.body_start,
             title: self.body.title.as_ref().map(|title| title.line.clone()),
             headings: self.body.sections.iter().map(|span| span.heading.clone()).collect(),
-            commands: self.body.section(Section::Commands).map(|span| span.content.clone()),
         }
     }
 
@@ -191,9 +188,9 @@ impl Task {
         self.body.named(name).map(|s| &self.raw[s.content.clone()])
     }
 
-    /// The text under a section's heading, as written.
-    pub fn section(&self, section: Section) -> Option<&str> {
-        self.body.section(section).map(|s| &self.raw[s.content.clone()])
+    /// Its sections in the file's order, by name, each with its text as written.
+    pub fn sections(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.body.sections.iter().map(|s| (s.name.trim(), &self.raw[s.content.clone()]))
     }
 
     pub fn set_status(&mut self, status: &str) -> Result<(), EditError> {
@@ -213,37 +210,6 @@ impl Task {
         let title = folded(title, "a title")?;
         let new_raw = body::set_title(&self.raw, self.frontmatter.body_start, &self.body, &title);
         self.commit(new_raw, Change::Title, |task| task.title() == Some(title.as_str()))
-    }
-
-    /// Adds `- <date>: <text>` to `## Decisions`. `date` is `YYYY-MM-DD`.
-    pub fn append_decision(&mut self, date: &str, text: &str) -> Result<(), EditError> {
-        self.append_dated(Section::Decisions, date, text, "a decision")
-    }
-
-    /// Adds `- <date>: <text>` to `## Work log`: what was done (an agent's summary, §9).
-    pub fn append_log(&mut self, date: &str, text: &str) -> Result<(), EditError> {
-        self.append_dated(Section::WorkLog, date, text, "a work log entry")
-    }
-
-    /// Adds `- <date>: <text>` to `section`, the text folded onto one line.
-    fn append_dated(&mut self, section: Section, date: &str, text: &str, what: &str) -> Result<(), EditError> {
-        if !is_date(date) {
-            return Err(EditError::Invalid(format!("`{date}` is not a date: use YYYY-MM-DD")));
-        }
-        let line = format!("- {date}: {}", folded(text, what)?);
-        let new_raw = body::append_line(&self.raw, &self.body, section, &line);
-        self.commit(new_raw, Change::Section(section), |task| {
-            task.section(section).and_then(|s| s.lines().rev().find(|l| !l.trim().is_empty())) == Some(line.as_str())
-        })
-    }
-
-    pub fn write_section(&mut self, section: Section, content: &str) -> Result<(), EditError> {
-        let new_raw = body::write_section(&self.raw, &self.body, section, content);
-        let wanted: Vec<&str> = content.lines().map(str::trim_end).collect();
-        self.commit(new_raw, Change::Section(section), |task| {
-            let written: Vec<&str> = task.section(section).unwrap_or_default().lines().map(str::trim_end).collect();
-            written.join("\n").trim_end() == wanted.join("\n").trim_end()
-        })
     }
 
     /// Accepts `new_raw` only if, read back, it changed nothing but `change`, and `target_ok`
@@ -275,19 +241,12 @@ impl Task {
                     return unverified("another frontmatter key changed");
                 }
             }
-            Change::Title | Change::Section(_) => {
+            Change::Title => {
                 if self.frontmatter_text() != new.frontmatter_text() {
                     return unverified("the frontmatter changed");
                 }
-                if !matches!(change, Change::Title) && self.title() != new.title() {
-                    return unverified("the title changed");
-                }
-                let edited = match change {
-                    Change::Section(section) => Some(section),
-                    _ => None,
-                };
-                if self.other_sections(edited) != new.other_sections(edited) {
-                    return unverified("another section changed");
+                if self.sections_text() != new.sections_text() {
+                    return unverified("a section changed");
                 }
             }
         }
@@ -321,17 +280,9 @@ impl Task {
         &self.raw[self.frontmatter.body_start..]
     }
 
-    /// Every section but `except`, by name and content. Trailing blank lines do not count: adding
-    /// a section after another may put a blank line between them.
-    fn other_sections(&self, except: Option<Section>) -> Vec<(&str, &str)> {
-        self.body
-            .sections
-            .iter()
-            .filter(|s| {
-                except.is_none_or(|e| self.body.section(e).map(|t| t.heading.clone()) != Some(s.heading.clone()))
-            })
-            .map(|s| (s.name.as_str(), self.raw[s.content.clone()].trim_end()))
-            .collect()
+    /// Every section by name and content. Trailing blank lines do not count.
+    fn sections_text(&self) -> Vec<(&str, &str)> {
+        self.body.sections.iter().map(|s| (s.name.as_str(), self.raw[s.content.clone()].trim_end())).collect()
     }
 }
 
@@ -385,7 +336,6 @@ fn is_date(text: &str) -> bool {
 enum Change<'a> {
     Field(&'a str),
     Title,
-    Section(Section),
 }
 
 #[cfg(test)]
@@ -469,8 +419,9 @@ Requirements.
         assert_eq!(task.tags(), ["auth", "backend"]);
         assert_eq!(task.repos(), ["github.com/org/api", "github.com/org/web"]);
         assert_eq!(task.agent_sessions(), ["claude:abc123"]);
-        assert_eq!(task.section(Section::Spec), Some("Requirements.\n\n"));
-        assert_eq!(task.section(Section::WorkLog), None);
+        assert_eq!(task.section_named("Spec"), Some("Requirements.\n\n"));
+        let names: Vec<&str> = task.sections().map(|(name, _)| name).collect();
+        assert_eq!(names, ["Spec", "Decisions", "Commands"]);
         assert_eq!(task.to_raw(), EXAMPLE);
     }
 
@@ -511,12 +462,6 @@ Requirements.
             task.set_status("in progress\nnow"),
             task.set_field("bad key", Value::Text("x".into())),
             task.set_title("  "),
-            task.append_decision("2 Dec", "x"),
-            task.append_decision("2026-13-01", "x"),
-            task.append_decision("2026-12-32", "x"),
-            task.append_decision("2026-00-10", "x"),
-            task.append_decision("2026-02-29", "x"),
-            task.append_decision("2026-12-02", " \n "),
         ] {
             assert!(matches!(result, Err(EditError::Invalid(_))), "{result:?}");
         }
@@ -524,10 +469,11 @@ Requirements.
     }
 
     #[test]
-    fn a_leap_day_is_a_date() {
-        let mut task = task();
-        task.append_decision("2028-02-29", "leap").unwrap();
-        assert!(task.to_raw().contains("- 2028-02-29: leap\n"));
+    fn a_task_is_created_on_a_real_calendar_day() {
+        for date in ["2 Dec", "2026-13-01", "2026-12-32", "2026-00-10", "2026-02-29"] {
+            assert!(Task::template("T", "todo", date, "").is_err(), "{date}");
+        }
+        assert!(Task::template("T", "todo", "2028-02-29", "").is_ok(), "a leap day");
     }
 
     #[test]
@@ -546,49 +492,6 @@ Requirements.
     }
 
     #[test]
-    fn append_decision_adds_one_line_and_folds_whitespace() {
-        let mut task = task();
-        task.append_decision("2026-12-02", "kept the  line\nshort").unwrap();
-        assert_eq!(
-            task.to_raw(),
-            EXAMPLE.replace(
-                "- 2026-12-01: chose X over Y\n",
-                "- 2026-12-01: chose X over Y\n- 2026-12-02: kept the line short\n"
-            )
-        );
-    }
-
-    #[test]
-    fn append_log_adds_a_dated_line_to_the_work_log_made_in_its_place() {
-        let mut task = task();
-        task.append_log("2026-12-03", "Fixed the race:\n  refresh now  holds the lock.").unwrap();
-        task.append_log("2026-12-04", "Added the test.").unwrap();
-        assert_eq!(
-            task.section(Section::WorkLog).map(str::trim_end),
-            Some("- 2026-12-03: Fixed the race: refresh now holds the lock.\n- 2026-12-04: Added the test.")
-        );
-        let raw = task.to_raw();
-        assert!(raw.find("## Spec") < raw.find("## Work log") && raw.find("## Work log") < raw.find("## Decisions"));
-        assert!(task.append_log("today", "x").is_err(), "a date is YYYY-MM-DD");
-    }
-
-    #[test]
-    fn write_section_replaces_only_that_section() {
-        let mut task = task();
-        task.write_section(Section::Commands, "- `cargo test` · ok · 42 passed").unwrap();
-        assert_eq!(changed_lines(EXAMPLE, task.to_raw()), ["- `cargo test` · ok · 42 passed"]);
-        assert_eq!(task.section(Section::Commands), Some("- `cargo test` · ok · 42 passed\n"));
-    }
-
-    #[test]
-    fn section_content_cannot_smuggle_in_a_heading() {
-        let mut task = task();
-        let result = task.write_section(Section::Commands, "- ok\n## Spec\nreplaced");
-        assert!(matches!(result, Err(EditError::Unverified(_))), "{result:?}");
-        assert_eq!(task.to_raw(), EXAMPLE);
-    }
-
-    #[test]
     fn an_edit_that_would_touch_more_is_refused() {
         let mut task = task();
         let tampered =
@@ -597,8 +500,8 @@ Requirements.
         assert!(matches!(result, Err(EditError::Unverified(_))), "{result:?}");
         assert_eq!(task.to_raw(), EXAMPLE);
 
-        let tampered = EXAMPLE.replace("Requirements.", "Changed.").replace("- `cargo test`", "- `cargo build`");
-        let result = task.commit(tampered, Change::Section(Section::Commands), |_| true);
-        assert!(matches!(result, Err(EditError::Unverified(_))), "{result:?}");
+        let tampered = EXAMPLE.replace("# Fix token refresh race", "# Fixed").replace("Requirements.", "Changed.");
+        let result = task.commit(tampered, Change::Title, |_| true);
+        assert!(matches!(result, Err(EditError::Unverified(_))), "a title edit that touches a section: {result:?}");
     }
 }

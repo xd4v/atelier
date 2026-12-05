@@ -53,7 +53,7 @@ fn an_agent_in_a_task_s_pane_moves_its_task_to_review_over_mcp() {
     let messages = [
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"update_task","arguments":{"status":"review","summary":"Fixed it."}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"update_task","arguments":{"status":"review"}}}"#,
     ];
     let mut stdin = server.stdin.take().unwrap();
     for message in messages {
@@ -67,7 +67,7 @@ fn an_agent_in_a_task_s_pane_moves_its_task_to_review_over_mcp() {
     assert!(lines[0].contains("\"serverInfo\""), "{}", lines[0]);
     assert!(lines[1].contains("\"isError\":false"), "{}", lines[1]);
     let task = fs::read_to_string(vault.0.join("boards/core/fix-auth.md")).unwrap();
-    assert!(task.contains("status: review") && task.contains(": Fixed it."), "{task}");
+    assert!(task.contains("status: review"), "{task}");
 }
 
 #[test]
@@ -96,17 +96,7 @@ fn a_board_and_a_task_from_start_to_finish() {
     assert!(created.starts_with("created undo-task-moves in core (todo): "), "{created}");
 
     assert_eq!(vault.ok(&["task", "move", "undo-task-moves", "doing"]), "moved undo-task-moves (core, doing)\n");
-    vault.ok(&[
-        "task",
-        "edit",
-        "core/undo-task-moves",
-        "--set",
-        "assignee=david",
-        "--set",
-        "tags=[ux, undo]",
-        "--decision",
-        "per session",
-    ]);
+    vault.ok(&["task", "edit", "core/undo-task-moves", "--set", "assignee=david", "--set", "tags=[ux, undo]"]);
     assert_eq!(
         vault.ok(&["task", "list"]),
         "core\n  todo 0\n  doing 1\n    undo-task-moves  Undo for task moves  david\n  done 0\n"
@@ -120,7 +110,6 @@ fn a_board_and_a_task_from_start_to_finish() {
         ),
         "{shown}"
     );
-    assert!(shown.contains(": per session\n"), "{shown}");
 
     let json = vault.ok(&["--json", "task", "show", "undo-task-moves"]);
     assert!(json.starts_with(r#"{"id":"undo-task-moves","board":"core","path":""#), "{json}");
@@ -329,12 +318,11 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
     assert_eq!(detail(&heard[2]).1.session.as_deref(), Some("01a2"));
     assert_eq!(detail(&heard[2]).1.command.as_deref(), Some("echo hi"));
     let ended = detail(&heard[3]).1;
-    assert_eq!((ended.exit, ended.duration_ms, ended.cwd.as_deref()), (Some(2), Some(1200), Some("/w")));
+    assert_eq!((ended.exit, ended.duration_ms), (Some(2), Some(1200)), "--cwd, an older pi extension's, is let be");
     assert_eq!(ended.ended.as_deref(), Some("echo hi"));
     let failed = detail(&heard[4]).1;
-    assert_eq!((failed.exit, failed.duration_ms, failed.cwd.as_deref()), (Some(101), Some(913), Some("/c")));
+    assert_eq!((failed.exit, failed.duration_ms), (Some(101), Some(913)));
     assert_eq!((failed.ended.as_deref(), failed.command), (Some("cargo test"), None), "which ended, none starting");
-    assert_eq!(failed.result.as_deref(), Some("40 passed, 1 failed"), "its counts, and nothing else of its output");
     assert_eq!(detail(&heard[5]).0, Report::Done);
     let _ = fs::remove_dir_all(dir);
 }

@@ -60,7 +60,9 @@ fn it_introduces_itself_in_the_version_the_agent_speaks() {
     assert_eq!(result.get("protocolVersion").and_then(Json::as_str), Some("2025-06-18"));
     assert!(result.get("capabilities").and_then(|c| c.get("tools")).is_some(), "it has tools");
     assert_eq!(result.get("serverInfo").and_then(|i| i.get("name")).and_then(Json::as_str), Some("atelier"));
-    assert!(result.get("instructions").and_then(Json::as_str).is_some_and(|i| i.contains("update_task")));
+    let instructions = result.get("instructions").and_then(Json::as_str).unwrap_or_default();
+    assert!(instructions.contains("update_task"), "{instructions}");
+    assert!(instructions.contains("## Implementation") && !instructions.contains("work log"), "{instructions}");
     // A version it does not know: it answers with its own latest, the agent decides.
     let unknown = hello.replace("2025-06-18", "1999-01-01");
     let answer = ask(&mut server, &unknown);
@@ -122,8 +124,6 @@ fn it_lists_the_file_tools_each_with_what_it_takes() {
             "get_task",
             "create_task",
             "update_task",
-            "append_log",
-            "add_decision",
             "run",
             "wait_for_exit",
             "read_pane",
@@ -177,7 +177,7 @@ fn it_creates_boards_and_tasks() {
 }
 
 #[test]
-fn it_updates_a_task_and_a_finished_one_says_what_was_done() {
+fn it_updates_a_task_and_moves_it_to_review_as_any_column() {
     let vault = Vault::new();
     let mut server = vault.server(Some("fix-auth"));
     let (failed, _) = call(
@@ -193,30 +193,11 @@ fn it_updates_a_task_and_a_finished_one_says_what_was_done() {
             && file.contains("assignee: claude"),
         "{file}"
     );
-    // To review, only with what it did: that is what you sign off on.
-    let before = vault.read("boards/core/fix-auth.md");
+    // To review, as any move: what it did is in its file's `## Implementation`, which it writes.
     let (failed, why) = call(&mut server, "update_task", r#"{"status":"review"}"#);
-    assert!(failed && why.contains("summary"), "{why}");
-    assert_eq!(vault.read("boards/core/fix-auth.md"), before, "nothing written");
-    let (failed, _) =
-        call(&mut server, "update_task", r#"{"status":"review","summary":"Refresh holds the lock; a test races it."}"#);
-    assert!(!failed);
+    assert!(!failed, "{why}");
     let file = vault.read("boards/core/fix-auth.md");
-    assert!(
-        file.contains("status: review") && file.contains("- 2026-12-03: Refresh holds the lock; a test races it."),
-        "{file}"
-    );
-}
-
-#[test]
-fn it_logs_work_and_decisions() {
-    let vault = Vault::new();
-    let mut server = vault.server(None);
-    assert!(!call(&mut server, "append_log", r#"{"task":"fix-auth","text":"Found the race."}"#).0);
-    assert!(!call(&mut server, "add_decision", r#"{"task":"fix-auth","text":"A lock, not a queue."}"#).0);
-    let file = vault.read("boards/core/fix-auth.md");
-    assert!(file.contains("## Work log\n- 2026-12-03: Found the race."), "{file}");
-    assert!(file.contains("## Decisions\n- 2026-12-03: A lock, not a queue."), "{file}");
+    assert!(file.contains("status: review") && !file.contains("## Work log"), "{file}");
 }
 
 #[test]

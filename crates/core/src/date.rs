@@ -62,42 +62,6 @@ pub fn clock(elapsed: std::time::Duration) -> String {
     }
 }
 
-/// A moment as the command log writes it: UTC, to the millisecond (`2026-12-04T08:12:03.512Z`).
-pub fn timestamp(at: std::time::SystemTime) -> String {
-    let millis = at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
-    let (seconds, millis) = ((millis / 1000) as i64, millis % 1000);
-    let (year, month, day) = civil_from_days(seconds.div_euclid(86_400));
-    let of_day = seconds.rem_euclid(86_400);
-    let (hour, minute, second) = (of_day / 3600, of_day % 3600 / 60, of_day % 60);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
-}
-
-/// A moment as `timestamp` writes it, read back.
-pub fn parse_timestamp(text: &str) -> Option<std::time::SystemTime> {
-    let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
-    let shape = text.len() == 24 && text.is_char_boundary(24) && &text[23..] == "Z" && &text[10..11] == "T";
-    if !shape {
-        return None;
-    }
-    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
-    let (hour, minute, second, millis) = (number(11..13)?, number(14..16)?, number(17..19)?, number(20..23)?);
-    let days = days_from_civil(year, u32::try_from(month).ok()?, u32::try_from(day).ok()?);
-    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
-    let millis = u64::try_from(seconds).ok()? * 1000 + u64::try_from(millis).ok()?;
-    Some(std::time::UNIX_EPOCH + std::time::Duration::from_millis(millis))
-}
-
-/// The days from 1970-01-01 to a calendar date (Howard Hinnant's `days_from_civil`).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month = i64::from(month);
-    let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + i64::from(day) - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
 /// The calendar date of a day counted from 1970-01-01, as `(year, month, day)` (Howard Hinnant's
 /// `civil_from_days`).
 pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
@@ -115,18 +79,6 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_moment_is_written_in_utc_to_the_millisecond() {
-        let at = |ms: u64| timestamp(std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms));
-        assert_eq!(at(0), "1970-01-01T00:00:00.000Z");
-        assert_eq!(at(1_796_371_923_512), "2026-12-04T08:12:03.512Z");
-        for ms in [0, 1_796_371_923_512, 951_782_400_000, 4_102_444_799_999] {
-            let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms);
-            assert_eq!(parse_timestamp(&timestamp(at)), Some(at), "{}", timestamp(at));
-        }
-        assert_eq!(parse_timestamp("2026-12-04 08:12:03"), None);
-    }
 
     #[test]
     fn a_run_s_time_reads_to_the_second() {

@@ -18,8 +18,9 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 /// What the agent is told of the server when it starts.
 const INSTRUCTIONS: &str = "Atelier keeps tasks as markdown files on boards (columns such as todo, \
 doing, review, done). Use these tools to read and change them; in an Atelier pane, `task` defaults \
-to the pane's own task. When the task is finished, call update_task with status review and a summary \
-of what you did: it goes to the task's work log for the person to sign off. For anything that may \
+to the pane's own task. Each time you stop, rewrite the task file's ## Implementation section (get_task \
+gives its path): what the work does now, ending with a Read in this order list of files. When the task \
+is finished, call update_task with status review. For anything that may \
 take more than a few seconds (builds, tests, servers), use run: it runs in a pane the person can \
 see, and wait_for_exit tells you how it ended.";
 
@@ -62,7 +63,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write, server: &mut Serve
 /// Answers an agent's messages about the vault at `root`.
 pub struct Server {
     root: PathBuf,
-    /// `YYYY-MM-DD`, for decisions and the work log.
+    /// `YYYY-MM-DD`, the day a task is created.
     today: Box<dyn Fn() -> String>,
     /// The task of the pane the agent runs in (`TASK_ID`): a tool's `task` when it names none.
     here: Option<String>,

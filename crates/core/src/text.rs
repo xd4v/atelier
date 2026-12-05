@@ -18,10 +18,6 @@ impl Line<'_> {
     pub fn range(&self) -> Range<usize> {
         self.start..self.end
     }
-
-    pub fn has_ending(&self) -> bool {
-        self.end > self.start + self.content.len()
-    }
 }
 
 /// The lines of `text` from byte offset `from`.
@@ -69,7 +65,6 @@ mod tests {
         let lines: Vec<_> = lines_from(text, 0).collect();
         assert_eq!(lines.iter().map(|l| l.content).collect::<Vec<_>>(), ["a", "b", "c"]);
         assert_eq!(lines.iter().map(|l| l.range()).collect::<Vec<_>>(), [0..3, 3..5, 5..6]);
-        assert!(lines[0].has_ending() && lines[1].has_ending() && !lines[2].has_ending());
     }
 
     #[test]

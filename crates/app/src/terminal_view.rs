@@ -52,11 +52,6 @@ pub struct CommandEnded(pub atelier_terminal::marks::Command);
 
 impl EventEmitter<CommandEnded> for TerminalView {}
 
-/// A command started at the pane's prompt, in this folder (the shell's, as it said last).
-pub struct CommandStarted(pub Option<PathBuf>);
-
-impl EventEmitter<CommandStarted> for TerminalView {}
-
 /// You pressed Ctrl-C in the pane.
 pub struct Interrupted;
 
@@ -123,8 +118,6 @@ pub struct TerminalView {
     run: Option<atelier_core::runs::Run>,
     /// Draws a running run's time again each second, while it runs.
     _run_tick: Option<Task<()>>,
-    /// When the command last seen starting started: each start is told once.
-    last_start: Option<Instant>,
     /// The command running, as shown and told: its start and last output as the session clocks
     /// them (to tell a change), and as shown.
     running: Option<(Instant, Instant, Running)>,
@@ -225,13 +218,7 @@ impl TerminalView {
                         if view.session.as_ref().is_ok_and(Session::take_bell) {
                             cx.emit(Bell);
                         }
-                        // Read as output comes, drawn or not: a run kept out of view starts and ends too.
-                        let started = view.session.as_ref().ok().and_then(Session::running_since);
-                        if started.is_some() && started != view.last_start {
-                            let cwd = view.session.as_ref().ok().and_then(Session::shell_cwd);
-                            cx.emit(CommandStarted(cwd));
-                        }
-                        view.last_start = started.or(view.last_start);
+                        // Read as output comes, drawn or not: a run kept out of view ends too.
                         let ended = view.session.as_ref().map(Session::take_commands).unwrap_or_default();
                         for command in ended {
                             cx.emit(CommandEnded(command));
@@ -300,7 +287,6 @@ impl TerminalView {
             _agent_tick: None,
             run: None,
             _run_tick: None,
-            last_start: None,
             running: None,
             _running_tick: None,
             #[cfg(test)]

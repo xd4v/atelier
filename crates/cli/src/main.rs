@@ -139,7 +139,8 @@ fn status(args: &[String]) {
             "--session" => said.session = value,
             "--message" => said.message = value,
             "--command" => said.command = value,
-            "--cwd" => said.cwd = value,
+            // Said by a pi extension written before the command log went (revamp item 3): let be.
+            "--cwd" => {}
             "--ended" => said.ended = value,
             "--exit" => said.exit = number().and_then(|exit| i32::try_from(exit).ok()),
             "--duration-ms" => said.duration_ms = number().and_then(|ms| u64::try_from(ms).ok()),
@@ -175,11 +176,9 @@ fn status(args: &[String]) {
         profile,
         message: said.message.or(payload.message),
         command,
-        cwd: said.cwd.or(payload.cwd),
         ended: said.ended.or(payload.ended),
         exit: said.exit.or(payload.exit),
         duration_ms: said.duration_ms.or(payload.duration_ms),
-        result: payload.result,
     };
     let request = Request::Status { task, pane: PaneId(pane), report, detail };
     // Its pane's vault: the app finds the agent there, then its task and pane (several vaults).

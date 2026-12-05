@@ -16,15 +16,13 @@ pub const PASSED: [&str; 4] = ["TASK_ID", "ATELIER_VAULT", "ATELIER_PANE", "ATEL
 
 /// Atelier's tools an agent may use without asking you (David: they change task files, which git
 /// keeps, or only read).
-pub const TRUSTED: [&str; 10] = [
+pub const TRUSTED: [&str; 8] = [
     "list_boards",
     "create_board",
     "list_tasks",
     "get_task",
     "create_task",
     "update_task",
-    "append_log",
-    "add_decision",
     "wait_for_exit",
     "read_pane",
 ];

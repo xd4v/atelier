@@ -69,8 +69,6 @@ pub enum Change {
     Set(String, String),
     /// A field and its value, already read (an agent's JSON).
     Field(String, Value),
-    Decision(String),
-    Log(String),
 }
 
 /// What an action said: its answer, and the files of the vault it could not use (never silent,
@@ -153,8 +151,6 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                         .map(|value| Edit::Field(key.clone(), value))
                         .map_err(|e| format!("--set {key}: {}", e.message)),
                     Change::Field(key, value) => Ok(Edit::Field(key, value)),
-                    Change::Decision(text) => Ok(Edit::Decision { date: today.to_string(), text }),
-                    Change::Log(text) => Ok(Edit::Log { date: today.to_string(), text }),
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             let edited = ops::edit_task(root, &vault, &task, &edits).map_err(|e| e.to_string())?;

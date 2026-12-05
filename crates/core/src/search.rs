@@ -1,7 +1,6 @@
 //! Search the vault (⇧⌘F; decisions.md §6, `mockups/atelier-search.html`): the phrase you type,
-//! found in every task's title, body and commands (its `## Commands` list, and the commands your
-//! own log has that the list does not, §8), each line it is on said with where it is
-//! (`body :8`, `cmd :41`). Go to (⌘P) finds a task by its name; this finds it by what is written.
+//! found in every task's title and body, each line it is on said with where it is (`body :8`).
+//! Go to (⌘P) finds a task by its name; this finds it by what is written.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -9,16 +8,12 @@ use std::ops::Range;
 use std::path::Path;
 use std::time::SystemTime;
 
-use crate::command_log;
-use crate::distil;
 use crate::task::{Task, TaskId};
 use crate::vault::{self, Vault};
 
 /// The most tasks shown, and lines shown for each; the footer counts all of them.
 pub const MAX_TASKS: usize = 6;
 pub const MAX_LINES: usize = 3;
-/// The last commands of a task's log searched.
-pub const LOG_ENTRIES: usize = 500;
 /// A line whose match ends past this many characters starts a little before it, cut with `…`;
 const SHOWN: usize = 72;
 const BEFORE: usize = 20;
@@ -35,23 +30,19 @@ pub struct Card {
     pub modified: Option<SystemTime>,
 }
 
-/// Where in a task a line is: its title, a line of its file (counted from 1), or your log.
+/// Where in a task a line is: its title, or a line of its file (counted from 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum At {
     Title,
     Body(usize),
-    Command(usize),
-    Log,
 }
 
 impl At {
-    /// As a result says it: `title`, `body :8`, `cmd :41`, `log`.
+    /// As a result says it: `title`, `body :8`.
     pub fn label(self) -> String {
         match self {
             At::Title => "title".into(),
             At::Body(line) => format!("body :{line}"),
-            At::Command(line) => format!("cmd :{line}"),
-            At::Log => "log".into(),
         }
     }
 }
@@ -65,15 +56,12 @@ pub struct Doc {
 }
 
 impl Doc {
-    /// `text` is its file; `ran` the commands your log has for it, latest first.
-    pub fn new(card: Card, text: &str, ran: &[String]) -> Doc {
+    /// `text` is its file.
+    pub fn new(card: Card, text: &str) -> Doc {
         let task = Task::from_raw(text).ok();
         let title = task.as_ref().and_then(Task::title).map(String::from);
         let parts = task.as_ref().map(Task::parts);
-        let within = |range: &Option<Range<usize>>, at: usize| range.as_ref().is_some_and(|range| range.contains(&at));
         let mut lines = Vec::new();
-        // The commands the list has, as they count: your log's are said only when it does not.
-        let mut listed = HashSet::new();
         let mut start = 0;
         for (number, line) in text.split_inclusive('\n').enumerate() {
             let at = start;
@@ -90,20 +78,8 @@ impl Doc {
             }
             if parts.title.as_ref().is_some_and(|title| title.start == at) {
                 lines.extend(title.clone().map(|title| (At::Title, title)));
-            } else if within(&parts.commands, at) {
-                let command = command_of(line);
-                if !command.is_empty() {
-                    listed.insert(distil::key(command));
-                    lines.push((At::Command(number), command.to_string()));
-                }
             } else if !plain(line).is_empty() && !crate::task::lone_comment(line) {
                 lines.push((At::Body(number), plain(line).to_string()));
-            }
-        }
-        for command in ran {
-            let key = distil::key(command);
-            if !key.is_empty() && listed.insert(key.clone()) {
-                lines.push((At::Log, key));
             }
         }
         Doc { card, title, lines }
@@ -128,12 +104,6 @@ fn plain(line: &str) -> &str {
         line = line[hashes..].trim_start();
     }
     line
-}
-
-/// A `## Commands` line's command: ``- `cargo test` · ok`` is `cargo test`.
-fn command_of(line: &str) -> &str {
-    let line = plain(line);
-    line.strip_prefix('`').and_then(|rest| rest.split_once('`')).map_or(line, |(command, _)| command)
 }
 
 /// Where `needle` (lowercase) is in `text`, letters in any case, each once.
@@ -265,26 +235,13 @@ pub fn cards(vault: &Vault) -> Vec<Card> {
     cards
 }
 
-/// The tasks at `cards` of the vault at `root` as search reads them: each file, and your log's
-/// commands, read in parallel.
+/// The tasks at `cards` of the vault at `root` as search reads them: each file, read in parallel.
 pub fn read(root: &Path, cards: &[Card]) -> Vec<Doc> {
-    // Only the tasks that have a log are read for one: most have none.
-    let logged: HashSet<String> = std::fs::read_dir(root.join(".atelier/log"))
-        .map(|logs| logs.filter_map(|log| log.ok()?.file_name().into_string().ok()).collect())
-        .unwrap_or_default();
     vault::in_parallel(cards, |card| {
         let path = root.join(vault::task_path(&card.board, &card.id));
         // A file gone since the vault was read is found by nothing.
         let text = std::fs::read_to_string(path).unwrap_or_default();
-        let ran: Vec<String> = match logged.contains(&format!("{}.jsonl", card.id)) {
-            true => {
-                let entries =
-                    command_log::read_last(&command_log::path(root, &card.id), LOG_ENTRIES).unwrap_or_default();
-                entries.into_iter().rev().map(|entry| entry.command).collect()
-            }
-            false => Vec::new(),
-        };
-        Doc::new(card.clone(), &text, &ran)
+        Doc::new(card.clone(), &text)
     })
 }
 
@@ -312,14 +269,14 @@ mod tests {
     #[test]
     fn a_comment_alone_on_its_line_is_not_text() {
         let raw = Task::template("Undo moves", "todo", "2026-12-05", "Moves undo. <!-- not alone -->").unwrap();
-        let doc = Doc::new(card("undo", "b", "todo", 1), &raw, &[]);
+        let doc = Doc::new(card("undo", "b", "todo", 1), &raw);
         assert!(search(std::slice::from_ref(&doc), "rewrites").found.is_empty(), "the template's hint");
         assert_eq!(search(std::slice::from_ref(&doc), "not alone").found.len(), 1, "inside a line, it is the line's");
     }
 
     #[test]
-    fn a_task_is_found_by_its_title_body_and_commands_each_line_said_where() {
-        let doc = Doc::new(card("pane-layout", "monom-core", "review", 1), PANE_LAYOUT, &[]);
+    fn a_task_is_found_by_its_title_and_body_each_line_said_where() {
+        let doc = Doc::new(card("pane-layout", "monom-core", "review", 1), PANE_LAYOUT);
         let results = search(std::slice::from_ref(&doc), "worktree");
         assert_eq!(results.found.len(), 1);
         let found = &results.found[0];
@@ -328,12 +285,13 @@ mod tests {
             shown(found),
             [
                 ("body :9".to_string(), "Each pane starts in the task's Worktree, not the repo root."),
-                ("cmd :13".to_string(), "git worktree add ../wt/pane-layout task/pane-layout"),
+                ("body :13".to_string(), "`git worktree add ../wt/pane-layout task/pane-layout` \u{b7} ran"),
             ],
-            "its frontmatter is not its text; a list item without its marker, a command without its outcome"
+            "its frontmatter is not its text; a list item without its marker; a `## Commands` an old \
+             task kept, its text as any section's"
         );
         assert_eq!(found.lines[0].marks, vec![(31..39)], "letters in any case");
-        assert_eq!(found.lines[1].marks, vec![(4..12)]);
+        assert_eq!(found.lines[1].marks, vec![(5..13)]);
         let by_title = search(std::slice::from_ref(&doc), "  PANE layout ");
         assert_eq!(shown(&by_title.found[0]), [("title".to_string(), "Persist pane layout per task")]);
         assert_eq!(by_title.found[0].lines[0].marks, vec![(8..19)], "the phrase as typed, trimmed");
@@ -345,27 +303,16 @@ mod tests {
     }
 
     #[test]
-    fn your_log_adds_the_commands_the_list_does_not_have() {
-        let ran = ["cd ~/wt && cargo   test".to_string(), "git worktree prune".to_string()];
-        let doc = Doc::new(card("pane-layout", "monom-core", "review", 1), PANE_LAYOUT, &ran);
-        let found = &search(std::slice::from_ref(&doc), "worktree").found[0];
-        assert_eq!(found.lines.len(), 3);
-        assert_eq!((found.lines[2].at, found.lines[2].text.as_str()), (At::Log, "git worktree prune"));
-        let cargo = search(std::slice::from_ref(&doc), "cargo");
-        assert_eq!(cargo.matches, 1, "a command the list has is said once, as the list says it");
-    }
-
-    #[test]
     fn unfinished_tasks_come_first_the_latest_changed_first_and_the_footer_counts_all() {
         let task = |title: &str, lines: usize| {
             let body: String = (0..lines).map(|n| format!("worktree note {n}\n")).collect();
             format!("---\nstatus: todo\n---\n# {title}\n\n## Spec\n\n{body}")
         };
         let docs = [
-            Doc::new(card("old", "infra", "todo", 1), &task("Old", 1), &[]),
-            Doc::new(card("signed", "monom-core", "done", 9), &task("Signed", 1), &[]),
-            Doc::new(card("new", "monom-core", "in-progress", 5), &task("New", 5), &[]),
-            Doc::new(card("other", "monom-core", "todo", 7), &task("Other", 0), &[]),
+            Doc::new(card("old", "infra", "todo", 1), &task("Old", 1)),
+            Doc::new(card("signed", "monom-core", "done", 9), &task("Signed", 1)),
+            Doc::new(card("new", "monom-core", "in-progress", 5), &task("New", 5)),
+            Doc::new(card("other", "monom-core", "todo", 7), &task("Other", 0)),
         ];
         let results = search(&docs, "worktree");
         let names: Vec<&str> = results.found.iter().map(|found| found.name.as_str()).collect();
@@ -382,7 +329,7 @@ mod tests {
     #[test]
     fn a_long_line_is_cut_so_its_match_shows() {
         let long = format!("---\nstatus: todo\n---\n# Long\n\n{} the worktree here\n", "word ".repeat(40));
-        let doc = Doc::new(card("long", "infra", "todo", 1), &long, &[]);
+        let doc = Doc::new(card("long", "infra", "todo", 1), &long);
         let line = &search(std::slice::from_ref(&doc), "worktree").found[0].lines[0];
         assert!(line.text.starts_with('\u{2026}'), "cut before it: {}", line.text);
         assert_eq!(&line.text[line.marks[0].clone()], "worktree");

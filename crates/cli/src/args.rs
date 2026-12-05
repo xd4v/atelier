@@ -18,7 +18,7 @@ usage: atl [--vault <path>] [--json] <command>
   task path [<task>]                  the task file's path
   task section <name> [<task>]        one `## <name>` section of it, e.g. Implementation
   task move <task> <status>
-  task edit <task> [--title <t>] [--set key=value]... [--decision <text>]... [--log <text>]...
+  task edit <task> [--title <t>] [--set key=value]...
   status working|waiting|done         an agent's state, from its hooks, in a task's pane
   mcp                                 the MCP server, for an agent (its MCP config runs it)
 
@@ -163,11 +163,9 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
         }
         ["task", "edit", task] => {
             let mut edits = Vec::new();
-            for (flag, value) in options(&flags, "task edit", &["--title", "--set", "--decision", "--log"])? {
+            for (flag, value) in options(&flags, "task edit", &["--title", "--set"])? {
                 edits.push(match flag.as_str() {
                     "--title" => Change::Title(value),
-                    "--decision" => Change::Decision(value),
-                    "--log" => Change::Log(value),
                     _ => match value.split_once('=') {
                         Some((key, value)) => Change::Set(key.to_string(), value.to_string()),
                         None => return usage("`--set` takes key=value"),
@@ -175,7 +173,7 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
                 });
             }
             if edits.is_empty() {
-                return usage("nothing to edit: use --title, --set key=value, --decision or --log");
+                return usage("nothing to edit: use --title or --set key=value");
             }
             Command::Act(Action::TaskEdit { task: task.to_string(), edits })
         }
@@ -290,18 +288,19 @@ mod tests {
             Command::Act(Action::TaskMove { task: "undo".into(), status: "done".into() })
         );
         assert_eq!(
-            command("task edit undo --set assignee=david --title New --decision kept --set tags=[a] --log done"),
+            command("task edit undo --set assignee=david --title New --set tags=[a]"),
             Command::Act(Action::TaskEdit {
                 task: "undo".into(),
                 edits: vec![
                     Change::Set("assignee".into(), "david".into()),
                     Change::Title("New".into()),
-                    Change::Decision("kept".into()),
                     Change::Set("tags".into(), "[a]".into()),
-                    Change::Log("done".into()),
                 ],
             })
         );
+        // The work log and decisions are gone (revamp item 3): the agent writes the file itself.
+        assert!(usage("task edit undo --log done").contains("--log"));
+        assert!(usage("task edit undo --decision kept").contains("--decision"));
     }
 
     #[test]

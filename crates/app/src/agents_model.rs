@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::SystemTime;
 
-use atelier_core::agents::{Agents, Detail, Finished, Report, Reported, Running};
+use atelier_core::agents::{Agents, Detail, Report, Running};
 use atelier_core::protocol::{Code, Refusal, Reply, Request, Response};
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
@@ -12,15 +12,6 @@ use gpui::{App, AppContext, Context};
 
 use crate::socket_server::AppSocket;
 use crate::vaults::{self, Vaults};
-
-/// An agent's own command began or ended, as its hooks said: for the command log of its task's
-/// space.
-pub enum AgentCommand {
-    Started { task: TaskId, pane: PaneId, cwd: Option<String> },
-    Finished { task: TaskId, pane: PaneId, finished: Finished },
-}
-
-impl gpui::EventEmitter<AgentCommand> for AgentsModel {}
 
 #[derive(Default)]
 pub struct AgentsModel {
@@ -94,20 +85,7 @@ impl AgentsModel {
 
     /// You answered the permission prompt in a pane (Enter): its agent works again.
     pub fn answered(&mut self, task: &TaskId, pane: PaneId, at: SystemTime, cx: &mut Context<Self>) {
-        let reported = self.agents.answered(task, pane, at);
-        self.tell(task, pane, reported, cx);
-    }
-
-    /// Says what a report started and ended of an agent's own commands (the command log), and
-    /// draws again if anything shown changed.
-    fn tell(&mut self, task: &TaskId, pane: PaneId, reported: Reported, cx: &mut Context<Self>) {
-        if let Some(cwd) = reported.started {
-            cx.emit(AgentCommand::Started { task: task.clone(), pane, cwd });
-        }
-        for finished in reported.finished {
-            cx.emit(AgentCommand::Finished { task: task.clone(), pane, finished });
-        }
-        if reported.changed {
+        if self.agents.answered(task, pane, at) {
             cx.notify();
         }
     }
@@ -145,12 +123,14 @@ impl AgentsModel {
         if !self.live.contains(&(task.clone(), pane)) {
             return Err(Refusal::failed(format!("no pane {} of {task} is open in this Atelier", pane.0)));
         }
-        let mut reported = self.agents.report_with(task, pane, report, detail, at);
+        let mut changed = self.agents.report_with(task, pane, report, detail, at);
         // A turn that ends before your eyes is seen as it ends.
         if self.looks_at(task, pane) {
-            reported.changed |= self.agents.look(task, &[pane]);
+            changed |= self.agents.look(task, &[pane]);
         }
-        self.tell(task, pane, reported, cx);
+        if changed {
+            cx.notify();
+        }
         Ok(Reply::Noted)
     }
 

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::json::Json;
-use crate::task::{Section, Task, TaskId};
+use crate::task::{Task, TaskId};
 use crate::vault::{Board, TaskSummary, Vault};
 
 pub fn boards(vault: &Vault, json: bool) -> String {
@@ -177,7 +177,7 @@ pub fn problems(vault: &Vault) -> Option<String> {
 }
 
 fn task_json(board: &str, id: &TaskId, path: &Path, task: &Task) -> Json {
-    let section = |s| Json::opt_str(task.section(s));
+    let section = |name| Json::opt_str(task.section_named(name));
     Json::object([
         ("id", Json::str(id.as_str())),
         ("board", Json::str(board)),
@@ -189,10 +189,9 @@ fn task_json(board: &str, id: &TaskId, path: &Path, task: &Task) -> Json {
         ("repos", Json::strs(task.repos())),
         ("branch", Json::opt_str(task.branch())),
         ("created", Json::opt_str(task.created())),
-        ("spec", section(Section::Spec)),
-        ("work_log", section(Section::WorkLog)),
-        ("decisions", section(Section::Decisions)),
-        ("commands", section(Section::Commands)),
+        ("spec", section("Spec")),
+        ("implementation", section("Implementation")),
+        ("open_questions", section("Open questions")),
     ])
 }
 
@@ -258,7 +257,7 @@ mod tests {
 
     #[test]
     fn a_task_shows_as_its_file_or_as_json() {
-        let raw = "---\nstatus: todo\n---\n\n# T\n\n## Spec\nDo it.\n";
+        let raw = "---\nstatus: todo\n---\n\n# T\n\n## Spec\nDo it.\n\n## Implementation\nDone.\n";
         let task = Task::from_raw(raw).unwrap();
         let id = TaskId::parse("t").unwrap();
         assert_eq!(task_out(&task, &id, false), raw);
@@ -267,7 +266,10 @@ mod tests {
             json.starts_with(r#"{"id":"t","board":"b","path":"/v/boards/b/t.md","title":"T","status":"todo","#),
             "{json}"
         );
-        assert!(json.contains(r#""spec":"Do it.\n","work_log":null"#), "{json}");
+        assert!(
+            json.ends_with("\"spec\":\"Do it.\\n\\n\",\"implementation\":\"Done.\\n\",\"open_questions\":null}\n"),
+            "the file's sections: {json}"
+        );
     }
 
     fn task_out(task: &Task, id: &TaskId, json: bool) -> String {

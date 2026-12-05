@@ -5,7 +5,7 @@ mod common;
 use std::fs;
 
 use atelier_core::ops::{self, Edit, NewTask, OpError};
-use atelier_core::task::{Section, Task, TaskId, Value};
+use atelier_core::task::{Task, TaskId, Value};
 use atelier_core::vault::Vault;
 use common::TempDir;
 
@@ -63,7 +63,7 @@ fn create_task_takes_an_id_status_and_spec_and_refuses_what_does_not_fit() {
     let spec = NewTask { id: Some("m0-4"), status: Some("doing"), spec: "Ship `atl`.", ..new_task("core", "M0.4 atl") };
     let (_, path) = ops::create_task(&dir.0, &vault, &spec).unwrap();
     let task = Task::load(&path).unwrap();
-    assert_eq!((task.status(), task.section(Section::Spec).map(str::trim_end)), (Some("doing"), Some("Ship `atl`.")));
+    assert_eq!((task.status(), task.section_named("Spec").map(str::trim_end)), (Some("doing"), Some("Ship `atl`.")));
 
     assert!(invalid(ops::create_task(&dir.0, &vault, &new_task("nope", "T"))).contains("nope"));
     let taken = NewTask { id: Some("undo-task-moves"), ..new_task("core", "T") };
@@ -107,13 +107,9 @@ fn edit_task_applies_every_edit_or_none() {
         Edit::Title("Undo any task move".into()),
         Edit::Field("assignee".into(), Value::Text("david".into())),
         Edit::Field("tags".into(), Value::List(vec!["ux".into()])),
-        Edit::Decision { date: "2026-12-02".into(), text: "per session, not in git".into() },
-        Edit::Log { date: "2026-12-03".into(), text: "Undo moves back one step.".into() },
     ];
     let task = ops::edit_task(&dir.0, &vault, "core/undo-task-moves", &edits).unwrap();
     assert_eq!((task.title(), task.assignee(), task.tags()), (Some("Undo any task move"), Some("david"), vec!["ux"]));
-    assert!(task.section(Section::Decisions).unwrap().contains("- 2026-12-02: per session, not in git"));
-    assert!(task.section(Section::WorkLog).unwrap().contains("- 2026-12-03: Undo moves back one step."));
 
     let path = dir.0.join("boards/core/undo-task-moves.md");
     let before = fs::read_to_string(&path).unwrap();
