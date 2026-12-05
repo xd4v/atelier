@@ -2,7 +2,20 @@
 //! `atelier-check-failed.html`): the column it goes to, and what is said while its hooks run and
 //! when one stops it. Pure: the app runs the hooks.
 
+use crate::board::Hook;
 use crate::hooks::{Outcome, Ran, TIMEOUT};
+
+/// What running a hook came to: the run that stops the move, or `None` when every place passed.
+/// Nothing back (its thread died, it ran nowhere) never passes.
+pub fn stopped_by(hook: &Hook, ran: Option<Vec<Ran>>) -> Option<Ran> {
+    match ran {
+        Some(ran) if !ran.is_empty() => {
+            ran.into_iter().find(|ran| !matches!(ran.outcome, Outcome::Ok | Outcome::NotRun))
+        }
+        Some(_) => Some(crate::hooks::not_started(hook, "it ran nowhere")),
+        None => Some(crate::hooks::not_started(hook, "its run stopped short: Atelier has a bug")),
+    }
+}
 
 /// The column after `current` in `columns`: where ⌘↵ moves a task; none from the last.
 pub fn next_column<'a>(columns: &'a [String], current: &str) -> Option<&'a str> {
@@ -57,6 +70,23 @@ mod tests {
         let place = Place { dir: "/w".into(), repo: repo.map(String::from) };
         let step = Step { command: "cargo test".into(), name: None, place };
         Ran { step, outcome, duration: Duration::from_millis(millis), tail: String::new() }
+    }
+
+    #[test]
+    fn a_hook_passes_only_when_every_place_it_ran_in_passed() {
+        let hook = Hook { name: Some("tests".into()), cmd: "cargo test".into() };
+        assert_eq!(
+            stopped_by(&hook, Some(vec![ran(Outcome::Ok, Some("api"), 1), ran(Outcome::Ok, Some("web"), 1)])),
+            None
+        );
+        let failed = ran(Outcome::Failed(Some(1)), Some("web"), 1);
+        let ok = ran(Outcome::Ok, Some("api"), 1);
+        assert_eq!(stopped_by(&hook, Some(vec![ok, failed.clone()])), Some(failed));
+        for nothing in [None, Some(Vec::new())] {
+            let said = stopped_by(&hook, nothing).expect("never a pass");
+            assert!(matches!(said.outcome, Outcome::NotStarted(_)));
+            assert_eq!(said.step.command, "cargo test");
+        }
     }
 
     #[test]

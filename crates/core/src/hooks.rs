@@ -263,9 +263,21 @@ impl Prepared {
     /// Runs hook `at`, in every place, stopping at the first failure: how each went. Blocks while
     /// it runs (up to `TIMEOUT` a place): on a thread of its own.
     pub fn run_hook(&self, at: usize) -> Vec<Ran> {
-        let (Some(hook), Some(runner)) = (self.hooks.get(at), &self.runner) else { return Vec::new() };
-        run_all(steps(std::slice::from_ref(hook), &self.places), runner, |_| {})
+        let Some(hook) = self.hooks.get(at) else { return Vec::new() };
+        let steps = steps(std::slice::from_ref(hook), &self.places);
+        match &self.runner {
+            Some(runner) => run_all(steps, runner, |_| {}),
+            // No shell: it could not start, and never passes for having run nowhere.
+            None => vec![not_started(hook, "this Mac has no shell to run hooks in")],
+        }
     }
+}
+
+/// A hook that could not run at all, and why: what a move it would stop says.
+pub fn not_started(hook: &Hook, why: &str) -> Ran {
+    let place = Place { dir: PathBuf::new(), repo: None };
+    let step = Step { command: hook.cmd.clone(), name: hook.name.clone(), place };
+    Ran { step, outcome: Outcome::NotStarted(why.to_string()), duration: Duration::ZERO, tail: String::new() }
 }
 
 /// `run`'s hooks, prepared where the task works, with its environment, in this Mac's login shell

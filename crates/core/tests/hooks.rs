@@ -158,3 +158,20 @@ fn a_column_s_hooks_are_prepared_in_the_task_s_folder_then_run_one_by_one() {
     let said = prepare(&vault, &machine(&dir), &run("doing", config));
     assert!(said.trouble.is_some_and(|why| why.contains("default hooks")) && said.hooks.len() == 1);
 }
+
+#[test]
+fn a_hook_with_no_shell_to_run_in_never_passes() {
+    use atelier_core::hooks::prepare;
+    let dir = TempDir::new();
+    let vault = dir.0.join("vault");
+    fs::create_dir_all(&vault).unwrap();
+    let mut machine = machine(&dir);
+    machine.hooks_shell = Vec::new();
+    let config = "columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"true\"]\n";
+    let done = prepare(&vault, &machine, &run("done", config));
+    let ran = done.run_hook(0);
+    assert!(
+        matches!(ran.as_slice(), [only] if matches!(only.outcome, Outcome::NotStarted(_))),
+        "it could not start, never ok: {ran:?}"
+    );
+}
