@@ -3,6 +3,8 @@
 //! open. Since you looked by default: a file marked viewed shows only what changed since
 //! (`core::looked`), and stays closed while nothing has; or the whole branch. Read off the UI
 //! thread, read again as the task's code moves; only the rows in view laid out (`core::diff::rows`).
+//! Lines selected (a click, a shift-click) and ⌘L: a note under them, sent to the space's agent
+//! with the file and lines in front (`atelier-review-comment`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,9 +16,10 @@ use atelier_core::looked::{self, Since};
 use atelier_core::task::TaskId;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Focusable, ListAlignment, ListState, SharedString, Subscription, Task,
-    WeakEntity, Window, div, list, px,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListState, SharedString,
+    Subscription, Task, WeakEntity, Window, div, list, px,
 };
+use gpui_base::input::{Input, InputEvent, InputState};
 
 use crate::code_model::CodeModel;
 use crate::pane;
@@ -65,6 +68,44 @@ pub enum Compare {
 /// How the pane reads its task's changes: git, so off the UI thread, each time.
 pub type Load = Arc<dyn Fn() -> Loaded + Send + Sync>;
 
+gpui::actions!(diff_pane, [SendSelection]);
+
+/// What the pane asks of its space: a note to type into its agent's pane.
+pub enum DiffEvent {
+    Send(String),
+}
+
+impl EventEmitter<DiffEvent> for DiffPane {}
+
+/// Lines selected in one file: where the selection began and where it ends, each a hunk and a
+/// line of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Selection {
+    file: usize,
+    anchor: (usize, usize),
+    end: (usize, usize),
+}
+
+impl Selection {
+    fn first(&self) -> (usize, usize) {
+        self.anchor.min(self.end)
+    }
+
+    fn last(&self) -> (usize, usize) {
+        self.anchor.max(self.end)
+    }
+
+    fn holds(&self, file: usize, at: (usize, usize)) -> bool {
+        file == self.file && self.first() <= at && at <= self.last()
+    }
+}
+
+/// The note being written, under the lines it is about.
+struct Composer {
+    field: Entity<InputState>,
+    _typed: Subscription,
+}
+
 pub struct DiffPane {
     load: Load,
     /// Where marks are kept: the vault, and the task.
@@ -75,10 +116,14 @@ pub struct DiffPane {
     /// Files you opened or closed, by the path they are shown by: kept as the diff is read again.
     /// The rest are open, but for those viewed.
     opened: HashMap<String, bool>,
-    /// What went wrong marking a file viewed.
+    /// What went wrong marking a file viewed, or sending a note.
     trouble: Option<SharedString>,
+    selection: Option<Selection>,
+    composer: Option<Composer>,
+    /// The space's agent a note goes to, by its tab's name; none in the space, none.
+    agent: Option<SharedString>,
     this: WeakEntity<DiffPane>,
-    rows: Rc<Vec<Row>>,
+    items: Rc<Vec<Item>>,
     list: ListState,
     /// In a strip of tabs, which says what its header would.
     in_strip: bool,
@@ -106,8 +151,11 @@ impl DiffPane {
             compare: Compare::SinceYouLooked,
             opened: HashMap::new(),
             trouble: None,
+            selection: None,
+            composer: None,
+            agent: None,
             this: cx.entity().downgrade(),
-            rows: Rc::new(Vec::new()),
+            items: Rc::new(Vec::new()),
             list: ListState::new(0, ListAlignment::Top, px(layout::LIST_OVERDRAW)),
             in_strip: false,
             focus: cx.focus_handle(),
@@ -125,6 +173,10 @@ impl DiffPane {
         self._reading = Some(cx.spawn(async move |pane, cx| {
             let loaded = reading.await;
             let _ = pane.update(cx, |pane, cx| {
+                // Read again, the lines may be others: what was selected is let go.
+                if pane.composer.is_none() {
+                    pane.selection = None;
+                }
                 pane.loaded = Some(loaded);
                 pane.lay_out(cx);
             });
@@ -157,9 +209,17 @@ impl DiffPane {
     fn lay_out(&mut self, cx: &mut Context<Self>) {
         let files: Vec<&FileDiff> = self.files().iter().map(|file| self.shown_diff(file)).collect();
         let open: Vec<bool> = self.files().iter().map(|file| self.is_open(file)).collect();
-        let rows = diff::rows(&files, &|at| open[at]);
-        self.list = ListState::new(rows.len(), ListAlignment::Top, px(layout::LIST_OVERDRAW));
-        self.rows = Rc::new(rows);
+        let mut items: Vec<Item> = diff::rows(&files, &|at| open[at]).into_iter().map(Item::Row).collect();
+        // The note under the last line selected.
+        if let (Some(selection), Some(_)) = (self.selection, &self.composer) {
+            let (hunk, line) = selection.last();
+            let last = Item::Row(Row::Line(selection.file, hunk, line));
+            if let Some(at) = items.iter().position(|item| *item == last) {
+                items.insert(at + 1, Item::Composer);
+            }
+        }
+        self.list = ListState::new(items.len(), ListAlignment::Top, px(layout::LIST_OVERDRAW));
+        self.items = Rc::new(items);
         cx.notify();
     }
 
@@ -203,6 +263,84 @@ impl DiffPane {
             });
         })
         .detach();
+    }
+
+    /// A line clicked: it alone is selected, or, `extend`ed (a shift-click) in the same file, the
+    /// selection runs to it.
+    fn select(&mut self, file: usize, at: (usize, usize), extend: bool, cx: &mut Context<Self>) {
+        self.selection = Some(match self.selection {
+            Some(selection) if extend && selection.file == file => Selection { end: at, ..selection },
+            _ => Selection { file, anchor: at, end: at },
+        });
+        cx.notify();
+    }
+
+    /// ⌘L: a note to the agent under the lines selected; nothing selected, nothing.
+    fn compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selection.is_none() {
+            return;
+        }
+        let field = cx.new(|cx| crate::form::input(InputState::new(window, cx)));
+        let typed = cx.subscribe_in(&field, window, |pane, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                pane.send(window, cx);
+            }
+        });
+        window.focus(&field.read(cx).focus_handle(cx), cx);
+        self.composer = Some(Composer { field, _typed: typed });
+        self.trouble = None;
+        self.lay_out(cx);
+    }
+
+    /// ↵ in the note: it goes to the agent, the file and lines in front; with no agent in the
+    /// space, that is said and the note kept.
+    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(composer) = &self.composer else { return };
+        let note = composer.field.read(cx).value().trim().to_string();
+        if note.is_empty() {
+            return;
+        }
+        if self.agent.is_none() {
+            self.trouble = Some("no agent in this space to send it to".into());
+            cx.notify();
+            return;
+        }
+        let reference = self.composing().unwrap_or_default();
+        cx.emit(DiffEvent::Send(format!("{reference} {note}")));
+        self.cancel(window, cx);
+    }
+
+    /// The note let go, unsent (`cancel`, Escape); the keyboard back to the pane.
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.composer.take().is_some() {
+            self.selection = None;
+            window.focus(&self.focus, cx);
+            self.lay_out(cx);
+        }
+    }
+
+    /// The file and lines a note would name: `src/space/layout.rs:44–45`.
+    pub fn composing(&self) -> Option<String> {
+        let selection = self.selection?;
+        let file = self.files().get(selection.file)?;
+        let diff = self.shown_diff(file);
+        let numbers: Vec<u32> = diff
+            .hunks
+            .iter()
+            .enumerate()
+            .flat_map(|(hunk, h)| h.lines.iter().enumerate().map(move |(line, l)| ((hunk, line), l)))
+            .filter(|(at, _)| selection.holds(selection.file, *at))
+            .filter_map(|(_, line)| line.new.or(line.old))
+            .collect();
+        Some(atelier_core::review::reference(&file.shown, &numbers))
+    }
+
+    /// The agent a note goes to, by its tab's name, as the space says.
+    pub fn set_agent(&mut self, agent: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.agent != agent {
+            self.agent = agent;
+            cx.notify();
+        }
     }
 
     /// What a file's header says at its right, for tests.
@@ -287,12 +425,28 @@ impl DiffPane {
     }
 }
 
+/// A row of the pane's list: the diff's, or the note being written under the lines it is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Item {
+    Row(Row),
+    Composer,
+}
+
 /// What drawing a row needs, shared by the list's rows.
 struct Drawn {
-    rows: Rc<Vec<Row>>,
+    items: Rc<Vec<Item>>,
     files: Rc<Vec<Shown>>,
     footer: SharedString,
+    selection: Option<Selection>,
+    composer: Option<ComposerShown>,
     pane: WeakEntity<DiffPane>,
+}
+
+/// The note as it draws: its field, the file and lines it names, the agent it goes to.
+struct ComposerShown {
+    field: Entity<InputState>,
+    reference: SharedString,
+    agent: Option<SharedString>,
 }
 
 /// A file as its rows draw it.
@@ -353,7 +507,13 @@ impl Render for DiffPane {
             }
             Some(_) => {
                 let drawn = Rc::new(Drawn {
-                    rows: self.rows.clone(),
+                    items: self.items.clone(),
+                    selection: self.selection,
+                    composer: self.composer.as_ref().map(|composer| ComposerShown {
+                        field: composer.field.clone(),
+                        reference: self.composing().unwrap_or_default().into(),
+                        agent: self.agent.clone(),
+                    }),
                     files: Rc::new(files),
                     footer: footer.into(),
                     pane: cx.entity().downgrade(),
@@ -364,7 +524,15 @@ impl Render for DiffPane {
         div()
             .id("diff-pane")
             .debug_selector(|| "diff-pane".into())
+            .key_context(crate::keymap::Scope::Diff.context().unwrap_or_default())
             .track_focus(&self.focus)
+            .on_action(cx.listener(|pane, _: &SendSelection, window, cx| pane.compose(window, cx)))
+            .on_key_down(cx.listener(|pane, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && pane.composer.is_some() {
+                    cx.stop_propagation();
+                    pane.cancel(window, cx);
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -396,7 +564,11 @@ fn counts(file: &FileDiff) -> String {
 
 /// The row at `ix`.
 fn row(drawn: &Drawn, ix: usize) -> AnyElement {
-    let Some(&row) = drawn.rows.get(ix) else { return div().into_any_element() };
+    let row = match drawn.items.get(ix) {
+        Some(Item::Row(row)) => *row,
+        Some(Item::Composer) => return composer(drawn),
+        None => return div().into_any_element(),
+    };
     match row {
         Row::File(at) => file_header(drawn, at),
         Row::Said(at) => {
@@ -425,7 +597,22 @@ fn row(drawn: &Drawn, ix: usize) -> AnyElement {
                 .into_any_element()
         }
         Row::Line(at, hunk, line) => {
-            line_row(&drawn.files[at].diff.hunks[hunk].lines[line], format!("diff-line-{at}-{hunk}-{line}"))
+            let selected = drawn.selection.is_some_and(|selection| selection.holds(at, (hunk, line)));
+            let pane = drawn.pane.clone();
+            div()
+                .id(("diff-line", ix))
+                .relative()
+                .on_click(move |event, _, cx| {
+                    let extend = event.modifiers().shift;
+                    let _ = pane.update(cx, |pane, cx| pane.select(at, (hunk, line), extend, cx));
+                })
+                .child(line_row(&drawn.files[at].diff.hunks[hunk].lines[line], format!("diff-line-{at}-{hunk}-{line}")))
+                .when(selected, |row| {
+                    row.child(
+                        div().absolute().top_0().bottom_0().left_0().w(px(layout::DIFF_SELECTED_RULE)).bg(colour::YOU),
+                    )
+                })
+                .into_any_element()
         }
         Row::Footer => {
             let (pad_y, pad_x) = layout::DIFF_FOOTER_PAD;
@@ -507,6 +694,83 @@ fn line_row(line: &Line, selector: String) -> AnyElement {
         )
         .child(div().flex_none().w(px(layout::DIFF_SIGN_WIDTH)).text_color(colour::TEXT_SECONDARY).child(sign))
         .child(div().flex_1().min_w_0().whitespace_nowrap().text_color(text_colour).child(line.text.clone()))
+        .into_any_element()
+}
+
+/// The note under the lines selected (`atelier-review-comment`): `›` and its field, then what it
+/// pastes into and with what, `↵ send`, and `cancel`.
+fn composer(drawn: &Drawn) -> AnyElement {
+    let Some(composer) = &drawn.composer else { return div().into_any_element() };
+    let (top, right, bottom, left) = layout::COMPOSER_MARGIN;
+    let (pad_y, pad_x) = layout::COMPOSER_PAD;
+    let (foot_y, foot_x) = layout::COMPOSER_FOOT_PAD;
+    let (gap_y, gap_x) = layout::COMPOSER_FOOT_GAP;
+    let pane = drawn.pane.clone();
+    let primary = |words: SharedString| div().text_color(colour::TEXT).child(words);
+    let to = match &composer.agent {
+        Some(agent) => div()
+            .flex()
+            .gap(px(layout::COMPOSER_GAP / 2.0))
+            .child("pastes into")
+            .child(primary(agent.clone()))
+            .child("with")
+            .child(primary(composer.reference.clone())),
+        None => div().text_color(colour::FAILED).child("no agent in this space"),
+    };
+    div()
+        .debug_selector(|| "diff-composer".into())
+        .mt(px(top))
+        .mr(px(right))
+        .mb(px(bottom))
+        .ml(px(left))
+        .border(px(layout::HAIRLINE))
+        .border_color(colour::BORDER)
+        .rounded(px(layout::COMPOSER_RADIUS))
+        .bg(colour::SHEET)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(layout::COMPOSER_GAP))
+                .py(px(pad_y))
+                .px(px(pad_x))
+                .child(div().text_color(colour::YOU).child("\u{203a}"))
+                .child(div().flex_1().min_w_0().child(Input::new(&composer.field))),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(gap_x))
+                .gap_y(px(gap_y))
+                .py(px(foot_y))
+                .px(px(foot_x))
+                .border_t(px(layout::HAIRLINE))
+                .border_color(colour::HAIRLINE)
+                .text_color(colour::TEXT_SECONDARY)
+                .child(to)
+                .child(
+                    div()
+                        .ml_auto()
+                        .flex()
+                        .items_center()
+                        .gap(px(layout::COMPOSER_GAP / 2.0))
+                        .child(crate::chrome::key_hint("\u{21b5}"))
+                        .child("send"),
+                )
+                .child(
+                    div()
+                        .id("diff-composer-cancel")
+                        .debug_selector(|| "diff-composer-cancel".into())
+                        .cursor_pointer()
+                        .hover(|cancel| cancel.text_color(colour::TEXT))
+                        .on_click(move |_, window, cx| {
+                            let _ = pane.update(cx, |pane, cx| pane.cancel(window, cx));
+                        })
+                        .child("cancel"),
+                ),
+        )
         .into_any_element()
 }
 

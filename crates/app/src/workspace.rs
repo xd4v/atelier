@@ -328,7 +328,7 @@ impl Workspace {
                 // What works where the keyboard was, innermost first.
                 let scopes = match self.current() {
                     Location::Board(_) => vec![Scope::Board, Scope::App],
-                    Location::Space(_) => vec![Scope::Terminal, Scope::Space, Scope::App],
+                    Location::Space(_) => vec![Scope::Diff, Scope::Terminal, Scope::Space, Scope::App],
                     Location::BoardFile(_) => vec![Scope::App],
                 };
                 cx.new(|cx| Palette::commands(scopes, window, cx))
@@ -1921,6 +1921,61 @@ mod tests {
         assert!(cx.debug_bounds("diff-hunk-0-0").is_some() && cx.debug_bounds("diff-hunk-2-0").is_some());
         assert!(cx.debug_bounds("diff-hunk-1-0").is_none() && cx.debug_bounds("diff-hunk-3-0").is_none(), "folded");
         assert!(cx.debug_bounds("diff-viewed-3").is_none(), "nothing to mark on a folded file");
+    }
+
+    #[gpui::test]
+    fn lines_selected_go_to_the_agent_with_a_note(cx: &mut TestAppContext) {
+        use atelier_core::agents::{Detail, Report};
+        let vault = TempDir::vault(&[(
+            "boards/b/api-task.md",
+            "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
+        )]);
+        a_task_with_changes(&vault);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("api-task"))));
+        // Its space open, its shell started and drawn.
+        let started = (0..300).any(|_| {
+            settle(cx);
+            let space = workspace.read_with(cx, |w, _| w.space(&task("api-task")).cloned());
+            let terminal = space.and_then(|space| space.read_with(cx, |space, _| space.terminal(PaneId(0)).cloned()));
+            terminal.is_some_and(|terminal| !terminal.read_with(cx, |t, _| t.screen_text()).trim().is_empty())
+        });
+        assert!(started, "the space's shell said something");
+        // An agent at work in the space's first pane.
+        let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
+        agents.update(cx, |agents, cx| {
+            let claude = Detail { harness: Some("claude".into()), ..Detail::default() };
+            let now = std::time::SystemTime::now();
+            agents.report_with(&task("api-task"), PaneId(0), Report::Working, claude, now, cx).unwrap();
+        });
+        cx.simulate_keystrokes("cmd-shift-g");
+        let view = diff_shown(&workspace, cx);
+        // long.txt's `line twenty` and the line after it: a click, then a shift-click.
+        let first = cx.debug_bounds("diff-line-0-0-4").expect("line twenty").center();
+        cx.simulate_click(first, gpui::Modifiers::default());
+        let second = cx.debug_bounds("diff-line-0-0-5").unwrap().center();
+        cx.simulate_click(second, gpui::Modifiers::shift());
+        settle(cx);
+        cx.simulate_keystrokes("cmd-l");
+        settle(cx);
+        assert!(cx.debug_bounds("diff-composer").is_some(), "under the lines selected");
+        let composing = view.read_with(cx, |view, _| view.composing());
+        assert_eq!(composing.as_deref(), Some("long.txt:20\u{2013}21"));
+        cx.simulate_input("Why here?");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert!(cx.debug_bounds("diff-composer").is_none(), "sent");
+        let terminal = workspace
+            .read_with(cx, |w, cx| w.space(&task("api-task")).unwrap().read(cx).terminal(PaneId(0)).cloned().unwrap());
+        // The agent's tab in front, to read what it got.
+        let space = workspace.read_with(cx, |w, _| w.space(&task("api-task")).cloned().unwrap());
+        space.update_in(cx, |space, window, cx| space.focus_pane_at(PaneId(0), window, cx));
+        let typed = (0..300).any(|_| {
+            settle(cx);
+            let screen: String = terminal.read_with(cx, |t, _| t.screen_text()).lines().map(str::trim_end).collect();
+            screen.contains("long.txt:20\u{2013}21 Why here?")
+        });
+        let screen = terminal.read_with(cx, |t, _| t.screen_text());
+        assert!(typed, "typed into the agent's pane: {screen:?}");
     }
 
     #[gpui::test]

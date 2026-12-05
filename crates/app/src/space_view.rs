@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use crate::agents_model::AgentsModel;
-use crate::diff_pane::DiffPane;
+use crate::diff_pane::{DiffEvent, DiffPane};
 use crate::dot::{DotState, dot};
 use crate::menu;
 use crate::pane::Face;
@@ -414,9 +414,46 @@ impl SpaceView {
     fn open_diff(&mut self, pane: PaneId, cx: &mut Context<Self>) {
         let Some(source) = self.diff_source.clone() else { return };
         let view = cx.new(|cx| DiffPane::new(source.load, source.code, source.vault, source.task, cx));
-        // Its tab says its branch once read: the space draws again when it changes.
-        self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify())]);
+        // Its tab says its branch once read: the space draws again when it changes. A note sent
+        // from it is typed into the space's agent.
+        let subscriptions = vec![
+            cx.observe(&view, |_, _, cx| cx.notify()),
+            cx.subscribe(&view, |space, _, event: &DiffEvent, cx| match event {
+                DiffEvent::Send(note) => space.send_to_agent(note, cx),
+            }),
+        ];
+        self._subscriptions.insert(pane, subscriptions);
         self.files.insert(pane, FilePane::Diff(view));
+        self.tell_diff_its_agent(cx);
+    }
+
+    /// The pane of the space's agent that last said something: where a note from the diff goes.
+    fn agent_pane(&self, cx: &App) -> Option<PaneId> {
+        let (task, agents) = (self.task.as_ref()?, self.agents_model(cx)?);
+        let agents = agents.read(cx).agents();
+        let heard = self.panes.keys().filter_map(|pane| Some((*pane, agents.of_pane(task, *pane)?.since)));
+        heard.max_by_key(|(_, since)| *since).map(|(pane, _)| pane)
+    }
+
+    /// Tells the diff which agent a note goes to, by its tab's name.
+    fn tell_diff_its_agent(&self, cx: &mut Context<Self>) {
+        let Some(FilePane::Diff(view)) = self.diff_pane().and_then(|pane| self.files.get(&pane)).cloned() else {
+            return;
+        };
+        let agent = self.agent_pane(cx).and_then(|pane| self.face(pane, cx)).map(|face| face.label);
+        view.update(cx, |view, cx| view.set_agent(agent, cx));
+    }
+
+    /// A note from the diff, typed into the agent's pane and sent, as you would type it.
+    fn send_to_agent(&mut self, note: &str, cx: &mut Context<Self>) {
+        let Some(terminal) = self.agent_pane(cx).and_then(|pane| self.panes.get(&pane)) else { return };
+        terminal.update(cx, |terminal, _| terminal.type_into(&format!("{note}\r")));
+    }
+
+    /// A pane's terminal, for tests.
+    #[cfg(test)]
+    pub fn terminal(&self, pane: PaneId) -> Option<&Entity<TerminalView>> {
+        self.panes.get(&pane)
     }
 
     /// The diff pane's view, for tests.
@@ -1116,6 +1153,7 @@ impl SpaceView {
             }
             terminal.update(cx, |terminal, cx| terminal.set_agent(agent, cx));
         }
+        self.tell_diff_its_agent(cx);
         self.note_changes(cx);
     }
 

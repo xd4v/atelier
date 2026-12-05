@@ -88,6 +88,7 @@ pub enum Command {
     PreviousField,
     ConfirmDelete,
     ShowDiff,
+    SendSelection,
     GoTo,
     ShowCommands,
     SearchVault,
@@ -123,6 +124,8 @@ pub enum Scope {
     Dialog,
     /// Go to, commands and search (⌘P, ⇧⌘P, ⇧⌘F): its keys work while its field has the keyboard.
     Palette,
+    /// The diff pane, where lines are selected and sent.
+    Diff,
 }
 
 impl Scope {
@@ -136,6 +139,7 @@ impl Scope {
             Scope::Form => Some("Form"),
             Scope::Dialog => Some("Dialog"),
             Scope::Palette => Some("Palette"),
+            Scope::Diff => Some("Diff"),
         }
     }
 }
@@ -245,6 +249,7 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::PreviousField, "shift-tab", Scope::Form),
     bind(Command::ConfirmDelete, "cmd-backspace", Scope::Dialog),
     bind(Command::ShowDiff, "cmd-shift-g", Scope::Space),
+    bind(Command::SendSelection, "cmd-l", Scope::Diff),
     // Go to and commands, and their keys while open.
     bind(Command::GoTo, "cmd-p", Scope::App),
     // Several vaults (§4): the switcher's order. ⌃1 to ⌃9 are tabs', ⇧⌘3 and ⇧⌘4 macOS's.
@@ -311,6 +316,7 @@ impl Command {
             SyncNow => "Sync now",
             ShowTaskFile => "Show task file",
             ShowDiff => "Diff",
+            SendSelection => "Send selection to agent",
             _ => return None,
         })
     }
@@ -536,6 +542,7 @@ mod tests {
             // The delete dialog's own: in its scope only, never a text field's.
             (ConfirmDelete, "cmd-backspace", Scope::Dialog),
             (ShowDiff, "cmd-shift-g", Scope::Space),
+            (SendSelection, "cmd-l", Scope::Diff),
             // Go to and commands (§6), and the palette's own keys.
             (GoTo, "cmd-p", Scope::App),
             (Vault1, "ctrl-cmd-1", Scope::App),

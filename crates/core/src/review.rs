@@ -86,6 +86,16 @@ pub fn order(shown: &[&str], listed: &[String]) -> Vec<(usize, Option<usize>)> {
     ordered
 }
 
+/// What a note sent from the diff says first: the file and the lines selected, as their numbers
+/// read (`src/space/layout.rs:44–45`, one line `:44`).
+pub fn reference(path: &str, numbers: &[u32]) -> String {
+    match (numbers.iter().min(), numbers.iter().max()) {
+        (Some(first), Some(last)) if first == last => format!("{path}:{first}"),
+        (Some(first), Some(last)) => format!("{path}:{first}\u{2013}{last}"),
+        _ => path.to_string(),
+    }
+}
+
 /// The paths `git check-attr linguist-generated -- …` says are generated.
 pub fn generated_paths(check_attr: &str) -> Vec<String> {
     check_attr
@@ -154,6 +164,14 @@ mod tests {
             "a repo's name in front still matches"
         );
         assert_eq!(order(&shown, &[]), [(0, None), (1, None), (2, None), (3, None)]);
+    }
+
+    #[test]
+    fn a_note_names_the_file_and_the_lines_selected() {
+        assert_eq!(reference("src/space/layout.rs", &[44, 45]), "src/space/layout.rs:44\u{2013}45");
+        assert_eq!(reference("src/space/layout.rs", &[45, 44, 44]), "src/space/layout.rs:44\u{2013}45", "as numbered");
+        assert_eq!(reference("a.rs", &[7, 7]), "a.rs:7", "a removed line beside its replacement");
+        assert_eq!(reference("a.rs", &[]), "a.rs");
     }
 
     #[test]

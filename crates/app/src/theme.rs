@@ -210,11 +210,26 @@ pub mod layout {
     pub const SEGMENT_PAD: f32 = 2.0;
     pub const SEGMENT_ITEM_PAD: (f32, f32) = (1.0, S8);
     pub const SEGMENT_ITEM_RADIUS: f32 = 3.0;
-    /// A line: its height, its number's column and the space after it, its `+` / `−` column.
+    /// A line: its height, its number's column and the space after it, its `+` / `−` column, the
+    /// blue rule of a line selected.
     pub const DIFF_LINE_HEIGHT: f32 = 22.0;
     pub const DIFF_NUMBER_WIDTH: f32 = 44.0;
     pub const DIFF_NUMBER_PAD: f32 = 12.0;
     pub const DIFF_SIGN_WIDTH: f32 = 16.0;
+    pub const DIFF_SELECTED_RULE: f32 = 2.0;
+    /// The note to the agent under the lines selected (`atelier-review-comment`): its margins (top,
+    /// right, bottom, left), corners, its field's padding (vertical, horizontal) and gap, its foot's
+    /// padding and gaps (between lines, between parts).
+    pub const COMPOSER_MARGIN: (f32, f32, f32, f32) = (6.0, S16, 10.0, 60.0);
+    pub const COMPOSER_RADIUS: f32 = 6.0;
+    pub const COMPOSER_PAD: (f32, f32) = (10.0, 12.0);
+    pub const COMPOSER_GAP: f32 = 12.0;
+    pub const COMPOSER_FOOT_PAD: (f32, f32) = (S8, 12.0);
+    pub const COMPOSER_FOOT_GAP: (f32, f32) = (S4, S16);
+    /// A key said in a chip (`.k`, `↵ send`): its height and side padding. The mockup draws it at
+    /// 11 px; it is the meta size here, §16 having two.
+    pub const KEY_HINT_HEIGHT: f32 = 18.0;
+    pub const KEY_HINT_PAD_X: f32 = 5.0;
     /// The last column's cards shown before `27 more` (`atelier-board-calm`): it is quiet.
     pub const QUIET_COLUMN_SHOWN: usize = 8;
     /// Rows a list lays out beyond the visible ones, so a fast scroll never shows a gap.

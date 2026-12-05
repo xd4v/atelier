@@ -107,6 +107,22 @@ impl Render for Chrome {
     }
 }
 
+/// A key in a chip, beside what it does (`↵ send`, `atelier-review-comment`).
+pub fn key_hint(key: &'static str) -> Div {
+    div()
+        .h(px(KEY_HINT_HEIGHT))
+        .px(px(KEY_HINT_PAD_X))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border(px(HAIRLINE))
+        .border_color(colour::BORDER)
+        .rounded(px(RADIUS))
+        .text_size(px(text::META))
+        .text_color(colour::TEXT)
+        .child(key)
+}
+
 /// Where the native traffic lights sit: at the title bar's left padding, centred in its height.
 pub fn traffic_light_position() -> (f32, f32) {
     (TITLE_BAR_PAD_LEFT, (TITLE_BAR_HEIGHT - TRAFFIC_LIGHT) / 2.0)

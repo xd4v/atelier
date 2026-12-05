@@ -135,6 +135,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         PreviousField => Box::new(form::PreviousField),
         ConfirmDelete => Box::new(delete_sheet::ConfirmDelete),
         ShowDiff => Box::new(space_view::ShowDiff),
+        SendSelection => Box::new(diff_pane::SendSelection),
         GoTo => Box::new(workspace::GoTo),
         Vault1 => Box::new(workspace::SwitchVault1),
         Vault2 => Box::new(workspace::SwitchVault2),
