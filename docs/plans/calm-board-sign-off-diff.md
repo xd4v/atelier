@@ -2,7 +2,7 @@
 
 - **Status:** PLAN, waiting on David's calls below. Drawn by David's design agent, 5 December
   2026: `atelier-board-calm`, `atelier-sign-off` (replacing the M3.8 drawing),
-  `atelier-diff-all`, `atelier-diff-file`, `atelier-diff-palette`. This is M5.8, and the calm board
+  `atelier-diff-all`, `atelier-diff-file`, `atelier-diff-split`, `atelier-diff-palette`. This is M5.8, and the calm board
   comes with it.
 - **Why together:** the three screens are one path, from a card in review, to its sign-off, to its
   changes, and back with esc. They share the changes' data (files, counts, the diff) and its
@@ -38,8 +38,8 @@
    was `open diff`).
 3. **Hooks are named:** `1 · merge into main`, its command under it in the secondary tone, cut
    with `…`. See call 3.
-4. **The footer's sentence counts the hooks:** "Moves the task to done, runs the 2 hooks in order
-   and writes the summary to replace-esc-new.md."
+4. **The footer is the two buttons alone** (David, 5 December 2026: the sentence the drawing had,
+   "Moves the task to done, runs the 2 hooks…", is removed from it and from the app).
 5. **A decision can be quiet:** the third is in the secondary tone (`Leave the add-vault sheet as
    is, another task`). See call 6.
 
@@ -51,7 +51,11 @@
    with its counts (`image` for a binary one), the one shown on the hover ground; under them the
    keys: `↑ ↓ file`, `n p next change`, `esc back to sign off`.
 3. **At the right, each file as a card:** its header (folder, name, `3 of 5` when one file is
-   shown, counts) sticks as it scrolls; then **unified** lines, not side by side: the old and new
+   shown, counts) sticks as it scrolls; then **unified** lines (`atelier-diff-all`) or **split**
+   (`atelier-diff-split`), as you choose: `unified | split` under the file list, `s` to switch, the
+   choice kept per Mac (David, 5 December 2026: both). Split hides the sidebar for room, puts the
+   old side at the left and the new at the right, a run of removals beside the additions after
+   it, the shorter side hatched, a long line cut with `…`. Unified: the old and new
    line numbers, a `+` or `−`, the text. Added lines on `#191B22` in the primary tone; removed on
    `#141519`, their text `#767985`; unchanged in the secondary tone. Between hunks,
    `··· 57 unchanged lines` on `#111216`, a button: a click shows them.
@@ -69,7 +73,7 @@
    or a question stays blue on its card and counts as waiting (that is urgent); a task in review
    counts as to review, its card's dot idle; a turn over elsewhere, unseen, is no longer blue (the
    banner says it). §7 is amended to say so.
-2. **Where `testing` and `editing` come from.** Atelier sees an agent's shell commands, not its
+2. ~~**Where `testing` and `editing` come from.**~~ Decided (David, 5 December 2026), as recommended: Atelier sees an agent's shell commands, not its
    file edits. Recommended: `testing` while it runs a test runner (the rule the command log
    already has), `running` for another command, `thinking` with nothing running; `editing`
    waits, as it needs the agents' edit tools hooked (a change to their config, plan first). The
@@ -77,14 +81,13 @@
 3. **Where a hook's name comes from** (`merge into main`). Recommended: a comment at the end of
    its line in `board.yml` (`- git push  # push`): the file stays plain, nothing new to learn; a
    hook without one shows its command alone, as today.
-4. **Unified, not side by side.** The drawing is unified, where M5.8's brief said side by side.
-   Recommended: unified, as drawn: it fits a narrow window and reads like `git diff`.
+4. ~~**Unified, not side by side.**~~ Decided (David, 5 December 2026): both, drawn in
+   `atelier-diff-split`.
 5. **`27 more`.** Recommended: a click shows the whole column until you leave the board.
 6. **The quiet decision.** What makes a decision quiet: a decision not to do something? Recommended:
    none until there is a rule; all decisions in the primary tone.
-7. **`atelier-sign-off-failed`** is drawn in the old style. Recommended: build it as the new
-   sign-off with the M3.8 failed state (coral header, output tail, retry), and have it redrawn
-   only if it looks wrong.
+7. ~~**`atelier-sign-off-failed`**~~ Decided (David, 5 December 2026), as recommended: built as the
+   new sign-off with the M3.8 failed state (coral header, output tail, retry).
 
 ## How it is built, in order (red/green throughout)
 
@@ -102,7 +105,8 @@
    and join §16's list.
 4. **Sign-off, as drawn:** `checks`, the file rows (folder and name, `image`, selectable), `all
    files`, named hooks (after call 3), the sentence.
-5. **The diff view:** `Location::Changes(task, file)` (saved and restored like a sign-off, its
+5. **The diff view:** unified and split, one model of paired rows under both;
+   `Location::Changes(task, file)` (saved and restored like a sign-off, its
    sign-off behind it for back); only visible lines laid out, so a 5,000-line diff opens at once;
    sticky file headers; the keys; followed from M4.4's file events, never polled.
 6. **Its ways in:** a file row and `all files` on sign-off, ↵ on the selected row, and go to and
