@@ -23,7 +23,7 @@ use gpui::{
 use crate::add_vault::{AddVaultEvent, AddVaultSheet};
 use crate::board::{BoardView, DeleteColumn, DeleteTask, EditBoardFile, NewTaskIn, OpenTask, RenameColumn};
 use crate::delete_sheet::{DeleteChoice, DeleteSheet};
-use crate::keymap::Scope;
+use crate::keymap::{self, Scope};
 use crate::move_flow::{ConfirmHook, HookChoice, Moving, Stopped};
 use crate::new_task::{NewTaskSheet, SheetEvent};
 use crate::palette::{Choice, Mode, Palette, PaletteEvent};
@@ -345,12 +345,17 @@ impl Workspace {
                 cx.new(|cx| Palette::go_to(model, recent, window, cx))
             }
             Mode::Commands => {
-                // What works where the keyboard was, innermost first.
-                let scopes = match self.current() {
-                    Location::Board(_) => vec![Scope::Board, Scope::App],
-                    Location::Space(_) => vec![Scope::Diff, Scope::Terminal, Scope::Space, Scope::App],
-                    Location::BoardFile(_) => vec![Scope::App],
+                // What works where the keyboard was, innermost first (the task file's, a hook's
+                // output's); a board's or a space's wherever in it the keyboard is.
+                let mut scopes = keymap::scopes_where(&window.context_stack());
+                let here = match self.current() {
+                    Location::Board(_) => Some(Scope::Board),
+                    Location::Space(_) => Some(Scope::Space),
+                    Location::BoardFile(_) => None,
                 };
+                if let Some(here) = here.filter(|here| !scopes.contains(here)) {
+                    scopes.insert(scopes.len() - 1, here);
+                }
                 cx.new(|cx| Palette::commands(scopes, window, cx))
             }
             Mode::Search => {
@@ -2947,6 +2952,21 @@ mod tests {
         cx.simulate_keystrokes("enter");
         settle(cx);
         assert_eq!(task_file(cx), !shown, "the task file shown, or hidden");
+        // What works where the keyboard is: in the task file, its own commands.
+        if !task_file(cx) {
+            cx.simulate_keystrokes("cmd-shift-e");
+            settle(cx);
+        }
+        let view = workspace.read_with(cx, |w, cx| {
+            w.space(&task("drag-cards")).unwrap().read(cx).task_file().cloned().expect("the task file")
+        });
+        view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle(cx), cx));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.simulate_input("edit or preview");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert!(view.read_with(cx, |view, _| view.previewing()), "the task file's own command, offered and run there");
         cx.simulate_keystrokes("cmd-shift-p");
         settle(cx);
         cx.simulate_keystrokes("cmd-p");

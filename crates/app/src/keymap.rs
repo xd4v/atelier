@@ -136,6 +136,19 @@ pub enum Scope {
 }
 
 impl Scope {
+    pub const ALL: [Scope; 10] = [
+        Scope::App,
+        Scope::Board,
+        Scope::Space,
+        Scope::Terminal,
+        Scope::Form,
+        Scope::Dialog,
+        Scope::Palette,
+        Scope::Diff,
+        Scope::Check,
+        Scope::TaskFile,
+    ];
+
     /// The GPUI key context of a scope; the app scope works everywhere.
     pub fn context(self) -> Option<&'static str> {
         match self {
@@ -283,6 +296,21 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::PaletteClose, "escape", Scope::Palette),
 ];
 
+/// The scopes whose commands work where the keyboard is, innermost first, from the key contexts on
+/// the way to it (outermost first, as GPUI gives them); the app's last, always.
+pub fn scopes_where(contexts: &[gpui::KeyContext]) -> Vec<Scope> {
+    let named = |context: &gpui::KeyContext| {
+        Scope::ALL
+            .into_iter()
+            .filter(|scope| scope.context().is_some_and(|name| context.contains(name)))
+            .collect::<Vec<_>>()
+    };
+    let mut scopes: Vec<Scope> = contexts.iter().rev().flat_map(named).collect();
+    scopes.dedup();
+    scopes.push(Scope::App);
+    scopes
+}
+
 /// Commands with no key yet, run by name (⇧⌘P), and where they are offered.
 pub const KEYLESS: &[(Command, Scope)] = &[(Command::SyncNow, Scope::App)];
 
@@ -424,6 +452,7 @@ pub fn key_bindings(action: impl Fn(Command) -> Box<dyn Action>, cx: &App) -> Ve
 mod tests {
     use super::*;
     use Command::*;
+    use gpui::KeyContext;
 
     fn key(text: &'static str) -> Keystroke {
         Keystroke::parse(text).unwrap()
@@ -626,6 +655,19 @@ mod tests {
         assert_eq!(shown(NewTab), "\u{2318}T");
         assert_eq!(shown(OpenFile), "\u{2318}O");
         assert_eq!((shown(ShowTaskFile), shown(TogglePreview)), ("\u{21E7}\u{2318}E".into(), "\u{2318}E".into()));
+    }
+
+    #[test]
+    fn the_scopes_offered_are_those_on_the_way_to_the_keyboard_innermost_first() {
+        let contexts = |names: &[&str]| names.iter().map(|name| KeyContext::parse(name).unwrap()).collect::<Vec<_>>();
+        assert_eq!(
+            scopes_where(&contexts(&["Workspace", "Space", "TaskFile"])),
+            [Scope::TaskFile, Scope::Space, Scope::App],
+            "the task file's own, not the diff's"
+        );
+        assert_eq!(scopes_where(&contexts(&["Space", "Terminal"])), [Scope::Terminal, Scope::Space, Scope::App]);
+        assert_eq!(scopes_where(&contexts(&["Board"])), [Scope::Board, Scope::App]);
+        assert_eq!(scopes_where(&[]), [Scope::App], "the app's, wherever");
     }
 
     #[test]
