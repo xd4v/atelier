@@ -251,13 +251,14 @@ pub fn load_all(vault: &Path) -> (BTreeMap<TaskId, Checks>, Vec<String>) {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = |path: &Path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned());
-        match std::fs::read_dir(&path) {
-            Ok(inner) => {
+        // The listing says what each entry is: no look at a file to learn it is one.
+        match entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            true => {
                 let board = entry.file_name().to_string_lossy().into_owned();
-                let inner = inner.flatten().map(|file| file.path());
+                let inner = std::fs::read_dir(&path).into_iter().flatten().flatten().map(|file| file.path());
                 files.extend(inner.filter_map(|file| Some((file.clone(), format!("{board}/{}", name(&file)?)))));
             }
-            Err(_) => files.extend(name(&path).map(|name| (path, name))),
+            false => files.extend(name(&path).map(|name| (path, name))),
         }
     }
     for (path, name) in files {
