@@ -8,7 +8,7 @@ use std::{fmt, io};
 use crate::board::BoardConfig;
 use crate::fs::write_new;
 use crate::space::Preset;
-use crate::task::{EditError, FileError, Task, TaskId, Value, is_slug};
+use crate::task::{EditError, FileError, InvalidId, Task, TaskId, Value, is_slug};
 use crate::vault::{Board, Vault};
 
 #[derive(Debug)]
@@ -267,6 +267,10 @@ pub fn check_task(root: &Path, vault: &Vault, new: &NewTask<'_>) -> Result<Ready
     let id = match new.id {
         Some(raw) => {
             let id = TaskId::parse(raw).map_err(|e| OpError::Invalid(e.to_string()))?;
+            // `infra/README` is how the vault tells two files apart, not a file's name.
+            if id.name() != id.as_str() {
+                return Err(OpError::Invalid(InvalidId(raw.to_string()).to_string()));
+            }
             if vault.is_taken(id.as_str()) {
                 let boards: Vec<&str> = vault.boards().filter(|b| b.task(&id).is_some()).map(|b| b.name()).collect();
                 return Err(OpError::Invalid(format!("`{id}` is already a task in {}", boards.join(", "))));

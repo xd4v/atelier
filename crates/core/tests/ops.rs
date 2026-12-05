@@ -72,6 +72,10 @@ fn create_task_takes_an_id_status_and_spec_and_refuses_what_does_not_fit() {
     assert!(invalid(ops::create_task(&dir.0, &vault, &bad_status)).contains("todo, doing, done"));
     let bad_id = NewTask { id: Some(".hidden"), ..new_task("core", "T") };
     assert!(invalid(ops::create_task(&dir.0, &vault, &bad_id)).contains("not starting with `.`"));
+    // A board and a name is how a vault tells two files apart, not a name a new file can have.
+    let qualified = NewTask { id: Some("other/name"), ..new_task("core", "T") };
+    assert!(invalid(ops::create_task(&dir.0, &vault, &qualified)).contains("without `/`"));
+    assert!(!dir.0.join("boards/core/name.md").exists(), "nothing written");
 }
 
 #[test]
