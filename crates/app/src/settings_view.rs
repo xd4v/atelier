@@ -417,6 +417,56 @@ fn hook_lines(lines: Vec<(String, String)>) -> Div {
     div().flex().flex_col().gap(px(layout::HOOK_LINE_GAP)).text_size(px(text::META)).children(lines)
 }
 
+/// A switch of Settings › Boards: what it says, and the setting it shows and flips.
+struct Switch {
+    id: &'static str,
+    title: &'static str,
+    note: Option<&'static str>,
+    on: fn(&Boards) -> bool,
+    flip: fn(&mut Boards),
+}
+
+/// Settings › Boards, section by section (`atelier-settings-boards`).
+const BOARDS: [(&str, &[Switch]); 2] = [
+    (
+        "status changes",
+        &[
+            Switch {
+                id: "confirm-hooks",
+                title: "Confirm before hooks run",
+                note: Some(
+                    "Lists the hooks a move will run and asks first. Off: they just run. A failing hook still stops \
+                     the move.",
+                ),
+                on: |boards| boards.confirm_hooks,
+                flip: |boards| boards.confirm_hooks = !boards.confirm_hooks,
+            },
+            Switch {
+                id: "open-layout",
+                title: "Open the column\u{2019}s layout when a task arrives",
+                note: Some(
+                    "Review opens the task file and the diff side by side. Set per column from its \u{b7}\u{b7}\u{b7} menu.",
+                ),
+                on: |boards| boards.open_layout,
+                flip: |boards| boards.open_layout = !boards.open_layout,
+            },
+        ],
+    ),
+    (
+        "task file",
+        &[Switch {
+            id: "ask-implementation",
+            title: "Ask the agent to write ## Implementation",
+            note: Some(
+                "Atelier passes the task file\u{2019}s path when it starts an agent, with one line: rewrite ## \
+                 Implementation when you stop.",
+            ),
+            on: |boards| boards.ask_implementation,
+            flip: |boards| boards.ask_implementation = !boards.ask_implementation,
+        }],
+    ),
+];
+
 /// A section's heading, over a hairline.
 fn heading(words: &'static str) -> Div {
     div()
@@ -481,22 +531,26 @@ impl SettingsView {
     /// Settings › Boards: each switch changes its setting at once, for the next move or agent.
     fn boards_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let boards = crate::prefs::boards(cx);
-        let flip = |change: fn(&mut Boards)| {
-            cx.listener(move |_, _, _, cx| {
-                let mut boards = crate::prefs::boards(cx);
-                change(&mut boards);
-                crate::prefs::set_boards(boards, cx);
+        let mut sections: Vec<Div> = BOARDS
+            .iter()
+            .map(|(name, switches)| {
+                let switches = switches.iter().map(|switch_| {
+                    let flip = switch_.flip;
+                    setting(switch_.id, switch_.title, switch_.note, switch((switch_.on)(&boards))).on_click(
+                        cx.listener(move |_, _, _, cx| {
+                            let mut boards = crate::prefs::boards(cx);
+                            flip(&mut boards);
+                            crate::prefs::set_boards(boards, cx);
+                        }),
+                    )
+                });
+                div().flex().flex_col().child(heading(name)).children(switches)
             })
-        };
-        let confirm = setting(
-            "confirm-hooks",
-            "Confirm before hooks run",
-            Some("Lists the hooks a move will run and asks first. Off: they just run. A failing hook still stops the move."),
-            switch(boards.confirm_hooks),
-        )
-        .on_click(flip(|boards| boards.confirm_hooks = !boards.confirm_hooks));
-        let trouble = crate::prefs::trouble(cx).map(|why| meta(why, colour::FAILED));
-        vec![div().flex().flex_col().child(heading("status changes")).child(confirm).children(trouble)]
+            .collect();
+        if let Some(why) = crate::prefs::trouble(cx) {
+            sections.push(meta(why, colour::FAILED));
+        }
+        sections
     }
 
     fn agents_page(&self, cx: &mut Context<Self>) -> Div {
@@ -686,6 +740,30 @@ esac
         click(cx, "setting-confirm-hooks");
         assert!(kept(&file, true, cx), "and back");
         assert_eq!(atelier_core::settings::load(&file).unwrap().vaults.len(), 1, "the vaults kept too");
+    }
+
+    #[gpui::test]
+    fn each_switch_changes_its_own_setting_and_only_it(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let home = TempDir::new();
+        cx.update(|cx| crate::prefs::know(Default::default(), None, cx));
+        let setup = setup(&home);
+        let (_view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        click(cx, "settings-page-boards");
+        let off = |change: fn(&mut Boards)| {
+            let mut boards = Boards::default();
+            change(&mut boards);
+            boards
+        };
+        for (selector, after) in [
+            ("setting-confirm-hooks", off(|boards| boards.confirm_hooks = false)),
+            ("setting-open-layout", off(|boards| boards.open_layout = false)),
+            ("setting-ask-implementation", off(|boards| boards.ask_implementation = false)),
+        ] {
+            cx.update(|_, cx| crate::prefs::know(Default::default(), None, cx));
+            click(cx, selector);
+            assert_eq!(cx.update(|_, cx| crate::prefs::boards(cx)), after, "{selector}");
+        }
     }
 
     #[gpui::test]

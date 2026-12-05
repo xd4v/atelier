@@ -79,7 +79,7 @@ mod tests {
     use gpui::TestAppContext;
 
     fn confirming(on: bool) -> Boards {
-        Boards { confirm_hooks: on }
+        Boards { confirm_hooks: on, ..Boards::default() }
     }
 
     #[gpui::test]

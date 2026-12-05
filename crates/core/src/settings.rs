@@ -37,11 +37,15 @@ pub struct Settings {
 pub struct Boards {
     /// A move lists the hooks it will run and asks first, each until trusted; off, they just run.
     pub confirm_hooks: bool,
+    /// A task arriving in a column with a layout is laid out so (revamp item 4).
+    pub open_layout: bool,
+    /// An agent started on a task is asked to rewrite its `## Implementation` when it stops.
+    pub ask_implementation: bool,
 }
 
 impl Default for Boards {
     fn default() -> Boards {
-        Boards { confirm_hooks: true }
+        Boards { confirm_hooks: true, open_layout: true, ask_implementation: true }
     }
 }
 
@@ -112,11 +116,19 @@ impl Boards {
     fn read(json: &Json) -> Boards {
         let flag = |key: &str, default: bool| json.get(key).and_then(Json::as_bool).unwrap_or(default);
         let defaults = Boards::default();
-        Boards { confirm_hooks: flag("confirm_hooks", defaults.confirm_hooks) }
+        Boards {
+            confirm_hooks: flag("confirm_hooks", defaults.confirm_hooks),
+            open_layout: flag("open_layout", defaults.open_layout),
+            ask_implementation: flag("ask_implementation", defaults.ask_implementation),
+        }
     }
 
     fn to_json(self) -> Json {
-        Json::object([("confirm_hooks", Json::Bool(self.confirm_hooks))])
+        Json::object([
+            ("confirm_hooks", Json::Bool(self.confirm_hooks)),
+            ("open_layout", Json::Bool(self.open_layout)),
+            ("ask_implementation", Json::Bool(self.ask_implementation)),
+        ])
     }
 }
 
@@ -270,10 +282,14 @@ mod tests {
         let path = dir.join("settings.json");
         assert!(Boards::default().confirm_hooks, "asks, until you say not to");
         remember(&path, Path::new("/a/personal"), None).unwrap();
-        set_boards(&path, Boards { confirm_hooks: false }).unwrap();
+        let off = Boards { confirm_hooks: false, open_layout: false, ask_implementation: false };
+        set_boards(&path, off).unwrap();
         remember(&path, Path::new("/b/oss"), None).unwrap();
         let settings = load(&path).unwrap();
-        assert!(!settings.boards.confirm_hooks, "kept by a vault remembered after");
+        assert_eq!(settings.boards, off, "kept by a vault remembered after");
+        let on = Boards { confirm_hooks: false, ..Boards::default() };
+        set_boards(&path, on).unwrap();
+        assert_eq!(load(&path).unwrap().boards, on, "each its own");
         assert_eq!(settings.vaults.len(), 2, "and the vaults by the boards set");
         for odd in
             [r#"{"schema":2}"#, r#"{"schema":2,"boards":"yes"}"#, r#"{"schema":2,"boards":{"confirm_hooks":"no"}}"#]

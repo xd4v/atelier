@@ -631,6 +631,9 @@ impl Workspace {
     /// it is open, else when it next opens (its space file asked, off the UI thread; one that
     /// cannot be is said).
     fn lay_out_arrived(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::prefs::boards(cx).open_layout {
+            return;
+        }
         let vault = self.model.read(cx).vault();
         let Some(preset) = vault.board(&entered.board).and_then(|board| board.config().layout_of(&entered.status))
         else {
@@ -2581,7 +2584,7 @@ mod tests {
             ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
         ]);
         let (workspace, cx) = workspace(cx, &vault, None);
-        let boards = atelier_core::settings::Boards { confirm_hooks: false };
+        let boards = atelier_core::settings::Boards { confirm_hooks: false, ..Default::default() };
         cx.update(|_, cx| crate::prefs::know(boards, None, cx));
         std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n").unwrap();
         assert!(until(cx, &|cx| vault.0.join("ran-done").exists() || asked(&workspace, cx).is_some()));
@@ -2833,6 +2836,26 @@ mod tests {
                 .is_ok_and(|raw| raw.contains("todo: agent-task"))
         });
         assert!(written, "{:?}", std::fs::read_to_string(vault.0.join("boards/b/board.yml")));
+    }
+
+    #[gpui::test]
+    fn with_layouts_off_in_settings_a_task_arriving_is_left_as_it_was(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let boards = atelier_core::settings::Boards { open_layout: false, ..Default::default() };
+        cx.update(|_, cx| crate::prefs::know(boards, None, cx));
+        let model = workspace.read_with(cx, |w, _| w.model.clone());
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).is_some())));
+        model.update(cx, |model, cx| model.move_task(&task("drag-cards"), "review", cx));
+        model.update(cx, |model, cx| model.move_task(&task("export-md"), "review", cx));
+        assert!(until(cx, &|_| read(&vault, "boards/b/export-md.md").contains("status: review")));
+        for _ in 0..20 {
+            settle(cx);
+        }
+        let space = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned().unwrap());
+        assert!(space.read_with(cx, |space, _| space.diff_pane().is_none()), "its open space left as it was");
+        let saved = atelier_core::space_file::load(&vault.0, &task("export-md")).unwrap();
+        assert!(saved.is_none_or(|saved| saved.arrange.is_none()), "nor asked of its space file");
     }
 
     #[gpui::test]

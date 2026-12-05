@@ -1442,11 +1442,12 @@ impl SpaceView {
     }
 
     /// Types `harness`'s command into `pane`'s shell: in a task's space, started on the task's file
-    /// and asked to rewrite its `## Implementation` when it stops (decisions.md §3).
+    /// and asked to rewrite its `## Implementation` when it stops, unless Settings › Boards says not
+    /// to (decisions.md §3).
     fn start_agent(&self, pane: PaneId, harness: Harness, cx: &mut Context<Self>) {
-        // Asked always until Settings › Boards can turn it off (revamp item 12).
+        let ask = crate::prefs::boards(cx).ask_implementation;
         let command = match self.task {
-            Some(_) => harness.start(&atelier_core::agents::start_prompt(true)),
+            Some(_) => harness.start(&atelier_core::agents::start_prompt(ask)),
             None => harness.name().to_string(),
         };
         if let Some(terminal) = self.panes.get(&pane) {
@@ -2573,6 +2574,27 @@ mod tests {
         }
         let screen: String = screen_of(&terminal, cx).lines().map(str::trim_end).collect();
         assert!(screen.contains("claude \"Your task is in $(atl task path). When you stop"), "{screen}");
+    }
+
+    #[gpui::test]
+    fn with_asking_off_in_settings_an_agent_starts_on_its_file_alone(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        all_installed(cx);
+        let boards = atelier_core::settings::Boards { ask_implementation: false, ..Default::default() };
+        cx.update(|_, cx| crate::prefs::know(boards, None, cx));
+        cx.simulate_keystrokes("alt-cmd-t");
+        settle(cx);
+        let tab = focused(&space, cx);
+        let terminal = space.read_with(cx, |space, _| space.panes[&PaneId(tab)].clone());
+        for _ in 0..100 {
+            if screen_of(&terminal, cx).contains("path)\"") {
+                break;
+            }
+            settle(cx);
+        }
+        let screen: String = screen_of(&terminal, cx).lines().map(str::trim_end).collect();
+        assert!(screen.contains("claude \"$(atl task path)\""), "{screen}");
     }
 
     /// Presses on a tab, drags it to `to` in a few moves, and lets go there (or not, if `escape`
