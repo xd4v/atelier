@@ -64,19 +64,17 @@ created: 2026-12-01
 # Fix token refresh race
 
 ## Spec
-Requirements and acceptance criteria.
+Requirements and acceptance criteria, written by you.
 
-## Work log
-Summary written by an agent at sign-off (§9).
+## Implementation
+Rewritten by the agent each time it stops: what the work is now, not a log of it (git keeps
+the earlier versions). It ends with a "Read in this order" list of files.
 
-## Decisions
-- 2026-12-02: chose X over Y because …
-
-## Commands
-Written by Atelier at sign-off (§8). Fixed structure.
-- `cargo test` · ok · 41 passed
-- `sqlx migrate run` · ok
+## Open questions
+From the agent to you; optional.
 ```
+
+- **The task file holds the work record** (David, 5 December 2026; `docs/plans/simplify-revamp.md`, item 1). A new task is made with these three headings, `## Implementation` holding `<!-- the agent rewrites this when it stops -->` until then (drawn quiet, `atelier-space`). Everything about a task lives in one file, versioned and readable outside Atelier. `## Decisions` is no longer in the template: add it to your own if you want it. Until the sign-off goes (item 3), signing off still writes `## Work log` and `## Commands` at the end of the file.
 
 ### Identity and title
 - **The id is the filename** (`fix-auth`), and there is no `id:` key: one source of truth. It names everything outside the file: the branch `task/<id>`, the task folder, `TASK_ID`, the `Task-Id:` trailer, `atl` and MCP calls.

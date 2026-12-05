@@ -74,6 +74,9 @@ impl fmt::Display for FileError {
 
 impl std::error::Error for FileError {}
 
+/// What a new task's `## Implementation` holds until its agent writes it.
+pub const IMPLEMENTATION_HINT: &str = "<!-- the agent rewrites this when it stops -->";
+
 impl Task {
     pub fn from_raw(raw: &str) -> Result<Task, ParseError> {
         let frontmatter = frontmatter::parse(raw)?;
@@ -81,7 +84,9 @@ impl Task {
         Ok(Task { raw: raw.to_string(), frontmatter, body })
     }
 
-    /// The contents of a new task file: its status and creation date, its title, its spec.
+    /// The contents of a new task file: its status and creation date, its title, its spec, then
+    /// the sections its agent writes: `## Implementation`, rewritten each time it stops, and
+    /// `## Open questions`, for you (decisions.md §3).
     pub fn template(title: &str, status: &str, created: &str, spec: &str) -> Result<String, EditError> {
         let title = folded(title, "a title")?;
         let status = Value::Text(one_line(status, "a status")?.to_string()).to_inline();
@@ -90,7 +95,10 @@ impl Task {
         }
         let spec = spec.trim_end();
         let spec = if spec.is_empty() { String::new() } else { format!("{spec}\n") };
-        Ok(format!("---\nstatus: {status}\ncreated: {created}\n---\n\n# {title}\n\n## Spec\n{spec}"))
+        Ok(format!(
+            "---\nstatus: {status}\ncreated: {created}\n---\n\n# {title}\n\n## Spec\n{spec}\n\
+             ## Implementation\n{IMPLEMENTATION_HINT}\n\n## Open questions\n"
+        ))
     }
 
     pub fn load(path: &Path) -> Result<Task, FileError> {
@@ -408,7 +416,8 @@ Requirements.
         let raw = Task::template("  Undo for\ntask moves ", "todo", "2026-12-02", "Moves can be undone.\n").unwrap();
         assert_eq!(
             raw,
-            "---\nstatus: todo\ncreated: 2026-12-02\n---\n\n# Undo for task moves\n\n## Spec\nMoves can be undone.\n"
+            "---\nstatus: todo\ncreated: 2026-12-02\n---\n\n# Undo for task moves\n\n## Spec\nMoves can be undone.\n\n\
+             ## Implementation\n<!-- the agent rewrites this when it stops -->\n\n## Open questions\n"
         );
         let task = Task::from_raw(&raw).unwrap();
         assert_eq!(
@@ -417,7 +426,11 @@ Requirements.
         );
 
         let bare = Task::template("T", "no", "2026-12-02", "").unwrap();
-        assert_eq!(bare, "---\nstatus: \"no\"\ncreated: 2026-12-02\n---\n\n# T\n\n## Spec\n");
+        assert!(
+            bare.starts_with("---\nstatus: \"no\"\ncreated: 2026-12-02\n---\n\n# T\n\n## Spec\n\n## Implementation\n"),
+            "{bare}"
+        );
+        assert!(!bare.contains("## Decisions"), "Decisions is yours to add to your own template");
         assert!(Task::template(" ", "todo", "2026-12-02", "").is_err());
         assert!(Task::template("T", "todo", "02/12/2026", "").is_err());
     }

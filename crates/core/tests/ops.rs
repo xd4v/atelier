@@ -63,7 +63,7 @@ fn create_task_takes_an_id_status_and_spec_and_refuses_what_does_not_fit() {
     let spec = NewTask { id: Some("m0-4"), status: Some("doing"), spec: "Ship `atl`.", ..new_task("core", "M0.4 atl") };
     let (_, path) = ops::create_task(&dir.0, &vault, &spec).unwrap();
     let task = Task::load(&path).unwrap();
-    assert_eq!((task.status(), task.section(Section::Spec)), (Some("doing"), Some("Ship `atl`.\n")));
+    assert_eq!((task.status(), task.section(Section::Spec).map(str::trim_end)), (Some("doing"), Some("Ship `atl`.")));
 
     assert!(invalid(ops::create_task(&dir.0, &vault, &new_task("nope", "T"))).contains("nope"));
     let taken = NewTask { id: Some("undo-task-moves"), ..new_task("core", "T") };

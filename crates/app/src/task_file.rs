@@ -32,12 +32,12 @@ pub enum Tone {
     Secondary,
 }
 
-/// The file's tones, line by line, as byte ranges covering all of it: the frontmatter and the
-/// `## Decisions` entries are quiet (records), headings and body are text, as the mockup draws
-/// them.
+/// The file's tones, line by line, as byte ranges covering all of it: the frontmatter and a line
+/// that is a comment alone (the template's `<!-- the agent rewrites this when it stops -->`) are
+/// quiet, headings and body are text, as `atelier-space` draws them.
 pub fn tones(text: &str) -> Vec<(Range<usize>, Tone)> {
     let mut tones: Vec<(Range<usize>, Tone)> = Vec::new();
-    let (mut at, mut frontmatter, mut decisions) = (0, false, false);
+    let (mut at, mut frontmatter) = (0, false);
     for (index, line) in text.split_inclusive('\n').enumerate() {
         let bare = line.trim_end();
         let tone = if index == 0 && bare == "---" {
@@ -46,10 +46,7 @@ pub fn tones(text: &str) -> Vec<(Range<usize>, Tone)> {
         } else if frontmatter {
             frontmatter = bare != "---";
             Tone::Secondary
-        } else if bare.starts_with('#') {
-            decisions = bare.trim_start_matches('#').trim() == "Decisions";
-            Tone::Primary
-        } else if decisions {
+        } else if bare.trim_start().starts_with("<!--") && bare.ends_with("-->") {
             Tone::Secondary
         } else {
             Tone::Primary
@@ -530,7 +527,7 @@ mod tests {
     use super::*;
     use atelier_core::merge::apply_edits;
 
-    const FILE: &str = "---\nstatus: todo\n---\n\n# Fix auth\n\n## Spec\nRefresh tokens.\n\n## Decisions\n- 12-01: on drop\n\n## Notes\nmore\n";
+    const FILE: &str = "---\nstatus: todo\n---\n\n# Fix auth\n\n## Spec\nRefresh tokens.\n\n## Implementation\n<!-- the agent rewrites this when it stops -->\nnot <!-- here -->\n\n## Decisions\n- 12-01: on drop\n";
 
     fn tone_of(text: &str, needle: &str) -> Tone {
         let at = text.find(needle).unwrap();
@@ -538,13 +535,13 @@ mod tests {
     }
 
     #[test]
-    fn records_are_quiet_and_the_rest_is_text() {
+    fn frontmatter_and_hints_are_quiet_and_the_rest_is_text() {
         assert_eq!(tone_of(FILE, "status: todo"), Tone::Secondary, "frontmatter");
         assert_eq!(tone_of(FILE, "---\n\n#"), Tone::Secondary, "its closing line");
         assert_eq!(tone_of(FILE, "# Fix auth"), Tone::Primary);
-        assert_eq!(tone_of(FILE, "## Decisions"), Tone::Primary, "the heading itself");
-        assert_eq!(tone_of(FILE, "- 12-01"), Tone::Secondary, "a decision");
-        assert_eq!(tone_of(FILE, "more"), Tone::Primary, "past the next heading");
+        assert_eq!(tone_of(FILE, "<!-- the agent"), Tone::Secondary, "a comment on a line of its own");
+        assert_eq!(tone_of(FILE, "not <!--"), Tone::Primary, "a comment inside a line is the line's");
+        assert_eq!(tone_of(FILE, "- 12-01"), Tone::Primary, "a section is text, Decisions too");
         let covered: usize = tones(FILE).iter().map(|(range, _)| range.len()).sum();
         assert_eq!(covered, FILE.len(), "every byte has a tone");
         assert_eq!(tones("no frontmatter\n---\n"), [(0..19, Tone::Primary)], "--- only opens frontmatter on line one");
