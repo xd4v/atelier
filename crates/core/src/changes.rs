@@ -79,6 +79,13 @@ pub fn added_lines(mut file: impl std::io::Read) -> std::io::Result<Option<u64>>
 /// How far into a file git looks for a NUL to call it binary.
 const BINARY_SNIFF: usize = 8000;
 
+/// Whether `path` names a picture (`.png`, `.jpg`…): a binary file said as an image.
+pub fn is_picture(path: &str) -> bool {
+    const PICTURES: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "tiff", "heic"];
+    let extension = path.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase());
+    extension.is_some_and(|extension| PICTURES.contains(&extension.as_str()))
+}
+
 /// A change's counts as the screen says them: `+96 −4`, `+61`, `binary`.
 pub fn counts_words(added: Option<u64>, removed: Option<u64>) -> String {
     let (Some(added), Some(removed)) = (added, removed) else { return "binary".into() };

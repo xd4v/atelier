@@ -332,6 +332,109 @@ fn walk(file: &FileDiff) -> Vec<Walk<'_>> {
     walked
 }
 
+/// What the changes view lays out, top to bottom: each file's card (its header, then its rows or
+/// what it says instead), a gap between cards. `file` indexes the files given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Item {
+    Header(usize),
+    Line(usize, Row),
+    Pair(usize, SplitRow),
+    /// What a file says in place of its lines: `an image: not shown`.
+    Said(usize, String),
+    Gap,
+}
+
+/// The items for `files`, unified or `split`, every file or `only` one; a fold `opened` (by its
+/// file and where it starts on the new side) shows its lines, read from the file as it is now.
+pub fn items(
+    files: &[FileDiff],
+    split: bool,
+    only: Option<usize>,
+    opened: &dyn Fn(usize, u32) -> Option<std::sync::Arc<Vec<String>>>,
+) -> Vec<Item> {
+    let shown: Vec<usize> = match only {
+        Some(one) => (one < files.len()).then_some(one).into_iter().collect(),
+        None => (0..files.len()).collect(),
+    };
+    let mut items = Vec::new();
+    for (n, at) in shown.into_iter().enumerate() {
+        let file = &files[at];
+        if n > 0 {
+            items.push(Item::Gap);
+        }
+        items.push(Item::Header(at));
+        if let Some(words) = said(file) {
+            items.push(Item::Said(at, words));
+            continue;
+        }
+        // A fold opened: its unchanged lines, numbered on both sides, from the file now.
+        let unfolded = |hidden: u32, old_from: u32, new_from: u32| -> Option<Vec<Line>> {
+            let text = opened(at, new_from)?;
+            let line = |k: u32| Line {
+                kind: Kind::Context,
+                old: Some(old_from + k),
+                new: Some(new_from + k),
+                text: text.get((new_from + k - 1) as usize).cloned().unwrap_or_default(),
+            };
+            Some((0..hidden).map(line).collect())
+        };
+        if split {
+            for row in split_rows(file) {
+                match row {
+                    SplitRow::Fold { hidden, old_from, new_from } => match unfolded(hidden, old_from, new_from) {
+                        Some(lines) => items.extend(
+                            lines
+                                .into_iter()
+                                .map(|line| Item::Pair(at, SplitRow::Pair(Some(line.clone()), Some(line)))),
+                        ),
+                        None => items.push(Item::Pair(at, row)),
+                    },
+                    row => items.push(Item::Pair(at, row)),
+                }
+            }
+        } else {
+            for row in rows(file) {
+                match row {
+                    Row::Fold { hidden, old_from, new_from } => match unfolded(hidden, old_from, new_from) {
+                        Some(lines) => items.extend(lines.into_iter().map(|line| Item::Line(at, Row::Line(line)))),
+                        None => items.push(Item::Line(at, row)),
+                    },
+                    row => items.push(Item::Line(at, row)),
+                }
+            }
+        }
+    }
+    items
+}
+
+/// What a file says in place of its lines, when it has none to show.
+pub fn said(file: &FileDiff) -> Option<String> {
+    match () {
+        _ if file.binary && crate::changes::is_picture(&file.path) => Some("an image: not shown".into()),
+        _ if file.binary => Some("binary: not shown".into()),
+        _ if file.large => Some("too many lines changed to show here".into()),
+        _ => match (&file.status, file.hunks.is_empty()) {
+            (Status::Renamed(from), true) => Some(format!("renamed from {from}, its lines unchanged")),
+            _ => None,
+        },
+    }
+}
+
+/// Where each file's card starts among `items`, and where each change does (a run of added or
+/// removed lines): where ↑ ↓ and n p go.
+pub fn starts(items: &[Item]) -> (Vec<usize>, Vec<usize>) {
+    let changed = |item: &Item| match item {
+        Item::Line(_, Row::Line(line)) => line.kind != Kind::Context,
+        Item::Pair(_, SplitRow::Pair(old, new)) => {
+            [old, new].iter().any(|side| side.as_ref().is_some_and(|line| line.kind != Kind::Context))
+        }
+        _ => false,
+    };
+    let cards = items.iter().enumerate().filter(|(_, item)| matches!(item, Item::Header(_))).map(|(at, _)| at);
+    let changes = (0..items.len()).filter(|&at| changed(&items[at]) && (at == 0 || !changed(&items[at - 1])));
+    (cards.collect(), changes.collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,6 +544,51 @@ index 6666666..0000000
         let mut deleted = parse(DIFF).remove(3);
         deleted.new_lines = Some(0);
         assert!(!super::rows(&deleted).iter().any(|row| matches!(row, Row::Fold { .. })), "nothing hidden");
+    }
+
+    #[test]
+    fn the_view_lays_out_each_file_s_card_one_or_all_unified_or_split() {
+        let files = parse(DIFF);
+        let none = |_: usize, _: u32| None;
+        let all = items(&files, false, None, &none);
+        assert_eq!(all[0], Item::Header(0));
+        assert_eq!(all.iter().filter(|item| matches!(item, Item::Header(_))).count(), 4);
+        assert_eq!(all.iter().filter(|item| **item == Item::Gap).count(), 3, "between cards");
+        assert!(all.contains(&Item::Said(1, "an image: not shown".into())));
+        let one = items(&files, true, Some(3), &none);
+        assert_eq!(one[0], Item::Header(3));
+        assert!(one[1..].iter().all(|item| matches!(item, Item::Pair(3, _))), "the one file, split");
+        let (cards, changes) = starts(&all);
+        assert_eq!(cards.len(), 4);
+        assert_eq!(cards[0], 0);
+        // new_task.rs's two changes, the rename's, the deletion's.
+        assert_eq!(changes.len(), 4, "{changes:?}");
+        assert!(matches!(all[changes[0]], Item::Line(0, Row::Line(Line { kind: Kind::Removed, .. }))));
+    }
+
+    #[test]
+    fn a_fold_opened_shows_its_lines_from_the_file_as_it_is() {
+        let mut files = vec![parse(DIFF).remove(0)];
+        files[0].new_lines = Some(30);
+        let text: std::sync::Arc<Vec<String>> = std::sync::Arc::new((1..=30).map(|n| format!("line {n}")).collect());
+        let opened = |file: usize, new_from: u32| (file == 0 && new_from == 8).then(|| text.clone());
+        let shown = items(&files, false, None, &opened);
+        let lines: Vec<&Row> = shown
+            .iter()
+            .filter_map(|item| match item {
+                Item::Line(0, row) => Some(row),
+                _ => None,
+            })
+            .collect();
+        assert!(lines.contains(&&Row::Line(Line {
+            kind: Kind::Context,
+            old: Some(7),
+            new: Some(8),
+            text: "line 8".into()
+        })));
+        assert!(!lines.iter().any(|row| matches!(row, Row::Fold { new_from: 8, .. })), "opened: no longer folded");
+        assert!(lines.iter().any(|row| matches!(row, Row::Fold { new_from: 1, .. })), "the others still are");
+        assert_eq!(said(&wholly_added("a.png", "")), None, "an empty file says nothing in place of lines");
     }
 
     #[test]

@@ -90,11 +90,8 @@ pub fn file_parts(path: &str) -> (&str, &str) {
 /// What a changed file's row says at its right: its counts (`+12 −1`), `image` for a picture
 /// git counts as binary, `binary` for anything else it does.
 pub fn file_words(file: &crate::changes::FileChange) -> String {
-    const PICTURES: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "tiff", "heic"];
     if file.added.is_none() || file.removed.is_none() {
-        let extension = file.path.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase());
-        let picture = extension.is_some_and(|extension| PICTURES.contains(&extension.as_str()));
-        return if picture { "image".into() } else { "binary".into() };
+        return if crate::changes::is_picture(&file.path) { "image".into() } else { "binary".into() };
     }
     crate::changes::counts_words(file.added, file.removed)
 }
