@@ -1092,7 +1092,7 @@ fn row(
 fn row_body(row: &RowView, face: Face, reduce_motion: bool) -> impl IntoElement {
     let id = row.id.to_string();
     let state = DotState::from(row.state);
-    let quiet = face.quiet || row.state == RowState::Signed;
+    let quiet = face.quiet || row.state == RowState::Done;
     let title_colour = if quiet { colour::TEXT_SECONDARY } else { colour::TEXT };
     let (title_selector, meta_selector, doing_selector) =
         (format!("row-title-{id}"), format!("row-meta-{id}"), format!("row-doing-{id}"));
@@ -1522,6 +1522,7 @@ mod tests {
         model.update(cx, |model, cx| model.set_checks(&TaskId::parse("pane-layout").unwrap(), checks, cx));
         drawn(cx);
         assert!(cx.debug_bounds("row-failed-pane-layout").is_some(), "\u{d7} cargo test failed");
+        assert!(cx.debug_bounds("row-dot-pane-layout-failed").is_some(), "check failed: a coral dot");
         let (meta, summary) = (bounds(cx, "row-meta-pane-layout"), bounds(cx, "row-summary-pane-layout"));
         assert!(summary.top() >= meta.bottom(), "the sentence under its meta");
         assert!(cx.debug_bounds("row-summary-drag-cards").is_none(), "only in review");

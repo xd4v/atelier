@@ -16,8 +16,9 @@ pub struct ColumnView {
     pub rows: Vec<RowView>,
 }
 
-/// How a task's dot reads: its agents' state while any shows (working, waiting on you), else
-/// quiet: idle, or signed in the last column. One rule for every column.
+/// How a task's dot reads (`atelier-task-states`): its agents' state while any shows (working,
+/// waiting on you), else a check that failed (coral), else quiet: idle, or done in the last
+/// column. One rule for every column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowState {
     Idle,
@@ -25,8 +26,10 @@ pub enum RowState {
     Working,
     /// An agent waits on you.
     Waiting,
-    /// In the last column: it goes quiet.
-    Signed,
+    /// In the last column: done, it goes quiet.
+    Done,
+    /// A check failed in its column: a hook stopped a move (coral).
+    Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,7 +85,7 @@ pub fn columns(
         let reviewing = board.config().layout_of(column) == Some(crate::space::Preset::Review);
         // Its agents first: they are live. Without, the column says.
         let working = agents.of_task(&task.id);
-        let state = state(working.lit(), index == last);
+
         // What is doing in it, most yours first: an agent waiting on you or a turn over not seen,
         // or several agents, say themselves; else a command running (`testing` for a test run);
         // else an agent at work thinks. Nothing doing: when it last changed.
@@ -113,9 +116,14 @@ pub fn columns(
             Some((words, false)) => (Some(words), None),
             None => (None, None),
         };
+        let state = state(working.lit(), failed_check.is_some(), index == last);
         let age = match doing {
             Some(_) => None,
-            None => task.modified.map(|since| date::ago(now.duration_since(since).unwrap_or_default())),
+            None => task.modified.map(|since| {
+                let ago = date::ago(now.duration_since(since).unwrap_or_default());
+                // Done, and when (`done 2d ago`).
+                if index == last { format!("done {ago}") } else { ago }
+            }),
         };
         columns[index].rows.push(RowView {
             id: task.id.clone(),
@@ -151,13 +159,14 @@ pub fn in_review(column: &str) -> bool {
     column == "review"
 }
 
-/// A task's dot, wherever it shows (its row, go to): its agents' while any shows, else quiet,
-/// signed in the last column.
-pub fn state(lit: Option<Lit>, in_last_column: bool) -> RowState {
+/// A task's dot, wherever it shows (its row, go to): its agents' while any shows; else coral while
+/// a check failed in its column; else quiet, done in the last column.
+pub fn state(lit: Option<Lit>, check_failed: bool, in_last_column: bool) -> RowState {
     match lit {
         Some(Lit::Working) => RowState::Working,
         Some(Lit::Waiting) => RowState::Waiting,
-        None if in_last_column => RowState::Signed,
+        None if check_failed => RowState::Failed,
+        None if in_last_column => RowState::Done,
         None => RowState::Idle,
     }
 }
@@ -249,7 +258,25 @@ mod tests {
         assert_eq!(untitled.state, RowState::Idle, "in review, its dot is its agents', as any task's");
         assert_eq!(untitled.meta, "untitled \u{b7} 2d ago");
         assert!(in_review("review") && !in_review("todo"));
-        assert_eq!(row(3).state, RowState::Signed, "the last column");
+        assert_eq!(row(3).state, RowState::Done, "the last column");
+        assert_eq!(row(3).meta, "shipped \u{b7} done 3d ago", "done, and when (`atelier-board`)");
+    }
+
+    #[test]
+    fn a_check_that_failed_lights_a_coral_dot_unless_an_agent_is_at_it() {
+        use crate::agents::Report;
+        use crate::space::PaneId;
+        let (vault, now) = board(&[
+            ("boards/b/stopped.md", "---\nstatus: review\n---\n# Stopped\n", 1),
+            ("boards/b/fixing.md", "---\nstatus: review\n---\n# Fixing\n", 1),
+        ]);
+        let failed = |_: &TaskId, _: &str| Some(("\u{d7} cargo test failed".to_string(), true));
+        let mut agents = Agents::default();
+        agents.report(&TaskId::parse("fixing").unwrap(), PaneId(0), Report::Working, now);
+        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None, &failed);
+        let row = |id: &str| columns.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == id).unwrap().clone();
+        assert_eq!(row("stopped").state, RowState::Failed, "check failed: coral");
+        assert_eq!(row("fixing").state, RowState::Working, "an agent at it says so first");
     }
 
     #[test]
@@ -274,7 +301,7 @@ mod tests {
         assert_eq!((drag.state, drag.meta.as_str()), (RowState::Working, "drag-cards"));
         assert_eq!(drag.doing, doing("2 agents, 1 needs you", "12m"), "its agents, and since when: no age");
         let layout = row("pane-layout");
-        assert_eq!((layout.state, layout.meta.as_str()), (RowState::Signed, "pane-layout"));
+        assert_eq!((layout.state, layout.meta.as_str()), (RowState::Done, "pane-layout"));
         assert_eq!(layout.doing, doing("done", "6m"), "a turn over lights no dot: said in its words until seen");
         let quiet = row("quiet");
         assert_eq!(
@@ -329,7 +356,7 @@ mod tests {
         let failed = row("failed");
         assert_eq!(
             (failed.meta.as_str(), failed.failed_check.as_deref()),
-            ("failed \u{b7} 2m ago", Some("\u{d7} cargo test failed"))
+            ("failed \u{b7} done 2m ago", Some("\u{d7} cargo test failed"))
         );
         assert_eq!(row("early").summary, None, "only in review");
         // Review is the column laid out for it, whatever its name.

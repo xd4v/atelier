@@ -44,7 +44,7 @@ pub mod colour {
     pub const FAILED: Rgba = hex(0xFF7A6B);
     /// The idle dot's ring.
     pub const IDLE_RING: Rgba = hex(0x5C5F6B);
-    /// The signed-off dot, and quiet separators (`/`, `·`).
+    /// The done dot, and quiet separators (`/`, `·`).
     pub const QUIET: Rgba = hex(0x4A4C55);
     /// Input borders.
     pub const BORDER: Rgba = hex(0x2A2B32);

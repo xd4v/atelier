@@ -293,21 +293,22 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ## 7. Agent signals: Decided
 
-The product's job is to make agents' state felt at a glance. **One 6px dot, four meanings**, used everywhere (sidebar, task rows, pane headers, status bar):
+The product's job is to make agents' state felt at a glance. **One 6px dot, five meanings** (revamp item 8, `atelier-task-states`), used everywhere (sidebar, task rows, pane headers, status bar):
 
 | State | Dot | Meaning |
 |---|---|---|
 | idle | hollow grey ring | Queued. No agent yet. |
 | thinking | lime, breathing slowly | An agent is working. |
 | waiting on you | blue | Stuck on you (a question, a permission), or its turn over and not seen yet: your move. |
-| signed off | solid dark grey | You signed. It goes quiet. |
+| check failed | coral | A hook stopped a move. Still in its column. |
+| done | solid dark grey | In the last column. It goes quiet. Its card says `done 2d ago`. |
 
 - **Lime only where an agent is working. Blue only where you can act.** Coral for failure, danger and destructive actions.
 - Agents report their state through **`atl status working | waiting | done`**, called from their own hooks (§6, Settings → Agents). `TASK_ID` in the pane's env tells `atl` which task.
 - **A dot never moves a card.** `done` (Claude Code's `Stop`, which fires after every turn) turns the dot blue and nothing else. Moving a task to review is explicit (§9, §11).
 - **Blue is an agent stuck on you** (David, 5 December 2026, with `atelier-board-calm`; it replaces "blue is unread" below): only an agent asking a question or a permission is blue, until you answer, and counts in `waiting on you` and ⇧⌘U. A turn over lights no dot: its banner tells you away from the window, and until you have seen it its card says `done` and its age. Seen is kept as below, for the banner and the card's words.
 - ~~**Blue is unread.**~~ (as it was) A turn over is blue until you have seen it: its pane shown in the space on screen, the window active. Seen, the agent goes quiet, like a message read: its pane header keeps the hollow ring and says `done`, and nothing else shows it (no row dot, no sidebar dot, not in the status bar's count, not ⇧⌘U's). A turn that ends while you watch is seen as it ends. An agent stuck on you (a question, a permission) stays blue until you answer, seen or not. Its next turn over is unread again. A resumed agent comes back quiet if its last turn was seen (the space file keeps `seen`), else blue.
-- **One rule for every task, in every column:** a row's dot is its agents' (lime working, blue stuck on you), else quiet (the hollow ring; solid grey in the last column). A task in review is not blue for being there; its link is what offers the sign-off. A pane with an agent never lists the agent's own program (`pi --session ...`) as its task's running command.
+- **One rule for every task, in every column:** a row's dot is its agents' (lime working, blue stuck on you), else coral while a check failed in its column (its card says which, §9 Checks: a hook stopped a move made here, the task stayed; or a move made elsewhere landed and a hook failed after it), else quiet (the hollow ring; solid grey in the last column, `done`). An agent at it says so first: fixing a failure, the dot is lime. The same dot in Go to and search. A task in review is not blue for being there. A pane with an agent never lists the agent's own program (`pi --session ...`) as its task's running command.
 - **An agent lives as long as the command it runs in.** When its shell is back at its prompt (`/exit`, ⌃D, shell integration's end of command), the agent is gone: its dot, its count and its header go, and it is not resumed on the next launch. The pane stays, a shell, and the next agent started in it is heard.
 - **`atl status` is a fast, silent no-op** (exit 0, no file written) when `TASK_ID` is unset or the app isn't running. The Claude Code hooks are global, so it runs in every Claude session on the machine, inside Atelier or not.
 - A task can have several agents; its meta line says so (`2 agents, 1 needs permission`). The sidebar shows one dot per live agent.
@@ -501,7 +502,7 @@ From `mockups/atelier-type-and-colour.html`. Dark first, Monom's palette, Rams' 
 
 The two diff tints are the only filled grounds (revamp item 5, `atelier-type-and-colour`): barely there. A removed line's text is `#A9ABB4`, a hunk's `@@` line `#111217`.
 
-Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `#2A2B32`, `#1A1B21`, `#16171C`. Link hover `#A3B8FF`.
+Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (done dot), `#2A2B32`, `#1A1B21`, `#16171C`. Link hover `#A3B8FF`.
 
 ### Type
 **One family · two sizes · two weights · two tones.** JetBrains Mono, bundled with the app (OFL), never assumed installed.
@@ -636,7 +637,7 @@ All in this folder. Each HTML file has a matching PNG in `screenshots/`. The HTM
 | ~~`atelier-sign-off`~~ | removed (revamp item 3) |
 | ~~`atelier-sign-off-failed`~~ | removed (revamp item 3) |
 | `atelier-sync-states` | the status bar's six sync states |
-| `atelier-task-states` | the four dots |
+| `atelier-task-states` | the five dots (revamp item 8) |
 | `atelier-notifications` | macOS banners for what waits on you, light and dark, and their rules |
 | `atelier-notification-desktop` | a banner while you are in another app, with the Dock |
 | `atelier-settings-agents` | connecting Claude Code, pi, Codex, any CLI agent |

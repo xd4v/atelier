@@ -42,9 +42,12 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
+/// Whether a task's check failed in a column (`Checks::card_words`): its dot is coral.
+pub type Failed<'a> = dyn Fn(&TaskId, &str) -> bool + 'a;
+
 /// The sections for `query`: with nothing typed, the tasks you opened lately (filled up with the
 /// latest changed) then every board; typing, the tasks and boards that match, best first.
-pub fn sections(vault: &Vault, agents: &Agents, recent: &[TaskId], query: &str) -> Vec<Section> {
+pub fn sections(vault: &Vault, agents: &Agents, failed: &Failed<'_>, recent: &[TaskId], query: &str) -> Vec<Section> {
     // Every task, borrowed: a row is made only for what is shown.
     let tasks: Vec<(&Board, &TaskSummary)> =
         vault.boards().flat_map(|board| board.tasks().map(move |task| (board, task))).collect();
@@ -55,7 +58,11 @@ pub fn sections(vault: &Vault, agents: &Agents, recent: &[TaskId], query: &str) 
             place: Place::Task(task.id.clone()),
             name: task.title.clone().unwrap_or_else(|| task.id.to_string()),
             detail: format!("{} \u{b7} {column}", board.name()),
-            dot: Some(board_view::state(agents.of_task(&task.id).lit(), Some(column) == last)),
+            dot: Some(board_view::state(
+                agents.of_task(&task.id).lit(),
+                failed(&task.id, column),
+                Some(column) == last,
+            )),
         }
     };
     let boards: Vec<Row> = vault
@@ -180,7 +187,8 @@ mod tests {
     fn nothing_typed_lists_what_you_opened_then_every_board() {
         let mut agents = Agents::default();
         agents.report(&id("drag-cards"), PaneId(0), Report::Working, SystemTime::now());
-        let shown = sections(&vault(), &agents, &[id("drag-cards"), id("gone"), id("rotate-secrets")], "");
+        let shown =
+            sections(&vault(), &agents, &|_, _| false, &[id("drag-cards"), id("gone"), id("rotate-secrets")], "");
         assert_eq!(shown.iter().map(|s| s.title).collect::<Vec<_>>(), ["recent", "boards"]);
         assert_eq!(
             rows(&shown[0]),
@@ -194,7 +202,10 @@ mod tests {
             "what you opened, a task gone skipped, filled with the latest changed"
         );
         assert_eq!(shown[0].rows[0].dot, Some(RowState::Working), "its row's dot");
-        assert_eq!(shown[0].rows[2].dot, Some(RowState::Signed));
+        assert_eq!(shown[0].rows[2].dot, Some(RowState::Done));
+        let rotate = |task: &TaskId, column: &str| task.as_str() == "rotate-secrets" && column == "review";
+        let failed = sections(&vault(), &agents, &rotate, &[id("rotate-secrets")], "");
+        assert_eq!(failed[0].rows[0].dot, Some(RowState::Failed), "a check failed: coral, as on its card");
         assert_eq!(shown[0].rows[0].place, Place::Task(id("drag-cards")));
         assert_eq!(rows(&shown[1]), [("infra", "2 tasks"), ("monom-core", "3 tasks")]);
         assert_eq!((shown[1].rows[0].place.clone(), shown[1].rows[0].dot), (Place::Board("infra".into()), None));
@@ -203,15 +214,15 @@ mod tests {
     #[test]
     fn typing_finds_tasks_by_title_or_id_and_boards_best_first() {
         let agents = Agents::default();
-        let found = sections(&vault(), &agents, &[], "pane");
+        let found = sections(&vault(), &agents, &|_, _| false, &[], "pane");
         assert_eq!(found.iter().map(|s| s.title).collect::<Vec<_>>(), ["tasks"], "no board matches");
         assert_eq!(found[0].rows[0].name, "Persist pane layout per task", "its id is a prefix: first");
         assert_eq!(found[0].rows.len(), 2);
-        let by_branch = sections(&vault(), &agents, &[], "task/rotate-secrets");
+        let by_branch = sections(&vault(), &agents, &|_, _| false, &[], "task/rotate-secrets");
         assert_eq!(by_branch[0].rows[0].name, "Rotate staging secrets", "a branch reads as its task");
-        let both = sections(&vault(), &agents, &[], "inf");
+        let both = sections(&vault(), &agents, &|_, _| false, &[], "inf");
         assert_eq!(both.iter().map(|s| s.title).collect::<Vec<_>>(), ["boards"]);
-        assert!(sections(&vault(), &agents, &[], "zzz").is_empty(), "nothing matches");
+        assert!(sections(&vault(), &agents, &|_, _| false, &[], "zzz").is_empty(), "nothing matches");
     }
 
     #[test]
@@ -243,7 +254,7 @@ mod tests {
         let agents = Agents::default();
         for query in ["", "w", "wid", "widget render", "task-39-249", "zzz"] {
             let started = std::time::Instant::now();
-            let found = sections(&vault, &agents, &[], query);
+            let found = sections(&vault, &agents, &|_, _| false, &[], query);
             println!("{query:>16}: {:?}, {} sections", started.elapsed(), found.len());
         }
     }

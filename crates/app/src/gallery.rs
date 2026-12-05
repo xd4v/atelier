@@ -1,5 +1,5 @@
 //! A development gallery, shown in the main area with `ATELIER_GALLERY=1`: the type and colour sheet
-//! and the four task states, drawn with the real tokens, font and dot. Not part of the product; it
+//! and the five task states, drawn with the real tokens, font and dot. Not part of the product; it
 //! lets the visual system be judged against `screenshots/atelier-type-and-colour.png` and
 //! `screenshots/atelier-task-states.png` before any screen uses all of it.
 
@@ -139,5 +139,6 @@ fn task_states(reduce_motion: bool) -> impl IntoElement {
         .child(state(DotState::Idle, "idle", "Queued. No agent yet."))
         .child(state(DotState::Thinking, "thinking", "An agent is working. Breathes, slowly."))
         .child(state(DotState::Waiting, "waiting on you", "Done or stuck. Your move."))
-        .child(state(DotState::Signed, "signed off", "You signed. It goes quiet."))
+        .child(state(DotState::Failed, "check failed", "A hook stopped a move. Still in its column."))
+        .child(state(DotState::Done, "done", "In the last column. It goes quiet."))
 }

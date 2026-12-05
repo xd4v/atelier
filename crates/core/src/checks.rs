@@ -43,13 +43,15 @@ pub struct Checks {
     pub column: String,
     pub at: SystemTime,
     pub checks: Vec<Check>,
+    /// A move made here a hook stopped: the column the task stayed in, whose card says so.
+    pub stayed_in: Option<String>,
 }
 
 impl Checks {
     /// A run starting: each hook waiting its turn.
     pub fn started(column: &str, at: SystemTime, titles: &[String]) -> Checks {
         let check = |title: &String| Check { title: title.clone(), state: State::Waiting, said: None };
-        Checks { column: column.to_string(), at, checks: titles.iter().map(check).collect() }
+        Checks { column: column.to_string(), at, checks: titles.iter().map(check).collect(), stayed_in: None }
     }
 
     /// Hook `at` runs now.
@@ -70,6 +72,10 @@ impl Checks {
             Some(failed) => said(failed),
             None => ran.iter().find_map(said),
         };
+        // Every one passed: the move goes on, it no longer stopped where it was.
+        if self.checks.iter().all(|check| check.state == State::Passed) {
+            self.stayed_in = None;
+        }
     }
 
     /// Retried from hook `at`: it and those after it wait their turn again.
@@ -89,7 +95,8 @@ impl Checks {
     /// What a card in `column` says of them, and whether it is a failure: `✓ 2 checks`,
     /// `× cargo test failed`, `checks running`; nothing for a run of another column, or of none.
     pub fn card_words(&self, column: &str) -> Option<(String, bool)> {
-        if self.column != column || self.checks.is_empty() {
+        let theirs = self.column == column || self.stayed_in.as_deref() == Some(column);
+        if !theirs || self.checks.is_empty() {
             return None;
         }
         if let Some(failed) = self.checks.iter().find(|check| check.state == State::Failed) {
@@ -146,6 +153,7 @@ impl Checks {
             ("column", Json::str(&self.column)),
             ("at", Json::Int(i64::try_from(at).unwrap_or(i64::MAX))),
             ("checks", Json::Array(checks.collect())),
+            ("stayed_in", self.stayed_in.as_deref().map_or(Json::Null, Json::str)),
         ])
     }
 
@@ -167,7 +175,9 @@ impl Checks {
             Some(Check { title: entry.get("title")?.as_str()?.to_string(), state, said })
         };
         let checks = json.get("checks").and_then(Json::as_array).unwrap_or_default().iter().filter_map(check).collect();
-        Ok(Checks { column, at: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(at), checks })
+        let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(at);
+        let stayed_in = json.get("stayed_in").and_then(Json::as_str).map(String::from);
+        Ok(Checks { column, at, checks, stayed_in })
     }
 }
 
@@ -316,6 +326,23 @@ mod tests {
         let states: Vec<State> = checks.checks.iter().map(|check| check.state).collect();
         assert_eq!(states, [State::Passed, State::Waiting, State::Waiting]);
         assert_eq!(checks.checks[1].said, None, "what it said before is gone");
+    }
+
+    #[test]
+    fn a_move_a_hook_stopped_says_so_on_the_card_of_the_column_it_stayed_in() {
+        let mut checks = Checks::started("done", at(0), &titles(&["cargo test"]));
+        checks.ran(0, &[ran(Outcome::Failed(Some(1)), "")]);
+        checks.stopped();
+        checks.stayed_in = Some("review".into());
+        assert_eq!(checks.card_words("review"), Some(("\u{d7} cargo test failed".into(), true)), "where it stayed");
+        assert_eq!(checks.card_words("todo"), None);
+        let back = Checks::from_json(&Json::parse(&checks.to_json().to_string()).unwrap()).unwrap();
+        assert_eq!(back.stayed_in.as_deref(), Some("review"), "kept");
+        checks.retrying(0);
+        assert_eq!(checks.card_words("review"), Some(("checks running".into(), false)), "retried where it stayed");
+        checks.ran(0, &[ran(Outcome::Ok, "")]);
+        assert_eq!(checks.card_words("review"), None, "passed: it moves on, no longer stopped there");
+        assert_eq!(checks.card_words("done"), Some(("\u{2713} 1 check".into(), false)));
     }
 
     #[test]

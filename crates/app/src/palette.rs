@@ -26,6 +26,11 @@ use crate::vault_model::VaultModel;
 
 gpui::actions!(palette, [Up, Down, Run, Close]);
 
+/// Whether a task's check failed in `column`: its dot is coral here as on its card.
+fn check_failed(model: &VaultModel, task: &TaskId, column: &str) -> bool {
+    model.checks(task).and_then(|checks| checks.card_words(column)).is_some_and(|(_, failed)| failed)
+}
+
 /// Which list it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -139,11 +144,14 @@ impl Palette {
         let typed = !self.field.read(cx).value().trim().is_empty();
         *counted = typed.then(|| search::counted(&results));
         let agents = model.read(cx).agents().read(cx).agents();
+        let failed = |found: &search::Found| check_failed(model.read(cx), &found.card.id, &found.card.column);
         let items: Vec<Item> = results
             .found
             .into_iter()
             .map(|found| Item {
-                dot: Some(board_view::state(agents.of_task(&found.card.id).lit(), found.card.done).into()),
+                dot: Some(
+                    board_view::state(agents.of_task(&found.card.id).lit(), failed(&found), found.card.done).into(),
+                ),
                 detail: format!("{} \u{b7} {}", found.card.board, found.card.column),
                 choice: Choice::Go(Place::Task(found.card.id)),
                 name: found.name,
@@ -188,7 +196,8 @@ impl Palette {
         self.groups = match &mut self.source {
             Source::GoTo { model, recent } => {
                 let model = model.read(cx);
-                goto::sections(model.vault(), model.agents().read(cx).agents(), recent, &query)
+                let failed = |task: &TaskId, column: &str| check_failed(model, task, column);
+                goto::sections(model.vault(), model.agents().read(cx).agents(), &failed, recent, &query)
                     .into_iter()
                     .map(|section| Group {
                         title: section.title,

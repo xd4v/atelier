@@ -983,7 +983,17 @@ impl Workspace {
         };
         let failed = atelier_core::moving::failed_words(&title, &ran);
         self.note = Some(Note::Done { said, failed: Some(failed) });
-        self.change_checks(task, &moving.to, |checks| checks.stopped(), cx);
+        // A move made here stopped: the card of the column it stayed in says so.
+        let stayed_in = moving.from.clone();
+        self.change_checks(
+            task,
+            &moving.to,
+            |checks| {
+                checks.stopped();
+                checks.stayed_in = stayed_in;
+            },
+            cx,
+        );
         self.stopped.insert(task.clone(), Stopped { moving, ran });
         self.show_check(task, window, cx);
         self.next_move(task, window, cx);
@@ -2630,6 +2640,11 @@ mod tests {
         let lines = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).map(|checks| checks.lines()))
         };
+        // On its card, where it stayed: the failure, and a coral dot.
+        let card = workspace.read_with(cx, |w, cx| {
+            w.model.read(cx).checks(&task("fix-auth")).and_then(|checks| checks.card_words("doing"))
+        });
+        assert_eq!(card.map(|(_, failed)| failed), Some(true), "said on the card of the column it stayed in");
         let failed = lines(&workspace, cx).unwrap();
         assert_eq!(failed.iter().map(|(_, failed)| *failed).collect::<Vec<_>>(), [false, true, false]);
         assert!(failed[0].0.starts_with('\u{2713}') && failed[2].0.ends_with("not run"), "{failed:?}");

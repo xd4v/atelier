@@ -26,7 +26,7 @@ pub struct Changes {
     /// Commits on `base` since: how far behind.
     pub behind: u64,
     pub files: Vec<FileChange>,
-    /// Work not committed yet (edits, new files): part of what is signed.
+    /// Work not committed yet (edits, new files): part of what is reviewed.
     pub uncommitted: bool,
 }
 
@@ -104,7 +104,7 @@ pub fn read(dir: &Path) -> Result<Changes, String> {
     let (default, base) = base(dir)?;
     let commits = git::run(dir, &["rev-list", "--count", &format!("{base}..HEAD")])?;
     let commits = commits.parse().map_err(|_| format!("git counted `{commits}` commits"))?;
-    // From where it left, to the files as they are: committed or not, it is what is signed.
+    // From where it left, to the files as they are: committed or not, it is what is reviewed.
     let mut files = parse_numstat(&git::run(dir, &["diff", "--numstat", &base])?);
     // Files never `git add`ed are not in a diff: each is counted wholly added (ignored ones not).
     let untracked = git::run_untrimmed(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?;
