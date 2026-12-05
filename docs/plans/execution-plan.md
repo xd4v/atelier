@@ -48,6 +48,8 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | [`atelier-board-calm`](../../mockups/atelier-board-calm.html) | [png](../../screenshots/atelier-board-calm.png) | the board, calmer: one-line meta, the last column quiet | M5.8 |
 | [`atelier-review`](../../mockups/atelier-review.html) | [png](../../screenshots/atelier-review.png) | review: the task file, the agent, the diff pane | revamp 4, 5 |
 | [`atelier-review-comment`](../../mockups/atelier-review-comment.html) | [png](../../screenshots/atelier-review-comment.png) | a note to the agent from lines of the diff (⌘L) | revamp 5 |
+| [`atelier-move-confirm`](../../mockups/atelier-move-confirm.html) | [png](../../screenshots/atelier-move-confirm.png) | before a hook runs, one hook at a time | revamp 6 |
+| [`atelier-check-failed`](../../mockups/atelier-check-failed.html) | [png](../../screenshots/atelier-check-failed.png) | a move a hook stopped: its output, retry, move anyway | revamp 6 |
 | ~~`atelier-diff-all`, `-file`, `-split`, `-palette`~~ | | replaced by the diff pane (revamp item 5, [plan](simplify-revamp.md)) | M5.8 |
 | [`atelier-sync-states`](../../mockups/atelier-sync-states.html) | [png](../../screenshots/atelier-sync-states.png) | the status bar's sync states | M4.2 |
 | [`atelier-sync-resolve`](../../mockups/atelier-sync-resolve.html) | [png](../../screenshots/atelier-sync-resolve.png) | settling a sync conflict, piece by piece | Later: multiplayer |

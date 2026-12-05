@@ -20,6 +20,8 @@ pub enum DotState {
     Waiting,
     /// You signed. It goes quiet: solid dark grey.
     Signed,
+    /// A check failed: solid coral (`atelier-task-states`, revamp items 6 and 8).
+    Failed,
 }
 
 impl From<Lit> for DotState {
@@ -67,6 +69,7 @@ impl DotState {
             DotState::Thinking => DotStyle { breathes: true, ..fill(colour::AGENT) },
             DotState::Waiting => fill(colour::YOU),
             DotState::Signed => fill(colour::QUIET),
+            DotState::Failed => fill(colour::FAILED),
         }
     }
 }
@@ -138,12 +141,13 @@ mod tests {
     }
 
     #[test]
-    fn four_states_four_looks() {
+    fn five_states_five_looks() {
         let style = DotState::style;
         assert_eq!(style(DotState::Idle), DotStyle { fill: None, ring: Some(colour::IDLE_RING), breathes: false });
         assert_eq!(style(DotState::Thinking), DotStyle { fill: Some(colour::AGENT), ring: None, breathes: true });
         assert_eq!(style(DotState::Waiting), DotStyle { fill: Some(colour::YOU), ring: None, breathes: false });
         assert_eq!(style(DotState::Signed), DotStyle { fill: Some(colour::QUIET), ring: None, breathes: false });
+        assert_eq!(style(DotState::Failed), DotStyle { fill: Some(colour::FAILED), ring: None, breathes: false });
     }
 
     #[test]

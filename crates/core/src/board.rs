@@ -150,6 +150,13 @@ pub struct Hook {
     pub cmd: String,
 }
 
+impl Hook {
+    /// How it is said: its name, else its command.
+    pub fn title(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.cmd)
+    }
+}
+
 /// A hook written as keys: `cmd`, and a `name` to say it by. One with no `cmd`, or a key it does
 /// not know, is kept in `bad` with its line and why, and left out.
 fn hook_of(keys: &[Entry], bad: &mut Vec<(usize, String)>) -> Option<Hook> {

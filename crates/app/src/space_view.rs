@@ -21,6 +21,7 @@ use gpui::{
 };
 
 use crate::agents_model::AgentsModel;
+use crate::check_pane::{CheckEvent, CheckPane};
 use crate::diff_pane::{DiffEvent, DiffPane};
 use crate::dot::{DotState, dot};
 use crate::menu;
@@ -245,6 +246,8 @@ enum FilePane {
     Task(Entity<TaskFileView>),
     Reader(Entity<ReaderView>),
     Diff(Entity<DiffPane>),
+    /// A hook's output, when it stopped the task's move: never saved, never reopened.
+    Check(Entity<CheckPane>),
 }
 
 impl FilePane {
@@ -253,6 +256,7 @@ impl FilePane {
             FilePane::Task(view) => view.focus_handle(cx),
             FilePane::Reader(view) => view.focus_handle(cx),
             FilePane::Diff(view) => view.focus_handle(cx),
+            FilePane::Check(view) => view.focus_handle(cx),
         }
     }
 }
@@ -382,7 +386,7 @@ impl SpaceView {
     pub fn task_file(&self) -> Option<&Entity<TaskFileView>> {
         self.files.values().find_map(|file| match file {
             FilePane::Task(view) => Some(view),
-            FilePane::Reader(_) | FilePane::Diff(_) => None,
+            FilePane::Reader(_) | FilePane::Diff(_) | FilePane::Check(_) => None,
         })
     }
 
@@ -396,7 +400,7 @@ impl SpaceView {
         let wanted = |file: &FilePane| match file {
             FilePane::Reader(_) => reader,
             FilePane::Task(_) => !reader,
-            FilePane::Diff(_) => false,
+            FilePane::Diff(_) | FilePane::Check(_) => false,
         };
         self.files.iter().find(|(_, file)| wanted(file)).map(|(pane, _)| *pane)
     }
@@ -463,19 +467,72 @@ impl SpaceView {
         heard.max_by_key(|(_, since)| *since).map(|(pane, _)| pane)
     }
 
-    /// Tells the diff which agent a note goes to, by its tab's name.
+    /// Tells the diff and a hook's output which agent what they send goes to, by its tab's name.
     fn tell_diff_its_agent(&self, cx: &mut Context<Self>) {
-        let Some(FilePane::Diff(view)) = self.diff_pane().and_then(|pane| self.files.get(&pane)).cloned() else {
-            return;
-        };
         let agent = self.agent_pane(cx).and_then(|pane| self.face(pane, cx)).map(|face| face.label);
-        view.update(cx, |view, cx| view.set_agent(agent, cx));
+        let senders: Vec<FilePane> = self.files.values().cloned().collect();
+        for file in senders {
+            match file {
+                FilePane::Diff(view) => view.update(cx, |view, cx| view.set_agent(agent.clone(), cx)),
+                FilePane::Check(view) => view.update(cx, |view, cx| view.set_agent(agent.clone(), cx)),
+                FilePane::Task(_) | FilePane::Reader(_) => {}
+            }
+        }
+    }
+
+    /// A hook's output, when it stopped the task's move: a tab at the end of the agent's pane's
+    /// strip (else the focused pane's), shown, a coral dot on it; the one before goes.
+    pub fn show_check(
+        &mut self,
+        title: String,
+        output: String,
+        ended: String,
+        message: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_checks(window, cx);
+        if let Some(agent) = self.agent_pane(cx).filter(|pane| self.layout.tabs().contains(pane)) {
+            self.layout.focus(agent);
+        }
+        let tab = self.layout.new_tab();
+        let view = cx.new(|cx| CheckPane::new(title, output, ended, message, cx));
+        let subscriptions = vec![
+            cx.observe(&view, |_, _, cx| cx.notify()),
+            cx.subscribe(&view, |space, _, event: &CheckEvent, cx| match event {
+                CheckEvent::Send(message) => space.send_to_agent(message, cx),
+            }),
+        ];
+        self._subscriptions.insert(tab, subscriptions);
+        self.files.insert(tab, FilePane::Check(view));
+        self.tell_diff_its_agent(cx);
+        self.show_strips(cx);
+        self.focus_pane(window, cx);
+        cx.notify();
+    }
+
+    /// A hook's output let go: its move went on.
+    pub fn close_checks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let checks: Vec<PaneId> =
+            self.files.iter().filter(|(_, file)| matches!(file, FilePane::Check(_))).map(|(tab, _)| *tab).collect();
+        for tab in checks {
+            self.close(tab, window, cx);
+        }
+    }
+
+    /// A hook's output shown, for tests.
+    #[cfg(test)]
+    pub fn check_output(&self, cx: &App) -> Option<String> {
+        self.files.values().find_map(|file| match file {
+            FilePane::Check(view) => Some(view.read(cx).output().to_string()),
+            _ => None,
+        })
     }
 
     /// A note from the diff, typed into the agent's pane and sent, as you would type it.
     fn send_to_agent(&mut self, note: &str, cx: &mut Context<Self>) {
         let Some(terminal) = self.agent_pane(cx).and_then(|pane| self.panes.get(&pane)) else { return };
-        terminal.update(cx, |terminal, _| terminal.type_into(&format!("{note}\r")));
+        terminal.update(cx, |terminal, _| terminal.send_message(note));
     }
 
     /// A pane's terminal, for tests.
@@ -527,7 +584,7 @@ impl SpaceView {
     fn readers(&self) -> impl Iterator<Item = (PaneId, &Entity<ReaderView>)> {
         self.files.iter().filter_map(|(tab, file)| match file {
             FilePane::Reader(view) => Some((*tab, view)),
-            FilePane::Task(_) | FilePane::Diff(_) => None,
+            FilePane::Task(_) | FilePane::Diff(_) | FilePane::Check(_) => None,
         })
     }
 
@@ -721,7 +778,11 @@ impl SpaceView {
         let saving = self.saving.as_mut()?;
         saving.jobs += 1;
         let (number, store, last_write) = (saving.jobs, saving.store.clone(), saving.last_write.clone());
-        let layout = self.layout.clone();
+        // A hook's output is never saved: it goes with the move it stopped.
+        let mut layout = self.layout.clone();
+        for tab in self.files.iter().filter(|(_, file)| matches!(file, FilePane::Check(_))).map(|(tab, _)| *tab) {
+            layout.close_tab(tab);
+        }
         let panes: Vec<(PaneId, Option<u32>, Option<PathBuf>)> = layout
             .tabs()
             .into_iter()
@@ -987,6 +1048,7 @@ impl SpaceView {
                     (None, Some(FilePane::Task(_))) => "the task's file".to_string(),
                     (None, Some(FilePane::Reader(_))) => "a file, read only".to_string(),
                     (None, Some(FilePane::Diff(_))) => "the task's diff".to_string(),
+                    (None, Some(FilePane::Check(_))) => "a hook's output".to_string(),
                     (None, None) => "empty".to_string(),
                 };
                 let seen = if self.layout.tabs().contains(&pane) { "" } else { " \u{b7} out of view" };
@@ -1045,15 +1107,17 @@ impl SpaceView {
             FilePane::Task(view) => view.read(cx).face(),
             FilePane::Reader(view) => view.read(cx).face(),
             FilePane::Diff(view) => view.read(cx).face(),
+            FilePane::Check(view) => view.read(cx).face(),
         })
     }
 
-    /// What `tab` comes back as if it closes now.
-    fn reopens(&self, tab: PaneId, cx: &App) -> Reopens {
-        match self.files.get(&tab) {
+    /// What `tab` comes back as if it closes now; a hook's output, nothing.
+    fn reopens(&self, tab: PaneId, cx: &App) -> Option<Reopens> {
+        Some(match self.files.get(&tab) {
             Some(FilePane::Task(_)) => Reopens::TaskFile,
             Some(FilePane::Reader(view)) => Reopens::File(view.read(cx).path().to_path_buf()),
             Some(FilePane::Diff(_)) => Reopens::Diff,
+            Some(FilePane::Check(_)) => return None,
             None => {
                 let folder = self.folder_of(tab, cx);
                 match self.agents.get(&tab) {
@@ -1061,7 +1125,7 @@ impl SpaceView {
                     None => Reopens::Shell(folder),
                 }
             }
-        }
+        })
     }
 
     /// The terminals in view: each pane's shown tab, when it is one.
@@ -1271,7 +1335,7 @@ impl SpaceView {
         let reopens = self.reopens(pane, cx);
         if in_view {
             let Some(closed) = self.layout.close_tab(pane) else { return };
-            if !self.runs.get(&pane).is_some_and(|entry| entry.made) {
+            if let Some(reopens) = reopens.filter(|_| !self.runs.get(&pane).is_some_and(|entry| entry.made)) {
                 if self.closed.len() >= layout_tree::MAX_CLOSED {
                     self.closed.remove(0);
                 }
@@ -1331,7 +1395,7 @@ impl SpaceView {
         match self.files.get(&self.layout.focused()) {
             Some(FilePane::Reader(view)) => view.update(cx, |view, cx| view.save(cx)),
             Some(FilePane::Task(view)) => view.update(cx, |view, cx| view.save_in_background(cx)).detach(),
-            Some(FilePane::Diff(_)) | None => {}
+            Some(FilePane::Diff(_) | FilePane::Check(_)) | None => {}
         }
     }
 
@@ -1565,6 +1629,7 @@ impl SpaceView {
                 (None, Some(FilePane::Task(view))) => view.update(cx, |view, cx| view.set_in_strip(in_strip, cx)),
                 (None, Some(FilePane::Reader(view))) => view.update(cx, |view, cx| view.set_in_strip(in_strip, cx)),
                 (None, Some(FilePane::Diff(view))) => view.update(cx, |view, cx| view.set_in_strip(in_strip, cx)),
+                (None, Some(FilePane::Check(view))) => view.update(cx, |view, cx| view.set_in_strip(in_strip, cx)),
                 (None, None) => {}
             }
         }
@@ -1616,6 +1681,7 @@ impl SpaceView {
                                 .size_full()
                                 .child(view.clone())
                                 .into_any_element(),
+                            FilePane::Check(view) => div().size_full().child(view.clone()).into_any_element(),
                         }
                     }));
                 div()
@@ -1671,6 +1737,7 @@ impl SpaceView {
             (None, Some(FilePane::Task(view))) => view.update(cx, |view, cx| view.header_right_element(cx)),
             (None, Some(FilePane::Reader(view))) => view.read(cx).header_right_element(),
             (None, Some(FilePane::Diff(view))) => view.read(cx).header_right_element(),
+            (None, Some(FilePane::Check(_))) => None,
             (None, None) => None,
         };
         let plus_group = SharedString::from(format!("tab-plus-group-{}", shown.0));

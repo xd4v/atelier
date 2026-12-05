@@ -4,6 +4,7 @@ mod add_vault;
 mod agents_model;
 mod assets;
 mod board;
+mod check_pane;
 mod chrome;
 mod code_model;
 mod delete_sheet;
@@ -15,6 +16,7 @@ mod form;
 mod gallery;
 mod keymap;
 mod menu;
+mod move_flow;
 mod new_task;
 mod notifications;
 mod own_thread;
@@ -136,6 +138,8 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         ConfirmDelete => Box::new(delete_sheet::ConfirmDelete),
         ShowDiff => Box::new(space_view::ShowDiff),
         SendSelection => Box::new(diff_pane::SendSelection),
+        SendOutput => Box::new(check_pane::SendOutput),
+        MoveOn => Box::new(workspace::MoveOn),
         GoTo => Box::new(workspace::GoTo),
         Vault1 => Box::new(workspace::SwitchVault1),
         Vault2 => Box::new(workspace::SwitchVault2),

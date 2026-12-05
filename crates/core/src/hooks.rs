@@ -239,26 +239,6 @@ pub fn load_defaults(path: &std::path::Path) -> Result<Option<BoardConfig>, Stri
     BoardConfig::from_raw(&text).map(Some).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// What the status bar says of hooks that failed (`fix-auth · in-progress: cargo build failed ·
-/// exit 101 in api`); nothing when they all went ok.
-pub fn said(task: &str, status: &str, ran: &[Ran]) -> Option<String> {
-    let failed = ran.iter().find(|ran| !matches!(ran.outcome, Outcome::Ok | Outcome::NotRun))?;
-    let hook = &failed.step.command;
-    let how = match &failed.outcome {
-        Outcome::Failed(Some(code)) => format!("{hook} failed \u{b7} exit {code}"),
-        Outcome::Failed(None) => format!("{hook} failed"),
-        Outcome::TimedOut => format!("{hook} was stopped after {} minutes", TIMEOUT.as_secs() / 60),
-        Outcome::NotStarted(why) => format!("{hook} could not start: {why}"),
-        Outcome::Ok | Outcome::NotRun => unreachable!("found above"),
-    };
-    // Where, when it ran in one of several repos.
-    let place = match (&failed.outcome, &failed.step.place.repo) {
-        (Outcome::Failed(_), Some(repo)) => format!(" in {repo}"),
-        _ => String::new(),
-    };
-    Some(format!("{task} \u{b7} {status}: {how}{place}"))
-}
-
 /// A column's hooks to run for a task: what was entered, and what to know off the UI thread.
 pub struct Run {
     pub board: String,
@@ -268,27 +248,43 @@ pub struct Run {
     pub repos: Vec<String>,
 }
 
-/// Runs `run`'s hooks where the task works, with its environment, in this Mac's login shell:
-/// what to say of them, if anything went wrong (decisions.md §11, `docs/plans/lifecycle-hooks.md`).
-pub fn run_for_status(root: &Path, machine: &Machine, run: &Run) -> Option<String> {
-    let defaults = load_defaults(&machine.hook_defaults);
-    let defaults_said = defaults.as_ref().err().map(|why| format!("the app's default hooks are not read: {why}"));
-    let list = hooks_for(&run.config, defaults.ok().flatten().as_ref(), &run.status);
-    if list.is_empty() {
-        return defaults_said;
+/// A column's hooks for a task, ready to run one by one: where it works made first, as opening its
+/// space makes it (its folder, a worktree per repo this Mac has a clone of).
+pub struct Prepared {
+    pub hooks: Vec<Hook>,
+    pub places: Vec<Place>,
+    /// How they run: `None` when this Mac has no shell to run them in.
+    pub runner: Option<Runner>,
+    /// What to say before any runs: unreadable defaults.
+    pub trouble: Option<String>,
+}
+
+impl Prepared {
+    /// Runs hook `at`, in every place, stopping at the first failure: how each went. Blocks while
+    /// it runs (up to `TIMEOUT` a place): on a thread of its own.
+    pub fn run_hook(&self, at: usize) -> Vec<Ran> {
+        let (Some(hook), Some(runner)) = (self.hooks.get(at), &self.runner) else { return Vec::new() };
+        run_all(steps(std::slice::from_ref(hook), &self.places), runner, |_| {})
     }
-    // Where the task works, made if it is not yet, as opening its space makes it: its folder, and
-    // a worktree per repo this Mac has a clone of.
+}
+
+/// `run`'s hooks, prepared where the task works, with its environment, in this Mac's login shell
+/// (decisions.md §11): disk and git, off the UI thread.
+pub fn prepare(root: &Path, machine: &Machine, run: &Run) -> Prepared {
+    let defaults = load_defaults(&machine.hook_defaults);
+    let trouble = defaults.as_ref().err().map(|why| format!("the app's default hooks are not read: {why}"));
+    let hooks = hooks_for(&run.config, defaults.ok().flatten().as_ref(), &run.status);
+    if hooks.is_empty() {
+        return Prepared { hooks, places: Vec::new(), runner: None, trouble };
+    }
     let (plan, _, _) = task_folder::make(root, machine, &run.board, &run.task, &run.repos);
-    let (shell, shell_args) = machine.hooks_shell.split_first()?;
-    let runner = Runner {
+    let runner = machine.hooks_shell.split_first().map(|(shell, shell_args)| Runner {
         shell: PathBuf::from(shell),
         shell_args: shell_args.to_vec(),
         env: task_folder::env(root, &run.board, &run.task, &plan).into_iter().collect(),
         timeout: TIMEOUT,
-    };
-    let ran = run_all(steps(&list, &places(&plan)), &runner, |_| {});
-    said(run.task.as_str(), &run.status, &ran).or(defaults_said)
+    });
+    Prepared { hooks, places: places(&plan), runner, trouble }
 }
 
 #[cfg(test)]
@@ -316,43 +312,6 @@ mod tests {
         let silent = board("columns: [todo, in-progress, review, done]\n");
         assert_eq!(cmds(hooks_for(&silent, Some(&defaults), "in-progress")), ["git fetch"], "the app's default");
         assert!(hooks_for(&silent, None, "in-progress").is_empty());
-    }
-
-    #[test]
-    fn a_failure_is_said_with_its_task_column_hook_and_place() {
-        let step = |command: &str, repo: Option<&str>| Step {
-            command: command.into(),
-            name: None,
-            place: Place { dir: "/w/fix-auth".into(), repo: repo.map(String::from) },
-        };
-        let ran = |command, repo, outcome| Ran {
-            step: step(command, repo),
-            outcome,
-            duration: Duration::from_secs(3),
-            tail: String::new(),
-        };
-        assert_eq!(said("fix-auth", "in-progress", &[ran("make", None, Outcome::Ok)]), None, "all ok: nothing to say");
-        let failed = [
-            ran("make", Some("api"), Outcome::Ok),
-            ran("cargo build", Some("api"), Outcome::Failed(Some(101))),
-            ran("x", None, Outcome::NotRun),
-        ];
-        assert_eq!(
-            said("fix-auth", "in-progress", &failed).as_deref(),
-            Some("fix-auth \u{b7} in-progress: cargo build failed \u{b7} exit 101 in api")
-        );
-        let hung = [ran("npm test", None, Outcome::TimedOut)];
-        assert_eq!(
-            said("fix-auth", "review", &hung).as_deref(),
-            Some("fix-auth \u{b7} review: npm test was stopped after 10 minutes")
-        );
-        let gone = [ran("make", Some("web"), Outcome::NotStarted("/w/web is not there".into()))];
-        assert_eq!(
-            said("fix-auth", "review", &gone).as_deref(),
-            Some("fix-auth \u{b7} review: make could not start: /w/web is not there")
-        );
-        let killed = [ran("make", None, Outcome::Failed(None))];
-        assert_eq!(said("t", "s", &killed).as_deref(), Some("t \u{b7} s: make failed"));
     }
 
     #[test]

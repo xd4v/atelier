@@ -89,6 +89,8 @@ pub enum Command {
     ConfirmDelete,
     ShowDiff,
     SendSelection,
+    SendOutput,
+    MoveOn,
     GoTo,
     ShowCommands,
     SearchVault,
@@ -126,6 +128,8 @@ pub enum Scope {
     Palette,
     /// The diff pane, where lines are selected and sent.
     Diff,
+    /// A hook's output, sent to the agent.
+    Check,
 }
 
 impl Scope {
@@ -140,6 +144,7 @@ impl Scope {
             Scope::Dialog => Some("Dialog"),
             Scope::Palette => Some("Palette"),
             Scope::Diff => Some("Diff"),
+            Scope::Check => Some("Check"),
         }
     }
 }
@@ -249,7 +254,9 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::PreviousField, "shift-tab", Scope::Form),
     bind(Command::ConfirmDelete, "cmd-backspace", Scope::Dialog),
     bind(Command::ShowDiff, "cmd-shift-g", Scope::Space),
+    bind(Command::MoveOn, "cmd-enter", Scope::Space),
     bind(Command::SendSelection, "cmd-l", Scope::Diff),
+    bind(Command::SendOutput, "cmd-l", Scope::Check),
     // Go to and commands, and their keys while open.
     bind(Command::GoTo, "cmd-p", Scope::App),
     // Several vaults (§4): the switcher's order. ⌃1 to ⌃9 are tabs', ⇧⌘3 and ⇧⌘4 macOS's.
@@ -317,6 +324,8 @@ impl Command {
             ShowTaskFile => "Show task file",
             ShowDiff => "Diff",
             SendSelection => "Send selection to agent",
+            SendOutput => "Send output to agent",
+            MoveOn => "Move to next status",
             _ => return None,
         })
     }
@@ -543,6 +552,8 @@ mod tests {
             (ConfirmDelete, "cmd-backspace", Scope::Dialog),
             (ShowDiff, "cmd-shift-g", Scope::Space),
             (SendSelection, "cmd-l", Scope::Diff),
+            (SendOutput, "cmd-l", Scope::Check),
+            (MoveOn, "cmd-enter", Scope::Space),
             // Go to and commands (§6), and the palette's own keys.
             (GoTo, "cmd-p", Scope::App),
             (Vault1, "ctrl-cmd-1", Scope::App),

@@ -338,6 +338,28 @@ pub mod layout {
     pub const SHEET_GAP: f32 = S16;
     /// The footer's padding: vertical, horizontal.
     pub const SHEET_FOOTER_PAD: (f32, f32) = (12.0, S16);
+    /// The confirmation before a hook runs (`atelier-move-confirm`): its width and how far down;
+    /// its header's padding (top, sides, bottom) and gap; its body's padding (vertical,
+    /// horizontal), its label's gap to its hairline, a hook's row padding and the gap between its
+    /// number (`2ch` wide) and its words; its foot's padding; the box's size and corners, and its
+    /// gap to its words.
+    pub const HOOK_CONFIRM_WIDTH: f32 = 520.0;
+    pub const HOOK_CONFIRM_TOP: f32 = 160.0;
+    pub const HOOK_CONFIRM_HEAD_PAD: (f32, f32, f32) = (20.0, 20.0, S4);
+    pub const HOOK_CONFIRM_HEAD_GAP: f32 = S4;
+    pub const HOOK_CONFIRM_BODY_PAD: (f32, f32) = (S16, 20.0);
+    pub const HOOK_CONFIRM_LABEL_PAD: f32 = S8;
+    pub const HOOK_CONFIRM_ROW_PAD: f32 = S4;
+    pub const HOOK_CONFIRM_NUMBER_GAP: f32 = S16;
+    pub const HOOK_CONFIRM_NUMBER_WIDTH: f32 = 2.0 * 0.6 * 12.0;
+    pub const HOOK_CONFIRM_FOOT_PAD: (f32, f32) = (12.0, 20.0);
+    pub const HOOK_CONFIRM_BUTTON_GAP: f32 = S8;
+    pub const CHECKBOX: f32 = 12.0;
+    pub const CHECKBOX_RADIUS: f32 = 3.0;
+    pub const CHECKBOX_GAP: f32 = S8;
+    /// A hook's output (`atelier-check-failed`): its padding, as a terminal's, and its foot's.
+    pub const CHECK_PAD: (f32, f32) = (S16, S16);
+    pub const CHECK_FOOT_PAD: (f32, f32) = (12.0, S16);
     /// A dialog that asks first (`atelier-task-delete`): its width, how far down, its padding
     /// (vertical, horizontal), its lines' padding and label column (`14ch` at the meta size), and
     /// the space between a button and its key.

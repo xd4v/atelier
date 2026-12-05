@@ -603,6 +603,15 @@ impl TerminalView {
         self.run_words().is_some_and(|(_, tone)| tone == atelier_core::runs::Tone::Failed)
     }
 
+    /// Sends `text` to the program as a message: pasted (one paste, its lines kept together where
+    /// the program asks for bracketed paste, as agents do), then Return.
+    pub fn send_message(&self, text: &str) {
+        if let Ok(session) = &self.session {
+            session.paste(text);
+            session.write(b"\r".to_vec());
+        }
+    }
+
     /// Types `text` into the program, as if from the keyboard (a resume command into a shell).
     pub fn type_into(&self, text: &str) {
         if let Ok(session) = &self.session {

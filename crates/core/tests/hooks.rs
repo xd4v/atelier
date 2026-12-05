@@ -128,21 +128,33 @@ fn run(column: &str, config: &str) -> atelier_core::hooks::Run {
 }
 
 #[test]
-fn a_column_s_hooks_run_in_the_task_s_folder_made_for_them_and_a_failure_is_said() {
+fn a_column_s_hooks_are_prepared_in_the_task_s_folder_then_run_one_by_one() {
+    use atelier_core::hooks::prepare;
     let dir = TempDir::new();
     let vault = dir.0.join("vault");
     fs::create_dir_all(&vault).unwrap();
-    let config = "columns: [todo, doing, done]\nhooks:\n  on_status:\n    doing: [\"pwd > $ATELIER_VAULT/ran-in; echo $TASK_ID $BOARD >> $ATELIER_VAULT/ran-in\"]\n    done: [\"exit 4\"]\n";
-    let said = atelier_core::hooks::run_for_status(&vault, &machine(&dir), &run("doing", config));
-    assert_eq!(said, None, "passed: nothing to say");
-    let ran = fs::read_to_string(vault.join("ran-in")).unwrap();
+    let config = "columns: [todo, doing, done]\nhooks:\n  on_status:\n    doing: [\"pwd > $ATELIER_VAULT/ran-in; echo $TASK_ID $BOARD >> $ATELIER_VAULT/ran-in\"]\n    done:\n      - name: tests\n        cmd: touch $ATELIER_VAULT/first\n      - touch $ATELIER_VAULT/second\n      - exit 4\n";
+    let doing = prepare(&vault, &machine(&dir), &run("doing", config));
+    assert_eq!((doing.hooks.len(), doing.trouble.as_deref()), (1, None));
+    let ran = doing.run_hook(0);
+    assert!(ran.iter().all(|ran| ran.outcome == Outcome::Ok), "{ran:?}");
+    let written = fs::read_to_string(vault.join("ran-in")).unwrap();
     let folder = dir.0.join("work/b/fix-auth").canonicalize().unwrap();
-    assert_eq!(ran, format!("{}\nfix-auth b\n", folder.display()), "in its folder, made, with its environment");
-    let failed = atelier_core::hooks::run_for_status(&vault, &machine(&dir), &run("done", config));
-    assert_eq!(failed.as_deref(), Some("fix-auth \u{b7} done: exit 4 failed \u{b7} exit 4"));
+    assert_eq!(written, format!("{}\nfix-auth b\n", folder.display()), "in its folder, made, with its environment");
+    let done = prepare(&vault, &machine(&dir), &run("done", config));
+    let titles: Vec<&str> = done.hooks.iter().map(|hook| hook.title()).collect();
+    assert_eq!(titles, ["tests", "touch $ATELIER_VAULT/second", "exit 4"]);
+    assert_eq!(done.run_hook(0).len(), 1);
+    assert!(vault.join("first").exists() && !vault.join("second").exists(), "only the hook asked for runs");
+    assert_eq!(done.run_hook(2)[0].outcome, Outcome::Failed(Some(4)));
     // This Mac's defaults, for a column the board says nothing of.
     fs::write(dir.0.join("hooks.yml"), "hooks:\n  on_status:\n    todo: [\"touch $ATELIER_VAULT/default-ran\"]\n")
         .unwrap();
-    assert_eq!(atelier_core::hooks::run_for_status(&vault, &machine(&dir), &run("todo", config)), None);
+    let todo = prepare(&vault, &machine(&dir), &run("todo", config));
+    assert!(todo.run_hook(0).iter().all(|ran| ran.outcome == Outcome::Ok));
     assert!(vault.join("default-ran").exists());
+    // Unreadable defaults: said, and the board's own still run.
+    fs::write(dir.0.join("hooks.yml"), "hooks: [").unwrap();
+    let said = prepare(&vault, &machine(&dir), &run("doing", config));
+    assert!(said.trouble.is_some_and(|why| why.contains("default hooks")) && said.hooks.len() == 1);
 }

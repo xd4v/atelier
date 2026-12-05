@@ -1,0 +1,131 @@
+//! The hooks you said to stop asking about (revamp item 6, David, 5 December 2026): each hook,
+//! where it runs (its board, its column) and its command exactly. A hook whose command changes is
+//! asked about again, so is one a pull brings that you never saw. Kept in the vault's own state
+//! (`.atelier/hooks-trusted.json`): this Mac's, never synced.
+
+use std::path::{Path, PathBuf};
+
+use crate::json::Json;
+use crate::state::{self, STATE_DIR, StateFileError};
+
+/// The version this Atelier writes, and the newest it reads.
+pub const SCHEMA: i64 = 1;
+
+/// A hook you trust: its board, its column, its command as written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trusted {
+    pub board: String,
+    pub column: String,
+    pub cmd: String,
+}
+
+/// Every hook trusted in a vault.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Trust(Vec<Trusted>);
+
+impl Trust {
+    /// Whether the hook running `cmd` when a task lands in `column` of `board` is trusted.
+    pub fn trusts(&self, board: &str, column: &str, cmd: &str) -> bool {
+        self.0.iter().any(|hook| hook.board == board && hook.column == column && hook.cmd == cmd)
+    }
+
+    /// Trusts it, once.
+    pub fn add(&mut self, board: &str, column: &str, cmd: &str) {
+        if !self.trusts(board, column, cmd) {
+            self.0.push(Trusted { board: board.into(), column: column.into(), cmd: cmd.into() });
+        }
+    }
+
+    pub fn to_json(&self) -> Json {
+        let hooks = self.0.iter().map(|hook| {
+            Json::object([
+                ("board", Json::str(&hook.board)),
+                ("column", Json::str(&hook.column)),
+                ("cmd", Json::str(&hook.cmd)),
+            ])
+        });
+        Json::object([("schema", Json::Int(SCHEMA)), ("trusted", Json::Array(hooks.collect()))])
+    }
+
+    /// Read back; an entry this version cannot read is skipped.
+    pub fn from_json(json: &Json) -> Result<Trust, StateFileError> {
+        let schema = json
+            .get("schema")
+            .and_then(Json::as_i64)
+            .ok_or_else(|| StateFileError::Invalid("not the hooks trusted: no schema version".into()))?;
+        if schema > SCHEMA {
+            return Err(StateFileError::Newer(schema));
+        }
+        let text = |entry: &Json, key: &str| entry.get(key).and_then(Json::as_str).map(String::from);
+        let hook = |entry: &Json| {
+            Some(Trusted { board: text(entry, "board")?, column: text(entry, "column")?, cmd: text(entry, "cmd")? })
+        };
+        let hooks = json.get("trusted").and_then(Json::as_array).unwrap_or_default();
+        Ok(Trust(hooks.iter().filter_map(hook).collect()))
+    }
+}
+
+/// Where a vault's trust is kept.
+pub fn path(vault: &Path) -> PathBuf {
+    vault.join(STATE_DIR).join(FILE)
+}
+
+const FILE: &str = "hooks-trusted.json";
+
+/// A vault's trust; none yet when nothing was trusted.
+pub fn load(vault: &Path) -> Result<Trust, StateFileError> {
+    match std::fs::read_to_string(path(vault)) {
+        Ok(text) => Trust::from_json(&Json::parse(&text).map_err(StateFileError::Json)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Trust::default()),
+        Err(e) => Err(StateFileError::Io(e)),
+    }
+}
+
+/// Trusts one more hook, kept at once: read, added, written (disk, off the UI thread).
+pub fn trust(vault: &Path, hook: &Trusted) -> Result<(), StateFileError> {
+    let mut trust = load(vault)?;
+    trust.add(&hook.board, &hook.column, &hook.cmd);
+    let path = state::prepare(vault, Path::new(FILE)).map_err(StateFileError::Io)?;
+    crate::fs::write_atomic(&path, format!("{}\n", trust.to_json()).as_bytes()).map_err(StateFileError::Io)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hook_is_trusted_where_it_runs_as_it_is_written() {
+        let mut trust = Trust::default();
+        assert!(!trust.trusts("atelier", "done", "git push"));
+        trust.add("atelier", "done", "git push");
+        trust.add("atelier", "done", "git push");
+        assert!(trust.trusts("atelier", "done", "git push"));
+        assert!(!trust.trusts("atelier", "done", "git push --force"), "changed: asked again");
+        assert!(!trust.trusts("atelier", "review", "git push"), "another column");
+        assert!(!trust.trusts("web", "done", "git push"), "another board");
+        let back = Trust::from_json(&Json::parse(&trust.to_json().to_string()).unwrap()).unwrap();
+        assert_eq!(back, trust, "once, and read back");
+        let newer = Json::parse(r#"{"schema":2,"trusted":[]}"#).unwrap();
+        assert!(matches!(Trust::from_json(&newer), Err(StateFileError::Newer(2))));
+    }
+
+    #[test]
+    fn trust_is_kept_in_the_vault_s_own_state() {
+        let dir = std::env::temp_dir().join(format!("atl-trust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(load(&dir).unwrap(), Trust::default(), "none yet");
+        let hook = Trusted { board: "b".into(), column: "done".into(), cmd: "git push".into() };
+        trust(&dir, &hook).unwrap();
+        trust(&dir, &Trusted { cmd: "cargo test".into(), ..hook.clone() }).unwrap();
+        let read = load(&dir).unwrap();
+        assert!(read.trusts("b", "done", "git push") && read.trusts("b", "done", "cargo test"));
+        assert!(path(&dir).is_file());
+        assert_eq!(
+            std::fs::read_to_string(dir.join(".atelier/.gitignore")).unwrap(),
+            "*\n",
+            "never in the vault's git"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

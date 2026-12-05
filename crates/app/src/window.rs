@@ -163,16 +163,30 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         let synced = committer.read(cx).said().map(|said| sync_element(said, &workspace));
         // In a space: its worktrees' branches, and how they stand (`task/x · 2 ahead · 1 behind main`).
         let here = workspace.read(cx).current().task().cloned();
-        let code_lines =
-            here.map(|task| code_state::status_words(code.read(cx).of(&task))).unwrap_or_default().into_iter().map(
-                |words| div().debug_selector(|| "code-state".into()).text_color(colour::TEXT_SECONDARY).child(words),
-            );
+        let code_lines = here
+            .as_ref()
+            .map(|task| code_state::status_words(code.read(cx).of(task)))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|words| div().debug_selector(|| "code-state".into()).text_color(colour::TEXT_SECONDARY).child(words));
+        // In a space whose move a hook stopped: what happened, at the left, and what to do about
+        // it, at the right (`atelier-check-failed`); what was noted of it, not said twice.
+        let in_space = matches!(workspace.read(cx).current(), Location::Space(_));
+        let stopped = here.clone().filter(|_| in_space).and_then(|task| stopped_elements(&workspace, &task, cx));
+        let noted = noted.filter(|_| stopped.is_none());
+        let (stopped_said, stopped_actions) = stopped.unzip();
+        let move_on = here.clone().filter(|_| in_space).and_then(|task| {
+            let workspace = workspace.read(cx);
+            let free = !workspace.is_moving(&task) && workspace.stopped(&task).is_none();
+            workspace.next_column(&task, cx).filter(|_| free).map(|(_, to)| move_on_element(&to))
+        });
         div()
             .flex_1()
             .flex()
             .flex_wrap()
             .gap(px(layout::STATUS_BAR_GAP))
-            .children(agents_line(&workspace, cx))
+            .children(stopped_said.is_none().then(|| agents_line(&workspace, cx)).flatten())
+            .children(stopped_said)
             .children(repos)
             .child(
                 div()
@@ -192,7 +206,9 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .gap(px(layout::STATUS_BAR_GAP))
                     .children(code_lines)
                     .children(synced)
-                    .children(noted),
+                    .children(noted)
+                    .children(move_on)
+                    .children(stopped_actions),
             )
             .into_any_element()
     });
@@ -232,6 +248,84 @@ pub fn first_run_window(
     .detach();
     let main: Slot = Box::new(move |_, _| first_run.clone().into_any_element());
     Chrome { main: Some(main), padded: false, bare: true, ..Chrome::default() }
+}
+
+/// A move a hook stopped, as the status bar says it: at its left, `● Not moved to done: cargo test
+/// failed  still in review · nothing else ran`; at its right, `retry ⌘↵` and `move anyway` (only
+/// for a move made here, the task where it was).
+fn stopped_elements(
+    workspace: &Entity<Workspace>,
+    task: &atelier_core::task::TaskId,
+    cx: &App,
+) -> Option<(gpui::AnyElement, gpui::AnyElement)> {
+    let stopped = workspace.read(cx).stopped(task)?;
+    let moving = &stopped.moving;
+    let title = moving.hook().map(|hook| hook.title().to_string()).unwrap_or_default();
+    let failed = atelier_core::moving::failed_words(&title, &stopped.ran);
+    let left = atelier_core::moving::left_words(moving.from.as_deref(), moving.at);
+    let heading = match moving.from {
+        Some(_) => format!("Not moved to {}:", moving.to),
+        None => format!("In {}:", moving.to),
+    };
+    let said = div()
+        .debug_selector(|| "move-stopped".into())
+        .flex()
+        .items_center()
+        .gap(px(layout::STATUS_DOT_GAP))
+        .child(dot(DotState::Failed, "status-dot-stopped", true))
+        .child(heading)
+        .child(div().text_color(colour::FAILED).child(failed))
+        .child(div().pl(px(layout::STATUS_NOTE_GAP)).text_color(colour::TEXT_SECONDARY).child(left))
+        .into_any_element();
+    let (retry, anyway) = (task.clone(), task.clone());
+    let (to_retry, to_move) = (workspace.clone(), workspace.clone());
+    let actions = div()
+        .flex()
+        .items_center()
+        .gap(px(layout::STATUS_BAR_GAP))
+        .child(
+            div()
+                .id("move-retry")
+                .debug_selector(|| "move-retry".into())
+                .flex()
+                .items_center()
+                .gap(px(layout::STATUS_NOTE_GAP))
+                .cursor_pointer()
+                .text_color(colour::YOU)
+                .hover(|link| link.text_color(colour::YOU_HOVER))
+                .on_click(move |_, window, cx| to_retry.update(cx, |w, cx| w.retry_move(&retry, window, cx)))
+                .child("retry")
+                .child(crate::chrome::key_hint("\u{2318}\u{21b5}")),
+        )
+        .children(moving.from.is_some().then(|| {
+            div()
+                .id("move-anyway")
+                .debug_selector(|| "move-anyway".into())
+                .cursor_pointer()
+                .text_color(colour::TEXT_SECONDARY)
+                .hover(|link| link.text_color(colour::TEXT))
+                .on_click(move |_, window, cx| to_move.update(cx, |w, cx| w.move_anyway(&anyway, window, cx)))
+                .child("move anyway")
+        }))
+        .into_any_element();
+    Some((said, actions))
+}
+
+/// `move to done ⌘↵`, at the status bar's right in a space: its task to the next column.
+fn move_on_element(to: &str) -> gpui::AnyElement {
+    div()
+        .id("move-on")
+        .debug_selector(|| "move-on".into())
+        .flex()
+        .items_center()
+        .gap(px(layout::STATUS_NOTE_GAP))
+        .cursor_pointer()
+        .text_color(colour::YOU)
+        .hover(|link| link.text_color(colour::YOU_HOVER))
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::MoveOn), cx))
+        .child(format!("move to {to}"))
+        .child(crate::chrome::key_hint("\u{2318}\u{21b5}"))
+        .into_any_element()
 }
 
 /// What the last delete came to, at the status bar's right (`atelier-task-delete-failed`): done, in
@@ -645,6 +739,52 @@ mod tests {
         cx.simulate_click(link, Modifiers::default());
         redraw(cx);
         assert!(bounds(cx, "crumb-title-one").is_some(), "its space open");
+    }
+
+    #[gpui::test]
+    fn a_space_s_footer_says_where_its_task_moves_on_and_the_last_column_none(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/alpha/old.md", "---\nstatus: review\n---\n# Old\n"),
+            ("boards/alpha/shipped.md", "---\nstatus: done\n---\n# Shipped\n"),
+        ]);
+        let cx = open(cx, &vault);
+        let workspace = shown_workspace(cx);
+        let go = |cx: &mut VisualTestContext, id: &str| {
+            let task = TaskId::parse(id).unwrap();
+            workspace.update_in(cx, |w, window, cx| w.open_task(&task, window, cx));
+            redraw(cx);
+        };
+        assert!(bounds(cx, "move-on").is_none(), "on a board, none");
+        go(cx, "old");
+        assert!(bounds(cx, "move-on").is_some(), "move to done");
+        go(cx, "shipped");
+        assert!(bounds(cx, "move-on").is_none(), "done is the last");
+    }
+
+    #[gpui::test]
+    fn a_move_a_hook_stopped_is_said_with_retry_and_move_anyway(cx: &mut TestAppContext) {
+        let config = "columns: [doing, done]\nhooks:\n  on_status:\n    done: [\"exit 3\"]\n";
+        let vault = TempDir::vault(&[
+            ("boards/alpha/board.yml", config),
+            ("boards/alpha/old.md", "---\nstatus: doing\n---\n# Old\n"),
+        ]);
+        let trusted =
+            atelier_core::hook_trust::Trusted { board: "alpha".into(), column: "done".into(), cmd: "exit 3".into() };
+        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let cx = open(cx, &vault);
+        let workspace = shown_workspace(cx);
+        let task = TaskId::parse("old").unwrap();
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task, window, cx));
+        redraw(cx);
+        workspace.update_in(cx, |w, window, cx| w.move_task(&task, "done", window, cx));
+        let stopped = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            redraw(cx);
+            bounds(cx, "move-stopped").is_some()
+        });
+        assert!(stopped, "not moved to done: exit 3 failed");
+        assert!(bounds(cx, "move-retry").is_some() && bounds(cx, "move-anyway").is_some());
+        assert!(bounds(cx, "move-on").is_none(), "retry instead");
     }
 
     #[gpui::test]

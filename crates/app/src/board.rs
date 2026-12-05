@@ -66,6 +66,9 @@ pub struct BoardView {
     column_menu: Option<usize>,
     /// The column menu's layouts shown beside it (Layout for tasks here ▸).
     column_layouts: bool,
+    /// Moves go through a window's workspace, which runs their hooks first (`MoveTask`); alone
+    /// (in tests), they are written at once.
+    routes_moves: bool,
     /// The column whose name is a field (Rename…), by index.
     renaming: Option<(usize, Entity<InputState>, Subscription)>,
     /// A rename asked and not yet in the files: its header says the new name meanwhile.
@@ -126,6 +129,7 @@ impl BoardView {
             menu: None,
             column_menu: None,
             column_layouts: false,
+            routes_moves: false,
             renaming: None,
             renamed: None,
             whole_last: false,
@@ -274,7 +278,7 @@ impl BoardView {
                 true => item.text_color(colour::TEXT_SECONDARY),
                 false => item.on_click(cx.listener(move |view, _, _, cx| {
                     view.close_menu(cx);
-                    view.model.update(cx, |model, cx| model.move_task(&task, &name, cx));
+                    view.move_to(&task, &name, cx);
                 })),
             }
         });
@@ -483,7 +487,20 @@ impl BoardView {
         let vault = self.model.read(cx).vault();
         let to = vault.find(&id).ok().and_then(|(board, _)| board_view::beside(board, &id, side)).map(String::from);
         if let Some(to) = to {
-            self.model.update(cx, |model, cx| model.move_task(&id, &to, cx));
+            self.move_to(&id, &to, cx);
+        }
+    }
+
+    /// From now, its moves go to its window's workspace (`MoveTask`), which runs their hooks first.
+    pub fn route_moves(&mut self) {
+        self.routes_moves = true;
+    }
+
+    /// A task moved on the board (a drag, the menu, ⌥← →): asked of the workspace, else written.
+    fn move_to(&mut self, task: &TaskId, to: &str, cx: &mut Context<Self>) {
+        match self.routes_moves {
+            true => cx.emit(MoveTask { task: task.clone(), to: to.to_string() }),
+            false => self.model.update(cx, |model, cx| model.move_task(task, to, cx)),
         }
     }
 
@@ -491,7 +508,7 @@ impl BoardView {
     fn drop_into(&mut self, index: usize, dragged: &DraggedTask, cx: &mut Context<Self>) {
         let Some(to) = self.columns.get(index).map(|column| column.name.clone()) else { return };
         self.held = None;
-        self.model.update(cx, |model, cx| model.move_task(&dragged.id, &to, cx));
+        self.move_to(&dragged.id, &to, cx);
     }
 
     /// Builds the columns again from the vault; the screen changes only if they did. A board that
@@ -751,6 +768,15 @@ impl EventEmitter<RenameColumn> for BoardView {}
 pub struct EditBoardFile(pub String);
 
 impl EventEmitter<EditBoardFile> for BoardView {}
+
+/// A task moved on the board, for the workspace to run its column's hooks before it is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveTask {
+    pub task: TaskId,
+    pub to: String,
+}
+
+impl EventEmitter<MoveTask> for BoardView {}
 
 /// Layout for tasks here: a column's layout chosen (`None`: none).
 #[derive(Clone, Debug, PartialEq, Eq)]
