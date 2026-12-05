@@ -42,6 +42,7 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | [`atelier-task-delete`](../../mockups/atelier-task-delete.html) | [png](../../screenshots/atelier-task-delete.png) | deleting a task with live agents | M2.7 |
 | [`atelier-task-delete-failed`](../../mockups/atelier-task-delete-failed.html) | [png](../../screenshots/atelier-task-delete-failed.png) | a delete that could not finish | M2.7 |
 | [`atelier-settings-agents`](../../mockups/atelier-settings-agents.html) | [png](../../screenshots/atelier-settings-agents.png) | connecting agents | M3.3 |
+| [`atelier-settings-boards`](../../mockups/atelier-settings-boards.html) | [png](../../screenshots/atelier-settings-boards.png) | settings, boards | revamp item 12 |
 | [`atelier-space-run`](../../mockups/atelier-space-run.html) | [png](../../screenshots/atelier-space-run.png) | a long run popped into view | M3.5 |
 | ~~`atelier-sign-off`~~ | | removed by the simplify revamp, item 3 ([plan](simplify-revamp.md)) | M3.8 |
 | ~~`atelier-sign-off-failed`~~ | | removed by the simplify revamp, item 3 | M3.8 |

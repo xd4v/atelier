@@ -792,6 +792,7 @@ impl Workspace {
             trust: Default::default(),
             at: 0,
             confirmed: Default::default(),
+            confirm: crate::prefs::boards(cx).confirm_hooks,
             waiting: false,
         };
         if self.moves.contains_key(task) {
@@ -2568,6 +2569,24 @@ mod tests {
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
         assert_eq!(asked(&workspace, cx), None, "the rest not asked");
         assert!(!vault.0.join("never").exists(), "nor run");
+    }
+
+    #[gpui::test]
+    fn with_confirming_off_in_settings_hooks_just_run(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                "columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"touch $ATELIER_VAULT/ran-done\"]\n",
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let boards = atelier_core::settings::Boards { confirm_hooks: false };
+        cx.update(|_, cx| crate::prefs::know(boards, None, cx));
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &|cx| vault.0.join("ran-done").exists() || asked(&workspace, cx).is_some()));
+        assert_eq!(asked(&workspace, cx), None, "never asked");
+        assert!(vault.0.join("ran-done").exists(), "it just ran");
     }
 
     #[gpui::test]

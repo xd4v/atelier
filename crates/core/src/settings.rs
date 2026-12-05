@@ -28,12 +28,27 @@ pub struct Settings {
     pub vaults: Vec<KnownVault>,
     /// The one a window shows.
     pub current: Option<PathBuf>,
+    /// Settings › Boards.
+    pub boards: Boards,
+}
+
+/// Settings › Boards (`atelier-settings-boards`): how a move and a task's agent go, on this Mac.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Boards {
+    /// A move lists the hooks it will run and asks first, each until trusted; off, they just run.
+    pub confirm_hooks: bool,
+}
+
+impl Default for Boards {
+    fn default() -> Boards {
+        Boards { confirm_hooks: true }
+    }
 }
 
 impl Settings {
     /// Settings knowing only `path`, the current one, named after its folder.
     pub fn with(path: &Path) -> Settings {
-        let mut settings = Settings { vaults: Vec::new(), current: Some(path.to_path_buf()) };
+        let mut settings = Settings { current: Some(path.to_path_buf()), ..Settings::default() };
         settings.add(path, None);
         settings
     }
@@ -88,7 +103,21 @@ fn read(json: &Json, schema: i64) -> Settings {
         let name = vault.get("name").and_then(Json::as_str).map_or_else(|| name_of(&path), String::from);
         Some(KnownVault { name, path })
     });
-    Settings { vaults: vaults.collect(), current: json.get("current").and_then(path) }
+    let boards = json.get("boards").map_or_else(Boards::default, Boards::read);
+    Settings { vaults: vaults.collect(), current: json.get("current").and_then(path), boards }
+}
+
+impl Boards {
+    /// Key by key: one missing or not a yes or no keeps its default.
+    fn read(json: &Json) -> Boards {
+        let flag = |key: &str, default: bool| json.get(key).and_then(Json::as_bool).unwrap_or(default);
+        let defaults = Boards::default();
+        Boards { confirm_hooks: flag("confirm_hooks", defaults.confirm_hooks) }
+    }
+
+    fn to_json(self) -> Json {
+        Json::object([("confirm_hooks", Json::Bool(self.confirm_hooks))])
+    }
 }
 
 /// Saves this machine's settings, atomically.
@@ -124,6 +153,13 @@ pub fn forget(path: &Path, vault: &Path) -> Result<(), StateFileError> {
     save(path, &settings)
 }
 
+/// Sets Settings › Boards in the settings at `path`; what else the file knew stays.
+pub fn set_boards(path: &Path, boards: Boards) -> Result<(), StateFileError> {
+    let mut settings = load(path)?;
+    settings.boards = boards;
+    save(path, &settings)
+}
+
 /// Renames `vault` in the settings at `path`: only its name changes.
 pub fn rename(path: &Path, vault: &Path, name: &str) -> Result<(), StateFileError> {
     let mut settings = load(path)?;
@@ -143,6 +179,7 @@ fn to_json(settings: &Settings) -> Json {
         ("schema", Json::Int(SCHEMA)),
         ("vaults", Json::Array(vaults.collect())),
         ("current", Json::opt_str(current.as_deref())),
+        ("boards", settings.boards.to_json()),
     ])
 }
 
@@ -224,6 +261,25 @@ mod tests {
             Some(Path::new("/a/personal")),
             "the last one forgotten: the one before"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn boards_are_kept_with_the_vaults_and_read_key_by_key() {
+        let dir = std::env::temp_dir().join(format!("atelier-boards-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        assert!(Boards::default().confirm_hooks, "asks, until you say not to");
+        remember(&path, Path::new("/a/personal"), None).unwrap();
+        set_boards(&path, Boards { confirm_hooks: false }).unwrap();
+        remember(&path, Path::new("/b/oss"), None).unwrap();
+        let settings = load(&path).unwrap();
+        assert!(!settings.boards.confirm_hooks, "kept by a vault remembered after");
+        assert_eq!(settings.vaults.len(), 2, "and the vaults by the boards set");
+        for odd in
+            [r#"{"schema":2}"#, r#"{"schema":2,"boards":"yes"}"#, r#"{"schema":2,"boards":{"confirm_hooks":"no"}}"#]
+        {
+            assert_eq!(read(&Json::parse(odd).unwrap(), 2).boards, Boards::default(), "{odd}");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

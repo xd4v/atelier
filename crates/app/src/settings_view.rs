@@ -1,15 +1,17 @@
-//! Settings (decisions.md §6 Settings, `mockups/atelier-settings-agents.html`), with the tabs that
-//! work: Agents. Each agent's profile connects with a click: its hooks merged into its own config,
-//! backed up first, taken out exactly on disconnect (`docs/plans/connecting-agents.md`).
+//! Settings (decisions.md §6 Settings, `mockups/atelier-settings-agents.html`,
+//! `atelier-settings-boards`), with the tabs that work: Agents and Boards. Each agent's profile
+//! connects with a click: its hooks merged into its own config, backed up first, taken out exactly
+//! on disconnect (`docs/plans/connecting-agents.md`). Boards' switches apply at once (`prefs`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use atelier_core::connect::{self, Found, Harness, Hooked, Profile};
+use atelier_core::settings::Boards;
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, Div, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
-    point, prelude::FluentBuilder, px, size,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Task, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, point, prelude::FluentBuilder, px, size,
 };
 
 use crate::chrome::Chrome;
@@ -97,11 +99,39 @@ pub struct SettingsView {
     /// Whether Atelier's `atl` is there: hooks that would run nothing are never written.
     atl_found: bool,
     _loading: Option<Task<()>>,
+    page: Page,
+    _prefs: gpui::Subscription,
+}
+
+/// A tab of Settings, of those that work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Agents,
+    Boards,
+}
+
+impl Page {
+    const ALL: [Page; 2] = [Page::Agents, Page::Boards];
+
+    fn title(self) -> &'static str {
+        match self {
+            Page::Agents => "Agents",
+            Page::Boards => "Boards",
+        }
+    }
 }
 
 impl SettingsView {
     pub fn new(setup: Setup, cx: &mut Context<Self>) -> SettingsView {
-        let mut view = SettingsView { setup, found: None, rows: Vec::new(), atl_found: true, _loading: None };
+        let mut view = SettingsView {
+            setup,
+            found: None,
+            rows: Vec::new(),
+            atl_found: true,
+            _loading: None,
+            page: Page::Agents,
+            _prefs: crate::prefs::observe(cx),
+        };
         view.load(cx);
         view
     }
@@ -387,23 +417,89 @@ fn hook_lines(lines: Vec<(String, String)>) -> Div {
     div().flex().flex_col().gap(px(layout::HOOK_LINE_GAP)).text_size(px(text::META)).children(lines)
 }
 
-impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab = div()
-            .py(px(layout::SIDEBAR_ITEM_PAD.0))
-            .px(px(layout::SIDEBAR_ITEM_PAD.1))
-            .rounded(px(layout::RADIUS))
-            .bg(colour::SELECTED)
-            .child("Agents");
-        let nav = div()
-            .flex_none()
-            .w(px(layout::SETTINGS_NAV_WIDTH))
-            .p(px(space::S16))
-            .border_r(px(layout::HAIRLINE))
-            .border_color(colour::HAIRLINE)
-            .flex()
-            .flex_col()
-            .child(tab);
+/// A section's heading, over a hairline.
+fn heading(words: &'static str) -> Div {
+    div()
+        .pb(px(layout::FIELD_LABEL_GAP))
+        .border_b(px(layout::HAIRLINE))
+        .border_color(colour::HAIRLINE)
+        .text_size(px(text::META))
+        .text_color(colour::TEXT_SECONDARY)
+        .child(words)
+}
+
+/// A switch, on or off (`atelier-settings-boards`).
+fn switch(on: bool) -> Div {
+    let (width, height) = layout::SWITCH;
+    let knob = div()
+        .absolute()
+        .top(px(layout::SWITCH_INSET))
+        .left(px(if on { width - layout::SWITCH_KNOB - layout::SWITCH_INSET } else { layout::SWITCH_INSET }))
+        .size(px(layout::SWITCH_KNOB))
+        .rounded_full()
+        .bg(if on { colour::ON_YOU } else { colour::TEXT_SECONDARY });
+    div()
+        .flex_none()
+        .relative()
+        .w(px(width))
+        .h(px(height))
+        .rounded_full()
+        .bg(if on { colour::YOU } else { colour::BORDER })
+        .child(knob)
+}
+
+/// A setting: its title and its control on one line, what it does below in a quiet tone. A click
+/// anywhere on the line works the control.
+fn setting(id: &'static str, title: &'static str, note: Option<&'static str>, control: Div) -> Stateful<Div> {
+    let line = div()
+        .flex()
+        .items_center()
+        .gap(px(layout::SETTING_LINE_GAP))
+        .min_h(px(layout::SETTING_LINE))
+        .child(title)
+        .child(div().ml_auto().child(control));
+    let note = note.map(|note| {
+        div()
+            .max_w(px(layout::SETTING_NOTE_MEASURE))
+            .text_size(px(text::META))
+            .text_color(colour::TEXT_SECONDARY)
+            .child(note)
+    });
+    div()
+        .id(id)
+        .debug_selector(move || format!("setting-{id}"))
+        .cursor_pointer()
+        .py(px(layout::SETTING_PAD))
+        .flex()
+        .flex_col()
+        .gap(px(layout::SETTING_NOTE_GAP))
+        .child(line)
+        .children(note)
+}
+
+impl SettingsView {
+    /// Settings › Boards: each switch changes its setting at once, for the next move or agent.
+    fn boards_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let boards = crate::prefs::boards(cx);
+        let flip = |change: fn(&mut Boards)| {
+            cx.listener(move |_, _, _, cx| {
+                let mut boards = crate::prefs::boards(cx);
+                change(&mut boards);
+                crate::prefs::set_boards(boards, cx);
+            })
+        };
+        let confirm = setting(
+            "confirm-hooks",
+            "Confirm before hooks run",
+            Some("Lists the hooks a move will run and asks first. Off: they just run. A failing hook still stops the move."),
+            switch(boards.confirm_hooks),
+        )
+        .on_click(flip(|boards| boards.confirm_hooks = !boards.confirm_hooks));
+        let trouble = crate::prefs::trouble(cx).map(|why| meta(why, colour::FAILED));
+        vec![div().flex().flex_col().child(heading("status changes")).child(confirm).children(trouble)]
+    }
+
+    fn agents_page(&self, cx: &mut Context<Self>) -> Div {
         let rows: Vec<Div> = self.rows.iter().enumerate().map(|(index, row)| self.row(index, row, cx)).collect();
         // An agent not on this Mac, and no config of it either: said, with nothing to do.
         let missing: Vec<Div> = Harness::ALL
@@ -418,13 +514,6 @@ impl Render for SettingsView {
                 ]))
             })
             .collect();
-        let heading = div()
-            .pb(px(layout::FIELD_LABEL_GAP))
-            .border_b(px(layout::HAIRLINE))
-            .border_color(colour::HAIRLINE)
-            .text_size(px(text::META))
-            .text_color(colour::TEXT_SECONDARY)
-            .child("agents");
         let looking =
             self.found.is_none().then(|| agent_row().child(meta("looking\u{2026}".into(), colour::TEXT_SECONDARY)));
         let atl = self.setup.atl.display();
@@ -432,15 +521,51 @@ impl Render for SettingsView {
             let why = format!("atl is not beside Atelier ({atl}): hooks would run nothing. Build it, then connect.");
             agent_row().child(meta(why, colour::FAILED).debug_selector(|| "atl-missing".into()))
         });
-        let section = div()
+        div()
             .flex()
             .flex_col()
-            .child(heading)
+            .child(heading("agents"))
             .children(looking)
             .children(missing_atl)
             .children(rows)
             .children(missing)
-            .when(self.found.is_some(), |section| section.child(self.other(cx)));
+            .when(self.found.is_some(), |section| section.child(self.other(cx)))
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs = Page::ALL.map(|page| {
+            let selected = page == self.page;
+            div()
+                .id(page.title())
+                .debug_selector(move || format!("settings-page-{}", page.title().to_lowercase()))
+                .cursor_pointer()
+                .py(px(layout::SIDEBAR_ITEM_PAD.0))
+                .px(px(layout::SIDEBAR_ITEM_PAD.1))
+                .rounded(px(layout::RADIUS))
+                .when(selected, |tab| tab.bg(colour::SELECTED))
+                .text_color(if selected { colour::TEXT } else { colour::TEXT_SECONDARY })
+                .hover(|tab| tab.text_color(colour::TEXT))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.page = page;
+                    cx.notify();
+                }))
+                .child(page.title())
+        });
+        let nav = div()
+            .flex_none()
+            .w(px(layout::SETTINGS_NAV_WIDTH))
+            .p(px(space::S16))
+            .border_r(px(layout::HAIRLINE))
+            .border_color(colour::HAIRLINE)
+            .flex()
+            .flex_col()
+            .children(tabs);
+        let sections = match self.page {
+            Page::Agents => vec![self.agents_page(cx)],
+            Page::Boards => self.boards_page(cx),
+        };
         let (pad_y, pad_x) = layout::SETTINGS_PAD;
         let main = div()
             .id("settings-main")
@@ -452,7 +577,7 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .gap(px(layout::SETTINGS_SECTION_GAP))
-            .child(section);
+            .children(sections);
         div()
             .size_full()
             .flex()
@@ -524,6 +649,43 @@ esac
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         false
+    }
+
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = cx.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector}"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    /// Waits for the settings file to say `confirm_hooks`.
+    fn kept(file: &std::path::Path, confirm_hooks: bool, cx: &mut VisualTestContext) -> bool {
+        (0..300).any(|_| {
+            cx.run_until_parked();
+            let read = atelier_core::settings::load(file).map(|settings| settings.boards.confirm_hooks);
+            read.is_ok_and(|read| read == confirm_hooks) || {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                false
+            }
+        })
+    }
+
+    #[gpui::test]
+    fn a_switch_on_the_boards_page_changes_its_setting_at_once_and_keeps_it(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let home = TempDir::new();
+        let file = home.0.join("support/settings.json");
+        atelier_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
+        cx.update(|cx| crate::prefs::know(Default::default(), Some(file.clone()), cx));
+        let setup = setup(&home);
+        let (_view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        click(cx, "settings-page-boards");
+        click(cx, "setting-confirm-hooks");
+        assert!(!cx.update(|_, cx| crate::prefs::boards(cx).confirm_hooks), "at once");
+        assert!(kept(&file, false, cx), "kept");
+        click(cx, "setting-confirm-hooks");
+        assert!(kept(&file, true, cx), "and back");
+        assert_eq!(atelier_core::settings::load(&file).unwrap().vaults.len(), 1, "the vaults kept too");
     }
 
     #[gpui::test]

@@ -23,6 +23,7 @@ mod notifications;
 mod own_thread;
 mod palette;
 mod pane;
+mod prefs;
 mod preview;
 mod reader;
 mod remove_vault;
@@ -232,14 +233,17 @@ fn main() {
             let home = std::env::home_dir();
             let settings_file = home.as_deref().map(|home| settings::support_dir(home).join("settings.json"));
             let mut notes: Vec<String> = shell_note.into_iter().chain(socket_note).collect();
-            let (remembered, known) = match settings_file.as_deref().map(settings::load) {
-                Some(Ok(settings)) => (settings.current().map(std::path::PathBuf::from), settings.vaults),
+            let (remembered, known, boards) = match settings_file.as_deref().map(settings::load) {
+                Some(Ok(settings)) => {
+                    (settings.current().map(std::path::PathBuf::from), settings.vaults, settings.boards)
+                }
                 Some(Err(e)) => {
                     notes.push(format!("this Mac's Atelier settings are unreadable: {e}"));
-                    (None, Vec::new())
+                    (None, Vec::new(), Default::default())
                 }
-                None => (None, Vec::new()),
+                None => (None, Vec::new(), Default::default()),
             };
+            prefs::know(boards, settings_file.clone(), cx);
             let overridden = std::env::var("ATELIER_VAULT").ok().filter(|vault| !vault.is_empty());
             let vault = settings::locate_vault(overridden.as_deref(), remembered.as_deref(), home.as_deref());
             // This Mac's vaults (§4 Several vaults); ATELIER_VAULT is that vault alone, for this

@@ -38,6 +38,8 @@ pub struct Moving {
     pub at: usize,
     /// Hooks you said to run this time.
     pub confirmed: BTreeSet<usize>,
+    /// Whether to ask before an untrusted hook (Settings › Boards), as it was when the move began.
+    pub confirm: bool,
     /// Waiting for the confirmation another move holds.
     pub waiting: bool,
 }
@@ -48,10 +50,11 @@ impl Moving {
         self.prepared.as_ref()?.hooks.get(self.at)
     }
 
-    /// Whether the next hook runs without asking: trusted, or said to run this time.
+    /// Whether the next hook runs without asking: trusted, said to run this time, or with asking
+    /// turned off.
     pub fn unasked(&self) -> bool {
         let Some(hook) = self.hook() else { return true };
-        self.confirmed.contains(&self.at) || self.trust.trusts(&self.board, &self.to, &hook.cmd)
+        !self.confirm || self.confirmed.contains(&self.at) || self.trust.trusts(&self.board, &self.to, &hook.cmd)
     }
 }
 

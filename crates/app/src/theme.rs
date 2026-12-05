@@ -304,6 +304,18 @@ pub mod layout {
     pub const SETTINGS_NAV_WIDTH: f32 = 180.0;
     pub const SETTINGS_PAD: (f32, f32) = (S24, 40.0);
     pub const SETTINGS_SECTION_GAP: f32 = S32;
+    /// Settings › Boards (`atelier-settings-boards`): a setting's padding (vertical), its line's
+    /// least height and the space between its title and its control, the space down to what it
+    /// does, kept to a measure of 56 characters.
+    pub const SETTING_PAD: f32 = S8;
+    pub const SETTING_LINE: f32 = 28.0;
+    pub const SETTING_LINE_GAP: f32 = S16;
+    pub const SETTING_NOTE_GAP: f32 = 2.0;
+    pub const SETTING_NOTE_MEASURE: f32 = 56.0 * 0.6 * super::text::META;
+    /// A switch: its track (width, height), its knob, and the knob's inset from the track's edge.
+    pub const SWITCH: (f32, f32) = (28.0, S16);
+    pub const SWITCH_KNOB: f32 = 12.0;
+    pub const SWITCH_INSET: f32 = 2.0;
     /// An agent's row: its padding, the space between its lines, its four columns' shares
     /// (`span 3 / 4 / 3 / 2` of twelve) and the space between them.
     pub const AGENT_ROW_PAD: f32 = 12.0;
