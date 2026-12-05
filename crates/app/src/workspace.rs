@@ -390,6 +390,7 @@ impl Workspace {
         match choice {
             Choice::Go(Place::Task(task)) => self.open_task(&task, window, cx),
             Choice::Go(Place::Board(board)) => self.go(Location::Board(board), window, cx),
+            Choice::Go(Place::Vault(path)) => crate::vaults::switch(&path, window, cx),
             Choice::Run(command) => window.dispatch_action(crate::command_action(command), cx),
         }
     }

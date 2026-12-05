@@ -139,6 +139,25 @@ pub fn added(root: &Path, name: &str, window: &mut Window, cx: &mut App) {
     switch(root, window, cx);
 }
 
+/// This Mac's vaults but the one shown, as Go to lists them (`atelier-go-to`): each one's boards
+/// and agents waiting on you, as its open model says (one not open yet says none).
+pub fn others(cx: &App) -> Vec<atelier_core::goto::OtherVault> {
+    let Some(vaults) = cx.try_global::<Vaults>() else { return Vec::new() };
+    let shown = vaults.shown().map(|open| open.root.clone());
+    vaults
+        .known
+        .iter()
+        .zip(&vaults.real)
+        .filter(|(_, real)| Some(*real) != shown.as_ref())
+        .map(|(known, real)| {
+            let open = vaults.find(real).and_then(|at| vaults.get(at));
+            let boards = open.map_or(0, |open| open.model.read(cx).vault().boards().count());
+            let waiting = open.map_or(0, |open| open.model.read(cx).agents().read(cx).agents().counts().1);
+            atelier_core::goto::OtherVault { name: known.name.clone(), path: known.path.clone(), boards, waiting }
+        })
+        .collect()
+}
+
 /// Open a folder… (`atelier-vault-menu`): a vault, or an empty folder made one; this Mac knows
 /// it, named after its folder, and the window switches to it. A folder holding other files is
 /// not made one: said in the status bar.

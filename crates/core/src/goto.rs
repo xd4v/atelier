@@ -1,7 +1,7 @@
 //! Go to (⌘P; decisions.md §6, `mockups/atelier-go-to.html`, `docs/plans/go-to-and-commands.md`):
 //! what the palette lists, from the vault, the tasks you opened lately and what you type.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::agents::Agents;
 use crate::board_view::{self, RowState};
@@ -23,6 +23,18 @@ pub const MAX_BOARDS: usize = 4;
 pub enum Place {
     Task(TaskId),
     Board(String),
+    /// Another of this Mac's vaults, by its folder: switched to.
+    Vault(PathBuf),
+}
+
+/// Another of this Mac's vaults, as Go to lists it (`atelier-go-to`): its name, its folder, how
+/// many boards it has and agents wait on you there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtherVault {
+    pub name: String,
+    pub path: PathBuf,
+    pub boards: usize,
+    pub waiting: usize,
 }
 
 /// A row: where it goes, its name, its detail at the right (`monom-core · review`, `9 tasks`), and
@@ -47,7 +59,14 @@ pub type Failed<'a> = dyn Fn(&TaskId, &str) -> bool + 'a;
 
 /// The sections for `query`: with nothing typed, the tasks you opened lately (filled up with the
 /// latest changed) then every board; typing, the tasks and boards that match, best first.
-pub fn sections(vault: &Vault, agents: &Agents, failed: &Failed<'_>, recent: &[TaskId], query: &str) -> Vec<Section> {
+pub fn sections(
+    vault: &Vault,
+    agents: &Agents,
+    failed: &Failed<'_>,
+    others: &[OtherVault],
+    recent: &[TaskId],
+    query: &str,
+) -> Vec<Section> {
     // Every task, borrowed: a row is made only for what is shown.
     let tasks: Vec<(&Board, &TaskSummary)> =
         vault.boards().flat_map(|board| board.tasks().map(move |task| (board, task))).collect();
@@ -71,6 +90,17 @@ pub fn sections(vault: &Vault, agents: &Agents, failed: &Failed<'_>, recent: &[T
             let count = board.tasks().count();
             let detail = crate::words::count(count, "task");
             Row { place: Place::Board(board.name().to_string()), name: board.name().to_string(), detail, dot: None }
+        })
+        .collect();
+    let vaults: Vec<Row> = others
+        .iter()
+        .map(|other| {
+            let boards = crate::words::count(other.boards, "board");
+            let detail = match other.waiting {
+                0 => boards,
+                waiting => format!("{boards} \u{b7} {waiting} waiting"),
+            };
+            Row { place: Place::Vault(other.path.clone()), name: other.name.clone(), detail, dot: None }
         })
         .collect();
     let section = |title, rows: Vec<Row>| (!rows.is_empty()).then_some(Section { title, rows });
@@ -98,7 +128,8 @@ pub fn sections(vault: &Vault, agents: &Agents, failed: &Failed<'_>, recent: &[T
         }
         shown.extend(latest.into_iter().take(MAX_RECENT - shown.len()));
         let recent_rows = shown.into_iter().map(row).collect();
-        return [section("recent", recent_rows), section("boards", boards)].into_iter().flatten().collect();
+        let sections = [section("recent", recent_rows), section("boards", boards), section("other vaults", vaults)];
+        return sections.into_iter().flatten().collect();
     }
     // A branch names its task.
     let typed = fuzzy::Query::new(query.strip_prefix("task/").unwrap_or(query));
@@ -111,7 +142,10 @@ pub fn sections(vault: &Vault, agents: &Agents, failed: &Failed<'_>, recent: &[T
     found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     let found_tasks = found.into_iter().take(MAX_TASKS).map(|(_, at)| row(tasks[at])).collect();
     let found_boards = fuzzy::rank(query, &boards, |row| &row.name).into_iter().take(MAX_BOARDS).cloned().collect();
-    [section("tasks", found_tasks), section("boards", found_boards)].into_iter().flatten().collect()
+    let found_vaults = fuzzy::rank(query, &vaults, |row| &row.name).into_iter().take(MAX_BOARDS).cloned().collect();
+    let sections =
+        [section("tasks", found_tasks), section("boards", found_boards), section("other vaults", found_vaults)];
+    sections.into_iter().flatten().collect()
 }
 
 /// `task` opened: first in the recent list, once, the list kept to `RECENT_KEPT`.
@@ -184,11 +218,28 @@ mod tests {
     }
 
     #[test]
+    fn other_vaults_come_last_and_are_found_by_name() {
+        let agents = Agents::default();
+        let others = [
+            OtherVault { name: "personal".into(), path: "/v/personal".into(), boards: 3, waiting: 1 },
+            OtherVault { name: "client-acme".into(), path: "/v/acme".into(), boards: 2, waiting: 0 },
+        ];
+        let shown = sections(&vault(), &agents, &|_, _| false, &others, &[], "");
+        let last = shown.last().unwrap();
+        assert_eq!(last.title, "other vaults");
+        assert_eq!(rows(last), [("personal", "3 boards \u{b7} 1 waiting"), ("client-acme", "2 boards")]);
+        assert_eq!(last.rows[0].place, Place::Vault("/v/personal".into()));
+        let typed = sections(&vault(), &agents, &|_, _| false, &others, &[], "acme");
+        assert_eq!(typed.last().map(|s| (s.title, rows(s))), Some(("other vaults", vec![("client-acme", "2 boards")])));
+        assert!(!sections(&vault(), &agents, &|_, _| false, &[], &[], "").iter().any(|s| s.title == "other vaults"));
+    }
+
+    #[test]
     fn nothing_typed_lists_what_you_opened_then_every_board() {
         let mut agents = Agents::default();
         agents.report(&id("drag-cards"), PaneId(0), Report::Working, SystemTime::now());
         let shown =
-            sections(&vault(), &agents, &|_, _| false, &[id("drag-cards"), id("gone"), id("rotate-secrets")], "");
+            sections(&vault(), &agents, &|_, _| false, &[], &[id("drag-cards"), id("gone"), id("rotate-secrets")], "");
         assert_eq!(shown.iter().map(|s| s.title).collect::<Vec<_>>(), ["recent", "boards"]);
         assert_eq!(
             rows(&shown[0]),
@@ -204,7 +255,7 @@ mod tests {
         assert_eq!(shown[0].rows[0].dot, Some(RowState::Working), "its row's dot");
         assert_eq!(shown[0].rows[2].dot, Some(RowState::Done));
         let rotate = |task: &TaskId, column: &str| task.as_str() == "rotate-secrets" && column == "review";
-        let failed = sections(&vault(), &agents, &rotate, &[id("rotate-secrets")], "");
+        let failed = sections(&vault(), &agents, &rotate, &[], &[id("rotate-secrets")], "");
         assert_eq!(failed[0].rows[0].dot, Some(RowState::Failed), "a check failed: coral, as on its card");
         assert_eq!(shown[0].rows[0].place, Place::Task(id("drag-cards")));
         assert_eq!(rows(&shown[1]), [("infra", "2 tasks"), ("monom-core", "3 tasks")]);
@@ -214,15 +265,15 @@ mod tests {
     #[test]
     fn typing_finds_tasks_by_title_or_id_and_boards_best_first() {
         let agents = Agents::default();
-        let found = sections(&vault(), &agents, &|_, _| false, &[], "pane");
+        let found = sections(&vault(), &agents, &|_, _| false, &[], &[], "pane");
         assert_eq!(found.iter().map(|s| s.title).collect::<Vec<_>>(), ["tasks"], "no board matches");
         assert_eq!(found[0].rows[0].name, "Persist pane layout per task", "its id is a prefix: first");
         assert_eq!(found[0].rows.len(), 2);
-        let by_branch = sections(&vault(), &agents, &|_, _| false, &[], "task/rotate-secrets");
+        let by_branch = sections(&vault(), &agents, &|_, _| false, &[], &[], "task/rotate-secrets");
         assert_eq!(by_branch[0].rows[0].name, "Rotate staging secrets", "a branch reads as its task");
-        let both = sections(&vault(), &agents, &|_, _| false, &[], "inf");
+        let both = sections(&vault(), &agents, &|_, _| false, &[], &[], "inf");
         assert_eq!(both.iter().map(|s| s.title).collect::<Vec<_>>(), ["boards"]);
-        assert!(sections(&vault(), &agents, &|_, _| false, &[], "zzz").is_empty(), "nothing matches");
+        assert!(sections(&vault(), &agents, &|_, _| false, &[], &[], "zzz").is_empty(), "nothing matches");
     }
 
     #[test]
@@ -254,7 +305,7 @@ mod tests {
         let agents = Agents::default();
         for query in ["", "w", "wid", "widget render", "task-39-249", "zzz"] {
             let started = std::time::Instant::now();
-            let found = sections(&vault, &agents, &|_, _| false, &[], query);
+            let found = sections(&vault, &agents, &|_, _| false, &[], &[], query);
             println!("{query:>16}: {:?}, {} sections", started.elapsed(), found.len());
         }
     }

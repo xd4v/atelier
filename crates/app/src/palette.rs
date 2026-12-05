@@ -197,7 +197,8 @@ impl Palette {
             Source::GoTo { model, recent } => {
                 let model = model.read(cx);
                 let failed = |task: &TaskId, column: &str| check_failed(model, task, column);
-                goto::sections(model.vault(), model.agents().read(cx).agents(), &failed, recent, &query)
+                let others = crate::vaults::others(cx);
+                goto::sections(model.vault(), model.agents().read(cx).agents(), &failed, &others, recent, &query)
                     .into_iter()
                     .map(|section| Group {
                         title: section.title,

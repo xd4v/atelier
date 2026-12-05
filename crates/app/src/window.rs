@@ -1137,6 +1137,22 @@ mod tests {
         (personal, work, settings, cx)
     }
 
+    #[gpui::test]
+    fn go_to_lists_the_other_vaults_and_switches_to_one(cx: &mut TestAppContext) {
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        cx.simulate_keystrokes("cmd-p");
+        redraw(cx);
+        cx.simulate_input("work");
+        redraw(cx);
+        cx.simulate_keystrokes("enter");
+        let switched = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            bounds(cx, "crumb-team").is_some()
+        });
+        assert!(switched, "the other vault, chosen in Go to, shown");
+    }
+
     /// Right-clicks a vault's row in the switcher's menu: its own menu.
     fn vault_menu(cx: &mut VisualTestContext, row: usize) {
         if bounds(cx, "vault-menu").is_none() {
