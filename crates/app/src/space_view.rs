@@ -2192,16 +2192,25 @@ mod tests {
         (space, cx)
     }
 
-    /// Lets sizes settle and every pane redraw.
+    /// Lets sizes settle and every pane redraw: the app's timers on the test's clock, moved on;
+    /// a moment of real time for what runs on its own threads (a shell's output) to arrive.
     fn settle(cx: &mut VisualTestContext) {
         for _ in 0..3 {
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
-            std::thread::sleep(crate::theme::motion::RESIZE_SETTLE + Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(10));
             cx.executor().advance_clock(crate::theme::motion::RESIZE_SETTLE + Duration::from_millis(20));
         }
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    /// As `settle`, then a resize's whole delay in real time: what a program says of its sizes
+    /// (`resizes`) comes from its own thread.
+    fn settle_for_resizes(cx: &mut VisualTestContext) {
+        settle(cx);
+        std::thread::sleep(crate::theme::motion::RESIZE_SETTLE + Duration::from_millis(20));
+        settle(cx);
     }
 
     fn panes(space: &Entity<SpaceView>, cx: &mut VisualTestContext) -> Vec<u64> {
@@ -2220,11 +2229,11 @@ mod tests {
         let (space, cx) = space(cx);
         assert_eq!(resizes(&space, cx), [1], "the first size at once");
         cx.dispatch_action(SplitRight);
-        settle(cx);
+        settle_for_resizes(cx);
         assert_eq!(panes(&space, cx).len(), 2);
         assert_eq!(resizes(&space, cx), [2, 1], "the first pane once more, at half width");
         cx.dispatch_action(SplitDown);
-        settle(cx);
+        settle_for_resizes(cx);
         assert_eq!(resizes(&space, cx), [2, 2, 1]);
     }
 
@@ -2247,7 +2256,7 @@ mod tests {
     fn dragging_a_divider_resizes_once_it_settles(cx: &mut TestAppContext) {
         let (space, cx) = space(cx);
         cx.dispatch_action(SplitRight);
-        settle(cx);
+        settle_for_resizes(cx);
         let before = resizes(&space, cx);
         let bounds = space.read_with(cx, |space, _| *space.measured.borrow().splits.values().next().unwrap());
         let y = bounds.origin.y + bounds.size.height / 2.;
@@ -2263,7 +2272,7 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
         cx.simulate_mouse_up(point(divider_x - px(150.), y), MouseButton::Left, Modifiers::default());
-        settle(cx);
+        settle_for_resizes(cx);
         let ratio = space.read_with(cx, |space, _| match space.layout.root() {
             Node::Split(split) => split.ratio,
             Node::Pane(_) => panic!("a split"),
