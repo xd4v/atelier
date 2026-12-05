@@ -29,6 +29,27 @@ pub struct Installed(pub Option<Vec<(Harness, bool)>>);
 
 impl Global for Installed {}
 
+/// Asks once which agents your terminal finds (your login shell's PATH, off the UI thread); the
+/// task it returns, if this was the first ask, ends once `Installed` says.
+pub fn ask_installed(cx: &mut gpui::App) -> Option<gpui::Task<()>> {
+    if cx.has_global::<Installed>() {
+        return None;
+    }
+    cx.set_global(Installed(None));
+    let shell = std::env::var_os("SHELL").map_or_else(|| std::path::PathBuf::from("/bin/zsh"), Into::into);
+    let finding = cx.background_executor().spawn(async move { atelier_core::connect::installed(&shell) });
+    Some(cx.spawn(async move |cx| {
+        let found = finding.await;
+        cx.update(|cx| cx.set_global(Installed(Some(found))));
+    }))
+}
+
+/// The agents a new task can start with: those your terminal finds, every one until that is known.
+pub fn offered(installed: Option<&[(Harness, bool)]>) -> Vec<Harness> {
+    let found = |harness: &Harness| installed.is_none_or(|installed| installed.contains(&(*harness, true)));
+    Harness::ALL.into_iter().filter(found).collect()
+}
+
 /// The menu's rows: Terminal, File…, the task file (named) when there is a task, then the agents,
 /// each `not installed` when your terminal would not find it. Until that is known, all are offered.
 pub fn rows(task_file: Option<&str>, installed: Option<&[(Harness, bool)]>) -> Vec<Row> {
@@ -56,6 +77,13 @@ pub fn rows(task_file: Option<&str>, installed: Option<&[(Harness, bool)]>) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_task_offers_the_agents_this_mac_has_or_all_until_known() {
+        assert_eq!(offered(None), Harness::ALL);
+        let found = [(Harness::Claude, false), (Harness::Pi, true), (Harness::Codex, true)];
+        assert_eq!(offered(Some(&found)), [Harness::Pi, Harness::Codex]);
+    }
 
     fn item(pick: Option<Pick>, title: &str, right: &str) -> Row {
         Row::Item { pick, title: title.into(), right: right.into() }

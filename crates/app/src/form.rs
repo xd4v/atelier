@@ -50,6 +50,23 @@ pub fn field(label: impl Into<SharedString>, content: impl IntoElement) -> Div {
         .child(content)
 }
 
+/// A field whose label says more, quieter: `spec · goes under ## Spec in undo-moves.md`.
+pub fn field_with_hint(label: &str, hint: String, hint_selector: &'static str, content: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(layout::FIELD_LABEL_GAP))
+        .child(
+            div()
+                .flex()
+                .text_size(px(text::META))
+                .text_color(colour::TEXT_SECONDARY)
+                .child(label.to_string())
+                .child(div().debug_selector(move || hint_selector.into()).text_color(colour::QUIET).child(hint)),
+        )
+        .child(content)
+}
+
 /// A field's box, 36 px tall, its border blue while `focused`.
 pub fn field_box(focused: bool) -> Div {
     div()

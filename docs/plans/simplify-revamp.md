@@ -1,7 +1,7 @@
 # The simplify revamp
 
 - **Status:** in progress, one checklist item per commit, each stopped for David's review.
-  Items 1 and 2a built (5 December 2026).
+  Items 1 and 2 built (5 December 2026).
 - **Source:** David's handover of 5 December 2026, kept below as given (em dashes made colons).
   Its screens are the reference for spacing, type and colour; their HTML is not ported.
 - **Mockups:** the handover's HTML was drawn over an older copy of some of `mockups/` (its vault
@@ -13,9 +13,9 @@
 ## Progress
 
 1. [x] Task template: `## Spec`, `## Implementation`, `## Open questions`.
-2. [ ] The file's path and the instruction when an agent starts; `atl task path`, `atl task section`.
+2. [x] The file's path and the instruction when an agent starts; `atl task path`, `atl task section`.
    - [x] 2a. `atl task path [<task>]`, `atl task section <name> [<task>]`.
-   - [ ] 2b. Starting an agent from the new task sheet, with the path and the instruction.
+   - [x] 2b. Starting an agent from the new task sheet, with the path and the instruction.
 3. [ ] The sign-off view, Send back, the work log and the command log removed.
 4. [ ] A column's layout, opened when a task arrives.
 5. [ ] The diff pane as `atelier-review` draws it.
@@ -33,20 +33,19 @@ What each item changes in the code, what it removes, and what it waits on. Mocku
 the item that builds them; each item amends `decisions.md` in its own commit.
 
 1. **Template** (built). `Task::template`; the task file draws a lone comment quiet.
-2. **Agents get the file.** 2a (built): `Action::TaskPath`, `Action::TaskSection`,
-   `Task::section_named`, resolved to the pane's task like `task show`. 2b: Atelier starts no
-   agent today (you type `claude`); the new task sheet's empty "start an agent" cell becomes a
-   picker of the agents connected in Settings › Agents, by profile, and Create and open types
-   its command into the space's first pane: the harness's own (`claude`, `pi`, `codex`, in its
-   profile, as a resume is typed today) with the file's path and one sentence asking it to
-   rewrite `## Implementation` when it stops. Only typed into the terminal, so any harness takes
-   it. The sheet says where the spec goes and what the agent writes (`atelier-new-task`).
+2. **Agents get the file** (built). 2a: `Action::TaskPath`, `Action::TaskSection`,
+   `Task::section_named`, resolved to the pane's task like `task show`. 2b:
+   `agents::start_prompt` and `Harness::start`; every agent Atelier types into a task's shell
+   (⌥⌘T, the tab menu, the new task sheet) gets the prompt. The sheet's "start an agent" offers
+   what `tab_menu::offered` finds, "no agent" first; Create and open hands it to the space
+   (`Workspace::agent_on_start`, `SpaceView::start_agent_in_a_shell`). Not yet: the model in
+   the picker, the agent last chosen remembered.
 3. **Removals.** `app/sign_off.rs`, `core/signoff.rs`, `distil.rs`, `command_log.rs`,
    `redact.rs`; `Location::SignOff` and `Location::Changes` (the diff becomes a pane in 5);
    MCP `append_log` and `add_decision`, `atl task edit --log/--decision`;
    `Section::WorkLog/Commands`; search's `log` results and `cmd :n` lines; sign-off-stopped
-   banners; the status bar's `to review` (to confirm). Kept: `runs.rs`, which says
-   `testing 16s` on a card from the shell, not from the log (to confirm). Mockups retired:
+   banners; the status bar's `to review` (David: drop it). Kept: `runs.rs`, which says
+   `testing 16s` on a card from the shell, not from the log (David: keep it). Mockups retired:
    `atelier-sign-off`, `-sign-off-failed`, `-diff-*`, `-board-calm`.
 4. **A column's layout.** A space's layout is already saved per task (`core::space_file`); a
    column gets one too, saved from a space ("Layout for tasks here" in the column's `···`), and a

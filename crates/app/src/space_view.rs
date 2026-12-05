@@ -1328,11 +1328,32 @@ impl SpaceView {
         let folder = self.folder_of(self.layout.focused(), cx);
         let tab = self.layout.new_tab();
         self.open(tab, folder, window, cx);
-        if let Some(terminal) = self.panes.get(&tab) {
-            terminal.update(cx, |terminal, _| terminal.type_into(&format!("{}\r", harness.name())));
-        }
+        self.start_agent(tab, harness, cx);
         self.focus_pane(window, cx);
         cx.notify();
+    }
+
+    /// Types `harness`'s command into `pane`'s shell: in a task's space, started on the task's file
+    /// and asked to rewrite its `## Implementation` when it stops (decisions.md §3).
+    fn start_agent(&self, pane: PaneId, harness: Harness, cx: &mut Context<Self>) {
+        // Asked always until Settings › Boards can turn it off (revamp item 12).
+        let command = match self.task {
+            Some(_) => harness.start(&atelier_core::agents::start_prompt(true)),
+            None => harness.name().to_string(),
+        };
+        if let Some(terminal) = self.panes.get(&pane) {
+            terminal.update(cx, |terminal, _| terminal.type_into(&format!("{command}\r")));
+        }
+    }
+
+    /// Starts `harness` in the focused pane if it is a shell, else in the first shell: a new task's
+    /// agent, chosen in its sheet. False if the space has no shell.
+    pub fn start_agent_in_a_shell(&self, harness: Harness, cx: &mut Context<Self>) -> bool {
+        let focused = Some(self.layout.focused()).filter(|pane| self.panes.contains_key(pane));
+        let shell = focused.or_else(|| self.layout.tabs().into_iter().find(|pane| self.panes.contains_key(pane)));
+        let Some(shell) = shell else { return false };
+        self.start_agent(shell, harness, cx);
+        true
     }
 
     /// The task file as a tab at the end of the focused pane's strip; if it is open, it is shown.
@@ -1355,13 +1376,9 @@ impl SpaceView {
     fn open_menu(&mut self, shown: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = Some(shown);
         window.focus(&self.menu_focus, cx);
-        if !cx.has_global::<Installed>() {
-            cx.set_global(Installed(None));
-            let shell = std::env::var_os("SHELL").map_or_else(|| PathBuf::from("/bin/zsh"), PathBuf::from);
-            let finding = cx.background_executor().spawn(async move { atelier_core::connect::installed(&shell) });
+        if let Some(asking) = tab_menu::ask_installed(cx) {
             cx.spawn(async move |this, cx| {
-                let found = finding.await;
-                cx.update(|cx| cx.set_global(Installed(Some(found))));
+                asking.await;
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
             .detach();
@@ -2555,6 +2572,25 @@ mod tests {
             settle(cx);
         }
         assert!(screen_of(&terminal, cx).contains("claude"), "typed, as a resume is");
+    }
+
+    #[gpui::test]
+    fn an_agent_in_a_task_s_space_starts_on_its_file(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        all_installed(cx);
+        cx.simulate_keystrokes("alt-cmd-t");
+        settle(cx);
+        let tab = focused(&space, cx);
+        let terminal = space.read_with(cx, |space, _| space.panes[&PaneId(tab)].clone());
+        for _ in 0..100 {
+            if screen_of(&terminal, cx).contains("files.") {
+                break;
+            }
+            settle(cx);
+        }
+        let screen: String = screen_of(&terminal, cx).lines().map(str::trim_end).collect();
+        assert!(screen.contains("claude \"Your task is in $(atl task path). When you stop"), "{screen}");
     }
 
     #[gpui::test]

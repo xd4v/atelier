@@ -1,11 +1,12 @@
 //! The new task sheet (decisions.md §6 New task, `mockups/atelier-new-task.html`): over the board,
-//! "new task in <board>": its title, column, repo, branch and spec. The branch is `task/<id>` (§3):
-//! it follows the title until you edit it, and editing it sets the id. Create, or Create and open
-//! (⌘↵) into its space. Start an agent comes with agents (M3.3): no control before what it does.
+//! "new task in <board>": its title, column, repo, branch, the agent to start and the spec. The
+//! branch is `task/<id>` (§3): it follows the title until you edit it, and editing it sets the id.
+//! Create, or Create and open (⌘↵) into its space, the agent chosen started there on the file.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
+use atelier_core::agents::Harness;
 use atelier_core::date;
 use atelier_core::ops::{self, NewTask};
 use atelier_core::task::TaskId;
@@ -25,6 +26,8 @@ use crate::vault_model::VaultModel;
 
 /// The repo choice that adds none.
 const NO_REPO: &str = "no repo";
+/// The agent choice that starts none.
+const NO_AGENT: &str = "no agent";
 /// What the repo picker offers below its repos: one on this Mac, or one named by its address.
 const A_FOLDER: &str = "A folder on this Mac\u{2026}";
 const BY_ADDRESS: &str = "By its address\u{2026}";
@@ -32,10 +35,11 @@ const BY_ADDRESS: &str = "By its address\u{2026}";
 /// What the sheet asks of the workspace.
 pub enum SheetEvent {
     Close,
-    /// The task was made: its space opens if `open`.
+    /// The task was made: its space opens if `open`, `agent` started in it.
     Created {
         task: TaskId,
         open: bool,
+        agent: Option<Harness>,
     },
 }
 
@@ -53,6 +57,9 @@ pub struct NewTaskSheet {
     column: Entity<Select>,
     repo: Entity<Select>,
     branch: Entity<InputState>,
+    /// The agents offered after "no agent": those your terminal finds.
+    agents: Vec<Harness>,
+    agent: Entity<Select>,
     /// Whether you edited the branch: until then it follows the title.
     branch_edited: bool,
     /// The branch as the sheet last wrote it from the title: anything else is your edit.
@@ -90,6 +97,16 @@ impl NewTaskSheet {
         });
         let title = cx.new(|cx| form::input(InputState::new(window, cx)));
         let branch = cx.new(|cx| form::input(InputState::new(window, cx)));
+        // The first agent this Mac has, chosen; those it has once your terminal says.
+        let agents = crate::tab_menu::offered(installed(cx).as_deref());
+        let agent = cx.new(|cx| Select::new("agent", agent_options(&agents), usize::from(!agents.is_empty()), cx));
+        if let Some(asking) = crate::tab_menu::ask_installed(cx) {
+            cx.spawn(async move |this, cx| {
+                asking.await;
+                let _ = this.update(cx, |sheet, cx| sheet.offer_agents(cx));
+            })
+            .detach();
+        }
         let spec = cx.new(|cx| {
             form::textarea(
                 TextareaState::new(window, cx)
@@ -132,6 +149,8 @@ impl NewTaskSheet {
             column,
             repo,
             branch,
+            agents,
+            agent,
             branch_edited: false,
             followed: String::new(),
             spec,
@@ -163,6 +182,8 @@ impl NewTaskSheet {
             "spec" => self.spec.read(cx).value().to_string(),
             "repo" => self.chosen_repo(cx).unwrap_or(NO_REPO).to_string(),
             "column" => self.columns.get(self.column.read(cx).selected()).cloned().unwrap_or_default(),
+            "agent" => self.chosen_agent(cx).map_or(NO_AGENT, Harness::title).to_string(),
+            "spec-where" => self.spec_where(cx),
             _ => String::new(),
         }
     }
@@ -259,6 +280,36 @@ impl NewTaskSheet {
         cx.notify();
     }
 
+    /// The agents your terminal finds, once it says: offered in their place, the one chosen kept
+    /// if it is there, else the first.
+    fn offer_agents(&mut self, cx: &mut Context<Self>) {
+        let current = self.chosen_agent(cx);
+        let agents = crate::tab_menu::offered(installed(cx).as_deref());
+        let kept = current.and_then(|current| agents.iter().position(|agent| *agent == current));
+        let chosen = match (self.agent.read(cx).selected(), kept) {
+            // No agent, chosen: kept.
+            (0, _) => 0,
+            (_, Some(at)) => at + 1,
+            (_, None) => usize::from(!agents.is_empty()),
+        };
+        self.agent.update(cx, |select, cx| select.set_options(agent_options(&agents), chosen, cx));
+        self.agents = agents;
+    }
+
+    /// The agent chosen, if any.
+    fn chosen_agent(&self, cx: &App) -> Option<Harness> {
+        self.agent.read(cx).selected().checked_sub(1).and_then(|at| self.agents.get(at)).copied()
+    }
+
+    /// Where the spec goes, after its label: ` · goes under ## Spec in undo-moves.md`.
+    fn spec_where(&self, cx: &App) -> String {
+        let branch = self.branch.read(cx).value();
+        match branch.trim().strip_prefix("task/").filter(|id| !id.is_empty()) {
+            Some(id) => format!(" \u{b7} goes under ## Spec in {id}.md"),
+            None => " \u{b7} goes under ## Spec".into(),
+        }
+    }
+
     /// The repo chosen, if any.
     fn chosen_repo(&self, cx: &App) -> Option<&str> {
         let selected = self.repo.read(cx).selected();
@@ -303,7 +354,8 @@ impl NewTaskSheet {
                             Ok(()) => {
                                 let path = task_path(&board, &ready.id);
                                 sheet.model.update(cx, |model, cx| model.created(path, ready.contents, cx));
-                                cx.emit(SheetEvent::Created { task: ready.id, open });
+                                let agent = sheet.chosen_agent(cx);
+                                cx.emit(SheetEvent::Created { task: ready.id, open, agent });
                             }
                             Err(why) => sheet.error = Some(why.to_string().into()),
                         }
@@ -360,6 +412,16 @@ fn options(names: &[String]) -> Vec<SharedString> {
 
 fn repo_options(repos: &[String]) -> Vec<SharedString> {
     std::iter::once(SharedString::from(NO_REPO)).chain(options(repos)).collect()
+}
+
+fn agent_options(agents: &[Harness]) -> Vec<SharedString> {
+    let titles = agents.iter().map(|agent| SharedString::from(agent.title()));
+    std::iter::once(SharedString::from(NO_AGENT)).chain(titles).collect()
+}
+
+/// The agents your terminal finds, once it has said.
+fn installed(cx: &App) -> Option<Vec<(Harness, bool)>> {
+    cx.try_global::<crate::tab_menu::Installed>().and_then(|installed| installed.0.clone())
 }
 
 impl Focusable for NewTaskSheet {
@@ -438,10 +500,24 @@ impl Render for NewTaskSheet {
                         "branch",
                         form::field_box(branch_focused).child(div().flex_1().child(Input::new(&self.branch))),
                     )))
-                    // Where "start an agent" goes, with agents (M3.3).
-                    .child(half()),
+                    .child(half().child(form::field("start an agent", self.agent.clone()))),
             )
-            .child(form::field("spec", form::textarea_box(spec_focused).child(Textarea::new(&self.spec))));
+            .child(form::field_with_hint(
+                "spec",
+                self.spec_where(cx),
+                "new-task-spec-where",
+                form::textarea_box(spec_focused).child(Textarea::new(&self.spec)),
+            ));
+        // What the agent is told, while one is chosen and nothing went wrong.
+        let agent_said = (self.error.is_none() && self.chosen_agent(cx).is_some()).then(|| {
+            div()
+                .debug_selector(|| "new-task-agent-said".into())
+                .flex_1()
+                .min_w_0()
+                .text_size(px(text::META))
+                .text_color(colour::TEXT_SECONDARY)
+                .child("The agent gets the file path and writes ## Implementation when it\u{2019}s done.")
+        });
         let footer = div()
             .py(px(layout::SHEET_FOOTER_PAD.0))
             .px(px(layout::SHEET_FOOTER_PAD.1))
@@ -461,6 +537,7 @@ impl Render for NewTaskSheet {
                         .child(error),
                 )
             })
+            .children(agent_said)
             .child(
                 div()
                     .ml_auto()
