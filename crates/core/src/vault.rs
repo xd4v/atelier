@@ -109,8 +109,11 @@ impl std::error::Error for FindError {}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Vault {
     boards: BTreeMap<String, Board>,
-    /// The boards each id is in: one, unless a file was copied by hand.
+    /// The boards each id is in: one, as `qualify` keeps it.
     ids: HashMap<TaskId, BTreeSet<String>>,
+    /// The boards each file name is in: what `qualify` reads, so a change costs its name's boards,
+    /// never a walk of the vault.
+    names: HashMap<String, BTreeSet<String>>,
     /// Files that could not be read, and why.
     problems: BTreeMap<PathBuf, String>,
 }
@@ -352,9 +355,10 @@ impl Vault {
         match kind(path) {
             Kind::Task(board, stem) => {
                 self.forget_task(board, stem);
-                let task = from.boards.get(board).and_then(|b| b.tasks.values().find(|task| task.id.name() == stem));
+                let task = from.boards.get(board).and_then(|b| b.task_named(stem));
                 if let Some(task) = task {
                     self.ids.entry(task.id.clone()).or_default().insert(board.to_string());
+                    self.names.entry(stem.to_string()).or_default().insert(board.to_string());
                     self.board_mut(board).tasks.insert(task.id.clone(), task.clone());
                     self.qualify(stem);
                 } else if from.problems.contains_key(path) {
@@ -394,6 +398,7 @@ impl Vault {
                     Ok(summary) => {
                         self.problems.remove(&path);
                         self.ids.entry(summary.id.clone()).or_default().insert(board.clone());
+                        self.names.entry(stem.clone()).or_default().insert(board.clone());
                         self.board_mut(&board).tasks.insert(summary.id.clone(), summary);
                         self.qualify(&stem);
                     }
@@ -414,6 +419,7 @@ impl Vault {
                 let board = self.boards.remove(name)?;
                 for id in board.tasks.keys() {
                     self.forget_id(id, name);
+                    self.forget_name(id.name(), name);
                     self.qualify(id.name());
                 }
                 self.problems.retain(|problem, _| !problem.starts_with(path));
@@ -446,25 +452,29 @@ impl Vault {
 
     /// Drops the task a board holds under a file name, if any.
     fn forget_task(&mut self, board: &str, stem: &str) {
-        let Some(id) = self.boards.get(board).and_then(|b| b.tasks.keys().find(|id| id.name() == stem)).cloned() else {
-            return;
-        };
+        let Some(id) = self.boards.get(board).and_then(|b| b.key_of(stem)) else { return };
         if self.boards.get_mut(board).and_then(|b| b.tasks.remove(&id)).is_some() {
             self.forget_id(&id, board);
+            self.forget_name(stem, board);
             self.qualify(stem);
+        }
+    }
+
+    fn forget_name(&mut self, name: &str, board: &str) {
+        if let Some(boards) = self.names.get_mut(name) {
+            boards.remove(board);
+            if boards.is_empty() {
+                self.names.remove(name);
+            }
         }
     }
 
     /// Gives the tasks named `name` their ids: the name while one board has it, the board and the
     /// name (`infra/README`) while several do, so an id always names one task.
     fn qualify(&mut self, name: &str) {
-        let holders: Vec<(String, TaskId)> = self
-            .boards
-            .values()
-            .filter_map(|board| {
-                board.tasks.keys().find(|id| id.name() == name).map(|id| (board.name.clone(), id.clone()))
-            })
-            .collect();
+        let boards = self.names.get(name).into_iter().flatten();
+        let holders: Vec<(String, TaskId)> =
+            boards.filter_map(|board| Some((board.clone(), self.boards.get(board)?.key_of(name)?))).collect();
         let shared = holders.len() > 1;
         for (board, old) in holders {
             let wanted = if shared { format!("{board}/{name}") } else { name.to_string() };
@@ -506,7 +516,7 @@ impl Vault {
         };
         let name = file.strip_suffix(".md")?;
         let board = self.board(board)?;
-        let task = board.tasks().find(|task| task.id.name() == name)?;
+        let task = board.task_named(name)?;
         let column = board.column_of(task).to_string();
         Some((board, task.id.clone(), column))
     }
@@ -541,18 +551,12 @@ impl Vault {
         let tasks = || self.boards.values().flat_map(|b| b.tasks.values().map(move |t| (b, t)));
         let Some((board, name)) = reference.split_once('/') else {
             // A name several boards have: which one is said.
-            let boards: Vec<String> =
-                tasks().filter(|(_, task)| task.id.name() == reference).map(|(b, _)| b.name.clone()).collect();
+            let boards: Vec<String> = self.names.get(reference).into_iter().flatten().cloned().collect();
             return Err(if boards.len() > 1 { FindError::Ambiguous(boards) } else { FindError::Missing });
         };
         // A board and a name: the task of that name on that board.
         if let Some(board) = self.boards.get(board) {
-            return board
-                .tasks
-                .values()
-                .find(|task| task.id.name() == name)
-                .map(|task| (board, task))
-                .ok_or(FindError::Missing);
+            return board.task_named(name).map(|task| (board, task)).ok_or(FindError::Missing);
         }
         // A task's branch, `task/<id>`, its name cleaned up for git (`task/my-notes`).
         let mut branched = tasks().filter(|_| board == "task");
@@ -619,6 +623,18 @@ impl Board {
 
     /// The column a task shows in: its status, or the first column when it has none or one this
     /// board does not have.
+    /// The id its task named `name` (its file, without `.md`) has: the name, or its board and the
+    /// name while another board has one too.
+    fn key_of(&self, name: &str) -> Option<TaskId> {
+        let plain = TaskId::parse(name).ok().filter(|id| self.tasks.contains_key(id));
+        plain.or_else(|| TaskId::parse(&format!("{}/{name}", self.name)).ok().filter(|id| self.tasks.contains_key(id)))
+    }
+
+    /// Its task whose file is `name`.md.
+    pub fn task_named(&self, name: &str) -> Option<&TaskSummary> {
+        self.tasks.get(&self.key_of(name)?)
+    }
+
     /// The column a task is in: the one its status names, else `no status`.
     pub fn column_of(&self, task: &TaskSummary) -> &str {
         let named = task.status.as_deref().and_then(|s| self.config.columns.iter().find(|c| *c == s));
