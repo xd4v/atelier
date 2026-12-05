@@ -18,6 +18,8 @@ pub fn ask_installed(cx: &mut gpui::App) -> Option<gpui::Task<()>> {
     }
     cx.set_global(Installed(None));
     let shell = std::env::var_os("SHELL").map_or_else(|| std::path::PathBuf::from("/bin/zsh"), Into::into);
+    // Tests never run your login shell: its startup files are yours, and slow to read.
+    let shell = if cfg!(test) { std::path::PathBuf::from("/bin/sh") } else { shell };
     let finding = cx.background_executor().spawn(async move { atelier_core::connect::installed(&shell) });
     Some(cx.spawn(async move |cx| {
         let found = finding.await;

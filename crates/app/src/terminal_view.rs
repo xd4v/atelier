@@ -190,6 +190,9 @@ impl TerminalView {
         // Your shell starts with the integration when the app prepared it (`shell::prepare`).
         let (program, mut env) = match (program, cx.try_global::<ShellStart>()) {
             (None, Some(start)) => (Some(start.program.clone()), start.env.clone()),
+            // Tests never start your login shell: its startup files are yours, and slow to read.
+            #[cfg(test)]
+            (None, None) => (Some(("/bin/sh".to_string(), Vec::new())), HashMap::new()),
             (program, _) => (program, HashMap::new()),
         };
         // The task's own (`TASK_ID`, `TASK_DIR`, ...), for every program in its panes.
