@@ -380,3 +380,44 @@ fn status_reaches_the_app_that_owns_the_pane() {
     );
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_task_s_path_and_one_of_its_sections_for_its_agent_and_its_hooks() {
+    let vault = Vault::new();
+    vault.ok(&["board", "new", "core"]);
+    vault.ok(&["task", "new", "Undo", "--board", "core", "--id", "undo", "--spec", "Moves can be undone."]);
+    let path = vault.0.join("boards/core/undo.md");
+    let written = fs::read_to_string(&path).unwrap().replace(
+        "<!-- the agent rewrites this when it stops -->",
+        "Moves undo with ⌘Z.\n\nRead in this order:\n1. `src/undo.rs`",
+    );
+    fs::write(&path, written).unwrap();
+
+    // In the task's pane, no task named: its own.
+    let in_pane = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+            .args(args)
+            .env("ATELIER_VAULT", &vault.0)
+            .env("TASK_ID", "undo")
+            .output()
+            .unwrap();
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        (out.status.code().unwrap(), text(out.stdout), text(out.stderr))
+    };
+    assert_eq!(in_pane(&["task", "path"]), (0, format!("{}\n", path.display()), String::new()));
+    assert_eq!(
+        in_pane(&["task", "section", "implementation"]),
+        (0, "Moves undo with ⌘Z.\n\nRead in this order:\n1. `src/undo.rs`\n".into(), String::new()),
+        "as written, its blank lines at the end dropped"
+    );
+    assert_eq!(vault.ok(&["task", "section", "Spec", "core/undo"]), "Moves can be undone.\n", "named");
+    let json = vault.ok(&["--json", "task", "path", "undo"]);
+    assert_eq!(json, format!("{{\"path\":\"{}\"}}\n", path.display()));
+
+    let (code, out, err) = vault.atl(&["task", "section", "Decisions", "undo"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.contains("no `## Decisions`") && err.contains("undo.md"), "{err}");
+    let (code, _, err) = vault.atl(&["task", "path"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("name a task"), "{err}");
+}

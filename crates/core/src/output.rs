@@ -111,6 +111,24 @@ pub fn task(board: &str, id: &TaskId, path: &Path, task: &Task, json: bool) -> S
     format!("{}\n", task_json(board, id, path, task))
 }
 
+/// A task file's path, alone on its line: `claude "$(atl task path)"`.
+pub fn task_path(path: &Path, json: bool) -> String {
+    if json {
+        return format!("{}\n", Json::object([("path", Json::str(path.to_string_lossy()))]));
+    }
+    format!("{}\n", path.display())
+}
+
+/// One section's text as written, its blank lines at the end dropped: a hook's
+/// `--body "$(atl task section Implementation)"`.
+pub fn section(name: &str, text: &str, json: bool) -> String {
+    let text = text.trim_end();
+    if json {
+        return format!("{}\n", Json::object([("section", Json::str(name)), ("text", Json::str(text))]));
+    }
+    if text.is_empty() { String::new() } else { format!("{text}\n") }
+}
+
 pub fn created_board(name: &str, columns: &[String], path: &Path, json: bool) -> String {
     if json {
         let fields = [

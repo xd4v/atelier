@@ -15,6 +15,8 @@ usage: atl [--vault <path>] [--json] <command>
   task new <title> --board <b> [--status <s>] [--id <id>] [--spec <text>]
   task show [<task>]                  the task file; <task> is an id, board/id or a branch (task/<id>);
                                       none: this pane's task, else this branch's
+  task path [<task>]                  the task file's path
+  task section <name> [<task>]        one `## <name>` section of it, e.g. Implementation
   task move <task> <status>
   task edit <task> [--title <t>] [--set key=value]... [--decision <text>]... [--log <text>]...
   status working|waiting|done         an agent's state, from its hooks, in a task's pane
@@ -104,7 +106,7 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
             }
             Command::Act(Action::BoardNew { name: name.to_string(), columns })
         }
-        ["task"] => return usage("`task` needs a subcommand: list, new, show, move, edit"),
+        ["task"] => return usage("`task` needs a subcommand: list, new, show, path, section, move, edit"),
         ["task", "list"] => {
             let (mut board, mut status) = (None, None);
             for (flag, value) in options(&flags, "task list", &["--board", "--status"])? {
@@ -140,6 +142,20 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
             options(&flags, "task show", &[])?;
             Command::Act(Action::TaskShow { task: Some(task.to_string()) })
         }
+        ["task", "path"] => {
+            options(&flags, "task path", &[])?;
+            Command::Act(Action::TaskPath { task: None })
+        }
+        ["task", "path", task] => {
+            options(&flags, "task path", &[])?;
+            Command::Act(Action::TaskPath { task: Some(task.to_string()) })
+        }
+        ["task", "section"] => return usage("`task section` needs a name: task section Implementation"),
+        ["task", "section", name, task @ ..] if task.len() <= 1 => {
+            options(&flags, "task section", &[])?;
+            let task = task.first().map(|task| task.to_string());
+            Command::Act(Action::TaskSection { name: name.to_string(), task })
+        }
         ["task", "move", _] => return usage("`task move` needs a status: task move <task> <status>"),
         ["task", "move", task, status] => {
             options(&flags, "task move", &[])?;
@@ -163,7 +179,9 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
             }
             Command::Act(Action::TaskEdit { task: task.to_string(), edits })
         }
-        ["board" | "task", sub, ..] if !matches!(*sub, "list" | "new" | "show" | "move" | "edit") => {
+        ["board" | "task", sub, ..]
+            if !matches!(*sub, "list" | "new" | "show" | "path" | "section" | "move" | "edit") =>
+        {
             return Err(Usage(format!("unknown command `{} {sub}`", words[0])));
         }
         ["board" | "task", _, rest @ ..] => {
@@ -254,6 +272,19 @@ mod tests {
         );
         assert_eq!(command("task show core/undo"), Command::Act(Action::TaskShow { task: Some("core/undo".into()) }));
         assert_eq!(command("task show"), Command::Act(Action::TaskShow { task: None }), "this pane's, or branch's");
+        assert_eq!(command("task path"), Command::Act(Action::TaskPath { task: None }), "this pane's, or branch's");
+        assert_eq!(command("task path core/undo"), Command::Act(Action::TaskPath { task: Some("core/undo".into()) }));
+        assert_eq!(
+            command("task section Implementation"),
+            Command::Act(Action::TaskSection { name: "Implementation".into(), task: None })
+        );
+        let words = ["task", "section", "Open questions", "undo"].map(String::from);
+        assert_eq!(
+            parse(&words).unwrap().command,
+            Command::Act(Action::TaskSection { name: "Open questions".into(), task: Some("undo".into()) }),
+            "a name of several words, quoted"
+        );
+        assert!(usage("task section").contains("Implementation"), "names one");
         assert_eq!(
             command("task move undo done"),
             Command::Act(Action::TaskMove { task: "undo".into(), status: "done".into() })

@@ -133,11 +133,11 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 | Several repos | one per repo, side by side | the task folder |
 
 - **Why one task can span repos** (rather than one task per repo): most multi-repo work is one change (an endpoint in `api` used in `web`), and the agent needs both at once to keep them consistent.
-- **PRs are a sign-off hook** (David, 4 December 2026): the last column's hooks run once per repo, in its worktree on `task/<id>`, so a board that wants one PR per repo says so in `board.yml` (`git push -u origin HEAD`, then `gh pr create --title "$TASK_ID" --body-file "$TASK_FILE"`, or `glab`, or a draft, or none). Atelier neither opens, tracks nor waits on PRs, and a merge never moves a card (§7).
+- **PRs are a sign-off hook** (David, 4 December 2026): the last column's hooks run once per repo, in its worktree on `task/<id>`, so a board that wants one PR per repo says so in `board.yml` (`git push -u origin HEAD`, then `gh pr create --title "$TASK_ID" --body "$(atl task section Implementation)"`, or `glab`, or a draft, or none). Atelier neither opens, tracks nor waits on PRs, and a merge never moves a card (§7).
 - The branch `task/<id>` links code to its task. A `Task-Id:` trailer on code commits is the team's to add, in a hook or its own git config; Atelier writes nothing into your repositories' config.
 - Lifecycle hooks (§11) run **once per repo**.
 - **Remote URL → local clone:** a small per-machine config. If a repo isn't known, Atelier asks once or offers to clone it.
-- **A branch leads back to its spec** (M4.6, `docs/plans/task-prs.md`): `task/<id>` is read as the task wherever a task is named (`atl`, its MCP tools, ⌘P), unless a board is named `task`; `atl task show` with no task shows its pane's (`TASK_ID`), else the one whose branch is checked out where it runs.
+- **A branch leads back to its spec** (M4.6, `docs/plans/task-prs.md`): `task/<id>` is read as the task wherever a task is named (`atl`, its MCP tools, ⌘P), unless a board is named `task`; `atl task show` with no task shows its pane's (`TASK_ID`), else the one whose branch is checked out where it runs. So do `atl task path` (the file's path alone: an agent starts with `claude "$(atl task path)"`) and `atl task section <name>` (one `## <name>` section as written, in any case, its blank lines at the end dropped; a section the file lacks is an error naming the file, never empty output) (revamp item 2, 5 December 2026).
 
 ---
 

@@ -178,6 +178,14 @@ impl Task {
         self.list("agent_sessions")
     }
 
+    /// The text under any `## <name>` heading, its name in any case, as written: what
+    /// `atl task section` prints (a PR's body from `## Implementation`).
+    pub fn section_named(&self, name: &str) -> Option<&str> {
+        let name = name.trim();
+        let span = self.body.sections.iter().find(|s| s.name.trim().eq_ignore_ascii_case(name))?;
+        Some(&self.raw[span.content.clone()])
+    }
+
     /// The text under a section's heading, as written.
     pub fn section(&self, section: Section) -> Option<&str> {
         self.body.section(section).map(|s| &self.raw[s.content.clone()])
@@ -433,6 +441,16 @@ Requirements.
         assert!(!bare.contains("## Decisions"), "Decisions is yours to add to your own template");
         assert!(Task::template(" ", "todo", "2026-12-02", "").is_err());
         assert!(Task::template("T", "todo", "02/12/2026", "").is_err());
+    }
+
+    #[test]
+    fn any_section_is_found_by_its_name_in_any_case() {
+        let raw = "---\n---\n# T\n\n## Spec\nDo it.\n\n##  Open Questions \n- why?\n\n```\n## Fenced\n```\n";
+        let task = Task::from_raw(raw).unwrap();
+        assert_eq!(task.section_named("open questions"), Some("- why?\n\n```\n## Fenced\n```\n"));
+        assert_eq!(task.section_named("Spec"), Some("Do it.\n\n"));
+        assert_eq!(task.section_named("Fenced"), None, "a heading in a fence is text");
+        assert_eq!(task.section_named("Implementation"), None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # The simplify revamp
 
 - **Status:** in progress, one checklist item per commit, each stopped for David's review.
-  Item 1 built (5 December 2026).
+  Items 1 and 2a built (5 December 2026).
 - **Source:** David's handover of 5 December 2026, kept below as given (em dashes made colons).
   Its screens are the reference for spacing, type and colour; their HTML is not ported.
 - **Mockups:** the handover's HTML was drawn over an older copy of some of `mockups/` (its vault
@@ -14,6 +14,8 @@
 
 1. [x] Task template: `## Spec`, `## Implementation`, `## Open questions`.
 2. [ ] The file's path and the instruction when an agent starts; `atl task path`, `atl task section`.
+   - [x] 2a. `atl task path [<task>]`, `atl task section <name> [<task>]`.
+   - [ ] 2b. Starting an agent from the new task sheet, with the path and the instruction.
 3. [ ] The sign-off view, Send back, the work log and the command log removed.
 4. [ ] A column's layout, opened when a task arrives.
 5. [ ] The diff pane as `atelier-review` draws it.
@@ -24,6 +26,55 @@
 10. [ ] Multiple vaults as drawn.
 11. [ ] Views removed.
 12. [ ] Settings › Boards, and the shortcut changes.
+
+## How each item lands
+
+What each item changes in the code, what it removes, and what it waits on. Mockups come in with
+the item that builds them; each item amends `decisions.md` in its own commit.
+
+1. **Template** (built). `Task::template`; the task file draws a lone comment quiet.
+2. **Agents get the file.** 2a (built): `Action::TaskPath`, `Action::TaskSection`,
+   `Task::section_named`, resolved to the pane's task like `task show`. 2b: Atelier starts no
+   agent today (you type `claude`); the new task sheet's empty "start an agent" cell becomes a
+   picker of the agents connected in Settings › Agents, by profile, and Create and open types
+   its command into the space's first pane: the harness's own (`claude`, `pi`, `codex`, in its
+   profile, as a resume is typed today) with the file's path and one sentence asking it to
+   rewrite `## Implementation` when it stops. Only typed into the terminal, so any harness takes
+   it. The sheet says where the spec goes and what the agent writes (`atelier-new-task`).
+3. **Removals.** `app/sign_off.rs`, `core/signoff.rs`, `distil.rs`, `command_log.rs`,
+   `redact.rs`; `Location::SignOff` and `Location::Changes` (the diff becomes a pane in 5);
+   MCP `append_log` and `add_decision`, `atl task edit --log/--decision`;
+   `Section::WorkLog/Commands`; search's `log` results and `cmd :n` lines; sign-off-stopped
+   banners; the status bar's `to review` (to confirm). Kept: `runs.rs`, which says
+   `testing 16s` on a card from the shell, not from the log (to confirm). Mockups retired:
+   `atelier-sign-off`, `-sign-off-failed`, `-diff-*`, `-board-calm`.
+4. **A column's layout.** A space's layout is already saved per task (`core::space_file`); a
+   column gets one too, saved from a space ("Layout for tasks here" in the column's `···`), and a
+   task arriving in that column opens with it unless its space is already open. Where a column's
+   layout is stored (`board.yml`, shared, or `.atelier/`, this Mac's) is a call to make then.
+   Needs the diff and task-file panes of 5 and 9 to be worth it, so it may move after them.
+5. **The diff pane.** `core::diff` and the fold logic carry over; `changes_view.rs` becomes a
+   pane. New: the "since you looked" baseline (call before building), viewed files, auto-fold
+   rules (tests, lockfiles, generated: in core, pure), reading order parsed from
+   `## Implementation`'s "Read in this order", the checks line (from 7), line selection and the
+   ⌘L composer typing `file:lines` and your note into the agent's pane.
+6. **Moving is the sign-off.** ⌘↵ and ⌥← / ⌥→ move a task; the hooks that run move from
+   sign-off to the move itself (`core::hooks::run_for_status`, stop at the first failure, the
+   rest `not run`); the confirmation lists them (`atelier-move-confirm`), with its "don't ask
+   again"; a failure keeps the task where it was and opens the output as a tab in the agent's
+   pane group, with `retry` and `move anyway` (`atelier-check-failed`). The `board.yml` hook
+   schema is a call before building.
+7. **Check results** in `.atelier/` (this Mac's, never the task file), one line per hook:
+   `✓ cargo test · 41 passed`, coral on failure; on review cards and the diff pane.
+8. **States.** `done` (the last column) replaces signed off; `check failed`, coral, from 7.
+9. **Panes.** Tabs exist (`core::space::Tabs`); every group gets them with the agent's dot on
+   its tab. The editor pane grows from `reader.rs`; the task file gets edit and preview, which
+   needs a small markdown renderer of our own (headings, paragraphs, lists, code): the largest
+   new piece. Commands group pane actions (Terminal ⌘T, Diff ⇧⌘G, Editor ⌘E, Task file ⇧⌘E).
+10. **Vaults.** Built in M4.5 to our own drawings; this brings them in line with
+    `atelier-vault-menu` (⌃1–9, the Go to group, Open and Clone).
+11. **Views.** Never built (M5.2): the plan, mockups and Go to's group go.
+12. **Settings › Boards** and the shortcut changes; "esc" labels become a × or Cancel.
 
 ## The handover
 

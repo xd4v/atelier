@@ -28,8 +28,17 @@ pub enum Action {
         id: Option<String>,
         spec: Option<String>,
     },
-    /// `None`: the one `here` says, resolved by the caller, which knows where it runs.
+    /// `None`: the one `here` says, resolved by the caller, which knows where it runs; so too
+    /// for its path and its sections.
     TaskShow {
+        task: Option<String>,
+    },
+    TaskPath {
+        task: Option<String>,
+    },
+    /// One `## <name>` section of a task, as written.
+    TaskSection {
+        name: String,
         task: Option<String>,
     },
     TaskMove {
@@ -44,6 +53,9 @@ pub enum Action {
 
 /// The task `atl` means when none is named: its pane's (`TASK_ID`), else the branch checked out
 /// where it runs, when it is a task's (`task/<id>`).
+/// What a task command says when it names none and runs outside a task.
+const NAME_A_TASK: &str = "name a task (an id, board/id or task/<id>), or run this in a task's pane or worktree";
+
 pub fn here(task_id: Option<&str>, branch: Option<&str>) -> Option<String> {
     let pane = task_id.filter(|id| !id.is_empty()).map(String::from);
     pane.or_else(|| branch.filter(|branch| branch.starts_with("task/")).map(String::from))
@@ -114,12 +126,25 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
             output::created_task(&board, &id, task.status().unwrap_or_default(), &path, json)
         }
         Action::TaskShow { task } => {
-            let task =
-                task.ok_or("name a task (an id, board/id or task/<id>), or run this in a task's pane or worktree")?;
+            let task = task.ok_or(NAME_A_TASK)?;
             let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
             let path = ops::task_path(root, board.name(), &summary.id);
             let loaded = Task::load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             output::task(board.name(), &summary.id, &path, &loaded, json)
+        }
+        Action::TaskPath { task } => {
+            let task = task.ok_or(NAME_A_TASK)?;
+            let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
+            output::task_path(&ops::task_path(root, board.name(), &summary.id), json)
+        }
+        Action::TaskSection { name, task } => {
+            let task = task.ok_or(NAME_A_TASK)?;
+            let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
+            let path = ops::task_path(root, board.name(), &summary.id);
+            let loaded = Task::load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let text =
+                loaded.section_named(&name).ok_or_else(|| format!("no `## {}` in {}", name.trim(), path.display()))?;
+            output::section(name.trim(), text, json)
         }
         Action::TaskMove { task, status } => {
             let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;

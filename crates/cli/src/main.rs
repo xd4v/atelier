@@ -206,12 +206,16 @@ fn vault_root(flag: Option<&str>) -> Result<PathBuf, String> {
 
 fn run(root: &Path, cli: Cli) -> Result<String, String> {
     let Command::Act(action) = cli.command else { return Ok(args::HELP.to_string()) };
-    // `task show` alone: the task of the pane it runs in, else of the branch checked out there.
+    // A task command naming none: the task of the pane it runs in, else of the branch checked out
+    // there.
+    let here = || {
+        let branch = std::env::current_dir().ok().and_then(|dir| atelier_core::git::branch(&dir));
+        actions::here(std::env::var("TASK_ID").ok().as_deref(), branch.as_deref())
+    };
     let action = match action {
-        Action::TaskShow { task: None } => {
-            let branch = std::env::current_dir().ok().and_then(|dir| atelier_core::git::branch(&dir));
-            Action::TaskShow { task: actions::here(std::env::var("TASK_ID").ok().as_deref(), branch.as_deref()) }
-        }
+        Action::TaskShow { task: None } => Action::TaskShow { task: here() },
+        Action::TaskPath { task: None } => Action::TaskPath { task: here() },
+        Action::TaskSection { name, task: None } => Action::TaskSection { name, task: here() },
         action => action,
     };
     let done = actions::perform(root, action, cli.json, &today())?;
