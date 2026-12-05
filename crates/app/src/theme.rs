@@ -224,6 +224,9 @@ pub mod layout {
     pub const COMPOSER_RADIUS: f32 = 6.0;
     pub const COMPOSER_PAD: (f32, f32) = (10.0, 12.0);
     pub const COMPOSER_GAP: f32 = 12.0;
+    /// Between the words of the note's foot (`pastes into Claude with a.rs:4`), and a key and what
+    /// it does (`↵ send`).
+    pub const COMPOSER_WORD_GAP: f32 = 6.0;
     pub const COMPOSER_FOOT_PAD: (f32, f32) = (S8, 12.0);
     pub const COMPOSER_FOOT_GAP: (f32, f32) = (S4, S16);
     /// A key said in a chip (`.k`, `↵ send`): its height and side padding. The mockup draws it at

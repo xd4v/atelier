@@ -111,7 +111,10 @@ pub struct DiffPane {
     /// Where marks are kept: the vault, and the task.
     vault: PathBuf,
     task: TaskId,
-    loaded: Option<Loaded>,
+    /// What was read, shared with the rows drawing it: never copied per frame.
+    loaded: Option<Rc<Loaded>>,
+    /// The task's code as the pane last read it: only a move of its own reads it again.
+    code_seen: Vec<atelier_core::code_state::RepoCode>,
     compare: Compare,
     /// Files you opened or closed, by the path they are shown by: kept as the diff is read again.
     /// The rest are open, but for those viewed.
@@ -142,12 +145,22 @@ impl DiffPane {
         task: TaskId,
         cx: &mut Context<Self>,
     ) -> DiffPane {
-        let follow = code.map(|code| cx.observe(&code, |pane, _, cx| pane.read(cx)));
+        let follow = code.map(|code| {
+            cx.observe(&code, |pane, code, cx| {
+                // The vault's code moved: read again if this task's did, not for another's.
+                let now = code.read(cx).of(&pane.task).to_vec();
+                if now != pane.code_seen {
+                    pane.code_seen = now;
+                    pane.read(cx);
+                }
+            })
+        });
         let mut pane = DiffPane {
             load,
             vault,
             task,
             loaded: None,
+            code_seen: Vec::new(),
             compare: Compare::SinceYouLooked,
             opened: HashMap::new(),
             trouble: None,
@@ -177,7 +190,7 @@ impl DiffPane {
                 if pane.composer.is_none() {
                     pane.selection = None;
                 }
-                pane.loaded = Some(loaded);
+                pane.loaded = Some(Rc::new(loaded));
                 pane.lay_out(cx);
             });
         }));
@@ -192,12 +205,9 @@ impl DiffPane {
         self.loaded.as_ref().map_or(&[], |loaded| &loaded.files)
     }
 
-    /// The diff a file shows: since you looked, what changed since, when git can say; else all.
+    /// The diff a file shows, as `compare` says.
     fn shown_diff<'a>(&self, file: &'a Changed) -> &'a FileDiff {
-        match (self.compare, &file.since) {
-            (Compare::SinceYouLooked, Since::Changed(Some(since))) => since,
-            _ => &file.diff,
-        }
+        shown_diff(self.compare, file)
     }
 
     /// Whether a file is open: as you left it, else open unless viewed or folded.
@@ -384,7 +394,7 @@ impl DiffPane {
 
     /// What its tab shows: `diff · task/pane-layout ← main`.
     pub fn face(&self) -> pane::Face {
-        let label = match self.loaded.as_ref() {
+        let label = match self.loaded.as_deref() {
             Some(Loaded { branch, base: Some(base), .. }) => format!("diff \u{b7} {branch} \u{2190} {base}"),
             Some(Loaded { branch, base: None, .. }) => format!("diff \u{b7} {branch}"),
             None => "diff".to_string(),
@@ -434,6 +444,8 @@ enum Item {
 
 /// What drawing a row needs, shared by the list's rows.
 struct Drawn {
+    loaded: Rc<Loaded>,
+    compare: Compare,
     items: Rc<Vec<Item>>,
     files: Rc<Vec<Shown>>,
     footer: SharedString,
@@ -459,7 +471,21 @@ struct Shown {
     open: bool,
     viewed: bool,
     said: Option<SharedString>,
-    diff: FileDiff,
+}
+
+impl Drawn {
+    /// The diff file `at` shows.
+    fn diff(&self, at: usize) -> &FileDiff {
+        shown_diff(self.compare, &self.loaded.files[at])
+    }
+}
+
+/// The diff a file shows: since you looked, what changed since, when git can say; else all.
+fn shown_diff(compare: Compare, file: &Changed) -> &FileDiff {
+    match (compare, &file.since) {
+        (Compare::SinceYouLooked, Since::Changed(Some(since))) => since,
+        _ => &file.diff,
+    }
 }
 
 impl Focusable for DiffPane {
@@ -485,7 +511,6 @@ impl Render for DiffPane {
                     open: self.is_open(file),
                     viewed: file.viewed(),
                     said: diff::said(diff).map(SharedString::from),
-                    diff: diff.clone(),
                 }
             })
             .collect();
@@ -505,8 +530,10 @@ impl Render for DiffPane {
                 let words = loaded.trouble.clone().unwrap_or_else(|| "nothing changed on the branch".into());
                 said("diff-empty", words, loaded.trouble.is_some())
             }
-            Some(_) => {
+            Some(loaded) => {
                 let drawn = Rc::new(Drawn {
+                    loaded: loaded.clone(),
+                    compare: self.compare,
                     items: self.items.clone(),
                     selection: self.selection,
                     composer: self.composer.as_ref().map(|composer| ComposerShown {
@@ -585,7 +612,7 @@ fn row(drawn: &Drawn, ix: usize) -> AnyElement {
                 .into_any_element()
         }
         Row::Hunk(at, hunk) => {
-            let section = &drawn.files[at].diff.hunks[hunk].section;
+            let section = &drawn.diff(at).hunks[hunk].section;
             let (pad_y, pad_x) = layout::DIFF_HUNK_PAD;
             div()
                 .debug_selector(move || format!("diff-hunk-{at}-{hunk}"))
@@ -606,7 +633,7 @@ fn row(drawn: &Drawn, ix: usize) -> AnyElement {
                     let extend = event.modifiers().shift;
                     let _ = pane.update(cx, |pane, cx| pane.select(at, (hunk, line), extend, cx));
                 })
-                .child(line_row(&drawn.files[at].diff.hunks[hunk].lines[line], format!("diff-line-{at}-{hunk}-{line}")))
+                .child(line_row(&drawn.diff(at).hunks[hunk].lines[line], format!("diff-line-{at}-{hunk}-{line}")))
                 .when(selected, |row| {
                     row.child(
                         div().absolute().top_0().bottom_0().left_0().w(px(layout::DIFF_SELECTED_RULE)).bg(colour::YOU),
@@ -710,7 +737,7 @@ fn composer(drawn: &Drawn) -> AnyElement {
     let to = match &composer.agent {
         Some(agent) => div()
             .flex()
-            .gap(px(layout::COMPOSER_GAP / 2.0))
+            .gap(px(layout::COMPOSER_WORD_GAP))
             .child("pastes into")
             .child(primary(agent.clone()))
             .child("with")
@@ -755,7 +782,7 @@ fn composer(drawn: &Drawn) -> AnyElement {
                         .ml_auto()
                         .flex()
                         .items_center()
-                        .gap(px(layout::COMPOSER_GAP / 2.0))
+                        .gap(px(layout::COMPOSER_WORD_GAP))
                         .child(crate::chrome::key_hint("\u{21b5}"))
                         .child("send"),
                 )
@@ -785,6 +812,17 @@ pub fn shown_path(repo: Option<&str>, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_selection_runs_between_its_two_ends_in_one_file_either_way() {
+        let up = Selection { file: 1, anchor: (2, 5), end: (0, 3) };
+        assert_eq!((up.first(), up.last()), ((0, 3), (2, 5)), "shift-clicked above");
+        assert!(up.holds(1, (1, 0)) && up.holds(1, (0, 3)) && up.holds(1, (2, 5)), "across hunks, its ends included");
+        assert!(
+            !up.holds(1, (0, 2)) && !up.holds(1, (2, 6)) && !up.holds(0, (1, 0)),
+            "nothing past it, nor in another file"
+        );
+    }
 
     #[test]
     fn a_file_is_shown_by_its_path_its_repo_in_front_among_several() {
