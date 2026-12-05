@@ -2,11 +2,11 @@
 //! command line and an agent over MCP get the same vault and the same answers.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::ops::{self, Edit, NewTask};
 use crate::output;
-use crate::task::{Task, Value};
+use crate::task::{Task, TaskId, Value};
 use crate::vault::Vault;
 
 /// One thing to do to a vault.
@@ -126,35 +126,25 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
             output::created_task(&board, &id, task.status().unwrap_or_default(), &path, json)
         }
         Action::TaskShow { task } => {
-            let task = task.ok_or(NAME_A_TASK)?;
-            let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
-            let path = ops::task_path(root, board.name(), &summary.id);
-            let loaded = Task::load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            output::task(board.name(), &summary.id, &path, &loaded, json)
+            let (board, id, path) = locate(root, &vault, task.as_deref())?;
+            output::task(&board, &id, &path, &load(&path)?, json)
         }
-        Action::TaskPath { task } => {
-            let task = task.ok_or(NAME_A_TASK)?;
-            let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
-            output::task_path(&ops::task_path(root, board.name(), &summary.id), json)
-        }
+        Action::TaskPath { task } => output::task_path(&locate(root, &vault, task.as_deref())?.2, json),
         Action::TaskSection { name, task } => {
-            let task = task.ok_or(NAME_A_TASK)?;
-            let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
-            let path = ops::task_path(root, board.name(), &summary.id);
-            let loaded = Task::load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let (_, _, path) = locate(root, &vault, task.as_deref())?;
+            let loaded = load(&path)?;
             let text =
                 loaded.section_named(&name).ok_or_else(|| format!("no `## {}` in {}", name.trim(), path.display()))?;
             output::section(name.trim(), text, json)
         }
         Action::TaskMove { task, status } => {
-            let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
+            let (board, id, path) = locate(root, &vault, Some(&task))?;
             let moved = ops::move_task(root, &vault, &task, &status).map_err(|e| e.to_string())?;
-            let path = ops::task_path(root, board.name(), &summary.id);
             wrote = Some(path.clone());
-            output::changed("moved", board.name(), &summary.id, &path, &moved, json)
+            output::changed("moved", &board, &id, &path, &moved, json)
         }
         Action::TaskEdit { task, edits } => {
-            let (board, summary) = vault.resolve(&task).map_err(|e| format!("`{task}`: {e}"))?;
+            let (board, id, path) = locate(root, &vault, Some(&task))?;
             let edits = edits
                 .into_iter()
                 .map(|edit| match edit {
@@ -168,12 +158,24 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             let edited = ops::edit_task(root, &vault, &task, &edits).map_err(|e| e.to_string())?;
-            let path = ops::task_path(root, board.name(), &summary.id);
             wrote = Some(path.clone());
-            output::changed("edited", board.name(), &summary.id, &path, &edited, json)
+            output::changed("edited", &board, &id, &path, &edited, json)
         }
     };
     Ok(Done { out, problems, wrote })
+}
+
+/// The task `task` names (an id, `board/id` or `task/<id>`): its board, its id and its file; or
+/// why not, `None` naming none.
+fn locate(root: &Path, vault: &Vault, task: Option<&str>) -> Result<(String, TaskId, PathBuf), String> {
+    let task = task.ok_or(NAME_A_TASK)?;
+    let (board, summary) = vault.resolve(task).map_err(|e| format!("`{task}`: {e}"))?;
+    Ok((board.name().to_string(), summary.id.clone(), ops::task_path(root, board.name(), &summary.id)))
+}
+
+/// A task's file, read; one that cannot be is said with its path.
+fn load(path: &Path) -> Result<Task, String> {
+    Task::load(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
