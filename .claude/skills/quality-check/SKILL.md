@@ -61,8 +61,9 @@ a keystroke lags, a pane tears on resize, or the board stalls on a big vault, th
    count, a re-implemented path join, a second walk of the vault). Trace the hot paths for
    O(n)-per-event work.
 3. **Fix the cheap, high-value issues in place** (see the rule below). Each fix: red/green if it
-   touches logic, then the full check (`cargo fmt --check`, `cargo test --workspace`, `cargo clippy
-   --workspace --all-targets -- -D warnings`, `cargo build --workspace`), then a focused commit.
+   touches logic, then `cargo xtask check` (formatting, clippy over the workspace, and the tests of
+   what changed), then a focused commit. Before pushing, `cargo xtask check --all`: every test and a
+   build.
 4. **Report honestly** (format below). Name the gaps you did *not* fix and recommend.
 
 ## The rule: quality-over-cheap (the standing principle)
@@ -110,5 +111,6 @@ path is genuinely expensive or speculative.
 - **Honest gaps**: what you did *not* fix, why, and the recommended next step. Don't pad; be
   specific.
 
-Always end green: `cargo fmt --check` clean, the full `cargo test --workspace` suite passing, clippy
-clean with `-D warnings`, the workspace building.
+Always end green, checked with `cargo xtask check --all` before the push: `cargo fmt --check` clean,
+the full `cargo test --workspace` suite passing, clippy clean with `-D warnings`, the workspace
+building.

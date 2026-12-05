@@ -2,3 +2,4 @@
 //! small, and ours.
 
 pub mod bundle;
+pub mod check;
