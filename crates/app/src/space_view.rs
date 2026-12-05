@@ -204,6 +204,9 @@ enum Reopens {
 pub struct DiffSource {
     pub load: crate::diff_pane::Load,
     pub code: Option<Entity<crate::code_model::CodeModel>>,
+    /// Where the files you viewed are kept: the vault, and the task.
+    pub vault: PathBuf,
+    pub task: TaskId,
 }
 
 /// What a task's space opens with: its saved layout (or why it cannot be read), its task's
@@ -410,7 +413,7 @@ impl SpaceView {
     /// Opens the task's diff in a pane of the tree.
     fn open_diff(&mut self, pane: PaneId, cx: &mut Context<Self>) {
         let Some(source) = self.diff_source.clone() else { return };
-        let view = cx.new(|cx| DiffPane::new(source.load, source.code, cx));
+        let view = cx.new(|cx| DiffPane::new(source.load, source.code, source.vault, source.task, cx));
         // Its tab says its branch once read: the space draws again when it changes.
         self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify())]);
         self.files.insert(pane, FilePane::Diff(view));
@@ -2771,7 +2774,7 @@ mod tests {
             files: Vec::new(),
             trouble: None,
         });
-        let source = DiffSource { load, code: None };
+        let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
             let opened = Opened { loaded, env: HashMap::new(), diff: Some(source) };
             SpaceView::reopen(program, store, model, opened, window, cx)

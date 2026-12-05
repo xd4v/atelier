@@ -1,13 +1,17 @@
 //! The diff pane (`mockups/atelier-review.html`; decisions.md §9, revamp item 5): what a task
 //! changed on its branch, a section per file, its header then its hunks line by line while it is
-//! open. Read off the UI thread, read again as the task's code moves; only the rows in view laid
-//! out (`core::diff::rows`).
+//! open. Since you looked by default: a file marked viewed shows only what changed since
+//! (`core::looked`), and stays closed while nothing has; or the whole branch. Read off the UI
+//! thread, read again as the task's code moves; only the rows in view laid out (`core::diff::rows`).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use atelier_core::diff::{self, FileDiff, Kind, Line, Row};
+use atelier_core::looked::{self, Since};
+use atelier_core::task::TaskId;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Focusable, ListAlignment, ListState, SharedString, Subscription, Task,
@@ -18,8 +22,7 @@ use crate::code_model::CodeModel;
 use crate::pane;
 use crate::theme::{colour, layout, text};
 
-/// A task's changes as read: its branch and the one it is compared with, each changed file by the
-/// path it is shown by (its repo's name in front among several).
+/// A task's changes as read: its branch and the one it is compared with, and each changed file.
 pub struct Loaded {
     pub branch: String,
     pub base: Option<String>,
@@ -28,9 +31,29 @@ pub struct Loaded {
     pub trouble: Option<String>,
 }
 
+/// A changed file: the path it is shown by (its repo's name in front among several), where it is
+/// (its worktree, its path there), its diff on the branch, and how it stands since you looked.
 pub struct Changed {
     pub shown: String,
+    pub worktree: PathBuf,
+    pub path: String,
     pub diff: FileDiff,
+    pub since: Since,
+}
+
+impl Changed {
+    /// Marked viewed, nothing changed since.
+    fn viewed(&self) -> bool {
+        self.since == Since::Unchanged
+    }
+}
+
+/// What the pane compares the branch's work with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compare {
+    /// What changed since you marked each file viewed (all of a file never marked).
+    SinceYouLooked,
+    WholeBranch,
 }
 
 /// How the pane reads its task's changes: git, so off the UI thread, each time.
@@ -38,9 +61,17 @@ pub type Load = Arc<dyn Fn() -> Loaded + Send + Sync>;
 
 pub struct DiffPane {
     load: Load,
+    /// Where marks are kept: the vault, and the task.
+    vault: PathBuf,
+    task: TaskId,
     loaded: Option<Loaded>,
-    /// Files closed, by the path they are shown by: kept as the diff is read again.
-    closed: HashSet<String>,
+    compare: Compare,
+    /// Files you opened or closed, by the path they are shown by: kept as the diff is read again.
+    /// The rest are open, but for those viewed.
+    opened: HashMap<String, bool>,
+    /// What went wrong marking a file viewed.
+    trouble: Option<SharedString>,
+    this: WeakEntity<DiffPane>,
     rows: Rc<Vec<Row>>,
     list: ListState,
     /// In a strip of tabs, which says what its header would.
@@ -51,13 +82,25 @@ pub struct DiffPane {
 }
 
 impl DiffPane {
-    /// The pane, reading by `load`, and again each time `code` (the vault's code state) moves.
-    pub fn new(load: Load, code: Option<Entity<CodeModel>>, cx: &mut Context<Self>) -> DiffPane {
+    /// The pane, reading by `load`, and again each time `code` (the vault's code state) moves; its
+    /// marks kept in `vault` for `task`.
+    pub fn new(
+        load: Load,
+        code: Option<Entity<CodeModel>>,
+        vault: PathBuf,
+        task: TaskId,
+        cx: &mut Context<Self>,
+    ) -> DiffPane {
         let follow = code.map(|code| cx.observe(&code, |pane, _, cx| pane.read(cx)));
         let mut pane = DiffPane {
             load,
+            vault,
+            task,
             loaded: None,
-            closed: HashSet::new(),
+            compare: Compare::SinceYouLooked,
+            opened: HashMap::new(),
+            trouble: None,
+            this: cx.entity().downgrade(),
             rows: Rc::new(Vec::new()),
             list: ListState::new(0, ListAlignment::Top, px(layout::LIST_OVERDRAW)),
             in_strip: false,
@@ -91,11 +134,24 @@ impl DiffPane {
         self.loaded.as_ref().map_or(&[], |loaded| &loaded.files)
     }
 
+    /// The diff a file shows: since you looked, what changed since, when git can say; else all.
+    fn shown_diff<'a>(&self, file: &'a Changed) -> &'a FileDiff {
+        match (self.compare, &file.since) {
+            (Compare::SinceYouLooked, Since::Changed(Some(since))) => since,
+            _ => &file.diff,
+        }
+    }
+
+    /// Whether a file is open: as you left it, else open unless viewed.
+    fn is_open(&self, file: &Changed) -> bool {
+        self.opened.get(&file.shown).copied().unwrap_or(!file.viewed())
+    }
+
     /// The rows for what is read and open, laid out anew.
     fn lay_out(&mut self, cx: &mut Context<Self>) {
-        let files: Vec<&FileDiff> = self.files().iter().map(|file| &file.diff).collect();
-        let shown: Vec<&str> = self.files().iter().map(|file| file.shown.as_str()).collect();
-        let rows = diff::rows(&files, &|at| !self.closed.contains(shown[at]));
+        let files: Vec<&FileDiff> = self.files().iter().map(|file| self.shown_diff(file)).collect();
+        let open: Vec<bool> = self.files().iter().map(|file| self.is_open(file)).collect();
+        let rows = diff::rows(&files, &|at| open[at]);
         self.list = ListState::new(rows.len(), ListAlignment::Top, px(layout::LIST_OVERDRAW));
         self.rows = Rc::new(rows);
         cx.notify();
@@ -103,11 +159,58 @@ impl DiffPane {
 
     /// A file's header clicked: it opens, or closes.
     fn toggle(&mut self, at: usize, cx: &mut Context<Self>) {
-        let Some(shown) = self.files().get(at).map(|file| file.shown.clone()) else { return };
-        if !self.closed.remove(&shown) {
-            self.closed.insert(shown);
-        }
+        let Some(file) = self.files().get(at) else { return };
+        let (shown, open) = (file.shown.clone(), self.is_open(file));
+        self.opened.insert(shown, !open);
         self.lay_out(cx);
+    }
+
+    /// Since you looked, or the whole branch.
+    pub fn compare(&mut self, compare: Compare, cx: &mut Context<Self>) {
+        if self.compare != compare {
+            self.compare = compare;
+            self.lay_out(cx);
+        }
+    }
+
+    /// `viewed` clicked: the file marked viewed as it is now, or not any more; git and a write, off
+    /// the UI thread, then the diff read again. One that cannot be is said.
+    fn mark(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some(file) = self.files().get(at) else { return };
+        let (worktree, path, shown, viewed) =
+            (file.worktree.clone(), file.path.clone(), file.shown.clone(), file.viewed());
+        let (vault, task) = (self.vault.clone(), self.task.clone());
+        // Marked: closed, as a file viewed is; unmarked: open again.
+        self.opened.remove(&shown);
+        let marking = cx.background_executor().spawn(async move {
+            let mark = match viewed {
+                true => None,
+                false => Some(looked::mark(&worktree, &path)?),
+            };
+            looked::set(&vault, &task, &shown, mark)
+        });
+        cx.spawn(async move |pane, cx| {
+            let marked = marking.await;
+            let _ = pane.update(cx, |pane, cx| {
+                pane.trouble = marked.err().map(|why| format!("not marked: {why}").into());
+                pane.read(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// What a file's header says at its right, for tests.
+    #[cfg(test)]
+    pub fn header_words(&self, at: usize) -> String {
+        self.files().get(at).map(|file| self.words(file)).unwrap_or_default()
+    }
+
+    /// What a file's header says of it: since you looked, what changed since; else its counts.
+    fn words(&self, file: &Changed) -> String {
+        match self.compare {
+            Compare::SinceYouLooked => looked::words(&file.since, file.diff.counts()),
+            Compare::WholeBranch => counts(&file.diff),
+        }
     }
 
     pub fn set_in_strip(&mut self, in_strip: bool, cx: &mut Context<Self>) {
@@ -127,9 +230,36 @@ impl DiffPane {
         pane::Face { label: label.into(), dot: None, unsaved: false }
     }
 
-    /// What its header says at the right: nothing yet (since you looked comes with it).
+    /// What its header says at the right: `since you looked | whole branch`.
     pub fn header_right_element(&self) -> Option<AnyElement> {
-        None
+        let choice = |compare: Compare, words: &'static str, selector: &'static str| {
+            let on = self.compare == compare;
+            let pane = self.this.clone();
+            let (pad_y, pad_x) = layout::SEGMENT_ITEM_PAD;
+            div()
+                .id(selector)
+                .debug_selector(move || selector.into())
+                .py(px(pad_y))
+                .px(px(pad_x))
+                .rounded(px(layout::SEGMENT_ITEM_RADIUS))
+                .cursor_pointer()
+                .when(on, |choice| choice.bg(colour::HAIRLINE).text_color(colour::TEXT))
+                .on_click(move |_, _, cx| {
+                    let _ = pane.update(cx, |pane, cx| pane.compare(compare, cx));
+                })
+                .child(words)
+        };
+        let segment = div()
+            .ml_auto()
+            .flex()
+            .p(px(layout::SEGMENT_PAD))
+            .border(px(layout::HAIRLINE))
+            .border_color(colour::BORDER)
+            .rounded(px(layout::RADIUS))
+            .text_color(colour::TEXT_SECONDARY)
+            .child(choice(Compare::SinceYouLooked, "since you looked", "diff-since"))
+            .child(choice(Compare::WholeBranch, "whole branch", "diff-whole"));
+        Some(segment.into_any_element())
     }
 }
 
@@ -144,8 +274,9 @@ struct Drawn {
 /// A file as its rows draw it.
 struct Shown {
     path: SharedString,
-    counts: SharedString,
+    words: SharedString,
     open: bool,
+    viewed: bool,
     said: Option<SharedString>,
     diff: FileDiff,
 }
@@ -158,16 +289,21 @@ impl Focusable for DiffPane {
 
 impl Render for DiffPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = (!self.in_strip).then(|| pane::header().child(self.face().label));
+        let header =
+            (!self.in_strip).then(|| pane::header().child(self.face().label).children(self.header_right_element()));
         let files: Vec<Shown> = self
             .files()
             .iter()
-            .map(|file| Shown {
-                path: file.shown.clone().into(),
-                counts: counts(&file.diff).into(),
-                open: !self.closed.contains(&file.shown),
-                said: diff::said(&file.diff).map(SharedString::from),
-                diff: file.diff.clone(),
+            .map(|file| {
+                let diff = self.shown_diff(file);
+                Shown {
+                    path: file.shown.clone().into(),
+                    words: self.words(file).into(),
+                    open: self.is_open(file),
+                    viewed: file.viewed(),
+                    said: diff::said(diff).map(SharedString::from),
+                    diff: diff.clone(),
+                }
             })
             .collect();
         let (added, removed) =
@@ -203,6 +339,7 @@ impl Render for DiffPane {
             .text_size(px(text::META))
             .text_color(colour::TEXT)
             .children(header)
+            .children(self.trouble.clone().map(|why| said("diff-trouble", why.to_string(), true)))
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
     }
 }
@@ -271,10 +408,22 @@ fn row(drawn: &Drawn, ix: usize) -> AnyElement {
     }
 }
 
-/// A file's header: `▾ src/space/layout.rs   +7 −1`, a click opening or closing it.
+/// A file's header: `▾ src/space/layout.rs   +7 −1 since you looked   viewed ☐`, a click opening
+/// or closing it, `viewed` marking it; closed, it is quiet.
 fn file_header(drawn: &Drawn, at: usize) -> AnyElement {
     let file = &drawn.files[at];
-    let pane = drawn.pane.clone();
+    let (pane, marking) = (drawn.pane.clone(), drawn.pane.clone());
+    let viewed = div()
+        .id(("diff-viewed", at))
+        .debug_selector(move || format!("diff-viewed-{at}"))
+        .flex_none()
+        .cursor_pointer()
+        .text_color(if file.viewed { colour::TEXT } else { colour::TEXT_SECONDARY })
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let _ = marking.update(cx, |pane, cx| pane.mark(at, cx));
+        })
+        .child(if file.viewed { "viewed \u{2611}" } else { "viewed \u{2610}" });
     let (pad_y, pad_x) = layout::DIFF_FILE_PAD;
     div()
         .id(("diff-file", at))
@@ -287,12 +436,14 @@ fn file_header(drawn: &Drawn, at: usize) -> AnyElement {
         .px(px(pad_x))
         .border_b(px(layout::HAIRLINE))
         .border_color(colour::HAIRLINE)
+        .when(!file.open, |header| header.text_color(colour::TEXT_SECONDARY))
         .on_click(move |_, _, cx| {
             let _ = pane.update(cx, |pane, cx| pane.toggle(at, cx));
         })
         .child(div().text_color(colour::TEXT_SECONDARY).child(if file.open { "\u{25be}" } else { "\u{25b8}" }))
         .child(div().min_w_0().truncate().child(file.path.clone()))
-        .child(div().ml_auto().flex_none().text_color(colour::TEXT_SECONDARY).child(file.counts.clone()))
+        .child(div().ml_auto().flex_none().text_color(colour::TEXT_SECONDARY).child(file.words.clone()))
+        .child(viewed)
         .into_any_element()
 }
 

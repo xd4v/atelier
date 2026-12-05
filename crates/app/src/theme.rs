@@ -205,6 +205,11 @@ pub mod layout {
     /// A hunk's `@@` line, and the files' count at the end: their padding.
     pub const DIFF_HUNK_PAD: (f32, f32) = (6.0, S16);
     pub const DIFF_FOOTER_PAD: (f32, f32) = (12.0, S16);
+    /// `since you looked | whole branch` (`.seg`): its inset, each choice's padding (vertical,
+    /// horizontal) and corners.
+    pub const SEGMENT_PAD: f32 = 2.0;
+    pub const SEGMENT_ITEM_PAD: (f32, f32) = (1.0, S8);
+    pub const SEGMENT_ITEM_RADIUS: f32 = 3.0;
     /// A line: its height, its number's column and the space after it, its `+` / `−` column.
     pub const DIFF_LINE_HEIGHT: f32 = 22.0;
     pub const DIFF_NUMBER_WIDTH: f32 = 44.0;

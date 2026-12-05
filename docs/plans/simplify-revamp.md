@@ -1,7 +1,7 @@
 # The simplify revamp
 
 - **Status:** in progress, one checklist item per commit, each stopped for David's review.
-  Items 1, 2, 3 and 5a built (5 December 2026).
+  Items 1, 2, 3, 5a and 5b built (5 December 2026).
 - **Source:** David's handover of 5 December 2026, kept below as given (em dashes made colons).
   Its screens are the reference for spacing, type and colour; their HTML is not ported.
 - **Mockups:** the handover's HTML was drawn over an older copy of some of `mockups/` (its vault
@@ -25,7 +25,7 @@
 4. [ ] A column's layout, opened when a task arrives.
 5. [ ] The diff pane as `atelier-review` draws it.
    - [x] 5a. The diff as a pane of the space (⇧⌘G), a section per file, saved with the layout.
-   - [ ] 5b. Since you looked, and viewed (a git snapshot per file, David: purely git, simple).
+   - [x] 5b. Since you looked, and viewed (a git snapshot per file, David: purely git, simple).
    - [ ] 5c. Auto-fold, and the reading order from `## Implementation`.
    - [ ] 5d. Selecting lines, and the ⌘L composer typing into the agent's pane.
    The checks line comes with item 7, which keeps the results it shows.

@@ -1054,15 +1054,19 @@ impl Workspace {
     fn diff_source(&self, task: &TaskId, cx: &App) -> Option<crate::space_view::DiffSource> {
         let (board, _) = self.model.read(cx).vault().find(task).ok()?;
         let root = self.model.read(cx).root().to_path_buf();
-        let (board, machine, task) = (board.name().to_string(), self.machine.clone(), task.clone());
+        let (board, machine) = (board.name().to_string(), self.machine.clone());
         let code = crate::vaults::code(&root, cx);
-        let load: crate::diff_pane::Load = std::sync::Arc::new(move || {
-            let file = atelier_core::task::Task::load(&root.join(task_path(&board, &task)));
-            let repos: Vec<String> =
-                file.map(|file| file.repos().into_iter().map(String::from).collect()).unwrap_or_default();
-            load_diff(&root, &machine, &board, &task, &repos)
+        let load: crate::diff_pane::Load = std::sync::Arc::new({
+            let task = task.clone();
+            move || {
+                let file = atelier_core::task::Task::load(&root.join(task_path(&board, &task)));
+                let repos: Vec<String> =
+                    file.map(|file| file.repos().into_iter().map(String::from).collect()).unwrap_or_default();
+                load_diff(&root, &machine, &board, &task, &repos)
+            }
         });
-        Some(crate::space_view::DiffSource { load, code })
+        let (vault, task) = (self.model.read(cx).root().to_path_buf(), task.clone());
+        Some(crate::space_view::DiffSource { load, code, vault, task })
     }
 
     /// Starts a task's space: its saved layout read off the UI thread, then its panes.
@@ -1145,18 +1149,37 @@ impl Workspace {
 }
 
 /// A task's diff, read for its diff pane: its worktrees made where they are not, as opening its
-/// space does, then each one's changes on its branch. Git: off the UI thread.
+/// space does, then each one's changes on its branch, and how each file stands since you marked it
+/// viewed. Git: off the UI thread.
 fn load_diff(root: &Path, machine: &Machine, board: &str, task: &TaskId, repos: &[String]) -> crate::diff_pane::Loaded {
     let (plan, _, _) = task_folder::make(root, machine, board, task, repos);
     let several = plan.worktrees.len() > 1;
     let (mut files, mut trouble, mut base) = (Vec::new(), None, None);
+    let marks = atelier_core::looked::load(root, task).unwrap_or_else(|why| {
+        trouble = Some(format!("what you viewed is not read: {why}"));
+        Default::default()
+    });
     for worktree in plan.worktrees.iter().filter(|worktree| worktree.path.exists()) {
         let repo = worktree.repo.rsplit('/').next().unwrap_or(&worktree.repo).to_string();
         match atelier_core::diff::read(&worktree.path, atelier_core::diff::MAX_LINES) {
-            Ok(diffs) => files.extend(diffs.into_iter().map(|diff| crate::diff_pane::Changed {
-                shown: crate::diff_pane::shown_path(several.then_some(worktree.repo.as_str()), &diff.path),
-                diff,
-            })),
+            Ok(diffs) => {
+                let shown: Vec<String> = diffs
+                    .iter()
+                    .map(|diff| crate::diff_pane::shown_path(several.then_some(worktree.repo.as_str()), &diff.path))
+                    .collect();
+                let asked: Vec<(&str, Option<&atelier_core::looked::Mark>)> =
+                    diffs.iter().zip(&shown).map(|(diff, shown)| (diff.path.as_str(), marks.get(shown))).collect();
+                let since = atelier_core::looked::since(&worktree.path, &asked);
+                files.extend(diffs.into_iter().zip(shown).zip(since).map(|((diff, shown), since)| {
+                    crate::diff_pane::Changed {
+                        shown,
+                        worktree: worktree.path.clone(),
+                        path: diff.path.clone(),
+                        diff,
+                        since,
+                    }
+                }));
+            }
             Err(why) => trouble = Some(format!("{repo}: {why}")),
         }
         base = base.or_else(|| atelier_core::changes::base(&worktree.path).ok().map(|(default, _)| default));
@@ -1798,6 +1821,45 @@ mod tests {
             space.describe(cx).matches("the task's diff").count()
         });
         assert_eq!(diffs, 1);
+    }
+
+    #[gpui::test]
+    fn a_file_viewed_shows_only_what_changed_since_you_looked(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[(
+            "boards/b/api-task.md",
+            "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
+        )]);
+        let worktree = a_task_with_changes(&vault);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("api-task"))));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-shift-g");
+        let view = diff_shown(&workspace, cx);
+        let words = |view: &Entity<crate::diff_pane::DiffPane>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.header_words(0))
+        };
+        assert_eq!(words(&view, cx), "+1 \u{2212}1", "long.txt, never viewed: all of it");
+        let viewed = cx.debug_bounds("diff-viewed-0").unwrap().center();
+        cx.simulate_click(viewed, gpui::Modifiers::default());
+        let until = |cx: &mut VisualTestContext, wanted: &str| {
+            (0..300).any(|_| {
+                settle(cx);
+                words(&view, cx) == wanted
+            })
+        };
+        assert!(until(cx, "no change since you looked"), "{}", words(&view, cx));
+        assert!(cx.debug_bounds("diff-hunk-0-0").is_none(), "viewed: closed");
+        // The agent's next round, not committed: only that is to look at.
+        let long = std::fs::read_to_string(worktree.join("long.txt")).unwrap();
+        std::fs::write(worktree.join("long.txt"), long.replace("line 30\n", "line thirty\n")).unwrap();
+        view.update(cx, |view, cx| view.read(cx));
+        assert!(until(cx, "+1 \u{2212}1 since you looked"), "{}", words(&view, cx));
+        assert!(cx.debug_bounds("diff-hunk-0-0").is_some() && cx.debug_bounds("diff-hunk-0-1").is_none(), "one hunk");
+        // The whole branch: both changes.
+        let whole = cx.debug_bounds("diff-whole").expect("the toggle").center();
+        cx.simulate_click(whole, gpui::Modifiers::default());
+        settle(cx);
+        assert_eq!(words(&view, cx), "+2 \u{2212}2");
+        assert!(cx.debug_bounds("diff-hunk-0-1").is_some(), "both hunks");
     }
 
     #[gpui::test]
