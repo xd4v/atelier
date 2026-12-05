@@ -46,7 +46,7 @@ pub fn tones(text: &str) -> Vec<(Range<usize>, Tone)> {
         } else if frontmatter {
             frontmatter = bare != "---";
             Tone::Secondary
-        } else if bare.trim_start().starts_with("<!--") && bare.ends_with("-->") {
+        } else if atelier_core::task::lone_comment(bare) {
             Tone::Secondary
         } else {
             Tone::Primary

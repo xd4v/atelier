@@ -96,7 +96,7 @@ impl Doc {
                     listed.insert(distil::key(command));
                     lines.push((At::Command(number), command.to_string()));
                 }
-            } else if !plain(line).is_empty() {
+            } else if !plain(line).is_empty() && !crate::task::lone_comment(line) {
                 lines.push((At::Body(number), plain(line).to_string()));
             }
         }
@@ -307,6 +307,14 @@ mod tests {
 
     fn shown(found: &Found) -> Vec<(String, &str)> {
         found.lines.iter().map(|line| (line.at.label(), line.text.as_str())).collect()
+    }
+
+    #[test]
+    fn a_comment_alone_on_its_line_is_not_text() {
+        let raw = Task::template("Undo moves", "todo", "2026-12-05", "Moves undo. <!-- not alone -->").unwrap();
+        let doc = Doc::new(card("undo", "b", "todo", 1), &raw, &[]);
+        assert!(search(std::slice::from_ref(&doc), "rewrites").found.is_empty(), "the template's hint");
+        assert_eq!(search(std::slice::from_ref(&doc), "not alone").found.len(), 1, "inside a line, it is the line's");
     }
 
     #[test]

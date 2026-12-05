@@ -25,10 +25,6 @@ impl Section {
             Section::Commands => "Commands",
         }
     }
-
-    fn matches(self, heading: &str) -> bool {
-        heading.trim().eq_ignore_ascii_case(self.heading())
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +51,13 @@ pub(crate) struct SectionSpan {
 
 impl Body {
     pub fn section(&self, section: Section) -> Option<&SectionSpan> {
-        self.sections.iter().find(|s| section.matches(&s.name))
+        self.named(section.heading())
+    }
+
+    /// The section under `## <name>`, its name in any case.
+    pub fn named(&self, name: &str) -> Option<&SectionSpan> {
+        let name = name.trim();
+        self.sections.iter().find(|s| s.name.trim().eq_ignore_ascii_case(name))
     }
 }
 

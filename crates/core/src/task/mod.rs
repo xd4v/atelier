@@ -77,6 +77,13 @@ impl std::error::Error for FileError {}
 /// What a new task's `## Implementation` holds until its agent writes it.
 pub const IMPLEMENTATION_HINT: &str = "<!-- the agent rewrites this when it stops -->";
 
+/// Whether `line` is a comment alone (`<!-- … -->`, the template's hint): no text of the task, so
+/// drawn quiet and never found by search. One inside a line is the line's.
+pub fn lone_comment(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with("<!--") && line.ends_with("-->")
+}
+
 impl Task {
     pub fn from_raw(raw: &str) -> Result<Task, ParseError> {
         let frontmatter = frontmatter::parse(raw)?;
@@ -181,9 +188,7 @@ impl Task {
     /// The text under any `## <name>` heading, its name in any case, as written: what
     /// `atl task section` prints (a PR's body from `## Implementation`).
     pub fn section_named(&self, name: &str) -> Option<&str> {
-        let name = name.trim();
-        let span = self.body.sections.iter().find(|s| s.name.trim().eq_ignore_ascii_case(name))?;
-        Some(&self.raw[span.content.clone()])
+        self.body.named(name).map(|s| &self.raw[s.content.clone()])
     }
 
     /// The text under a section's heading, as written.
