@@ -249,6 +249,7 @@ impl Workspace {
                 AddVaultEvent::Added { root, name } => crate::vaults::added(root, name, window, cx),
                 AddVaultEvent::Close => window.focus(&workspace.focus, cx),
             }
+            workspace.ask_waiting(window, cx);
         });
         sheet.update(cx, |sheet, cx| sheet.focus(window, cx));
         self.add_vault = Some((sheet, subscription));
@@ -281,6 +282,7 @@ impl Workspace {
                 RemoveChoice::Cancel => {
                     workspace.remove_vault = None;
                     window.focus(&workspace.focus, cx);
+                    workspace.ask_waiting(window, cx);
                     cx.notify();
                 }
                 RemoveChoice::PushFirst => {
@@ -598,6 +600,7 @@ impl Workspace {
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sheet.take().is_some() {
             self.show(window, cx);
+            self.ask_waiting(window, cx);
         }
     }
 
@@ -654,7 +657,7 @@ impl Workspace {
     fn entered(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
         self.lay_out_arrived(entered, window, cx);
         // Moved on: what stopped its last move is over.
-        self.stopped.remove(&entered.task);
+        self.clear_stopped(&entered.task, window, cx);
         if !entered.here {
             self.start_move(&entered.task, &entered.status, None, window, cx);
         }
@@ -669,7 +672,7 @@ impl Workspace {
         if from == to || self.moves.contains_key(task) {
             return;
         }
-        self.stopped.remove(task);
+        self.clear_stopped(task, window, cx);
         self.start_move(task, to, Some(from), window, cx);
     }
 
@@ -687,10 +690,7 @@ impl Workspace {
     /// retry: the stopped move goes on from the hook that failed (those before it ran: a push
     /// does not run twice), unasked for it, as you asked already.
     pub fn retry_move(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Stopped { moving, .. }) = self.stopped.remove(task) else { return };
-        if let Some(space) = self.spaces.get(task).cloned() {
-            space.update(cx, |space, cx| space.close_checks(window, cx));
-        }
+        let Some(Stopped { moving, .. }) = self.clear_stopped(task, window, cx) else { return };
         self.moves.insert(task.clone(), moving);
         self.step_move(task, window, cx);
         cx.notify();
@@ -699,15 +699,21 @@ impl Workspace {
     /// move anyway: a move made here is written without the rest of its hooks; one made
     /// elsewhere is let be.
     pub fn move_anyway(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Stopped { moving, .. }) = self.stopped.remove(task) else { return };
-        if let Some(space) = self.spaces.get(task).cloned() {
-            space.update(cx, |space, cx| space.close_checks(window, cx));
-        }
+        let Some(Stopped { moving, .. }) = self.clear_stopped(task, window, cx) else { return };
         if moving.from.is_some() {
             self.model.update(cx, |model, cx| model.move_task(task, &moving.to, cx));
             self.note = Some(Note::Done { said: format!("{task} moved to {} anyway", moving.to), failed: None });
         }
         cx.notify();
+    }
+
+    /// A stopped move let go, its output's tab with it: retried, moved anyway, or its task moved on.
+    fn clear_stopped(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) -> Option<Stopped> {
+        let stopped = self.stopped.remove(task)?;
+        if let Some(space) = self.spaces.get(task).cloned() {
+            space.update(cx, |space, cx| space.close_checks(window, cx));
+        }
+        Some(stopped)
     }
 
     /// A hook's output, in its task's space if it is open (else when it opens), beside its agent.
@@ -822,7 +828,9 @@ impl Workspace {
         if moving.unasked() {
             return self.run_hook(task, window, cx);
         }
-        if self.confirming.is_some() {
+        // One confirmation at a time, never over a sheet or a dialog: its keys (⌘↵) are not a
+        // hook's to take.
+        if self.confirming.is_some() || self.holds_window() {
             if let Some(moving) = self.moves.get_mut(task) {
                 moving.waiting = true;
             }
@@ -852,14 +860,27 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The next move waiting to ask, asked.
+    /// Whether a sheet or a dialog holds the window.
+    fn holds_window(&self) -> bool {
+        self.sheet.is_some() || self.delete_sheet.is_some() || self.add_vault.is_some() || self.remove_vault.is_some()
+    }
+
+    /// The next move waiting to ask, asked, once nothing holds the window.
     fn ask_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.confirming.is_some() {
+        if self.confirming.is_some() || self.holds_window() {
             return;
         }
-        let waiting = self.moves.iter().find(|(_, moving)| moving.waiting).map(|(task, _)| task.clone());
-        if let Some(task) = waiting {
-            self.ask(&task, window, cx);
+        // Those trusted meanwhile run; the first still to ask, asks.
+        let waiting: Vec<TaskId> =
+            self.moves.iter().filter(|(_, moving)| moving.waiting).map(|(task, _)| task.clone()).collect();
+        for task in waiting {
+            let Some(moving) = self.moves.get_mut(&task) else { continue };
+            if moving.unasked() {
+                moving.waiting = false;
+                self.run_hook(&task, window, cx);
+            } else if self.confirming.is_none() {
+                self.ask(&task, window, cx);
+            }
         }
     }
 
@@ -869,12 +890,15 @@ impl Workspace {
         let Some(moving) = self.moves.get_mut(task) else { return };
         moving.confirmed.insert(moving.at);
         if trust && let Some(hook) = moving.hook().cloned() {
-            moving.trust.add(&moving.board, &moving.to, &hook.cmd);
             let trusted = atelier_core::hook_trust::Trusted {
                 board: moving.board.clone(),
                 column: moving.to.clone(),
                 cmd: hook.cmd,
             };
+            // Every move under way trusts it from now, not only this one.
+            for moving in self.moves.values_mut().chain(self.moves_next.values_mut()) {
+                moving.trust.add(&trusted.board, &trusted.column, &trusted.cmd);
+            }
             let root = self.model.read(cx).root().to_path_buf();
             let keeping =
                 cx.background_executor().spawn(async move { atelier_core::hook_trust::trust(&root, &trusted) });
@@ -903,17 +927,14 @@ impl Workspace {
         let running = crate::own_thread::spawn("atelier-hooks", move || prepared.run_hook(at));
         let task = task.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let ran = running.await.unwrap_or_default();
-            let _ = this.update_in(cx, |workspace, window, cx| {
-                let stopped = |ran: &hooks::Ran| !matches!(ran.outcome, hooks::Outcome::Ok | hooks::Outcome::NotRun);
-                match ran.into_iter().find(stopped) {
-                    Some(ran) => workspace.stop_move(&task, ran, window, cx),
-                    None => {
-                        if let Some(moving) = workspace.moves.get_mut(&task) {
-                            moving.at += 1;
-                        }
-                        workspace.step_move(&task, window, cx);
+            let ran = running.await;
+            let _ = this.update_in(cx, |workspace, window, cx| match atelier_core::moving::stopped_by(&hook, ran) {
+                Some(ran) => workspace.stop_move(&task, ran, window, cx),
+                None => {
+                    if let Some(moving) = workspace.moves.get_mut(&task) {
+                        moving.at += 1;
                     }
+                    workspace.step_move(&task, window, cx);
                 }
             });
         })
@@ -1136,6 +1157,7 @@ impl Workspace {
         let subscription = cx.subscribe_in(&sheet, window, move |workspace, _, choice: &DeleteChoice, window, cx| {
             workspace.delete_sheet = None;
             workspace.show(window, cx);
+            workspace.ask_waiting(window, cx);
             if let (DeleteChoice::Delete, Some(relative)) = (choice, relative.clone()) {
                 workspace.trash_task(task.clone(), relative, plan.clone(), cx);
             }
@@ -2583,6 +2605,18 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_task_moved_on_otherwise_lets_its_stopped_move_and_its_output_go(cx: &mut TestAppContext) {
+        let (vault, workspace, cx) = failing_move(cx);
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
+        let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
+        assert!(space.read_with(cx, |space, cx| space.check_output(cx)).is_some());
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_none())));
+        assert_eq!(space.read_with(cx, |space, cx| space.check_output(cx)), None, "nothing left to retry");
+    }
+
+    #[gpui::test]
     fn move_anyway_writes_the_move_and_runs_nothing_more(cx: &mut TestAppContext) {
         let (vault, workspace, cx) = failing_move(cx);
         cx.simulate_keystrokes("cmd-enter");
@@ -2615,6 +2649,39 @@ mod tests {
             screen.contains("echo broke; test -f $ATELIER_VAULT/fixed") && screen.contains("broke")
         });
         assert!(typed, "{}", terminal.read_with(cx, |t, _| t.screen_text()));
+    }
+
+    #[gpui::test]
+    fn a_hook_is_asked_about_only_once_the_window_is_free_and_trust_holds_for_the_moves_waiting(
+        cx: &mut TestAppContext,
+    ) {
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                "columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"echo $TASK_ID >> $ATELIER_VAULT/ran\"]\n",
+            ),
+            ("boards/b/one.md", "---\nstatus: todo\n---\n# One\n"),
+            ("boards/b/two.md", "---\nstatus: todo\n---\n# Two\n"),
+        ]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        // You are writing a new task: its ⌘↵ must never run a hook.
+        cx.simulate_keystrokes("cmd-n");
+        settle(cx);
+        std::fs::write(vault.0.join("boards/b/one.md"), "---\nstatus: done\n---\n# One\n").unwrap();
+        std::fs::write(vault.0.join("boards/b/two.md"), "---\nstatus: done\n---\n# Two\n").unwrap();
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.is_moving(&task("one")) && w.is_moving(&task("two")))));
+        for _ in 0..30 {
+            settle(cx);
+        }
+        assert_eq!(asked(&workspace, cx), None, "the sheet holds the window: not asked yet");
+        assert!(sheet_is_open(&workspace, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(until(cx, &|cx| asked(&workspace, cx).is_some()), "asked once the sheet closed");
+        // Trusted from the first: the second runs unasked.
+        click_on(cx, "hook-confirm-trust");
+        click_on(cx, "hook-confirm-run");
+        assert!(until(cx, &|_| read(&vault, "ran").lines().count() == 2), "both ran: {:?}", read(&vault, "ran"));
+        assert_eq!(asked(&workspace, cx), None, "the second not asked");
     }
 
     #[gpui::test]
