@@ -45,6 +45,10 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | [`atelier-space-run`](../../mockups/atelier-space-run.html) | [png](../../screenshots/atelier-space-run.png) | a long run popped into view | M3.5 |
 | [`atelier-sign-off`](../../mockups/atelier-sign-off.html) | [png](../../screenshots/atelier-sign-off.png) | ready to sign off | M3.8 |
 | [`atelier-sign-off-failed`](../../mockups/atelier-sign-off-failed.html) | [png](../../screenshots/atelier-sign-off-failed.png) | sign-off stopped by a hook | M3.8 |
+| [`atelier-board-calm`](../../mockups/atelier-board-calm.html) | [png](../../screenshots/atelier-board-calm.png) | the board, calmer: one-line meta, the last column quiet | M5.8 |
+| [`atelier-diff-all`](../../mockups/atelier-diff-all.html) | [png](../../screenshots/atelier-diff-all.png) | a task's changes, every file | M5.8 |
+| [`atelier-diff-file`](../../mockups/atelier-diff-file.html) | [png](../../screenshots/atelier-diff-file.png) | a task's changes, one file | M5.8 |
+| [`atelier-diff-palette`](../../mockups/atelier-diff-palette.html) | [png](../../screenshots/atelier-diff-palette.png) | the changes from go to, on a sign-off | M5.8 |
 | [`atelier-sync-states`](../../mockups/atelier-sync-states.html) | [png](../../screenshots/atelier-sync-states.png) | the status bar's sync states | M4.2 |
 | [`atelier-sync-resolve`](../../mockups/atelier-sync-resolve.html) | [png](../../screenshots/atelier-sync-resolve.png) | settling a sync conflict, piece by piece | Later: multiplayer |
 | [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html) | [png](../../screenshots/atelier-vault-menu.png) | the vault switcher open | M4.5 |
@@ -530,7 +534,7 @@ Each matches its mockup by screenshot.
 - [x] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · needs an app bundle: the development one (`cargo xtask bundle`, [plan](dev-bundle.md)), once it
   is checked to get banners; else M6.1's signing: `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, General, light theme** · DESIGN FIRST (§18)
-- [ ] **M5.8 The diff** · DESIGN FIRST (§18 item 5, its brief) · §9, §12 Code · out of M5.7 (David,
+- [ ] **M5.8 The diff** · drawn (`atelier-diff-all`, `-file`, `-palette`, with `atelier-board-calm` and the new `atelier-sign-off`): [plan](calm-board-sign-off-diff.md), its calls first · §9, §12 Code · out of M5.7 (David,
   4 December 2026): it makes the sign-off trustworthy, so it does not wait on light theme. A view
   of its own, read only, side by side against where the task's branch left the default branch,
   every file or one; a tab in a space (live as an agent works) and a place from sign-off (⌘[ back).
