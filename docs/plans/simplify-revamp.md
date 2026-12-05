@@ -34,7 +34,7 @@
 8. [x] `done` replaces `signed`; `failed` added.
 9. [x] The task file's preview (⌘E in it), ⇧⌘E for the task file, the `+` gone. Kept as built (David): the boxed strip, a plain header for one tab, ⌘O for a file, no split button. Dropped for now: the commands palette's "new pane" and "arrange" groups.
 10. [x] Multiple vaults as drawn: the menu, Open a folder and Clone a vault, Go to's other vaults, first run's words. Kept: ⌃⌘1–9 (⌃1–9 picks a tab), the switcher's dot.
-11. [ ] Views removed.
+11. [x] Views removed: never built, so the spec, plans and two mockups.
 12. [ ] Settings › Boards, and the shortcut changes.
 
 ## How each item lands

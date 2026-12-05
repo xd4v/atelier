@@ -59,8 +59,8 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | [`atelier-vault-remove`](../../mockups/atelier-vault-remove.html) | [png](../../screenshots/atelier-vault-remove.png) | removing a vault | M4.5 |
 | [`atelier-go-to`](../../mockups/atelier-go-to.html) | [png](../../screenshots/atelier-go-to.png) | ⌘P go to | M5.1 |
 | [`atelier-commands`](../../mockups/atelier-commands.html) | [png](../../screenshots/atelier-commands.png) | ⇧⌘P commands | M5.1 |
-| [`atelier-board-views-menu`](../../mockups/atelier-board-views-menu.html) | [png](../../screenshots/atelier-board-views-menu.png) | the views menu | M5.2 |
-| [`atelier-new-view`](../../mockups/atelier-new-view.html) | [png](../../screenshots/atelier-new-view.png) | a new view and its filter query | M5.2 |
+| ~~`atelier-board-views-menu`~~ | | removed (revamp item 11) | |
+| ~~`atelier-new-view`~~ | | removed (revamp item 11) | |
 | [`atelier-search`](../../mockups/atelier-search.html) | [png](../../screenshots/atelier-search.png) | ⇧⌘F search | M5.3 |
 | [`atelier-board-column-menu`](../../mockups/atelier-board-column-menu.html) | [png](../../screenshots/atelier-board-column-menu.png) | a column's `···` menu | M5.4 |
 | [`atelier-board-app-menu`](../../mockups/atelier-board-app-menu.html) | [png](../../screenshots/atelier-board-app-menu.png) | the app menu | M5.5 |
@@ -523,9 +523,9 @@ Each matches its mockup by screenshot.
 - [x] **M5.1 Go to (⌘P) and commands (⇧⌘P)** · GO · `atelier-go-to`, `atelier-commands`; among
   the first commands, Show task file (the space's task markdown pane, M2.3). *Built:* the
   mockup's "Close pane" and "Rename pane" are "Close tab" and "Rename tab" since tabs; "Delete
-  selected task" is not a command by name (destructive, a typo away in a fuzzy list); `views`
-  waits for M5.2. [Plan](go-to-and-commands.md).
-- [ ] **M5.2 Views and the filter query**, New view on ⌘F from a board · PLAN FIRST (the query grammar) · `atelier-board-views-menu`, `atelier-new-view`
+  selected task" is not a command by name (destructive, a typo away in a fuzzy list); no
+  `views` (removed, revamp item 11). [Plan](go-to-and-commands.md).
+- [x] ~~**M5.2 Views and the filter query**~~: removed before it was built (revamp item 11).
 - [x] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`. *Built:*
   as decisions.md §6 says under "As built": a phrase, letters in any case, not fuzzy; unfinished
   tasks first; your log's commands as `log`.

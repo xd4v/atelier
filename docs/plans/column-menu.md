@@ -26,14 +26,14 @@
 ## Waiting on a call
 
 1. **Sort by (updated ▸).** Rows are newest change first today, the order that shows what is
-   moving. Recommendation: **leave it out of the column menu** and make sort part of a view
-   (M5.2: a view is a filter and an order, per board), so there is one place an order lives.
-   Otherwise: which orders (updated, created, title), and whether it is shared (`board.yml`) or
+   moving. Recommendation: **leave it out**; views, where an order could have lived, are removed
+   (revamp item 11). Otherwise: which orders (updated, created, title), and whether it is shared (`board.yml`) or
    yours (`.atelier/`).
 2. **Collapse.** Recommendation: yours, per machine (`.atelier/`), a collapsed column a narrow
    strip with its name, count and its tasks' dots, so a waiting task still shows. Needs a drawing.
-3. **Hide.** Recommendation: fold into views (M5.2), where a view names its columns and the
-   `all ▾` menu brings a hidden one back; a column hidden with no way back is a trap.
+3. **Hide.** Recommendation: **leave it out.** It was to fold into views, whose `all ▾` would
+   bring a hidden column back; views are removed (revamp item 11), and a column hidden with no way
+   back is a trap.
 4. ~~**When a task lands here (2 hooks).**~~ Decided (David, 4 December 2026): no submenu. The item
    is **Edit board.yml…** with the column's hook count, the window showing the file in Atelier's
    own editor, as a space with one pane; hooks are the file's (decisions.md §11). Built.

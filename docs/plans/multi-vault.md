@@ -12,7 +12,7 @@
     ([png](../../screenshots/atelier-vault-remove.png)): removing a vault.
   - [`atelier-board`](../../mockups/atelier-board.html)
     ([png](../../screenshots/atelier-board.png)): the switcher closed, at the top of the sidebar,
-    as on every screen with a sidebar (the board and its menus, new view, new task, go to, search,
+    as on every screen with a sidebar (the board and its menus, new task, go to, search,
     commands, space, sign-off, the task menu and delete).
   - [`atelier-notification-desktop`](../../mockups/atelier-notification-desktop.html)
     ([png](../../screenshots/atelier-notification-desktop.png)): a banner while you are in

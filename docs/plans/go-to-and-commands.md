@@ -23,7 +23,7 @@ the keyboard back where it was.
     yet (a first launch): filled with the vault's most recently changed tasks. Each row: the
     task's dot as its row shows it, its title, `board · column`.
   - **Boards:** each, in the sidebar's order, with `9 tasks`.
-  - **Views** wait for M5.2: no row before what it opens.
+  - ~~**Views**~~: removed before they were built (revamp item 11).
 - **Typing:** every task (by title and id; `task/<id>`, a branch, reads as `<id>`) and every board,
   ranked by our own fuzzy match: the letters in order, consecutive ones, ones starting a word and a
   prefix scoring higher. `tasks` (at most 8), then `boards` (at most 4). Nothing matching says
