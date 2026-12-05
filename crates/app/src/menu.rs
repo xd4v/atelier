@@ -95,16 +95,6 @@ pub fn rule() -> impl IntoElement {
     div().my(px(layout::MENU_RULE_MARGIN)).h(px(layout::HAIRLINE)).bg(colour::HAIRLINE)
 }
 
-/// A section's label (`agent`), quiet.
-pub fn label(label: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .py(px(layout::MENU_LABEL_PAD.0))
-        .px(px(layout::MENU_LABEL_PAD.1))
-        .text_size(px(text::META))
-        .text_color(colour::TEXT_SECONDARY)
-        .child(label.into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

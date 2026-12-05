@@ -1,10 +1,10 @@
-//! Add a vault (decisions.md §4 Several vaults, `mockups/atelier-vault-add.html`): clone a team's
-//! from git, open one already on this Mac, or start a new one; named, with its folder beside the
-//! name. Then this Mac knows it, and the window switches to it.
+//! Clone a vault… (decisions.md §4 Several vaults, `mockups/atelier-vault-add.html`): a team's
+//! vault from git, named, with its folder beside the name. Then this Mac knows it, and the window
+//! switches to it. A folder already on this Mac is opened from the menu (`vaults::open_folder`).
 
 use std::path::{Path, PathBuf};
 
-use atelier_core::{ops, vault};
+use atelier_core::ops;
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window, div, px};
 use gpui_base::input::{Input, InputEvent, InputState};
@@ -13,24 +13,15 @@ use crate::form::{self, Cancel, Confirm, NextField, PreviousField};
 use crate::keymap::{self, Command, Scope};
 use crate::theme::{colour, layout, text};
 
-/// How a vault comes to this Mac.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Way {
-    Clone,
-    Open,
-    New,
-}
-
 /// What to do, once checked: the folder, the name, and the remote to clone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Adding {
-    pub way: Way,
     pub folder: PathBuf,
     pub name: String,
-    pub remote: Option<String>,
+    pub remote: String,
 }
 
-/// Where a vault cloned or started goes unless you choose: beside the vault shown, after its name
+/// Where a vault cloned goes unless you choose: beside the vault shown, after its name
 /// (`~/whimsical-vault`).
 pub fn folder_for(name: &str, beside: &Path) -> PathBuf {
     let words: Vec<String> =
@@ -47,9 +38,9 @@ pub fn name_from(remote: &str) -> String {
 
 /// What the sheet asks for, checked: what to do, or what is missing, in words for its footer.
 /// `known` are the folders this Mac knows already (their real paths).
-pub fn check(way: Way, remote: &str, name: &str, folder: Option<&Path>, known: &[PathBuf]) -> Result<Adding, String> {
+pub fn check(remote: &str, name: &str, folder: Option<&Path>, known: &[PathBuf]) -> Result<Adding, String> {
     let (remote, name) = (remote.trim(), name.trim());
-    if way == Way::Clone && remote.is_empty() {
+    if remote.is_empty() {
         return Err("paste the team vault's git remote".into());
     }
     if name.is_empty() {
@@ -61,8 +52,7 @@ pub fn check(way: Way, remote: &str, name: &str, folder: Option<&Path>, known: &
     if known.iter().any(|known| known == folder) {
         return Err(format!("{} is already in Atelier", folder.display()));
     }
-    let remote = (way == Way::Clone).then(|| remote.to_string());
-    Ok(Adding { way, folder: folder.to_path_buf(), name: name.to_string(), remote })
+    Ok(Adding { folder: folder.to_path_buf(), name: name.to_string(), remote: remote.to_string() })
 }
 
 /// The sheet's outcome: a vault added (its folder, its name), or closed.
@@ -74,10 +64,9 @@ pub enum AddVaultEvent {
 impl EventEmitter<AddVaultEvent> for AddVaultSheet {}
 
 pub struct AddVaultSheet {
-    way: Way,
     remote: Entity<InputState>,
     name: Entity<InputState>,
-    /// The folder you chose; none, a clone or a new vault goes beside the vault shown.
+    /// The folder you chose; none, the clone goes beside the vault shown.
     chosen: Option<PathBuf>,
     beside: PathBuf,
     home: Option<PathBuf>,
@@ -94,7 +83,7 @@ pub struct AddVaultSheet {
 }
 
 impl AddVaultSheet {
-    /// `beside`: where a vault cloned or started goes (beside the vault shown).
+    /// `beside`: where a vault cloned goes (beside the vault shown).
     pub fn new(
         beside: PathBuf,
         known: Vec<PathBuf>,
@@ -123,7 +112,6 @@ impl AddVaultSheet {
         ];
         let home = std::env::home_dir();
         AddVaultSheet {
-            way: Way::Clone,
             remote,
             name,
             chosen: None,
@@ -144,66 +132,19 @@ impl AddVaultSheet {
         window.focus(&self.remote.read(cx).focus_handle(cx), cx);
     }
 
-    /// The folder it will use: the one chosen, else (cloning, starting) beside the vault shown.
-    fn folder(&self, cx: &App) -> Option<PathBuf> {
-        match (&self.chosen, self.way) {
-            (Some(chosen), _) => Some(chosen.clone()),
-            (None, Way::Open) => None,
-            (None, _) => Some(folder_for(&self.name.read(cx).value(), &self.beside)),
-        }
+    /// The folder it will use: the one chosen, else beside the vault shown, after its name.
+    fn folder(&self, cx: &App) -> PathBuf {
+        self.chosen.clone().unwrap_or_else(|| folder_for(&self.name.read(cx).value(), &self.beside))
     }
 
-    #[cfg(test)]
-    pub fn choose_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        self.chosen = Some(folder);
-        cx.notify();
-    }
-
-    #[cfg(test)]
-    pub fn write_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.name.update(cx, |input, cx| input.set_value(name.to_string(), window, cx));
-    }
-
-    fn pick(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
-        if self.way != way {
-            self.way = way;
-            self.error = None;
-            // A folder chosen for one way is not the other's: opening asks for its own.
-            self.chosen = None;
-            cx.notify();
-        }
-        if way == Way::Open && self.chosen.is_none() {
-            self.choose(window, cx);
-        }
-    }
-
-    /// The system's panel: a vault already on this Mac to open; else where a new one goes.
+    /// The system's panel: where the clone goes.
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let directory = self.beside.clone();
-        let picked = match self.way {
-            Way::Open => {
-                let options =
-                    gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
-                let asked = cx.prompt_for_paths(options);
-                cx.spawn_in(window, async move |_, _| {
-                    asked.await.ok().and_then(Result::ok).flatten()?.into_iter().next()
-                })
-            }
-            _ => {
-                let name = folder_for(&self.name.read(cx).value(), &directory);
-                let named = name.file_name().map(|name| name.to_string_lossy().into_owned());
-                let asked = cx.prompt_for_new_path(&directory, named.as_deref());
-                cx.spawn_in(window, async move |_, _| asked.await.ok().and_then(Result::ok).flatten())
-            }
-        };
+        let folder = folder_for(&self.name.read(cx).value(), &self.beside);
+        let named = folder.file_name().map(|name| name.to_string_lossy().into_owned());
+        let asked = cx.prompt_for_new_path(&self.beside, named.as_deref());
         cx.spawn_in(window, async move |this, cx| {
-            let Some(folder) = picked.await else { return };
-            let _ = this.update_in(cx, |sheet, window, cx| {
-                // Opened, a vault is named after its folder until you name it.
-                if sheet.way == Way::Open && (sheet.name.read(cx).value().is_empty() || sheet.name_follows) {
-                    let named = atelier_core::settings::name_of(&folder);
-                    sheet.name.update(cx, |input, cx| input.set_value(named, window, cx));
-                }
+            let Some(folder) = asked.await.ok().and_then(Result::ok).flatten() else { return };
+            let _ = this.update(cx, |sheet, cx| {
                 sheet.chosen = Some(folder);
                 cx.notify();
             });
@@ -217,8 +158,7 @@ impl AddVaultSheet {
             return;
         }
         let folder = self.folder(cx);
-        let checked =
-            check(self.way, &self.remote.read(cx).value(), &self.name.read(cx).value(), folder.as_deref(), &self.known);
+        let checked = check(&self.remote.read(cx).value(), &self.name.read(cx).value(), Some(&folder), &self.known);
         let adding = match checked {
             Ok(adding) => adding,
             Err(why) => {
@@ -231,15 +171,8 @@ impl AddVaultSheet {
         cx.notify();
         let settings = self.settings.clone();
         let work = cx.background_executor().spawn(async move {
-            let Adding { way, folder, name, remote } = adding;
-            match (way, remote) {
-                (Way::Clone, Some(remote)) => ops::clone_vault(&remote, &folder).map_err(|e| e.to_string())?,
-                (Way::New, _) => {
-                    ops::create_vault(&folder, crate::first_run::FIRST_BOARD).map_err(|e| e.to_string())?
-                }
-                _ if vault::is_vault(&folder) => {}
-                _ => return Err(format!("{} is not a vault: it has no boards/ folder", folder.display())),
-            }
+            let Adding { folder, name, remote } = adding;
+            ops::clone_vault(&remote, &folder).map_err(|e| e.to_string())?;
             if let Some(settings) = settings {
                 atelier_core::settings::remember(&settings, &folder, Some(&name))
                     .map_err(|e| format!("the vault is there, but this Mac could not remember it: {e}"))?;
@@ -258,44 +191,6 @@ impl AddVaultSheet {
             });
         })
         .detach();
-    }
-
-    /// A choice: its radio, its name, what it says of itself.
-    fn choice(
-        &self,
-        way: Way,
-        id: &'static str,
-        title: &'static str,
-        hint: &'static str,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let picked = self.way == way;
-        let ring = if picked { colour::YOU } else { colour::IDLE_RING };
-        let radio = div()
-            .flex_none()
-            .size(px(layout::RADIO))
-            .rounded_full()
-            .border(px(layout::RADIO_RING))
-            .border_color(ring)
-            .p(px(layout::RADIO_INSET - layout::RADIO_RING))
-            .when(picked, |radio| radio.child(div().size_full().rounded_full().bg(colour::YOU)));
-        div()
-            .id(id)
-            .debug_selector(move || id.into())
-            .flex()
-            .items_center()
-            .gap(px(layout::RADIO_GAP))
-            .cursor_pointer()
-            .on_click(cx.listener(move |sheet, _, window, cx| sheet.pick(way, window, cx)))
-            .child(div().w(px(layout::RADIO_COLUMN)).flex().justify_center().child(radio))
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(px(layout::CHOICE_HINT_GAP))
-                    .child(title)
-                    .child(div().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child(hint)),
-            )
     }
 }
 
@@ -319,21 +214,17 @@ impl Render for AddVaultSheet {
             .border_color(colour::HAIRLINE)
             .text_size(px(text::META))
             .text_color(colour::TEXT_SECONDARY)
-            .child("add a vault")
+            .child("clone a vault")
             .child(div().ml_auto().child(keymap::shown(Command::Cancel)));
         let remote_focused = focused(self.remote.read(cx).focus_handle(cx));
-        let remote = (self.way == Way::Clone).then(|| {
-            div().pl(px(layout::RADIO_COLUMN + layout::RADIO_GAP)).mt(px(layout::CHOICE_FIELD_GAP)).child(
-                form::field_box(remote_focused)
-                    .text_size(px(text::META))
-                    .child(div().text_color(colour::YOU).child("\u{203A}"))
-                    .child(div().flex_1().child(Input::new(&self.remote))),
-            )
-        });
-        let folder = self.folder(cx).map_or_else(
-            || "choose a folder\u{2026}".to_string(),
-            |folder| atelier_core::paths::tilde(&folder, self.home.as_deref()),
+        let remote = form::field(
+            "git remote of a team\u{2019}s vault",
+            form::field_box(remote_focused)
+                .text_size(px(text::META))
+                .child(div().text_color(colour::YOU).child("\u{203A}"))
+                .child(div().flex_1().child(Input::new(&self.remote))),
         );
+        let folder = atelier_core::paths::tilde(&self.folder(cx), self.home.as_deref());
         let name_focused = focused(self.name.read(cx).focus_handle(cx));
         let name = form::field(
             "name",
@@ -355,13 +246,7 @@ impl Render for AddVaultSheet {
             .flex()
             .flex_col()
             .gap(px(layout::ADD_VAULT_GAP))
-            .child(
-                div()
-                    .child(self.choice(Way::Clone, "add-vault-clone", "Clone", "a team\u{2019}s vault from git", cx))
-                    .children(remote),
-            )
-            .child(self.choice(Way::Open, "add-vault-open", "Open folder", "a vault already on this Mac", cx))
-            .child(self.choice(Way::New, "add-vault-new", "New vault", "an empty folder, with git", cx))
+            .child(remote)
             .child(name);
         let footer = div()
             .py(px(layout::SHEET_FOOTER_PAD.0))
@@ -396,7 +281,7 @@ impl Render for AddVaultSheet {
                     .child(
                         form::solid_button(
                             "add-vault-add",
-                            if self.busy { "Adding\u{2026}" } else { "Add vault" },
+                            if self.busy { "Cloning\u{2026}" } else { "Clone" },
                             Some(keymap::shown(Command::Confirm)),
                         )
                         .on_click(cx.listener(|sheet, _, window, cx| sheet.add(window, cx))),
@@ -441,19 +326,13 @@ mod tests {
         let folder = Path::new("/Users/me/whimsical-vault");
         let remote = "git@github.com:whimsical/atelier-vault.git";
         assert_eq!(
-            check(Way::Clone, remote, "whimsical", Some(folder), &[]),
-            Ok(Adding {
-                way: Way::Clone,
-                folder: folder.into(),
-                name: "whimsical".into(),
-                remote: Some(remote.into())
-            })
+            check(remote, "whimsical", Some(folder), &[]),
+            Ok(Adding { folder: folder.into(), name: "whimsical".into(), remote: remote.into() })
         );
-        assert!(check(Way::Clone, " ", "whimsical", Some(folder), &[]).unwrap_err().contains("remote"));
-        assert!(check(Way::New, "", " ", Some(folder), &[]).unwrap_err().contains("name"));
-        assert!(check(Way::Open, "", "oss", None, &[]).unwrap_err().contains("folder"));
-        let known = check(Way::Open, "", "oss", Some(folder), &[folder.to_path_buf()]).unwrap_err();
+        assert!(check(" ", "whimsical", Some(folder), &[]).unwrap_err().contains("remote"));
+        assert!(check(remote, " ", Some(folder), &[]).unwrap_err().contains("name"));
+        assert!(check(remote, "oss", None, &[]).unwrap_err().contains("folder"));
+        let known = check(remote, "oss", Some(folder), &[folder.to_path_buf()]).unwrap_err();
         assert!(known.contains("already"), "{known}");
-        assert_eq!(check(Way::New, "ignored", "oss", Some(folder), &[]).unwrap().remote, None, "only a clone has one");
     }
 }

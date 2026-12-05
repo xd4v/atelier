@@ -1,7 +1,10 @@
 //! The dot: one 6 px dot, four meanings, used everywhere (decisions.md §7,
 //! `mockups/atelier-task-states.html`).
 
-use gpui::{Animation, AnimationExt, AnyElement, ElementId, IntoElement, Rgba, Styled, div, px};
+use gpui::{
+    Animation, AnimationExt, AnyElement, ElementId, InteractiveElement, IntoElement, ParentElement, Rgba, Styled, div,
+    px,
+};
 
 use atelier_core::agents::{Agent, Lit};
 use atelier_core::board_view::RowState;
@@ -77,6 +80,17 @@ impl DotState {
 
 /// A dot. `id` keeps a breathing dot's animation across frames. Every breathing dot follows one
 /// shared clock, so they rise and fall together; with reduced motion they hold still at full.
+/// Agents as a row of dots, a dot each, working ones first and eight at most: a board's in the
+/// sidebar, a vault's in its menu. Each found as `<selector>-<index>`.
+pub fn agent_dots(selector: &str, lit: &[Lit], reduce_motion: bool) -> AnyElement {
+    let dots = lit.iter().take(layout::SIDEBAR_MAX_DOTS).enumerate().map(|(index, lit)| {
+        let found = format!("{selector}-{index}");
+        let id = ElementId::Name(format!("{selector}-{index}").into());
+        div().debug_selector(move || found).child(dot(DotState::from(*lit), id, reduce_motion))
+    });
+    div().flex().gap(px(layout::DOT_GAP)).children(dots).into_any_element()
+}
+
 pub fn dot(state: DotState, id: impl Into<ElementId>, reduce_motion: bool) -> AnyElement {
     let style = state.style();
     let mut dot = div().flex_none().size(px(layout::DOT)).rounded_full();

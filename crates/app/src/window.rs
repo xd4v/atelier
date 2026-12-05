@@ -82,6 +82,19 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     let adding = workspace.clone();
     cx.subscribe_in(&switcher, window, move |_, _, event: &crate::switcher::SwitcherEvent, window, cx| match event {
         crate::switcher::SwitcherEvent::AddVault => adding.update(cx, |w, cx| w.open_add_vault(window, cx)),
+        crate::switcher::SwitcherEvent::OpenFolder => {
+            // The system's panel; New Folder in it makes an empty one, made a vault.
+            let options = gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
+            let asked = cx.prompt_for_paths(options);
+            window
+                .spawn(cx, async move |cx| {
+                    let picked = asked.await.ok().and_then(Result::ok).flatten().and_then(|mut paths| paths.pop());
+                    if let Some(folder) = picked {
+                        let _ = cx.update(|window, cx| crate::vaults::open_folder(folder, window, cx));
+                    }
+                })
+                .detach();
+        }
         crate::switcher::SwitcherEvent::Remove(path) => {
             adding.update(cx, |w, cx| w.open_remove_vault(path, window, cx))
         }
@@ -113,7 +126,11 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .items_center()
                     .gap(px(layout::SIDEBAR_ITEM_GAP))
                     .child(SharedString::from(name.clone()))
-                    .child(board_dots(&name, dots.get(&name).map(Vec::as_slice).unwrap_or_default(), cx))
+                    .child(div().ml_auto().child(board_dots(
+                        &name,
+                        dots.get(&name).map(Vec::as_slice).unwrap_or_default(),
+                        cx,
+                    )))
             });
             let boards = div().mt(px(layout::SWITCHER_BELOW)).flex().flex_col().children(entries);
             div().flex().flex_col().text_size(px(text::BODY)).child(switcher.clone()).child(boards).into_any_element()
@@ -402,12 +419,7 @@ fn sync_element(said: Said, workspace: &Entity<Workspace>) -> gpui::AnyElement {
 
 /// A board's agents in the sidebar: a dot each, working ones first (decisions.md §7).
 fn board_dots(board: &str, lit: &[Lit], cx: &App) -> gpui::AnyElement {
-    let dots = lit.iter().take(layout::SIDEBAR_MAX_DOTS).enumerate().map(|(index, lit)| {
-        let selector = format!("sidebar-dot-{board}-{index}");
-        let id = SharedString::from(format!("sidebar-{board}-{index}"));
-        div().debug_selector(move || selector).child(dot(DotState::from(*lit), id, cx.reduce_motion()))
-    });
-    div().ml_auto().flex().gap(px(layout::DOT_GAP)).children(dots).into_any_element()
+    crate::dot::agent_dots(&format!("sidebar-dot-{board}"), lit, cx.reduce_motion())
 }
 
 /// What the status bar says of a vault's agents: how many work, how many wait on you; nothing of
@@ -877,7 +889,7 @@ mod tests {
         let switcher = bounds(cx, "vault-switcher").expect("the switcher").center();
         cx.simulate_click(switcher, Modifiers::default());
         redraw(cx);
-        let add = bounds(cx, "vault-add").expect("Add vault in its menu").center();
+        let add = bounds(cx, "vault-clone").expect("Clone a vault in its menu").center();
         cx.simulate_click(add, Modifiers::default());
         redraw(cx);
         let workspace =
@@ -886,7 +898,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn add_vault_starts_a_new_one_remembers_its_name_and_switches_to_it(cx: &mut TestAppContext) {
+    fn a_folder_opened_is_a_vault_an_empty_one_made_one_named_after_it(cx: &mut TestAppContext) {
         use atelier_core::settings::KnownVault;
         let personal = TempDir::vault(FILES);
         let (elsewhere, settings) = (TempDir::new(), TempDir::new().0.join("settings.json"));
@@ -898,17 +910,22 @@ mod tests {
             crate::vaults::know(known, Some(settings.clone()), cx);
         });
         let cx = open(cx, &personal);
-        let sheet = add_vault_sheet(cx);
-        let new = bounds(cx, "add-vault-new").unwrap().center();
-        cx.simulate_click(new, Modifiers::default());
-        let folder = elsewhere.0.join("open-source");
-        sheet.update_in(cx, |sheet, window, cx| {
-            sheet.write_name("oss", window, cx);
-            sheet.choose_folder(folder.clone(), cx);
+        // A folder with other files is not made a vault: said, nothing added.
+        let busy = elsewhere.0.join("code");
+        std::fs::create_dir_all(&busy).unwrap();
+        std::fs::write(busy.join("main.rs"), "fn main() {}\n").unwrap();
+        cx.update(|window, cx| crate::vaults::open_folder(busy.clone(), window, cx));
+        let said = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            cx.update(|_, cx| crate::vaults::trouble(cx)).is_some_and(|said| said.contains("not empty"))
         });
-        redraw(cx);
-        let add = bounds(cx, "add-vault-add").unwrap().center();
-        cx.simulate_click(add, Modifiers::default());
+        assert!(said, "why it is not one");
+        assert!(!busy.join("boards").exists());
+        // The panel's New Folder: empty, made a vault.
+        let folder = elsewhere.0.join("open-source");
+        std::fs::create_dir_all(&folder).unwrap();
+        cx.update(|window, cx| crate::vaults::open_folder(folder.clone(), window, cx));
         let switched = (0..300).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(5));
             redraw(cx);
@@ -917,7 +934,8 @@ mod tests {
         assert!(switched, "made, and shown");
         assert!(atelier_core::vault::is_vault(&folder));
         let remembered = atelier_core::settings::load(&settings).unwrap();
-        assert_eq!(remembered.vaults.last().map(|v| (v.name.as_str(), v.path.clone())), Some(("oss", folder.clone())));
+        let last = remembered.vaults.last().map(|v| (v.name.as_str(), v.path.clone()));
+        assert_eq!(last, Some(("open-source", folder.clone())), "named after its folder: renamed in its row");
         assert_eq!(remembered.current(), Some(folder.as_path()), "and current");
         assert_eq!(cx.update(|_, cx| crate::vaults::known(cx).len()), 2, "in the switcher");
     }
@@ -1380,10 +1398,13 @@ mod tests {
         cx.simulate_click(switcher, Modifiers::default());
         redraw(cx);
         assert!(bounds(cx, "vault-menu").is_some(), "its menu");
-        assert!(
-            bounds(cx, "vault-waiting-1").is_some() && bounds(cx, "vault-waiting-0").is_none(),
-            "each vault's count"
-        );
+        // `atelier-vault-menu`: a name, a dot an agent, its key; the current one checked.
+        assert!(bounds(cx, "vault-dot-1-0").is_some() && bounds(cx, "vault-dot-0-0").is_none(), "each vault's agents");
+        assert!(bounds(cx, "vault-key-1").is_some() && bounds(cx, "vault-key-0").is_none());
+        assert!(bounds(cx, "vault-check-0").is_some() && bounds(cx, "vault-check-1").is_none());
+        for item in ["vault-open-folder", "vault-clone", "vault-show-in-finder"] {
+            assert!(bounds(cx, item).is_some(), "{item}");
+        }
         cx.simulate_keystrokes("escape");
         redraw(cx);
         assert!(bounds(cx, "vault-menu").is_none(), "escape closes it");

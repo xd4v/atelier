@@ -20,6 +20,8 @@ use crate::vaults::{self, Live, Vaults};
 /// over the window.
 pub enum SwitcherEvent {
     AddVault,
+    /// Open a folder…: the system's panel, then the folder as a vault.
+    OpenFolder,
     Remove(PathBuf),
 }
 
@@ -154,7 +156,7 @@ impl Render for Switcher {
             .text_color(if self.open { colour::TEXT } else { colour::TEXT_SECONDARY })
             .when(self.open, |button| button.bg(colour::HOVER))
             .on_click(cx.listener(|switcher, _, window, cx| switcher.toggle(window, cx)))
-            .child(SharedString::from(name))
+            .child(SharedString::from(name.clone()))
             .child(
                 svg()
                     .path("icons/chevron-down.svg")
@@ -171,27 +173,14 @@ impl Render for Switcher {
         // The menu's rows, read once for the menu and a row's own menu, and only while open.
         let current_path = current.map(|vault| vault.path.clone());
         let all_rows = match self.open {
-            true => vaults::menu_rows(&known, &said, current_path.as_deref(), std::env::home_dir().as_deref()),
+            true => vaults::menu_rows(&known, &said, current_path.as_deref()),
             false => Vec::new(),
         };
         let menu = self.open.then(|| {
             let rows = all_rows.clone();
-            let row_count = rows.len();
             let rows = rows.into_iter().enumerate().map(|(at, row)| {
                 let selector = format!("vault-row-{at}");
                 let (item_y, item_x) = layout::MENU_ITEM_PAD;
-                let count = |state, n: usize, id: String| {
-                    (n > 0).then(|| {
-                        let selector = id.clone();
-                        div()
-                            .debug_selector(move || selector)
-                            .flex()
-                            .items_center()
-                            .gap(px(layout::VAULT_COUNT_GAP))
-                            .child(dot(state, SharedString::from(id), reduce_motion))
-                            .child(n.to_string())
-                    })
-                };
                 let path = row.path.clone();
                 let renaming = self.renaming.as_ref().filter(|(renamed, _, _)| *renamed == row.path);
                 let name: gpui::AnyElement = match renaming {
@@ -239,9 +228,8 @@ impl Render for Switcher {
                             cx.stop_propagation();
                         }),
                     )
-                    .child(div().flex_1().min_w_0().flex().flex_col().child(name).child(
-                        div().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child(row.folder.clone()),
-                    ))
+                    .child(div().flex_1().min_w_0().child(name))
+                    // `atelier-vault-menu`: a dot an agent, its key, the current one checked.
                     .child(
                         div()
                             .flex()
@@ -249,36 +237,37 @@ impl Render for Switcher {
                             .gap(px(layout::VAULT_COUNT_GAP))
                             .text_size(px(text::META))
                             .text_color(colour::TEXT_SECONDARY)
-                            .children(count(DotState::Thinking, row.working, format!("vault-working-{at}")))
-                            .children(count(DotState::Waiting, row.waiting, format!("vault-waiting-{at}")))
+                            .child(crate::dot::agent_dots(&format!("vault-dot-{at}"), &row.dots, reduce_motion))
+                            .children(row.key.clone().map(|key| {
+                                let found = format!("vault-key-{at}");
+                                div().debug_selector(move || found).child(key)
+                            }))
                             .children(row.current.then(|| {
-                                div().ml(px(layout::VAULT_CHECK_GAP)).text_color(colour::TEXT).child("\u{2713}")
+                                let found = format!("vault-check-{at}");
+                                div().debug_selector(move || found).text_color(colour::TEXT).child("\u{2713}")
                             })),
                     )
             });
-            let add = menu::item("vault-add".into(), "Add vault\u{2026}", "", true, false).on_click(cx.listener(
-                |switcher, _, _, cx| {
+            let open = menu::item("vault-open-folder".into(), "Open a folder\u{2026}", "", true, false).on_click(
+                cx.listener(|switcher, _, _, cx| {
+                    switcher.close(cx);
+                    cx.emit(SwitcherEvent::OpenFolder);
+                }),
+            );
+            let clone = menu::item("vault-clone".into(), "Clone a vault\u{2026}", "", true, false).on_click(
+                cx.listener(|switcher, _, _, cx| {
                     switcher.close(cx);
                     cx.emit(SwitcherEvent::AddVault);
-                },
-            ));
+                }),
+            );
             let reveal = current_path.clone();
-            let finder = menu::item("vault-show-in-finder".into(), "Show in Finder", "", true, false).on_click(
-                cx.listener(move |switcher, _, _, cx| {
+            let finder = menu::item("vault-show-in-finder".into(), format!("Show {name} in Finder"), "", true, false)
+                .on_click(cx.listener(move |switcher, _, _, cx| {
                     switcher.close(cx);
                     if let Some(folder) = reveal.clone() {
                         reveal_in_finder(folder, cx);
                     }
-                }),
-            );
-            let hint = vaults::switch_hint(row_count).map(|hint| {
-                div()
-                    .py(px(layout::MENU_LABEL_PAD.0))
-                    .px(px(layout::MENU_LABEL_PAD.1))
-                    .text_size(px(text::META))
-                    .text_color(colour::TEXT_SECONDARY)
-                    .child(hint)
-            });
+                }));
             let panel = menu::panel(layout::VAULT_MENU_WIDTH)
                 .debug_selector(|| "vault-menu".into())
                 .track_focus(&self.focus)
@@ -295,12 +284,11 @@ impl Render for Switcher {
                         switcher.close(cx);
                     }
                 }))
-                .child(menu::label("vaults"))
                 .children(rows)
                 .child(menu::rule())
-                .child(add)
-                .child(finder)
-                .children(hint.map(|hint| div().child(menu::rule()).child(hint)));
+                .child(open)
+                .child(clone)
+                .child(finder);
             let below =
                 gpui::point(px(0.0), px(text::META * text::LINE_HEIGHT + 2.0 * pad_y + layout::VAULT_MENU_BELOW));
             deferred(gpui::anchored().offset(below).snap_to_window_with_margin(px(layout::MENU_BELOW)).child(panel))

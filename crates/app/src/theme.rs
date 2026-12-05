@@ -339,14 +339,12 @@ pub mod layout {
     pub const TAB_RENAME_WIDTH: f32 = 160.0;
     /// A menu (a task's, a column's, the vaults'): its padding, corners, how far below what opened
     /// it, the space between an item and what it says at the right, its shadow (`0 16px 40px
-    /// rgba(0,0,0,.45)`: offset down, blur, strength), a section label's padding (vertical,
-    /// horizontal) and the margin around its rule.
+    /// rgba(0,0,0,.45)`: offset down, blur, strength) and the margin around its rule.
     pub const MENU_PAD: f32 = S4;
     pub const MENU_RADIUS: f32 = 6.0;
     pub const MENU_BELOW: f32 = S4;
     pub const MENU_ITEM_GAP: f32 = S16;
     pub const MENU_SHADOW: (f32, f32, f32) = (S16, 40.0, 0.45);
-    pub const MENU_LABEL_PAD: (f32, f32) = (S4, 10.0);
     pub const MENU_RULE_MARGIN: f32 = S4;
     /// The task menu (`atelier-task-menu`) and its Move to submenu, 4 px beside it.
     pub const TASK_MENU_WIDTH: f32 = 230.0;
@@ -415,26 +413,17 @@ pub mod layout {
     pub const VAULT_MENU_BELOW: f32 = 2.0;
     /// A vault's own menu (right-click its row).
     pub const VAULT_ROW_MENU_WIDTH: f32 = 240.0;
-    /// A vault's row: the gap between its name and its counts; between a count's dot and the
-    /// next; before the check.
+    /// A vault's row: the gap between its name and what is at its right; between its dots, its
+    /// key and its check.
     pub const VAULT_ROW_GAP: f32 = 12.0;
     pub const VAULT_COUNT_GAP: f32 = 6.0;
-    pub const VAULT_CHECK_GAP: f32 = S8;
 
-    // Adding a vault (`atelier-vault-add`): a sheet; its body's padding (vertical, side) and the gap
-    // between its rows; a radio's size, ring and inner inset; its column, and the gap after it;
-    // between a choice and what it says of itself; between a choice and its field.
+    // Cloning a vault (`atelier-vault-add`): a sheet; its body's padding (vertical, side) and the
+    // gap between its fields.
     pub const ADD_VAULT_WIDTH: f32 = 560.0;
     pub const ADD_VAULT_TOP: f32 = 140.0;
     pub const ADD_VAULT_PAD: (f32, f32) = (20.0, S16);
     pub const ADD_VAULT_GAP: f32 = 18.0;
-    pub const RADIO: f32 = 14.0;
-    pub const RADIO_RING: f32 = 1.5;
-    pub const RADIO_INSET: f32 = 3.0;
-    pub const RADIO_COLUMN: f32 = S16;
-    pub const RADIO_GAP: f32 = 12.0;
-    pub const CHOICE_HINT_GAP: f32 = 12.0;
-    pub const CHOICE_FIELD_GAP: f32 = S8;
 
     // Go to and commands (`atelier-go-to`, `atelier-commands`): a sheet's panel.
     pub const PALETTE_WIDTH: f32 = 560.0;
@@ -792,7 +781,7 @@ mod tests {
         // Two tabs or one, the pane's top is as tall: the strip is the one-tab header's height.
         assert_eq!(TAB_STRIP_HEIGHT, PANE_HEADER_PAD.0 * 2.0 + text::META * text::LINE_HEIGHT);
         assert_eq!((MENU_PAD, MENU_RADIUS, MENU_BELOW, MENU_ITEM_GAP), (4.0, 6.0, 4.0, 16.0));
-        assert_eq!((MENU_SHADOW, MENU_LABEL_PAD, MENU_RULE_MARGIN), ((16.0, 40.0, 0.45), (4.0, 10.0), 4.0));
+        assert_eq!((MENU_SHADOW, MENU_RULE_MARGIN), ((16.0, 40.0, 0.45), 4.0));
     }
 
     #[test]

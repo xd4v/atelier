@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use atelier_core::agents::Lit;
 use atelier_core::protocol::Refusal;
 use atelier_core::settings::KnownVault;
 use atelier_core::vault::Vault;
@@ -136,6 +137,34 @@ pub fn added(root: &Path, name: &str, window: &mut Window, cx: &mut App) {
         vaults.real.push(real);
     }
     switch(root, window, cx);
+}
+
+/// Open a folder… (`atelier-vault-menu`): a vault, or an empty folder made one; this Mac knows
+/// it, named after its folder, and the window switches to it. A folder holding other files is
+/// not made one: said in the status bar.
+pub fn open_folder(folder: PathBuf, window: &mut Window, cx: &mut App) {
+    let settings = settings_file(cx);
+    let making = cx.background_executor().spawn(async move {
+        atelier_core::ops::create_vault(&folder, crate::first_run::FIRST_BOARD).map_err(|e| e.to_string())?;
+        let name = atelier_core::settings::name_of(&folder);
+        if let Some(settings) = settings {
+            atelier_core::settings::remember(&settings, &folder, Some(&name))
+                .map_err(|e| format!("the vault is there, but this Mac could not remember it: {e}"))?;
+        }
+        Ok::<_, String>((folder, name))
+    });
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let made = making.await;
+        let _ = handle.update(cx, |_, window, cx| {
+            match made {
+                Ok((root, name)) => added(&root, &name, window, cx),
+                Err(why) => say(why, cx),
+            }
+            window.refresh();
+        });
+    })
+    .detach();
 }
 
 /// Removes the vault at `path` (as settings name it) from Atelier: forgotten, its folder left
@@ -377,45 +406,35 @@ pub struct Live {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuRow {
     pub name: String,
-    /// Its folder as you know it (`~/Atelier`), `· git` after it when it syncs.
-    pub folder: String,
     pub path: PathBuf,
-    pub working: usize,
-    pub waiting: usize,
     pub current: bool,
+    /// A dot an agent, working ones first, as the sidebar's.
+    pub dots: Vec<Lit>,
+    /// The key that switches to it (`⌃⌘2`), but for the current one.
+    pub key: Option<String>,
 }
 
 /// The menu's rows: this Mac's vaults, in the switcher's order, each with what `live` says of it
-/// (a vault not open yet says nothing), the `current` one checked.
-pub fn menu_rows(
-    known: &[KnownVault],
-    live: &dyn Fn(&Path) -> Option<Live>,
-    current: Option<&Path>,
-    home: Option<&Path>,
-) -> Vec<MenuRow> {
+/// (a vault not open yet says nothing), the `current` one checked, the others with their key.
+pub fn menu_rows(known: &[KnownVault], live: &dyn Fn(&Path) -> Option<Live>, current: Option<&Path>) -> Vec<MenuRow> {
+    use crate::keymap::Command::*;
+    let keys = [Vault1, Vault2, Vault3, Vault4, Vault5, Vault6, Vault7, Vault8, Vault9];
     known
         .iter()
-        .map(|vault| {
+        .enumerate()
+        .map(|(at, vault)| {
             let said = live(&vault.path).unwrap_or_default();
-            let folder = atelier_core::paths::tilde(&vault.path, home);
+            let current = current == Some(vault.path.as_path());
+            let dots = [Lit::Working].repeat(said.working).into_iter().chain([Lit::Waiting].repeat(said.waiting));
             MenuRow {
                 name: vault.name.clone(),
-                folder: if said.syncs { format!("{folder} \u{b7} git") } else { folder },
                 path: vault.path.clone(),
-                working: said.working,
-                waiting: said.waiting,
-                current: current == Some(vault.path.as_path()),
+                current,
+                dots: dots.collect(),
+                key: keys.get(at).filter(|_| !current).map(|key| crate::keymap::shown(*key)),
             }
         })
         .collect()
-}
-
-/// The menu's last line: the keys that switch, as many as there are vaults, at most nine.
-pub fn switch_hint(count: usize) -> Option<String> {
-    use crate::keymap::Command::*;
-    let keys = [Vault1, Vault2, Vault3, Vault4, Vault5, Vault6, Vault7, Vault8, Vault9];
-    let shown: Vec<String> = keys.into_iter().take(count).map(crate::keymap::shown).collect();
-    (count > 1).then(|| format!("{} to switch", shown.join(" ")))
 }
 
 /// The vault shown once the one at `removed` of this Mac's (in the switcher's order) is removed:
@@ -458,20 +477,23 @@ mod tests {
             Some("/Users/me/Work/whimsical-vault") => Some(Live { working: 0, waiting: 1, syncs: true }),
             _ => None,
         };
-        let rows = menu_rows(&known, &live, Some(Path::new("/Users/me/Atelier")), Some(Path::new("/Users/me")));
-        let shown: Vec<(&str, &str, usize, usize, bool)> =
-            rows.iter().map(|r| (r.name.as_str(), r.folder.as_str(), r.working, r.waiting, r.current)).collect();
+        let rows = menu_rows(&known, &live, Some(Path::new("/Users/me/Atelier")));
+        let shown: Vec<(&str, usize, Option<&str>, bool)> =
+            rows.iter().map(|r| (r.name.as_str(), r.dots.len(), r.key.as_deref(), r.current)).collect();
         assert_eq!(
             shown,
             [
-                ("personal", "~/Atelier", 3, 4, true),
-                ("whimsical", "~/Work/whimsical-vault \u{b7} git", 0, 1, false),
-                ("oss", "~/Code/oss-vault", 0, 0, false),
-            ]
+                ("personal", 7, None, true),
+                ("whimsical", 1, Some("\u{2303}\u{2318}2"), false),
+                ("oss", 0, Some("\u{2303}\u{2318}3"), false),
+            ],
+            "`atelier-vault-menu`: its name, a dot an agent, its key; the current one checked"
         );
-        assert_eq!(switch_hint(3).as_deref(), Some("\u{2303}\u{2318}1 \u{2303}\u{2318}2 \u{2303}\u{2318}3 to switch"));
-        assert_eq!(switch_hint(1), None, "one vault: nothing to switch to");
-        assert_eq!(switch_hint(12).map(|hint| hint.matches('\u{2318}').count()), Some(9), "nine keys at most");
+        assert_eq!(rows[0].dots[..4], [Lit::Working, Lit::Working, Lit::Working, Lit::Waiting], "working first");
+        let many: Vec<KnownVault> =
+            (0..12).map(|n| KnownVault { name: format!("v{n}"), path: format!("/v/{n}").into() }).collect();
+        let keys = menu_rows(&many, &|_| None, None).iter().filter(|row| row.key.is_some()).count();
+        assert_eq!(keys, 9, "nine keys at most");
     }
 
     #[test]
