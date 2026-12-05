@@ -104,6 +104,22 @@ pub fn mark(dir: &Path, file: &str) -> Result<Mark, String> {
     Ok(Mark { at, blob: blob(dir, file)? })
 }
 
+/// Each of `files`' contents' hash, in one `git hash-object`: empty for one not there; none for
+/// any if git cannot say (each then reads as changed).
+fn hashes<'a>(dir: &Path, files: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, String> {
+    let (there, gone): (Vec<&str>, Vec<&str>) = files.partition(|file| dir.join(file).is_file());
+    let mut hashes: BTreeMap<&str, String> = gone.into_iter().map(|file| (file, String::new())).collect();
+    if there.is_empty() {
+        return hashes;
+    }
+    let mut args = vec!["hash-object", "--"];
+    args.extend(&there);
+    if let Ok(said) = git::run(dir, &args) {
+        hashes.extend(there.into_iter().zip(said.lines().map(String::from)));
+    }
+    hashes
+}
+
 /// A file's contents' hash as git makes it; empty when it is not there.
 fn blob(dir: &Path, file: &str) -> Result<String, String> {
     match dir.join(file).is_file() {
@@ -113,16 +129,16 @@ fn blob(dir: &Path, file: &str) -> Result<String, String> {
 }
 
 /// How each of `files` (each its path in the worktree at `dir`, and its mark) stands now. Git,
-/// off the UI thread: a file's hash, then one `git diff` per commit looked at.
+/// off the UI thread: one `git hash-object` for every file marked, then one `git diff` per commit
+/// looked at.
 pub fn since(dir: &Path, files: &[(&str, Option<&Mark>)]) -> Vec<Since> {
+    let hashes = hashes(dir, files.iter().filter(|(_, mark)| mark.is_some()).map(|(file, _)| *file));
     let mut said: Vec<Since> = files
         .iter()
         .map(|(file, mark)| match mark {
             None => Since::Never,
-            Some(mark) => match blob(dir, file) {
-                Ok(now) if now == mark.blob => Since::Unchanged,
-                _ => Since::Changed(None),
-            },
+            Some(mark) if hashes.get(*file) == Some(&mark.blob) => Since::Unchanged,
+            Some(_) => Since::Changed(None),
         })
         .collect();
     // What changed since each commit looked at, in one diff each.

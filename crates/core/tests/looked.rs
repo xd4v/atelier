@@ -57,6 +57,13 @@ fn a_file_viewed_shows_only_what_changed_since_committed_or_not() {
     let changed = looked::since(&repo, &[("a.rs", Some(&a)), ("new.rs", Some(&new))]);
     assert_eq!(added(&changed[0]), ["three"], "only what came after you looked");
     assert_eq!(changed[1], Since::Changed(None), "git did not have it then: all of it again");
+    // Deleted since: changed; looked at gone and still gone: as you looked.
+    let removed = looked::mark(&repo, "removed.rs").unwrap();
+    fs::remove_file(repo.join("a.rs")).unwrap();
+    let gone = looked::since(&repo, &[("a.rs", Some(&a)), ("removed.rs", Some(&removed))]);
+    assert!(matches!(gone[0], Since::Changed(_)), "{:?}", gone[0]);
+    assert_eq!(gone[1], Since::Unchanged);
+    fs::write(repo.join("a.rs"), "one\ntwo\nthree\n").unwrap();
     // A commit git no longer has: all of it again, never an error.
     let lost = looked::Mark { at: "0".repeat(40), blob: a.blob.clone() };
     assert_eq!(looked::since(&repo, &[("a.rs", Some(&lost))]), [Since::Changed(None)]);
