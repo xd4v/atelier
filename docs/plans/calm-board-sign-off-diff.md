@@ -1,6 +1,7 @@
 # A calmer board, the new sign-off, and the diff: plan
 
-- **Status:** PLAN, every call made (David, 5 December 2026); ready to build in the order below. Drawn by David's design agent, 5 December
+- **Status:** built (5 December 2026), as decisions.md §6 Board "Calm", §7 and §9 say; open
+  below under "Not yet". Drawn by David's design agent, 5 December
   2026: `atelier-board-calm`, `atelier-sign-off` (replacing the M3.8 drawing),
   `atelier-diff-all`, `atelier-diff-file`, `atelier-diff-split`, `atelier-diff-palette`. This is M5.8, and the calm board
   comes with it.
@@ -126,3 +127,9 @@
    commands on a sign-off (`Show changes · all files`, `changed in this task`).
 
 Each step lands on its own and is used by the next; steps 1 and 2 need no call and can start now.
+
+## Not yet
+
+- The card's header sticking at the top as its lines scroll (drawn); the sidebar hiding in split
+  (drawn); the hover ground reaching 12 px past a column (built as the selection ring's 8 px).
+- The diff's keys (↑ ↓, n p, s, esc) are the view's own, not in the keymap's table yet (§6).
