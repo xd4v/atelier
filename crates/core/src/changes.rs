@@ -54,6 +54,31 @@ pub fn parse_numstat(text: &str) -> Vec<FileChange> {
         .collect()
 }
 
+/// The lines a new file adds, as git counts them (a last line without its newline counts), read as
+/// it streams so a large file is never held whole; `None` for a binary one, as git decides it: a
+/// NUL byte in its first 8000.
+pub fn added_lines(mut file: impl std::io::Read) -> std::io::Result<Option<u64>> {
+    let mut buffer = [0u8; 64 * 1024];
+    let (mut lines, mut seen, mut last) = (0u64, 0usize, b'\n');
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        let chunk = &buffer[..read];
+        if seen < BINARY_SNIFF && chunk[..read.min(BINARY_SNIFF - seen)].contains(&0) {
+            return Ok(None);
+        }
+        seen = seen.saturating_add(read);
+        lines += chunk.iter().filter(|byte| **byte == b'\n').count() as u64;
+        last = chunk[read - 1];
+    }
+    Ok(Some(lines + u64::from(last != b'\n')))
+}
+
+/// How far into a file git looks for a NUL to call it binary.
+const BINARY_SNIFF: usize = 8000;
+
 /// A change's counts as the screen says them: `+96 −4`, `+61`, `binary`.
 pub fn counts_words(added: Option<u64>, removed: Option<u64>) -> String {
     let (Some(added), Some(removed)) = (added, removed) else { return "binary".into() };
@@ -74,7 +99,15 @@ pub fn read(dir: &Path) -> Result<Changes, String> {
     let commits = git::run(dir, &["rev-list", "--count", &format!("{base}..HEAD")])?;
     let commits = commits.parse().map_err(|_| format!("git counted `{commits}` commits"))?;
     // From where it left, to the files as they are: committed or not, it is what is signed.
-    let files = parse_numstat(&git::run(dir, &["diff", "--numstat", &base])?);
+    let mut files = parse_numstat(&git::run(dir, &["diff", "--numstat", &base])?);
+    // Files never `git add`ed are not in a diff: each is counted wholly added (ignored ones not).
+    let untracked = git::run_untrimmed(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    for path in untracked.split('\0').filter(|path| !path.is_empty()) {
+        let counted = std::fs::File::open(dir.join(path)).and_then(added_lines);
+        let added = counted.map_err(|e| format!("{path}: {e}"))?;
+        files.push(FileChange { path: path.to_string(), added, removed: added.map(|_| 0) });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
     let uncommitted = !git::run(dir, &["status", "--porcelain"])?.is_empty();
     let behind = git::run(dir, &["rev-list", "--count", &format!("HEAD..{default}")])?;
     let behind = behind.parse().map_err(|_| format!("git counted `{behind}` commits"))?;
@@ -98,6 +131,17 @@ fn default_branch(dir: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_file_s_lines_are_counted_as_git_counts_them() {
+        assert_eq!(added_lines(&b"one\ntwo\n"[..]).unwrap(), Some(2));
+        assert_eq!(added_lines(&b"one\ntwo"[..]).unwrap(), Some(2), "a last line without its newline");
+        assert_eq!(added_lines(&b""[..]).unwrap(), Some(0));
+        assert_eq!(added_lines(&b"PNG\0data"[..]).unwrap(), None, "binary");
+        let mut late = vec![b'a'; 9000];
+        late.push(0);
+        assert_eq!(added_lines(&late[..]).unwrap(), Some(1), "a NUL past git's look is text, as git says");
+    }
 
     #[test]
     fn numstat_lines_are_read_binary_files_included() {
