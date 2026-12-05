@@ -608,11 +608,16 @@ impl Workspace {
         self.open_task_at(task, pane, window, cx);
     }
 
-    /// A task landed in a column, the last one too: that column's hooks run, off the UI thread,
-    /// after any of its hooks still running.
+    /// A task landed in a column: that column's hooks run, off the UI thread, after any of its
+    /// hooks still running. The last column's (the merge, the push) only for a move made in this
+    /// app, as signing off was: one synced from another Mac never runs them twice (until revamp
+    /// item 6 says which moves run hooks).
     fn entered(&mut self, entered: &Entered, cx: &mut Context<Self>) {
         let vault = self.model.read(cx).vault();
         let Some(board) = vault.board(&entered.board) else { return };
+        if board.config().done() == Some(entered.status.as_str()) && !entered.here {
+            return;
+        }
         let repos = vault.find(&entered.task).map(|(_, summary)| summary.repos.clone()).unwrap_or_default();
         let run = hooks::Run {
             board: entered.board.clone(),
@@ -2100,7 +2105,25 @@ mod tests {
         let said = workspace.read_with(cx, |w, _| w.trouble().map(|said| said.to_string()));
         assert_eq!(said.as_deref(), Some("fix-auth \u{b7} review: echo broke; exit 4 failed \u{b7} exit 4"));
         assert!(!vault.0.join("never").exists(), "nothing after it ran");
-        // The last column is a column like the others: moving into it runs its hooks.
+        // The last column's hooks (the merge, the push) run only for a move made in this app: a
+        // file arriving there another way (a pull, `atl`, an agent) runs none, so a move synced
+        // from another Mac never runs them twice.
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n").unwrap();
+        let column = |cx: &mut VisualTestContext| {
+            model.read_with(cx, |model, _| {
+                let (board, summary) = model.vault().find(&task("fix-auth")).unwrap();
+                board.column_of(summary).to_string()
+            })
+        };
+        assert!(until(cx, &|cx| column(cx) == "done"), "seen in done");
+        // Time for hooks that would run to have run.
+        for _ in 0..50 {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!vault.0.join("ran-done").exists(), "not for a file moved elsewhere");
+        model.update(cx, |model, cx| model.move_task(&task("fix-auth"), "review", cx));
+        settle(cx);
         model.update(cx, |model, cx| model.move_task(&task("fix-auth"), "done", cx));
         let ran = vault.0.join("ran-done");
         assert!(until(cx, &|_| std::fs::read_to_string(&ran).is_ok_and(|text| text.ends_with('\n'))), "done's ran");

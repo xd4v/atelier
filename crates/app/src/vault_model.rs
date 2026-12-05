@@ -56,11 +56,13 @@ pub(crate) enum Update {
 impl EventEmitter<VaultChanged> for VaultModel {}
 
 /// A task landed in a column, its file saying so, whoever moved it (you, `atl`, an agent, an
-/// editor): that column's hooks run (decisions.md §11).
+/// editor, a pull): that column's hooks run (decisions.md §11).
 pub struct Entered {
     pub board: String,
     pub task: TaskId,
     pub status: String,
+    /// Moved in this app (a drag, a menu, ⌥← →), not seen in its file.
+    pub here: bool,
 }
 
 impl EventEmitter<Entered> for VaultModel {}
@@ -167,7 +169,7 @@ impl VaultModel {
                     if let Some((board, task, column)) = self.vault.column_at(path)
                         && before.is_some_and(|before| before != column)
                     {
-                        cx.emit(Entered { board: board.name().to_string(), task, status: column });
+                        cx.emit(Entered { board: board.name().to_string(), task, status: column, here: false });
                     }
                 }
                 boards.dedup();
@@ -313,7 +315,7 @@ impl VaultModel {
                             && let Some((board, _, _)) = model.vault.column_at(&path)
                         {
                             let board = board.name().to_string();
-                            cx.emit(Entered { board, task: id.clone(), status: status.clone() });
+                            cx.emit(Entered { board, task: id.clone(), status: status.clone(), here: true });
                         }
                         let unreadable = unreadable.into_iter().collect();
                         model.apply(Update::Files { changes: vec![change], unreadable }, cx);
