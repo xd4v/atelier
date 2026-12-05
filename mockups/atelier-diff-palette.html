@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier: show changes from the palette</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0e0f13;font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
+a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
+button{font:inherit}
+@keyframes breathe{0%,100%{opacity:.3}50%{opacity:1}}
+.dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+.idle{box-shadow:inset 0 0 0 1px #5c5f6b}
+.thinking{background:#c9ff3b;animation:breathe 2.4s ease-in-out infinite}
+.waiting{background:#7c9cff}
+.signed{background:#4a4c55}
+.signed-t{color:#8b8d98}
+.mi{all:unset;cursor:pointer;display:flex;gap:16px;padding:6px 10px;border-radius:4px;font-size:14px;color:#e6e6ea}.mi:hover{background:#1a1b21}.mi span{margin-left:auto;font-size:12px;color:#8b8d98}
+.tl{width:12px;height:12px;border-radius:50%;display:inline-block}.ic{all:unset;cursor:pointer;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;border-radius:4px;color:#8b8d98}.ic:hover{background:#1a1b21;color:#e6e6ea}
+@media (prefers-reduced-motion:reduce){.thinking{animation:none}}
+.lab{font-size:12px;color:#8b8d98;padding-bottom:8px;border-bottom:1px solid #1d1e24;margin:0 0 12px;font-weight:400}
+.kv{display:flex;gap:16px;font-size:12px;padding:4px 0}.kv span:last-child{margin-left:auto;color:#8b8d98}
+input::placeholder{color:#8b8d98}
+.fl{all:unset;cursor:pointer;box-sizing:border-box;display:flex;gap:16px;width:100%;padding:6px 8px;border-radius:4px;font-size:12px}
+.fl:hover,.fl.on{background:#16171c}.fl .n{margin-left:auto;color:#8b8d98;white-space:nowrap}.fl .d{color:#8b8d98}
+.hk{display:flex;flex-direction:column;gap:2px;padding:6px 0;font-size:12px}.hk .c{color:#8b8d98;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kv .bad{color:#ff7a6b!important}
+.fh{position:sticky;top:0;display:flex;gap:16px;align-items:center;height:36px;padding:0 16px;background:#121318;border:1px solid #1d1e24;border-radius:6px 6px 0 0;font-size:12px;z-index:1}
+.fh .n{margin-left:auto;color:#8b8d98}
+.df{border:1px solid #1d1e24;border-top:0;border-radius:0 0 6px 6px;margin-bottom:24px;font-size:12px;line-height:20px;overflow:hidden}
+.ln{display:grid;grid-template-columns:44px 44px 20px 1fr;white-space:pre;color:#8b8d98}
+.ln i{font-style:normal;text-align:right;padding-right:12px;color:#4a4c55}
+.ln.a{background:#191b22;color:#e6e6ea}.ln.r{background:#141519;color:#767985}
+.ln.a i:nth-child(3),.ln.r i:nth-child(3){color:#e6e6ea!important}
+.ln b{font-weight:400;color:#8b8d98}.ln.a b{color:#e6e6ea}
+.fold{all:unset;cursor:pointer;display:block;box-sizing:border-box;width:100%;padding:4px 0 4px 108px;color:#8b8d98;background:#111216;border-top:1px solid #1d1e24;border-bottom:1px solid #1d1e24}
+.fold:hover{color:#e6e6ea}
+</style>
+</head>
+<body>
+<div style="position: relative; min-height: 900px">
+<div style="min-height: 900px; display: flex; flex-direction: column; background: #0e0f13; color: #e6e6ea; font-size: 14px; line-height: 1.5">
+<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid #1d1e24; font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><a href="atelier-board-calm.html" style="color: #8b8d98">atelier</a><span aria-hidden="true" style="color: #4a4c55">/</span><span style="color: #e6e6ea">replace &quot;esc&quot; in new task modal by a clickable cross</span></span></header>
+<div style="flex: 1; display: flex; flex-wrap: wrap">
+
+<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid #1d1e24; display: flex; flex-direction: column; position: relative">
+<div class="vault" style="position: relative; padding: 12px 16px 0"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Vault: vault. Switch or add a vault" style="all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px; color: #8b8d98">vault<svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg></button></div>
+<nav style="flex: 1; padding: 8px 16px 20px; display: flex; flex-direction: column">
+<a href="atelier-board-calm.html" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: #16171c; color: #e6e6ea">atelier<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span></span></a>
+</nav>
+
+<div style="border-top: 1px solid #1d1e24; padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: #8b8d98"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
+</aside>
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+
+<main style="flex: 1; box-sizing: border-box; padding: 32px 48px 0; display: flex; flex-direction: column; gap: 40px; min-height: 0">
+<div style="display: flex; align-items: center; gap: 12px"><span class="dot waiting"></span><span>Ready to sign off</span><span style="font-size: 12px; color: #8b8d98">review · pi finished 4m ago</span></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 48px; max-width: 1100px; flex: 1">
+<div style="display: flex; flex-direction: column; gap: 32px">
+<section><h2 class="lab">summary</h2>
+<p style="margin: 0; max-width: 60ch">The new task sheet has a clickable cross in its header, where the esc hint was. Escape still closes the sheet. The cross lines up with the fields' right edge.</p>
+</section>
+<section><h2 class="lab">decisions</h2>
+<div style="display: flex; flex-direction: column; gap: 4px"><span>Reuse icons/close.svg in the 28px icon button</span><span>Two theme tokens for the cross: size and margin</span><span style="color: #8b8d98">Leave the add-vault sheet as is, another task</span></div>
+</section>
+<section><h2 class="lab">checks</h2>
+<div class="kv"><span>cargo test -p atelier-app</span><span class="bad">76 failed · 231 passed</span></div>
+<div class="kv"><span>cargo clippy -D warnings</span><span>ok</span></div>
+<div class="kv"><span>cargo fmt --check</span><span>ok</span></div>
+<div class="kv"><span style="color: #8b8d98">14 commands · 22m</span><span><a href="#">open log</a></span></div>
+</section>
+</div>
+<div style="display: flex; flex-direction: column; gap: 32px">
+<section><h2 class="lab">changes · task/replace-esc-new · 2 commits</h2>
+<button type="button" class="fl" style="margin: 0 -8px; width: calc(100% + 16px)"><span><span class="d">crates/app/src/</span>new_task.rs</span><span class="n">+12 −1</span></button>
+<button type="button" class="fl" style="margin: 0 -8px; width: calc(100% + 16px)"><span><span class="d">crates/app/src/</span>theme.rs</span><span class="n">+11</span></button>
+<button type="button" class="fl" style="margin: 0 -8px; width: calc(100% + 16px)"><span><span class="d">crates/app/src/</span>workspace.rs</span><span class="n">+12</span></button>
+<button type="button" class="fl" style="margin: 0 -8px; width: calc(100% + 16px)"><span><span class="d">mockups/</span>atelier-new-task.html</span><span class="n">+1 −1</span></button>
+<button type="button" class="fl" style="margin: 0 -8px; width: calc(100% + 16px)"><span><span class="d">screenshots/</span>atelier-new-task.png</span><span class="n">image</span></button>
+<div class="kv" style="margin-top: 4px"><span style="color: #8b8d98">5 files</span><span>+36 −2 · <a href="atelier-diff-all.html">all files</a></span></div>
+</section>
+<section><h2 class="lab">on sign off · from board.yml</h2>
+<div class="hk"><span>1 · merge into main</span><span class="c">git -C "$(git worktree list | head -1 | cut -d' ' -f1)" merge --no-edit "task/$TASK_ID"</span></div>
+<div class="hk"><span>2 · push</span><span class="c">git -C "$(git worktree list | head -1 | cut -d' ' -f1)" push</span></div>
+</section>
+</div>
+</div>
+<div style="position: sticky; bottom: 0; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 0 -48px; padding: 16px 48px; border-top: 1px solid #1d1e24; background: #0e0f13">
+<button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: #7c9cff; color: #0e0f13; display: inline-flex; align-items: center; gap: 12px">Sign off<span style="font-size: 12px; opacity: 0.7">⌘↵</span></button>
+<button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 4px; color: #7c9cff; display: inline-flex; align-items: center">Send back</button>
+<span style="font-size: 12px; color: #8b8d98">Moves the task to done, runs the 2 hooks in order and writes the summary to replace-esc-new.md.</span>
+</div>
+</main>
+
+<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid #1d1e24; font-size: 12px">
+<span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>1 agent working</span>
+<span aria-hidden="true" style="color: #4a4c55">·</span>
+<a href="atelier-board-calm.html">3 to review</a>
+<span style="margin-left: auto; color: #8b8d98">task/replace-esc-new · 2 ahead · 2 behind main</span>
+</footer>
+</div>
+</div>
+</div>
+<div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(10, 11, 14, 0.62)"></div>
+<div role="dialog" aria-label="Commands" style="position: absolute; top: 120px; left: 50%; width: 560px; max-width: calc(100% - 32px); transform: translateX(-50%); background: #121318; border: 1px solid #1d1e24; border-radius: 8px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5); color: #e6e6ea; font-size: 14px; line-height: 1.5">
+<label style="display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; border-bottom: 1px solid #1d1e24">
+<span aria-hidden="true" style="color: #7c9cff">›</span>
+<input type="text" value="changes" aria-label="Search commands" style="all: unset; flex: 1; color: #e6e6ea">
+<span style="font-size: 12px; color: #8b8d98">esc</span>
+</label>
+<div style="padding: 8px"><div role="listbox" aria-label="commands" style="display: flex; flex-direction: column">
+<div style="padding: 4px 12px; font-size: 12px; color: #8b8d98">commands</div>
+<div role="option" aria-selected="true" style="display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 4px; background: #1a1b21;"><span>Show changes · all files</span><span style="margin-left: auto; font-size: 12px; color: #8b8d98">+36 −2</span><span style="font-size: 12px; color: #7c9cff">↵</span></div><div style="padding: 12px 12px 4px; font-size: 12px; color: #8b8d98">changed in this task</div><div role="option" style="display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 4px;"><span>new_task.rs</span><span style="margin-left: auto; font-size: 12px; color: #8b8d98">+12 −1</span></div><div role="option" style="display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 4px;"><span>theme.rs</span><span style="margin-left: auto; font-size: 12px; color: #8b8d98">+11</span></div><div role="option" style="display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 4px;"><span>workspace.rs</span><span style="margin-left: auto; font-size: 12px; color: #8b8d98">+12</span></div><div role="option" style="display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 4px;"><span>atelier-new-task.html</span><span style="margin-left: auto; font-size: 12px; color: #8b8d98">+1 −1</span></div>
+</div></div>
+</div>
+</div>
+</body>
+</html>
