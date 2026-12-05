@@ -23,9 +23,12 @@ use gpui_base::input::{
     InputHighlighterFactory, Rope,
 };
 
+use crate::keymap::Scope;
 use crate::theme::{colour, layout, motion, space, terminal, text};
 use crate::vault_model::{VaultChanged, VaultModel};
 use crate::{chrome, pane, preview};
+
+gpui::actions!(task_file, [TogglePreview]);
 
 /// Its preview was shown or left: the space saves it.
 pub struct Previewed;
@@ -603,7 +606,16 @@ impl Render for TaskFileView {
                 .child(Editor::new(&self.editor))
                 .into_any_element(),
         };
-        div().size_full().flex().flex_col().bg(colour::GROUND).children(header).child(body)
+        div()
+            .key_context(Scope::TaskFile.context().unwrap_or_default())
+            // ⌘E: the editor or its preview, the other.
+            .on_action(cx.listener(|view, _: &TogglePreview, window, cx| view.set_preview(!view.preview, window, cx)))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(colour::GROUND)
+            .children(header)
+            .child(body)
     }
 }
 
@@ -723,6 +735,23 @@ mod tests {
             redraw(cx);
             assert!(!view.read_with(cx, |view, _| view.previewing()), "editing again");
             assert!(cx.debug_bounds("task-file-editor").is_some());
+        }
+
+        #[gpui::test]
+        fn command_e_switches_edit_and_preview_and_the_pane_keeps_the_keyboard(cx: &mut TestAppContext) {
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+            let (view, cx) = pane(cx, &vault);
+            cx.update(|_, cx| cx.bind_keys(crate::keymap::key_bindings(crate::command_action, cx)));
+            view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle(cx), cx));
+            let state = |cx: &mut VisualTestContext| {
+                view.update_in(cx, |view, window, cx| (view.previewing(), view.focus_handle(cx).is_focused(window)))
+            };
+            cx.simulate_keystrokes("cmd-e");
+            redraw(cx);
+            assert_eq!(state(cx), (true, true), "its preview, still with the keyboard");
+            cx.simulate_keystrokes("cmd-e");
+            redraw(cx);
+            assert_eq!(state(cx), (false, true), "editing again, typing where it was");
         }
 
         #[gpui::test]

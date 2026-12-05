@@ -131,6 +131,8 @@ pub enum Scope {
     Diff,
     /// A hook's output, sent to the agent.
     Check,
+    /// The task file's pane, editing or previewing it.
+    TaskFile,
 }
 
 impl Scope {
@@ -146,6 +148,7 @@ impl Scope {
             Scope::Palette => Some("Palette"),
             Scope::Diff => Some("Diff"),
             Scope::Check => Some("Check"),
+            Scope::TaskFile => Some("TaskFile"),
         }
     }
 }
@@ -255,7 +258,8 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::PreviousField, "shift-tab", Scope::Form),
     bind(Command::ConfirmDelete, "cmd-backspace", Scope::Dialog),
     bind(Command::ShowDiff, "cmd-shift-g", Scope::Space),
-    bind(Command::TogglePreview, "cmd-shift-v", Scope::Space),
+    bind(Command::ShowTaskFile, "cmd-shift-e", Scope::Space),
+    bind(Command::TogglePreview, "cmd-e", Scope::TaskFile),
     bind(Command::MoveOn, "cmd-enter", Scope::Space),
     bind(Command::SendSelection, "cmd-l", Scope::Diff),
     bind(Command::SendOutput, "cmd-l", Scope::Check),
@@ -280,7 +284,7 @@ pub const DEFAULTS: &[Binding] = &[
 ];
 
 /// Commands with no key yet, run by name (⇧⌘P), and where they are offered.
-pub const KEYLESS: &[(Command, Scope)] = &[(Command::SyncNow, Scope::App), (Command::ShowTaskFile, Scope::Space)];
+pub const KEYLESS: &[(Command, Scope)] = &[(Command::SyncNow, Scope::App)];
 
 impl Command {
     /// Its name in the command palette (⇧⌘P); `None` for what is not run by name: a form's or the
@@ -554,7 +558,8 @@ mod tests {
             // The delete dialog's own: in its scope only, never a text field's.
             (ConfirmDelete, "cmd-backspace", Scope::Dialog),
             (ShowDiff, "cmd-shift-g", Scope::Space),
-            (TogglePreview, "cmd-shift-v", Scope::Space),
+            (ShowTaskFile, "cmd-shift-e", Scope::Space),
+            (TogglePreview, "cmd-e", Scope::TaskFile),
             (SendSelection, "cmd-l", Scope::Diff),
             (SendOutput, "cmd-l", Scope::Check),
             (MoveOn, "cmd-enter", Scope::Space),
@@ -620,6 +625,7 @@ mod tests {
         );
         assert_eq!(shown(NewTab), "\u{2318}T");
         assert_eq!(shown(OpenFile), "\u{2318}O");
+        assert_eq!((shown(ShowTaskFile), shown(TogglePreview)), ("\u{21E7}\u{2318}E".into(), "\u{2318}E".into()));
     }
 
     #[test]

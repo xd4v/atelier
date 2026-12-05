@@ -42,7 +42,6 @@ actions!(
     space,
     [
         ShowTaskFile,
-        TogglePreview,
         ShowDiff,
         SplitRight,
         SplitDown,
@@ -568,16 +567,6 @@ impl SpaceView {
     /// Whether the task file shows its preview.
     fn previewing(&self, cx: &App) -> bool {
         self.task_file().is_some_and(|view| view.read(cx).previewing())
-    }
-
-    /// ⇧⌘V: the task file's editor or its preview, the other; opened in its preview if it is not
-    /// open.
-    fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.task_file().is_none() {
-            self.toggle_task_file(window, cx);
-        }
-        let Some(view) = self.task_file().cloned() else { return };
-        view.update(cx, |view, cx| view.set_preview(!view.previewing(), window, cx));
     }
 
     /// Closes the task file's pane, or opens it beside the focused pane (the title bar's toggle).
@@ -2145,7 +2134,6 @@ impl Render for SpaceView {
             .on_action(cx.listener(Self::split_right))
             // Show task file (⇧⌘P), as the title bar's toggle.
             .on_action(cx.listener(|space, _: &ShowTaskFile, window, cx| space.toggle_task_file(window, cx)))
-            .on_action(cx.listener(|space, _: &TogglePreview, window, cx| space.toggle_preview(window, cx)))
             .on_action(cx.listener(|space, _: &ShowDiff, window, cx| space.show_diff(window, cx)))
             .on_action(cx.listener(Self::split_down))
             .on_action(cx.listener(Self::close_tab))
@@ -2874,7 +2862,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_task_file_s_preview_comes_back_and_command_shift_v_switches_it(cx: &mut TestAppContext) {
+    fn the_task_file_s_preview_comes_back_and_command_e_in_it_switches_it(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         let mut layout = Layout::default();
         let (shell, file) = (layout.new_tab(), layout.new_tab());
@@ -2888,9 +2876,16 @@ mod tests {
             let saved = space_file::load(&vault.0, &task()).unwrap().unwrap();
             saved.panes.values().any(|pane| pane.preview)
         };
-        cx.simulate_keystrokes("cmd-shift-v");
+        cx.simulate_keystrokes("cmd-e");
         settle(cx);
-        assert!(!previewing(&space, cx), "\u{21e7}\u{2318}V: editing");
+        assert!(previewing(&space, cx), "\u{2318}E in a shell: nothing");
+        space.update_in(cx, |space, window, cx| {
+            let view = space.task_file().cloned().unwrap();
+            window.focus(&view.focus_handle(cx), cx);
+        });
+        cx.simulate_keystrokes("cmd-e");
+        settle(cx);
+        assert!(!previewing(&space, cx), "\u{2318}E in the task file: editing");
         assert!((0..200).any(|_| !saved_preview(cx)), "saved");
         // Clicked in its header, as well.
         space.update_in(cx, |space, window, cx| {

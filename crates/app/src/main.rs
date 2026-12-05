@@ -155,7 +155,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         SearchVault => Box::new(workspace::SearchVault),
         SyncNow => Box::new(vault_git::SyncNow),
         ShowTaskFile => Box::new(space_view::ShowTaskFile),
-        TogglePreview => Box::new(space_view::TogglePreview),
+        TogglePreview => Box::new(task_file::TogglePreview),
         PaletteUp => Box::new(palette::Up),
         PaletteDown => Box::new(palette::Down),
         PaletteRun => Box::new(palette::Run),
