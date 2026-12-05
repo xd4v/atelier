@@ -136,11 +136,11 @@ fn failures_say_why_with_the_right_exit_code() {
 fn problems_go_to_stderr_and_stdout_stays_clean() {
     let vault = Vault::new();
     vault.ok(&["board", "new", "core"]);
-    fs::write(vault.0.join("boards/core/broken.md"), "not a task\n").unwrap();
+    fs::write(vault.0.join("boards/core/board.yml"), "columns: [a, a]\n").unwrap();
     let (code, out, err) = vault.atl(&["--json", "board", "list"]);
     assert_eq!(code, 0);
     assert!(out.starts_with("[{\"name\":\"core\""), "{out}");
-    assert!(err.contains("boards/core/broken.md: line 1"), "{err}");
+    assert!(err.contains("boards/core/board.yml: "), "{err}");
 }
 
 #[test]

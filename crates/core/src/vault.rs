@@ -176,7 +176,7 @@ fn parse(path: &Path, contents: &str) -> Parsed {
                     "a task's file name is its id: lowercase letters, digits and single hyphens, like `fix-auth.md`"
                         .to_string()
                 })
-                .and_then(|id| Ok(TaskSummary::new(id, &Task::from_raw(contents).map_err(|e| e.to_string())?)));
+                .map(|id| TaskSummary::new(id, &Task::from_raw(contents)));
             Parsed::Task { board: board.to_string(), path: path.to_path_buf(), stem: stem.to_string(), task }
         }
         Kind::Board(_) | Kind::Other => Parsed::Other,
@@ -559,15 +559,6 @@ impl Vault {
                     format!("hooks for `{status}` never run: `{status}` is not a column of this board"),
                 );
             }
-            for task in board.tasks.values() {
-                if let Some(status) = task.status.as_deref().filter(|s| !board.config.columns.iter().any(|c| c == s)) {
-                    let shown = board.column_of(task);
-                    add(
-                        task_path(&board.name, &task.id),
-                        format!("status `{status}` is not a column of this board; it shows in `{shown}`"),
-                    );
-                }
-            }
         }
         problems.into_iter().map(|(path, message)| Problem { path, message }).collect()
     }
@@ -592,11 +583,23 @@ impl Board {
 
     /// The column a task shows in: its status, or the first column when it has none or one this
     /// board does not have.
+    /// The column a task is in: the one its status names, else `no status`.
     pub fn column_of(&self, task: &TaskSummary) -> &str {
-        let first = &self.config.columns[0];
-        task.status.as_deref().and_then(|s| self.config.columns.iter().find(|c| *c == s)).unwrap_or(first)
+        let named = task.status.as_deref().and_then(|s| self.config.columns.iter().find(|c| *c == s));
+        named.map_or(NO_STATUS, String::as_str)
+    }
+
+    /// Its columns as shown: `no status` first while a task is in it, then `board.yml`'s.
+    pub fn shown_columns(&self) -> Vec<&str> {
+        let any = self.tasks().any(|task| self.column_of(task) == NO_STATUS);
+        let columns = self.config.columns.iter().map(String::as_str);
+        any.then_some(NO_STATUS).into_iter().chain(columns).collect()
     }
 }
+
+/// The column of a task whose status is none of its board's columns, or that has none: shown first
+/// on its board while it holds a task; cards leave it, none is put in it.
+pub const NO_STATUS: &str = "no status";
 
 /// Where a board's `board.yml` is, relative to the vault root.
 pub fn config_path(board: &str) -> PathBuf {
@@ -696,7 +699,7 @@ mod tests {
         newer.apply(written("boards/monom-core/drag-cards.md", &task("Drag", "done")));
         newer.apply(Change::Removed { path: "boards/website/landing-page.md".into() });
         newer.apply(written("boards/monom-core/board.yml", "columns: [todo, done]\n"));
-        newer.apply(written("boards/new/broken.md", "---\nstatus: [\n"));
+        newer.apply(written("boards/new/Broken Name.md", "---\nstatus: [\n"));
 
         assert_eq!(vault.keep(&newer, Path::new("boards/monom-core/undo-task-moves.md")), Some("monom-core".into()));
         let status = |vault: &Vault, task: &str| vault.find(&id(task)).ok().and_then(|(_, t)| t.status.clone());
@@ -709,8 +712,8 @@ mod tests {
         vault.keep(&newer, Path::new("boards/monom-core/board.yml"));
         assert_eq!(vault.board("monom-core").unwrap().config().columns, ["todo", "done"]);
 
-        vault.keep(&newer, Path::new("boards/new/broken.md"));
-        assert!(problem_paths(&vault).contains(&"boards/new/broken.md".into()), "a problem comes with its file");
+        vault.keep(&newer, Path::new("boards/new/Broken Name.md"));
+        assert!(problem_paths(&vault).contains(&"boards/new/Broken Name.md".into()), "a problem comes with its file");
         assert_eq!(vault.keep(&newer, Path::new("notes.txt")), None);
     }
 
@@ -776,20 +779,24 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_file_is_a_problem_on_that_file_only() {
+    fn every_markdown_file_is_a_task_and_one_with_no_status_is_in_no_status() {
         let good = task("Good", "todo");
         let vault = Vault::from_raw([
             ("boards/b/board.yml", "columns: [todo, todo]\n"),
             ("boards/b/good.md", good.as_str()),
-            ("boards/b/broken.md", "no frontmatter\n"),
+            ("boards/b/notes.md", "no frontmatter\n"),
+            ("boards/b/lost.md", "---\nstatus: nowhere\n---\n"),
             ("boards/b/Not An Id.md", good.as_str()),
         ]);
         let board = vault.board("b").unwrap();
-        assert_eq!(board.tasks().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["good"]);
+        assert_eq!(board.tasks().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["good", "lost", "notes"]);
+        let column = |task: &str| board.column_of(board.task(&id(task)).unwrap()).to_string();
+        assert_eq!(
+            (column("notes"), column("lost"), column("good")),
+            (NO_STATUS.into(), NO_STATUS.into(), "todo".into())
+        );
         assert_eq!(board.config(), &BoardConfig::default());
-        assert_eq!(problem_paths(&vault), ["boards/b/Not An Id.md", "boards/b/board.yml", "boards/b/broken.md"]);
-        let messages: Vec<String> = vault.problems().into_iter().map(|p| p.message).collect();
-        assert!(messages[1].contains("line 1"), "{messages:?}");
+        assert_eq!(problem_paths(&vault), ["boards/b/Not An Id.md", "boards/b/board.yml"], "nothing about the tasks");
     }
 
     #[test]
@@ -838,14 +845,15 @@ mod tests {
     }
 
     #[test]
-    fn apply_clears_a_problem_once_the_file_is_fixed() {
+    fn a_task_whose_frontmatter_goes_stays_with_no_status() {
         let mut vault = Vault::from_raw([("boards/b/t.md", "broken\n")]);
-        assert_eq!(problem_paths(&vault), ["boards/b/t.md"]);
-        vault.apply(written("boards/b/t.md", &task("T", "todo")));
         assert!(vault.problems().is_empty());
+        vault.apply(written("boards/b/t.md", &task("T", "todo")));
         vault.apply(written("boards/b/t.md", "broken again\n"));
-        assert!(!vault.is_taken("t"));
-        assert_eq!(problem_paths(&vault), ["boards/b/t.md"]);
+        assert!(vault.is_taken("t"), "never gone");
+        let (board, t) = vault.find(&id("t")).unwrap();
+        assert_eq!(board.column_of(t), NO_STATUS);
+        assert!(vault.problems().is_empty());
     }
 
     #[test]
@@ -864,7 +872,7 @@ mod tests {
     }
 
     #[test]
-    fn a_task_shows_in_its_status_column_or_the_first() {
+    fn a_task_shows_in_its_status_column_or_in_no_status() {
         let vault = Vault::from_raw([
             ("boards/b/board.yml", "columns: [todo, doing]\n"),
             ("boards/b/a.md", "---\nstatus: doing\n---\n"),
@@ -873,11 +881,9 @@ mod tests {
         ]);
         let board = vault.board("b").unwrap();
         let column = |task: &str| board.column_of(board.task(&id(task)).unwrap()).to_string();
-        assert_eq!((column("a"), column("b"), column("c")), ("doing".into(), "todo".into(), "todo".into()));
-        let problems = vault.problems();
-        assert_eq!(problems.len(), 1);
-        assert_eq!(problems[0].path, PathBuf::from("boards/b/c.md"));
-        assert!(problems[0].message.contains("blocked"), "{}", problems[0].message);
+        assert_eq!((column("a"), column("b"), column("c")), ("doing".into(), NO_STATUS.into(), NO_STATUS.into()));
+        assert!(vault.problems().is_empty(), "the column says it: no flag");
+        assert_eq!(board.shown_columns(), [NO_STATUS, "todo", "doing"]);
     }
 
     #[test]

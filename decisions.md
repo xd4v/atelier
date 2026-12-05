@@ -84,7 +84,7 @@ From the agent to you; optional.
 - **The title is the first `# heading`** of the body, so the file reads as a document anywhere markdown renders. Renaming a task edits that line; the id does not move.
 
 ### Frontmatter: a deliberate subset of YAML
-Atelier reads frontmatter with its own small reader, not a YAML library (fewer dependencies, and the code that reads a key is the code that edits it). Supported: `key: value` (plain, `"double"` or `'single'` quoted), lists as `[a, b]` or one `- item` per line, and `#` comments. Anything else (nested maps, anchors, multi-line strings) is reported on that file with its line number, never misread. Edits are surgical: a status change rewrites the value on the `status:` line and keeps its trailing comment in place.
+Atelier reads frontmatter with its own small reader, not a YAML library (fewer dependencies, and the code that reads a key is the code that edits it). Supported: `key: value` (plain, `"double"` or `'single'` quoted), lists as `[a, b]` or one `- item` per line, and `#` comments. Anything else (nested maps, anchors, multi-line strings, a stray line) is ignored, key by key, its lines left as they are: never misread, never an error (David, 5 December 2026: a forgiving reading; it replaces "reported on that file"). A file with no closed `---` block at its top has no frontmatter: a task with nothing but its text. Edits are surgical: a status change rewrites the value on the `status:` line and keeps its trailing comment in place; a file with no frontmatter gets one at its top, the rest untouched.
 
 ---
 
@@ -94,7 +94,7 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 
 - Path: `~/Atelier/boards/<board>/<task>.md`, plus `board.yml` per board. `ATELIER_VAULT` overrides the location (a leading `~/` is your home folder).
 - **A board is any folder in `boards/`.** `board.yml` is optional: without one, or without `columns`, a board has `todo`, `in-progress`, `review`, `done`. Unknown keys in it are ignored, so a newer file still loads.
-- **A file Atelier cannot read is reported on that file**, with its line, and never stops its board from loading: a malformed `board.yml` falls back to the default columns, a broken task is left out. A task whose `status` is not a column shows in the first column, and its file is flagged. Hooks for a status that is not a column would never run, so `board.yml` is flagged too.
+- **Every markdown file in a board is a task, and it sits in the column its `status` names, or in `no status`** (David, 5 December 2026; it replaces "a broken task is left out" and "a status that is not a column shows in the first column, flagged"). `no status` is shown first on its board while it holds a task, with no menu and no `+`; cards are moved out of it (into the first column with ⌥→ or ⌘↵), none into it. A task never disappears for what its file says. A malformed `board.yml` still falls back to the default columns and is reported on that file; hooks for a status that is not a column would never run, so `board.yml` is flagged too.
 - **A board is a project, not a repo.** Its tasks can work in any repos.
 - Tasks reference code repos by **remote URL** (paths differ per machine; resolved locally, §5).
 - Why: avoids the branch trap (status changes invisible until merged), supports cross-repo and non-code tasks, keeps card-move commits out of code history, one sync for all boards.

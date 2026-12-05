@@ -561,6 +561,7 @@ fn read_file(root: &Path, path: PathBuf) -> (Read, Option<String>) {
 pub mod tests {
     use super::*;
     use crate::test_support::TempDir;
+    use atelier_core::vault::NO_STATUS;
     use gpui::{AppContext, Entity, TestAppContext};
     use std::time::Duration;
 
@@ -689,7 +690,7 @@ pub mod tests {
     }
 
     #[gpui::test]
-    fn a_task_whose_file_goes_is_said_gone_one_unreadable_or_moved_is_not(cx: &mut TestAppContext) {
+    fn a_task_whose_file_goes_is_said_gone_one_broken_or_moved_is_not(cx: &mut TestAppContext) {
         let vault =
             TempDir::vault(&[("boards/b/one.md", TASK), ("boards/b/two.md", TASK), ("boards/b/three.md", TASK)]);
         let model = model(cx, &vault);
@@ -705,9 +706,15 @@ pub mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
-        // Broken by a hand edit: the task drops off the board, but it is not gone.
+        // Broken by a hand edit: still a task, in no status, never gone.
         std::fs::write(vault.0.join("boards/b/two.md"), "---\nstatus: [\n").unwrap();
-        assert!(settle_until(cx, |cx| model.read_with(cx, |model, _| model.problems().is_some())));
+        let in_no_status = |cx: &mut TestAppContext| {
+            model.read_with(cx, |model, _| {
+                let vault = model.vault();
+                vault.find(&TaskId::parse("two").unwrap()).is_ok_and(|(board, task)| board.column_of(task) == NO_STATUS)
+            })
+        };
+        assert!(settle_until(cx, in_no_status));
         // Moved to another board: removed here, written there.
         std::fs::create_dir_all(vault.0.join("boards/c")).unwrap();
         std::fs::rename(vault.0.join("boards/b/three.md"), vault.0.join("boards/c/three.md")).unwrap();

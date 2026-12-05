@@ -277,7 +277,7 @@ pub fn check_task(root: &Path, vault: &Vault, new: &NewTask<'_>) -> Result<Ready
     };
     let mut contents = Task::template(new.title, status, new.created, new.spec).map_err(edit_refused)?;
     if !new.repos.is_empty() {
-        let mut task = Task::from_raw(&contents).map_err(|e| OpError::Invalid(e.to_string()))?;
+        let mut task = Task::from_raw(&contents);
         let repos = new.repos.iter().map(|repo| repo.to_string()).collect();
         task.set_field("repos", Value::List(repos)).map_err(edit_refused)?;
         contents = task.to_raw().to_string();

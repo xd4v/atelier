@@ -70,7 +70,7 @@ pub fn describe(path: &str, from: Option<&str>, before: Option<&str>, after: Opt
     let Some(task) = file.strip_suffix(".md").and_then(|stem| TaskId::parse(stem).ok()) else {
         return Line { task: None, words: path.to_string() };
     };
-    let read = |raw: Option<&str>| raw.and_then(|raw| Task::from_raw(raw).ok());
+    let read = |raw: Option<&str>| raw.map(Task::from_raw);
     let (old, new) = (read(before), read(after));
     let what = match (before, after) {
         (None, Some(_)) => match new.as_ref().and_then(Task::status) {
@@ -92,7 +92,8 @@ pub fn describe(path: &str, from: Option<&str>, before: Option<&str>, after: Opt
 fn changes(old: &Task, new: &Task) -> Option<String> {
     let mut said = Vec::new();
     if old.status() != new.status() {
-        said.push(format!("{} \u{2192} {}", old.status().unwrap_or("none"), new.status().unwrap_or("none")));
+        let status = |task: &Task| task.status().unwrap_or(crate::vault::NO_STATUS).to_string();
+        said.push(format!("{} \u{2192} {}", status(old), status(new)));
     }
     if old.title() != new.title() {
         said.push("title".into());
@@ -302,7 +303,11 @@ mod tests {
         let gone = BEFORE.replace("## Implementation\nIt saves.\n", "");
         assert_eq!(line(Some(BEFORE), Some(&gone)).words, "pane-layout: implementation", "one taken out too");
         assert_eq!(line(Some(BEFORE), Some(BEFORE)).words, "pane-layout: edited", "nothing to name");
-        assert_eq!(line(Some(BEFORE), Some("---\nstatus: [\n")).words, "pane-layout: edited", "unreadable now");
+        assert_eq!(
+            line(Some(BEFORE), Some("---\nstatus: [\n")).words,
+            "pane-layout: review \u{2192} no status \u{b7} title \u{b7} assignee \u{b7} implementation",
+            "its frontmatter gone: what it says no more"
+        );
     }
 
     #[test]

@@ -19,6 +19,9 @@ pub fn stopped_by(hook: &Hook, ran: Option<Vec<Ran>>) -> Option<Ran> {
 
 /// The column after `current` in `columns`: where ⌘↵ moves a task; none from the last.
 pub fn next_column<'a>(columns: &'a [String], current: &str) -> Option<&'a str> {
+    if current == crate::vault::NO_STATUS {
+        return columns.first().map(String::as_str);
+    }
     let at = columns.iter().position(|column| column == current)?;
     columns.get(at + 1).map(String::as_str)
 }
@@ -95,7 +98,7 @@ mod tests {
         assert_eq!(next_column(&columns, "review"), Some("done"));
         assert_eq!(next_column(&columns, "todo"), Some("doing"));
         assert_eq!(next_column(&columns, "done"), None, "done is the last");
-        assert_eq!(next_column(&columns, "lost"), None, "a status the board has not");
+        assert_eq!(next_column(&columns, crate::vault::NO_STATUS), Some("todo"), "out of no status: the first");
     }
 
     #[test]

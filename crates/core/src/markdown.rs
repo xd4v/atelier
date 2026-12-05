@@ -48,7 +48,7 @@ pub enum Block {
 /// A task file's blocks as its preview draws them: its fields, then its body without its title
 /// (the window's breadcrumb says it) and without comments.
 pub fn preview(raw: &str) -> Vec<Block> {
-    let Ok(task) = Task::from_raw(raw) else { return blocks(raw) };
+    let task = Task::from_raw(raw);
     let fields: Vec<(String, String)> = task
         .fields()
         .map(|(key, value)| {

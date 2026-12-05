@@ -24,7 +24,7 @@ fn valid() -> Vec<(String, Task, String)> {
     fixtures("valid")
         .into_iter()
         .map(|(name, raw)| {
-            let task = Task::from_raw(&raw).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let task = Task::from_raw(&raw);
             (name, task, raw)
         })
         .collect()
@@ -101,20 +101,22 @@ fn a_title_edit_succeeds_and_leaves_the_frontmatter_alone() {
 }
 
 #[test]
-fn every_invalid_file_is_reported_on_the_right_line() {
+fn every_file_atelier_once_refused_reads_as_a_task_with_what_it_can_read() {
+    // (file, its status, its title): a key that does not read is ignored, the rest kept; no
+    // closed block at the top is no frontmatter.
     let expected = [
-        ("anchor.md", 2),
-        ("duplicate-key.md", 4),
-        ("multi-line-string.md", 2),
-        ("nested-map.md", 4),
-        ("never-closed.md", 1),
-        ("no-frontmatter.md", 1),
-        ("tab-indent.md", 3),
+        ("anchor.md", None, None),
+        ("duplicate-key.md", Some("todo"), None),
+        ("multi-line-string.md", None, None),
+        ("nested-map.md", Some("todo"), None),
+        ("never-closed.md", None, Some("Title")),
+        ("no-frontmatter.md", None, Some("Just a note")),
+        ("tab-indent.md", None, None),
     ];
-    let files = fixtures("invalid");
-    assert_eq!(files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), expected.map(|(n, _)| n));
-    for ((name, raw), (_, line)) in files.iter().zip(expected) {
-        let error = Task::from_raw(raw).expect_err(name);
-        assert_eq!(error.line, line, "{name}: {error}");
+    let files = fixtures("forgiven");
+    assert_eq!(files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), expected.map(|(n, _, _)| n));
+    for ((name, raw), (_, status, title)) in files.iter().zip(expected) {
+        let task = Task::from_raw(raw);
+        assert_eq!((task.status(), task.title()), (status, title), "{name}");
     }
 }

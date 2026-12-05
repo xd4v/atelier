@@ -168,7 +168,7 @@ pub fn is_me(assignee: &str, name: Option<&str>, email: Option<&str>) -> bool {
 
 /// Whether a pull assigned a task to you: its assignee is you after, and was not before.
 pub fn newly_assigned(before: Option<&str>, after: Option<&str>, me: &dyn Fn(&str) -> bool) -> bool {
-    let assignee = |raw: Option<&str>| raw.and_then(|raw| Task::from_raw(raw).ok()?.assignee().map(String::from));
+    let assignee = |raw: Option<&str>| raw.and_then(|raw| Task::from_raw(raw).assignee().map(String::from));
     let (before, after) = (assignee(before), assignee(after));
     after.is_some_and(|after| me(&after)) && !before.is_some_and(|before| me(&before))
 }

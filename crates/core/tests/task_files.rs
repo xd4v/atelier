@@ -75,10 +75,11 @@ fn write_atomic_fails_cleanly_into_a_missing_folder() {
 }
 
 #[test]
-fn load_reads_a_task_and_reports_a_bad_one() {
+fn load_reads_any_file_and_reports_only_one_it_cannot_open() {
     let dir = TempDir::new();
     assert_eq!(Task::load(&dir.file("ok.md", TASK)).unwrap().title(), Some("Undo for task moves"));
-    assert!(matches!(Task::load(&dir.file("bad.md", "no frontmatter\n")), Err(FileError::Parse(e)) if e.line == 1));
+    let notes = Task::load(&dir.file("notes.md", "# Notes\nno frontmatter\n")).unwrap();
+    assert_eq!((notes.title(), notes.status()), (Some("Notes"), None), "a task with nothing but its text");
     assert!(matches!(Task::load(&dir.0.join("missing.md")), Err(FileError::Io(_))));
 }
 

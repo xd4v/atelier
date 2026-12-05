@@ -12,6 +12,7 @@ use atelier_core::board_view::{self, ColumnView, RowState, RowView, Side};
 use atelier_core::code_state;
 use atelier_core::selection::{self, Arrow};
 use atelier_core::task::TaskId;
+use atelier_core::vault::NO_STATUS;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
     InteractiveElement, IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, SharedString,
@@ -639,12 +640,18 @@ impl Render for BoardView {
                 _ => column.name.clone(),
             };
             let named = Named { name, field };
+            // `no status` only lets cards leave: nothing lands in it.
+            let lands = column.name != NO_STATUS;
             div()
                 .id(("column", index))
                 .debug_selector(move || format!("column-{index}"))
                 .group(group.clone())
                 .relative()
-                .on_drop(cx.listener(move |view, dragged: &DraggedTask, _, cx| view.drop_into(index, dragged, cx)))
+                .when(lands, |column| {
+                    column.on_drop(
+                        cx.listener(move |view, dragged: &DraggedTask, _, cx| view.drop_into(index, dragged, cx)),
+                    )
+                })
                 .flex_basis(px(0.))
                 .flex_grow(1.)
                 .flex_shrink_0()
@@ -656,7 +663,7 @@ impl Render for BoardView {
                     index,
                     column,
                     named,
-                    (from.is_some() && from != Some(index)).then_some(group),
+                    (lands && from.is_some() && from != Some(index)).then_some(group),
                     this.clone(),
                 ))
                 .child(
@@ -871,6 +878,8 @@ fn header(
         None => SharedString::from(named.name).into_any_element(),
     };
     let more = board.clone();
+    // `no status` is no column of `board.yml`: nothing to rename, nothing to make in it.
+    let open = column.name != NO_STATUS;
     div()
         .debug_selector(move || format!("column-header-{index}"))
         .when_some(drop_group, |header, group| {
@@ -890,39 +899,43 @@ fn header(
                 .child(name)
                 .child(SharedString::from(column.rows.len().to_string())),
         )
-        .child({
+        .when(open, |header| {
             let (vertical, right) = layout::COLUMN_MORE_MARGIN;
-            crate::chrome::icon_button_sized(
-                ("column-more", index).into(),
-                format!("column-more-{index}"),
-                "icons/more.svg",
-                layout::COLUMN_ICON,
+            header.child(
+                crate::chrome::icon_button_sized(
+                    ("column-more", index).into(),
+                    format!("column-more-{index}"),
+                    "icons/more.svg",
+                    layout::COLUMN_ICON,
+                )
+                .ml_auto()
+                .my(px(vertical))
+                .mr(px(right))
+                .on_click(move |_, _, cx| {
+                    let _ = more.update(cx, |view, cx| {
+                        view.menu = None;
+                        view.column_menu = Some(index);
+                        cx.notify();
+                    });
+                }),
             )
-            .ml_auto()
-            .my(px(vertical))
-            .mr(px(right))
-            .on_click(move |_, _, cx| {
-                let _ = more.update(cx, |view, cx| {
-                    view.menu = None;
-                    view.column_menu = Some(index);
-                    cx.notify();
-                });
-            })
         })
-        .child({
+        .when(open, |header| {
             let name = column.name.clone();
             let (vertical, right) = layout::COLUMN_PLUS_MARGIN;
-            crate::chrome::icon_button_sized(
-                ("column-new-task", index).into(),
-                format!("column-new-task-{index}"),
-                "icons/plus.svg",
-                layout::COLUMN_ICON,
+            header.child(
+                crate::chrome::icon_button_sized(
+                    ("column-new-task", index).into(),
+                    format!("column-new-task-{index}"),
+                    "icons/plus.svg",
+                    layout::COLUMN_ICON,
+                )
+                .my(px(vertical))
+                .mr(px(right))
+                .on_click(move |_, _, cx| {
+                    let _ = board.update(cx, |_, cx| cx.emit(NewTaskIn(name.clone())));
+                }),
             )
-            .my(px(vertical))
-            .mr(px(right))
-            .on_click(move |_, _, cx| {
-                let _ = board.update(cx, |_, cx| cx.emit(NewTaskIn(name.clone())));
-            })
         })
 }
 
@@ -1891,6 +1904,27 @@ mod tests {
         assert!(view.read_with(cx, |view, _| view.dragging.is_none()), "the drag is over");
         let file = vault.0.join("boards/b/drag-cards.md");
         assert!(until(cx, |_| std::fs::read_to_string(&file).unwrap().contains("status: review")));
+    }
+
+    #[gpui::test]
+    fn a_task_with_no_status_is_dragged_out_of_no_status_and_none_into_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/b/drag-cards.md", "---\nstatus: todo\n---\n# Drag cards\n"),
+            ("boards/b/notes.md", "# Notes\n\nNo frontmatter.\n"),
+        ]);
+        let (view, cx) = board(cx, &vault, 1400.);
+        let first = view.read_with(cx, |view, _| view.columns[0].name.clone());
+        assert_eq!(first, atelier_core::vault::NO_STATUS);
+        assert!(cx.debug_bounds("column-more-0").is_none() && cx.debug_bounds("column-new-task-0").is_none());
+        assert!(cx.debug_bounds("column-more-1").is_some(), "todo's, as before");
+        drag(cx, "row-drag-cards", "column-0", false);
+        assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("todo"), "none is put in no status");
+        drag(cx, "row-notes", "column-1", false);
+        let file = vault.0.join("boards/b/notes.md");
+        let written = until(cx, |_| {
+            std::fs::read_to_string(&file).unwrap() == "---\nstatus: todo\n---\n# Notes\n\nNo frontmatter.\n"
+        });
+        assert!(written, "its status written at its top, the rest as it was: {:?}", std::fs::read_to_string(&file));
     }
 
     #[gpui::test]

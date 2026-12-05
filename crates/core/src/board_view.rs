@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use crate::agents::{Agents, Lit};
 use crate::date;
 use crate::task::TaskId;
-use crate::vault::Board;
+use crate::vault::{Board, NO_STATUS};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnView {
@@ -72,16 +72,16 @@ pub fn columns(
     code: &dyn Fn(&TaskId) -> Option<String>,
     checks: &CheckWords<'_>,
 ) -> Vec<ColumnView> {
-    let names = &board.config().columns;
+    let names = board.shown_columns();
     let mut tasks: Vec<_> = board.tasks().collect();
     // Newest change first; a tie, or no time at all, by id.
     tasks.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.id.cmp(&b.id)));
     let mut columns: Vec<ColumnView> =
-        names.iter().map(|name| ColumnView { name: name.clone(), rows: Vec::new() }).collect();
+        names.iter().map(|name| ColumnView { name: name.to_string(), rows: Vec::new() }).collect();
     let last = names.len() - 1;
     for task in tasks {
         let column = board.column_of(task);
-        let index = names.iter().position(|name| name == column).unwrap_or(0);
+        let index = names.iter().position(|name| *name == column).unwrap_or(0);
         let reviewing = board.config().layout_of(column) == Some(crate::space::Preset::Review);
         // Its agents first: they are live. Without, the column says.
         let working = agents.of_task(&task.id);
@@ -182,6 +182,10 @@ pub enum Side {
 pub fn beside<'a>(board: &'a Board, id: &TaskId, side: Side) -> Option<&'a str> {
     let columns = &board.config().columns;
     let current = board.column_of(board.task(id)?);
+    // Out of `no status`, into the first column; none is put in it.
+    if current == NO_STATUS {
+        return if side == Side::Right { columns.first().map(String::as_str) } else { None };
+    }
     let index = columns.iter().position(|column| column == current)?;
     let next = match side {
         Side::Left => index.checked_sub(1)?,
@@ -222,10 +226,11 @@ mod tests {
         ]);
         let columns =
             columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &|_| None, &|_, _| None);
-        assert_eq!(columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["todo", "doing", "done"]);
-        assert_eq!(names(&columns[0]), ["lost", "new", "old"], "a status that is no column: the first one");
-        assert_eq!(names(&columns[1]), ["same-a", "same-b"], "a tie goes by id");
-        assert!(columns[2].rows.is_empty());
+        assert_eq!(columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), [NO_STATUS, "todo", "doing", "done"]);
+        assert_eq!(names(&columns[0]), ["lost"], "a status that is no column: no status");
+        assert_eq!(names(&columns[1]), ["new", "old"]);
+        assert_eq!(names(&columns[2]), ["same-a", "same-b"], "a tie goes by id");
+        assert!(columns[3].rows.is_empty());
     }
 
     #[test]
@@ -388,8 +393,29 @@ mod tests {
         assert_eq!(beside(board, &id("first"), Side::Left), None, "the first column");
         assert_eq!(beside(board, &id("middle"), Side::Left), Some("in-progress"));
         assert_eq!(beside(board, &id("middle"), Side::Right), Some("done"));
-        assert_eq!(beside(board, &id("lost"), Side::Right), Some("in-progress"), "shown in the first column");
+        assert_eq!(beside(board, &id("lost"), Side::Right), Some("todo"), "out of no status, into the first column");
+        assert_eq!(beside(board, &id("lost"), Side::Left), None);
         assert_eq!(beside(board, &id("missing"), Side::Right), None);
+    }
+
+    #[test]
+    fn tasks_with_no_status_or_one_the_board_has_not_are_in_a_no_status_column_first() {
+        let (vault, now) = board(&[
+            ("boards/b/notes.md", "# Notes\nno frontmatter\n", 0),
+            ("boards/b/lost.md", "---\nstatus: nowhere\n---\n", 0),
+            ("boards/b/first.md", "---\nstatus: todo\n---\n", 0),
+        ]);
+        let shown =
+            columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &|_| None, &|_, _| None);
+        let names: Vec<&str> = shown.iter().map(|column| column.name.as_str()).collect();
+        assert_eq!(names, [NO_STATUS, "todo", "in-progress", "review", "done"]);
+        let ids: Vec<&str> = shown[0].rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["lost", "notes"]);
+        assert_eq!(shown[0].rows[1].title, "Notes", "a file with nothing but its text: its heading");
+        let (tidy, now) = board(&[("boards/b/first.md", "---\nstatus: todo\n---\n", 0)]);
+        let shown =
+            columns(tidy.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &|_| None, &|_, _| None);
+        assert_eq!(shown[0].name, "todo", "no such task, no such column");
     }
 
     #[test]

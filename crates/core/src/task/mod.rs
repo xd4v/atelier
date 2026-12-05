@@ -56,7 +56,6 @@ impl std::error::Error for EditError {}
 #[derive(Debug)]
 pub enum FileError {
     Io(io::Error),
-    Parse(ParseError),
     Edit(EditError),
 }
 
@@ -64,7 +63,6 @@ impl fmt::Display for FileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             FileError::Io(e) => write!(f, "{e}"),
-            FileError::Parse(e) => write!(f, "{e}"),
             FileError::Edit(e) => write!(f, "{e}"),
         }
     }
@@ -83,10 +81,12 @@ pub fn lone_comment(line: &str) -> bool {
 }
 
 impl Task {
-    pub fn from_raw(raw: &str) -> Result<Task, ParseError> {
-        let frontmatter = frontmatter::parse(raw)?;
+    /// A task, from any file: what its frontmatter and body say, read forgivingly; a file with
+    /// none says nothing but its text (CLAUDE.md "One sentence per concept").
+    pub fn from_raw(raw: &str) -> Task {
+        let frontmatter = frontmatter::parse(raw);
         let body = body::parse(raw, frontmatter.body_start);
-        Ok(Task { raw: raw.to_string(), frontmatter, body })
+        Task { raw: raw.to_string(), frontmatter, body }
     }
 
     /// The contents of a new task file: its status and creation date, its title, its spec, then
@@ -108,7 +108,7 @@ impl Task {
 
     pub fn load(path: &Path) -> Result<Task, FileError> {
         let raw = std::fs::read_to_string(path).map_err(FileError::Io)?;
-        Task::from_raw(&raw).map_err(FileError::Parse)
+        Ok(Task::from_raw(&raw))
     }
 
     /// Edits the file at `path`: reads it fresh from disk, applies `edit`, and writes it back
@@ -221,9 +221,7 @@ impl Task {
         target_ok: impl FnOnce(&Task) -> bool,
     ) -> Result<(), EditError> {
         let unverified = |why: &str| Err(EditError::Unverified(why.to_string()));
-        let Ok(new) = Task::from_raw(&new_raw) else {
-            return unverified("the file would no longer read as a task");
-        };
+        let new = Task::from_raw(&new_raw);
         match change {
             Change::Field(key) => {
                 if self.body_text() != new.body_text() {
@@ -365,7 +363,7 @@ Requirements.
 ";
 
     fn task() -> Task {
-        Task::from_raw(EXAMPLE).unwrap()
+        Task::from_raw(EXAMPLE)
     }
 
     /// The lines that differ between two texts with the same number of lines.
@@ -382,7 +380,7 @@ Requirements.
             "---\nstatus: todo\ncreated: 2026-12-02\n---\n\n# Undo for task moves\n\n## Spec\nMoves can be undone.\n\n\
              ## Implementation\n<!-- the agent rewrites this when it stops -->\n\n## Open questions\n"
         );
-        let task = Task::from_raw(&raw).unwrap();
+        let task = Task::from_raw(&raw);
         assert_eq!(
             (task.title(), task.status(), task.created()),
             (Some("Undo for task moves"), Some("todo"), Some("2026-12-02"))
@@ -401,7 +399,7 @@ Requirements.
     #[test]
     fn any_section_is_found_by_its_name_in_any_case() {
         let raw = "---\n---\n# T\n\n## Spec\nDo it.\n\n##  Open Questions \n- why?\n\n```\n## Fenced\n```\n";
-        let task = Task::from_raw(raw).unwrap();
+        let task = Task::from_raw(raw);
         assert_eq!(task.section_named("open questions"), Some("- why?\n\n```\n## Fenced\n```\n"));
         assert_eq!(task.section_named("Spec"), Some("Do it.\n\n"));
         assert_eq!(task.section_named("Fenced"), None, "a heading in a fence is text");
@@ -427,7 +425,7 @@ Requirements.
 
     #[test]
     fn missing_and_empty_fields_read_as_absent() {
-        let task = Task::from_raw("---\nassignee:\ntags: solo\n---\n").unwrap();
+        let task = Task::from_raw("---\nassignee:\ntags: solo\n---\n");
         assert_eq!((task.status(), task.assignee(), task.title()), (None, None, None));
         assert_eq!(task.tags(), ["solo"]);
         assert_eq!(task.repos(), Vec::<&str>::new());
@@ -448,7 +446,7 @@ Requirements.
 
     #[test]
     fn set_field_keeps_unknown_keys_and_adds_new_ones_last() {
-        let mut task = Task::from_raw("---\nmine: [x]\nstatus: todo\n---\n").unwrap();
+        let mut task = Task::from_raw("---\nmine: [x]\nstatus: todo\n---\n");
         task.set_field("assignee", Value::Text("marie".into())).unwrap();
         assert_eq!(task.to_raw(), "---\nmine: [x]\nstatus: todo\nassignee: marie\n---\n");
         assert_eq!(task.field("mine"), Some(&Value::List(vec!["x".into()])));

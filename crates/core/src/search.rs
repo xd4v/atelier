@@ -58,9 +58,9 @@ pub struct Doc {
 impl Doc {
     /// `text` is its file.
     pub fn new(card: Card, text: &str) -> Doc {
-        let task = Task::from_raw(text).ok();
-        let title = task.as_ref().and_then(Task::title).map(String::from);
-        let parts = task.as_ref().map(Task::parts);
+        let task = Task::from_raw(text);
+        let title = task.title().map(String::from);
+        let parts = task.parts();
         let mut lines = Vec::new();
         let mut start = 0;
         for (number, line) in text.split_inclusive('\n').enumerate() {
@@ -68,11 +68,6 @@ impl Doc {
             start += line.len();
             let number = number + 1;
             let line = line.trim_end_matches(['\n', '\r']);
-            let Some(parts) = &parts else {
-                // Not a task file Atelier can read: every line is its text.
-                lines.extend(Some(plain(line)).filter(|shown| !shown.is_empty()).map(|s| (At::Body(number), s.into())));
-                continue;
-            };
             if at < parts.body_start || parts.headings.iter().any(|heading| heading.start == at) {
                 continue;
             }

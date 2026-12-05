@@ -39,8 +39,9 @@ impl Value {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Frontmatter {
     pub entries: Vec<Entry>,
-    /// Byte offset where the closing `---` line starts: new keys go just before it.
-    pub closing: usize,
+    /// Byte offset where the closing `---` line starts: new keys go just before it. `None`: the
+    /// file has no frontmatter, and a key set makes one at its top.
+    pub closing: Option<usize>,
     /// Byte offset just past the closing `---` line: the body starts here.
     pub body_start: usize,
 }
@@ -60,34 +61,47 @@ impl Frontmatter {
     }
 }
 
-pub(crate) fn parse(raw: &str) -> Result<Frontmatter, ParseError> {
+/// The file's frontmatter, read forgivingly (CLAUDE.md "One sentence per concept"): no closed
+/// `---` block at its top is no frontmatter; in one, every key that reads is kept and the rest are
+/// ignored, their lines left as they are.
+pub(crate) fn parse(raw: &str) -> Frontmatter {
     let from = if raw.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+    let none = Frontmatter { entries: Vec::new(), closing: None, body_start: from };
     let lines: Vec<_> = lines_from(raw, from).enumerate().map(|(i, line)| (i + 1, line)).collect();
     if lines.first().is_none_or(|(_, first)| first.content.trim_end() != "---") {
-        return Err(error(1, "a task file starts with a `---` frontmatter line"));
+        return none;
     }
     let Some(close) = lines.iter().skip(1).position(|(_, l)| l.content.trim_end() == "---").map(|i| i + 1) else {
-        return Err(error(1, "the frontmatter is never closed with a `---` line"));
+        return none;
     };
-
-    let mut entries = Vec::new();
-    for entry in yaml::parse_block(&lines[1..close])? {
-        let value = match entry.value {
-            Node::Text(text) => Value::Text(text),
-            Node::List(items) => Value::List(items),
-            Node::Items(_) => return Err(error(entry.line, "a list in a task file holds text, not keys")),
-            Node::Map(children) => {
-                let line = children.first().map_or(entry.line, |c| c.line);
-                return Err(error(
-                    line,
-                    "nested keys are not supported in a task file; keep every key at the start of its line",
-                ));
+    let block = &lines[1..close];
+    // Each key at the start of its line, with the lines under it, is read on its own: one that
+    // does not read takes nothing else with it.
+    let starts: Vec<usize> = (0..block.len()).filter(|at| starts_a_key(block[*at].1.content)).collect();
+    let mut entries: Vec<Entry> = Vec::new();
+    for (n, start) in starts.iter().enumerate() {
+        let end = starts.get(n + 1).copied().unwrap_or(block.len());
+        let Ok(read) = yaml::parse_block(&block[*start..end]) else { continue };
+        for entry in read {
+            let value = match entry.value {
+                Node::Text(text) => Value::Text(text),
+                Node::List(items) => Value::List(items),
+                // Keys under keys, or a list of keys: not a task's.
+                Node::Items(_) | Node::Map(_) => continue,
+            };
+            // A key twice: the first, as `get` finds it.
+            if !entries.iter().any(|known| known.key == entry.key) {
+                entries.push(Entry { key: entry.key, value, span: entry.span, layout: entry.layout });
             }
-        };
-        entries.push(Entry { key: entry.key, value, span: entry.span, layout: entry.layout });
+        }
     }
     let closing = &lines[close].1;
-    Ok(Frontmatter { entries, closing: closing.start, body_start: closing.end })
+    Frontmatter { entries, closing: Some(closing.start), body_start: closing.end }
+}
+
+/// Whether a frontmatter line starts a key: text at its start, not a list item or a comment.
+fn starts_a_key(line: &str) -> bool {
+    line.starts_with(|c: char| !c.is_whitespace() && c != '-' && c != '#')
 }
 
 /// `raw` with `key` set to `value`: only the lines `key` owns change. A new key goes last.
@@ -95,7 +109,11 @@ pub(crate) fn set(raw: &str, fm: &Frontmatter, key: &str, value: &Value) -> Stri
     let eol = line_ending(raw);
     let Some(entry) = fm.get(key) else {
         let line = format!("{key}: {}{eol}", inline(value));
-        return splice(raw, fm.closing..fm.closing, &line);
+        return match fm.closing {
+            Some(closing) => splice(raw, closing..closing, &line),
+            // No frontmatter: one, at its top.
+            None => splice(raw, fm.body_start..fm.body_start, &format!("---{eol}{line}---{eol}")),
+        };
     };
     replace(raw, key, &entry.span, &entry.layout, value)
 }
@@ -198,11 +216,7 @@ mod tests {
     }
 
     fn values(raw: &str) -> Vec<(String, Value)> {
-        parse(raw).unwrap().entries.into_iter().map(|e| (e.key, e.value)).collect()
-    }
-
-    fn error_line(raw: &str) -> usize {
-        parse(raw).unwrap_err().line
+        parse(raw).entries.into_iter().map(|e| (e.key, e.value)).collect()
     }
 
     #[test]
@@ -272,9 +286,9 @@ mod tests {
     #[test]
     fn knows_where_the_body_starts() {
         let raw = "---\r\nstatus: todo\r\n---\r\n# Title\r\n";
-        let fm = parse(raw).unwrap();
+        let fm = parse(raw);
         assert_eq!(&raw[fm.body_start..], "# Title\r\n");
-        assert_eq!(&raw[fm.closing..fm.body_start], "---\r\n");
+        assert_eq!(&raw[fm.closing.unwrap()..fm.body_start], "---\r\n");
         assert_eq!(fm.get("status").unwrap().value, text("todo"));
     }
 
@@ -286,34 +300,64 @@ mod tests {
     #[test]
     fn a_block_list_owns_its_item_lines() {
         let raw = "---\nrepos:\n  - a\n  - b\nnext: x\n---\n";
-        let fm = parse(raw).unwrap();
+        let fm = parse(raw);
         assert_eq!(&raw[fm.get("repos").unwrap().span.clone()], "repos:\n  - a\n  - b\n");
         assert_eq!(&raw[fm.get("next").unwrap().span.clone()], "next: x\n");
     }
 
     #[test]
-    fn reports_what_it_does_not_read_with_its_line() {
-        assert_eq!(error_line("# no frontmatter\n"), 1);
-        assert_eq!(error_line("---\na: b\n"), 1); // never closed
-        assert_eq!(error_line("---\na: b\na: c\n---\n"), 3); // duplicate key
-        assert_eq!(error_line("---\nhooks:\n  done: x\n---\n"), 3); // nested map
-        assert_eq!(error_line("---\na: &anchor b\n---\n"), 2);
-        assert_eq!(error_line("---\na: |\n  text\n---\n"), 2); // multi-line string
-        assert_eq!(error_line("---\na: {b: c}\n---\n"), 2);
-        assert_eq!(error_line("---\na: \"open\n---\n"), 2);
-        assert_eq!(error_line("---\na: \"\\q\"\n---\n"), 2); // unknown escape
-        assert_eq!(error_line("---\ntitle: Fix: auth\n---\n"), 2); // needs quotes in YAML
-        assert_eq!(error_line("---\nbad key: x\n---\n"), 2);
-        assert_eq!(error_line("---\n\ta: b\n---\n"), 2); // tab indent
-        assert_eq!(error_line("---\na: [b, c\n---\n"), 2); // multi-line flow list
-        assert_eq!(error_line("---\n- a\n---\n"), 2); // a list item with no key
-        assert_eq!(error_line("---\nrepos:\n  - [a, b]\n---\n"), 3); // a list inside a list
-        assert_eq!(error_line("---\nrepos:\n  - {a: b}\n---\n"), 3);
+    fn reads_every_key_it_can_and_ignores_the_rest() {
+        let ignored = [
+            "---\nhooks:\n  done: x\n", // nested map
+            "---\nbad: &anchor b\n",
+            "---\nbad: |\n  text\n", // multi-line string
+            "---\nbad: {b: c}\n",
+            "---\nbad: \"open\n",
+            "---\nbad: \"\\q\"\n",     // unknown escape
+            "---\ntitle: Fix: auth\n", // needs quotes in YAML
+            "---\nbad key: x\n",
+            "---\n\tbad: b\n",           // tab indent
+            "---\nbad: [b, c\n",         // multi-line flow list
+            "---\n- a\n",                // a list item with no key
+            "---\nrepos:\n  - [a, b]\n", // a list inside a list
+            "---\nrepos:\n  - {a: b}\n",
+        ];
+        for head in ignored {
+            let raw = format!("{head}status: todo\n---\n# Title\n");
+            let fm = parse(&raw);
+            assert_eq!(values(&raw), [("status".into(), text("todo"))], "{raw:?}");
+            assert_eq!(&raw[fm.body_start..], "# Title\n", "{raw:?}");
+        }
+        assert_eq!(values("---\na: b\na: c\n---\n"), [("a".into(), text("b"))], "a key twice: the first");
+    }
+
+    #[test]
+    fn no_closed_block_at_the_top_is_no_frontmatter() {
+        for raw in ["# no frontmatter\n", "---\na: b\n", "5. ---\nstatus: todo\n---\n", ""] {
+            let fm = parse(raw);
+            assert!(fm.entries.is_empty() && fm.closing.is_none(), "{raw:?}");
+            assert_eq!(fm.body_start, 0, "all of it is body: {raw:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_set_in_a_file_without_frontmatter_makes_one_at_its_top() {
+        let raw = "# Notes\n\nSome text.\n";
+        assert_eq!(edited(raw, "status", text("todo")), "---\nstatus: todo\n---\n# Notes\n\nSome text.\n");
+        assert_eq!(edited("# A\r\n", "status", text("todo")), "---\r\nstatus: todo\r\n---\r\n# A\r\n");
+        assert_eq!(edited("\u{feff}# A\n", "status", text("todo")), "\u{feff}---\nstatus: todo\n---\n# A\n");
+    }
+
+    #[test]
+    fn a_key_set_beside_one_that_does_not_read_leaves_its_lines_alone() {
+        let raw = "---\nbad: [b, c\nstatus: todo\n---\n";
+        assert_eq!(edited(raw, "status", text("done")), "---\nbad: [b, c\nstatus: done\n---\n");
+        assert_eq!(edited(raw, "tags", list(&["x"])), "---\nbad: [b, c\nstatus: todo\ntags: [x]\n---\n");
     }
 
     fn edited(raw: &str, key: &str, value: Value) -> String {
-        let out = set(raw, &parse(raw).unwrap(), key, &value);
-        assert_eq!(parse(&out).unwrap().get(key).unwrap().value, value, "reads back: {out}");
+        let out = set(raw, &parse(raw), key, &value);
+        assert_eq!(parse(&out).get(key).unwrap().value, value, "reads back: {out}");
         out
     }
 
