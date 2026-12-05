@@ -1971,14 +1971,22 @@ impl SpaceView {
         let measured = self.measured.clone();
         let space = cx.entity().downgrade();
         let preview = face.clone();
+        // The icon where it always was; around it, a square to hit (`TAB_CLOSE_TARGET`), reaching
+        // into the gap before it and the tab's padding after, so the tab is no wider for it.
+        let inset = (layout::TAB_CLOSE_TARGET - layout::TAB_CLOSE_ICON) / 2.0;
         let close = hovered.then(|| {
             div()
                 .id(("tab-close", tab.0))
                 .debug_selector(move || format!("tab-close-{}", tab.0))
                 .flex_none()
-                .ml(px(layout::TAB_CLOSE_GAP))
+                .size(px(layout::TAB_CLOSE_TARGET))
+                .ml(px(layout::TAB_CLOSE_GAP - inset))
+                .mr(px(-inset))
                 .flex()
                 .items_center()
+                .justify_center()
+                .rounded(px(layout::RADIUS))
+                .hover(|style| style.bg(colour::HOVER))
                 .cursor_pointer()
                 .on_click(cx.listener(move |space, _, window, cx| {
                     space.close_by_you(tab, window, cx);
@@ -2593,8 +2601,11 @@ mod tests {
         let tab_b = found(cx, format!("tab-{b}")).unwrap().center();
         cx.simulate_mouse_move(tab_b, None, Modifiers::default());
         settle(cx);
-        let close = found(cx, format!("tab-close-{b}")).expect("under the pointer").center();
-        cx.simulate_click(close, Modifiers::default());
+        let close = found(cx, format!("tab-close-{b}")).expect("under the pointer");
+        let target = px(layout::TAB_CLOSE_TARGET);
+        assert_eq!((close.size.width, close.size.height), (target, target), "a target, not the 10 px icon");
+        // Near its edge, off the icon: still a hit.
+        cx.simulate_click(close.origin + point(px(2.), px(2.)), Modifiers::default());
         settle(cx);
         assert_eq!(strips(&space, cx), [vec![a]]);
         assert_eq!(focused(&space, cx), a, "closing a tab in the background leaves the focus");

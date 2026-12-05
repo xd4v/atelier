@@ -330,6 +330,8 @@ pub mod layout {
     /// The close button's icon, and the extra space before it (`margin-left: 2px`).
     pub const TAB_CLOSE_ICON: f32 = 10.0;
     pub const TAB_CLOSE_GAP: f32 = 2.0;
+    /// What a click on a tab's close may hit: a square the icon sits in the middle of.
+    pub const TAB_CLOSE_TARGET: f32 = 20.0;
     /// The `+`'s icon; the `+` itself is as wide as the strip is tall.
     pub const TAB_PLUS_ICON: f32 = 12.0;
     /// A tab dragged this near a pane's side, as a share of the pane, lands as a pane of its own
