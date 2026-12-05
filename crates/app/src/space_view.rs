@@ -2827,6 +2827,59 @@ mod tests {
         assert_eq!(described.matches("the task's diff").count(), 1, "{described}");
     }
 
+    #[gpui::test]
+    fn a_note_with_no_agent_to_take_it_is_kept_and_said_and_escape_lets_it_go(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let root = vault.0.clone();
+        let load: crate::diff_pane::Load = Arc::new(move || crate::diff_pane::Loaded {
+            branch: "task/fix-auth".into(),
+            base: Some("main".into()),
+            files: vec![crate::diff_pane::Changed {
+                shown: "a.rs".into(),
+                worktree: root.clone(),
+                path: "a.rs".into(),
+                diff: atelier_core::diff::wholly_added("a.rs", "one\ntwo\n"),
+                since: atelier_core::looked::Since::Never,
+                folded: None,
+                place: None,
+            }],
+            trouble: None,
+            listed: 0,
+        });
+        let program = with_keymap(cx);
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let model = model(cx, &vault.0);
+        let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source) };
+            SpaceView::reopen(program, store, model, opened, window, cx)
+        });
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("a shell");
+        cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-shift-g");
+        let read = (0..100).any(|_| {
+            settle(cx);
+            cx.debug_bounds("diff-line-0-0-1").is_some()
+        });
+        assert!(read, "read, its lines drawn");
+        let line = cx.debug_bounds("diff-line-0-0-1").unwrap().center();
+        cx.simulate_click(line, Modifiers::default());
+        cx.simulate_keystrokes("cmd-l");
+        settle(cx);
+        cx.simulate_input("Why?");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert!(cx.debug_bounds("diff-composer").is_some(), "kept");
+        assert!(cx.debug_bounds("diff-trouble").is_some(), "no agent in this space to send it to, said");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert!(cx.debug_bounds("diff-composer").is_none(), "let go");
+        let view = space.read_with(cx, |space, _| space.diff_view().cloned().unwrap());
+        assert_eq!(view.read_with(cx, |view, _| view.composing()), None, "the selection with it");
+    }
+
     /// A space of `/bin/cat` panes saved in `vault`, drawn, with the app's keymap bound.
     fn saved_space<'a>(
         cx: &'a mut TestAppContext,
