@@ -94,8 +94,7 @@ pub fn counts_words(added: Option<u64>, removed: Option<u64>) -> String {
 /// (`origin/HEAD`, else `main`, else `master`).
 pub fn read(dir: &Path) -> Result<Changes, String> {
     let branch = git::run(dir, &["rev-parse", "--abbrev-ref", "HEAD"])?;
-    let default = default_branch(dir)?;
-    let base = git::run(dir, &["merge-base", &default, "HEAD"])?;
+    let (default, base) = base(dir)?;
     let commits = git::run(dir, &["rev-list", "--count", &format!("{base}..HEAD")])?;
     let commits = commits.parse().map_err(|_| format!("git counted `{commits}` commits"))?;
     // From where it left, to the files as they are: committed or not, it is what is signed.
@@ -114,6 +113,13 @@ pub fn read(dir: &Path) -> Result<Changes, String> {
     // Named as you know it: `main`, whether it was read locally or as `origin/main`.
     let base = default.strip_prefix("origin/").unwrap_or(&default).to_string();
     Ok(Changes { branch, base, commits, behind, files, uncommitted })
+}
+
+/// The default branch `dir`'s work is measured against, and the commit its branch left it at.
+pub fn base(dir: &Path) -> Result<(String, String), String> {
+    let default = default_branch(dir)?;
+    let base = git::run(dir, &["merge-base", &default, "HEAD"])?;
+    Ok((default, base))
 }
 
 /// The repo's default branch: what `origin/HEAD` names, else `main`, else `master`.

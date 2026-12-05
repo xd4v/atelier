@@ -13,6 +13,7 @@ pub mod command_log;
 pub mod connect;
 pub mod date;
 pub mod delete;
+pub mod diff;
 pub mod distil;
 pub mod drafts;
 pub mod fs;
