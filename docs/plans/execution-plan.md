@@ -535,7 +535,7 @@ Each matches its mockup by screenshot.
 - [x] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · needs an app bundle: the development one (`cargo xtask bundle`, [plan](dev-bundle.md)), once it
   is checked to get banners; else M6.1's signing: `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, General, light theme** · DESIGN FIRST (§18)
-- [ ] **M5.8 The diff** · drawn (`atelier-diff-all`, `-file`, `-split`, `-palette`, with `atelier-board-calm` and the new `atelier-sign-off`): [plan](calm-board-sign-off-diff.md), its calls first · §9, §12 Code · out of M5.7 (David,
+- [x] **M5.8 The diff** · built, with the calm board and the new sign-off · drawn (`atelier-diff-all`, `-file`, `-split`, `-palette`, with `atelier-board-calm` and the new `atelier-sign-off`): [plan](calm-board-sign-off-diff.md), its calls first · §9, §12 Code · out of M5.7 (David,
   4 December 2026): it makes the sign-off trustworthy, so it does not wait on light theme. A view
   of its own, read only, side by side against where the task's branch left the default branch,
   every file or one; a tab in a space (live as an agent works) and a place from sign-off (⌘[ back).
