@@ -315,3 +315,15 @@ fn only_an_empty_column_is_deleted() {
     let refused = invalid(ops::delete_column(&dir.0, Vault::load(&dir.0).unwrap().board("core").unwrap(), "nowhere"));
     assert!(refused.contains("nowhere"), "a column it does not have: {refused}");
 }
+
+#[test]
+fn a_column_s_layout_is_written_in_its_board_s_file() {
+    use atelier_core::space::Preset;
+    let dir = vault_with_a_task();
+    let vault = Vault::load(&dir.0).unwrap();
+    ops::set_layout(&dir.0, vault.board("core").unwrap(), "doing", Some(Preset::AgentTask)).unwrap();
+    let vault = Vault::load(&dir.0).unwrap();
+    assert_eq!(vault.board("core").unwrap().config().layout_of("doing"), Some(Preset::AgentTask));
+    let refused = invalid(ops::set_layout(&dir.0, vault.board("core").unwrap(), "nowhere", None));
+    assert!(refused.contains("nowhere"), "{refused}");
+}

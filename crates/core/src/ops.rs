@@ -7,6 +7,7 @@ use std::{fmt, io};
 
 use crate::board::BoardConfig;
 use crate::fs::write_new;
+use crate::space::Preset;
 use crate::task::{EditError, FileError, Task, TaskId, Value, is_slug};
 use crate::vault::{Board, Vault};
 
@@ -112,6 +113,13 @@ pub fn delete_column(root: &Path, board: &Board, name: &str) -> Result<(), OpErr
     }
     let deleted = crate::board::delete_column(&raw, name).map_err(edit_error)?;
     crate::fs::write_atomic(&path, deleted.as_bytes()).map_err(OpError::Io)
+}
+
+/// Sets the layout of `board`'s column `column` (`None`: none) in its `board.yml`.
+pub fn set_layout(root: &Path, board: &Board, column: &str, layout: Option<Preset>) -> Result<(), OpError> {
+    let (path, raw) = board_file(root, board)?;
+    let set = crate::board::set_layout(&raw, column, layout).map_err(edit_error)?;
+    crate::fs::write_atomic(&path, set.as_bytes()).map_err(OpError::Io)
 }
 
 /// `board`'s `board.yml`, to be edited by hand: a board on the defaults gets them written first, so

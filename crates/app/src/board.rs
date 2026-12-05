@@ -64,6 +64,8 @@ pub struct BoardView {
     menu: Option<TaskMenu>,
     /// The column whose menu is open, by index (`atelier-board-column-menu`).
     column_menu: Option<usize>,
+    /// The column menu's layouts shown beside it (Layout for tasks here ▸).
+    column_layouts: bool,
     /// The column whose name is a field (Rename…), by index.
     renaming: Option<(usize, Entity<InputState>, Subscription)>,
     /// A rename asked and not yet in the files: its header says the new name meanwhile.
@@ -123,6 +125,7 @@ impl BoardView {
             selected: None,
             menu: None,
             column_menu: None,
+            column_layouts: false,
             renaming: None,
             renamed: None,
             whole_last: false,
@@ -299,8 +302,9 @@ impl BoardView {
 
     /// A column's menu (`atelier-board-column-menu`) under its `···`, its right edge on the
     /// column's: Rename, Edit board.yml… (where the mockup has When a task lands here, with the
-    /// column's hook count), and Delete column, which only an empty column can be (a column with tasks
-    /// says how many) and the last one, where tasks are done, does not offer.
+    /// column's hook count), Layout for tasks here ▸ (its layouts beside it, at its left, as the menu
+    /// hangs from the column's right edge), and Delete column, which only an empty column can be (a
+    /// column with tasks says how many) and the last one, where tasks are done, does not offer.
     fn column_menu_element(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let column = self.columns.get(index)?;
         let placed = *self.placed.borrow().get(index)?;
@@ -318,11 +322,20 @@ impl BoardView {
                 _ => item.text_color(colour::TEXT_SECONDARY),
             }
         });
+        // The layouts beside it while its item is under the pointer, until another item is.
+        let layouts_shown = |shown: bool| {
+            cx.listener(move |view: &mut BoardView, hovered: &bool, _, cx| {
+                if *hovered && view.column_layouts != shown {
+                    view.column_layouts = shown;
+                    cx.notify();
+                }
+            })
+        };
         let panel = menu::panel(layout::COLUMN_MENU_WIDTH)
             .debug_selector(|| "column-menu".into())
-            .on_mouse_down_out(cx.listener(|view, _, _, cx| view.close_column_menu(cx)))
             .child(
                 menu::item("column-menu-Rename".into(), "Rename", "", true, false)
+                    .on_hover(layouts_shown(false))
                     .on_click(cx.listener(move |view, _, window, cx| view.rename(index, window, cx))),
             )
             // Its hooks are the board's file, edited by hand: Atelier runs them (§11), never lists them.
@@ -331,19 +344,60 @@ impl BoardView {
                 let hooks = self.hooks_of(index, cx);
                 let said = if hooks == 0 { String::new() } else { atelier_core::words::count(hooks, "hook") };
                 let board = self.board.clone().unwrap_or_default();
-                menu::item("column-menu-Edit board.yml".into(), "Edit board.yml\u{2026}", said, true, false).on_click(
-                    cx.listener(move |view, _, _, cx| {
+                menu::item("column-menu-Edit board.yml".into(), "Edit board.yml\u{2026}", said, true, false)
+                    .on_hover(layouts_shown(false))
+                    .on_click(cx.listener(move |view, _, _, cx| {
                         view.close_column_menu(cx);
                         cx.emit(EditBoardFile(board.clone()));
-                    }),
-                )
+                    }))
+            })
+            .child({
+                let said = format!("{} \u{25B8}", self.layout_words(index, cx));
+                let item = "column-menu-Layout for tasks here".into();
+                menu::item(item, "Layout for tasks here", said, true, self.column_layouts).on_hover(layouts_shown(true))
             })
             .when_some(delete, |panel, delete| panel.child(menu::rule()).child(delete));
+        // Beside it, level with its item: below Rename, a rule and Edit board.yml….
+        let row = layout::MENU_ITEM_PAD.0 * 2.0 + text::BODY * text::LINE_HEIGHT;
+        let level = row * 2.0 + layout::MENU_RULE_MARGIN * 2.0 + layout::HAIRLINE;
+        let current = self.layout_words(index, cx);
+        let choices = atelier_core::space::Preset::ALL.into_iter().map(Some).chain([None]).map(|layout| {
+            let (title, name) = layout.map_or(("none", "none"), |layout| (layout.title(), layout.name()));
+            let column = column.name.clone();
+            let right = if title == current { "current" } else { "" };
+            menu::item(format!("column-layout-{name}"), title, right, true, false).on_click(cx.listener(
+                move |view, _, _, cx| {
+                    view.close_column_menu(cx);
+                    cx.emit(SetLayout { column: column.clone(), layout });
+                },
+            ))
+        });
+        let layouts = self.column_layouts.then(|| {
+            menu::panel(layout::TASK_SUBMENU_WIDTH)
+                .debug_selector(|| "column-layouts".into())
+                .mt(px(level))
+                .mr(px(layout::SUBMENU_GAP - layout::MENU_PAD - layout::HAIRLINE))
+                .children(choices)
+        });
+        let both = div()
+            .flex()
+            .items_start()
+            .on_mouse_down_out(cx.listener(|view, _, _, cx| view.close_column_menu(cx)))
+            .children(layouts)
+            .child(panel);
         let corner = gpui::anchored()
             .anchor(gpui::Anchor::TopRight)
             .position(gpui::point(placed.right(), placed.top() + px(layout::COLUMN_MENU_TOP)))
             .snap_to_window_with_margin(px(layout::MENU_BELOW));
-        Some(gpui::deferred(corner.child(panel)).with_priority(2).into_any_element())
+        Some(gpui::deferred(corner.child(both)).with_priority(2).into_any_element())
+    }
+
+    /// How the column menu says column `index`'s layout: `review`, `agent + task`, `none`.
+    pub fn layout_words(&self, index: usize, cx: &App) -> &'static str {
+        let (Some(board), Some(column)) = (self.board.as_deref(), self.columns.get(index)) else { return "none" };
+        let vault = self.model.read(cx).vault();
+        let layout = vault.board(board).and_then(|board| board.config().layout_of(&column.name));
+        layout.map_or("none", |layout| layout.title())
     }
 
     /// How many hooks `board.yml` runs when a task lands in column `index`.
@@ -356,6 +410,7 @@ impl BoardView {
     }
 
     fn close_column_menu(&mut self, cx: &mut Context<Self>) {
+        self.column_layouts = false;
         if self.column_menu.take().is_some() {
             cx.notify();
         }
@@ -696,6 +751,15 @@ impl EventEmitter<RenameColumn> for BoardView {}
 pub struct EditBoardFile(pub String);
 
 impl EventEmitter<EditBoardFile> for BoardView {}
+
+/// Layout for tasks here: a column's layout chosen (`None`: none).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetLayout {
+    pub column: String,
+    pub layout: Option<atelier_core::space::Preset>,
+}
+
+impl EventEmitter<SetLayout> for BoardView {}
 
 /// An empty column's Delete column chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1473,7 +1537,39 @@ mod tests {
             })
             .detach();
         });
+        let laid = said.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event: &SetLayout, _| {
+                let layout = event.layout.map_or("none", |layout| layout.name());
+                laid.borrow_mut().push(format!("lay out {} as {layout}", event.column))
+            })
+            .detach();
+        });
         (view, said, cx)
+    }
+
+    #[gpui::test]
+    fn a_column_s_menu_says_and_sets_the_layout_tasks_land_in(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (view, said, cx) = with_qa(cx, &vault);
+        click(cx, "column-more-2");
+        assert!(cx.debug_bounds("column-menu-Layout for tasks here").is_some());
+        let said_of = |cx: &mut VisualTestContext, at| view.read_with(cx, |view, cx| view.layout_words(at, cx));
+        assert_eq!(said_of(cx, 2), "review", "review's, by default");
+        let item = bounds(cx, "column-menu-Layout for tasks here").center();
+        cx.simulate_mouse_move(item, None, gpui::Modifiers::default());
+        drawn(cx);
+        assert!(cx.debug_bounds("column-layouts").is_some(), "its choices beside");
+        click(cx, "column-layout-agent-task");
+        assert_eq!(*said.borrow(), ["lay out review as agent-task"]);
+        assert!(cx.debug_bounds("column-menu").is_none(), "a choice closes it");
+        click(cx, "column-more-0");
+        assert_eq!(said_of(cx, 0), "none");
+        let item = bounds(cx, "column-menu-Layout for tasks here").center();
+        cx.simulate_mouse_move(item, None, gpui::Modifiers::default());
+        drawn(cx);
+        click(cx, "column-layout-none");
+        assert_eq!(*said.borrow(), ["lay out review as agent-task", "lay out todo as none"]);
     }
 
     #[gpui::test]

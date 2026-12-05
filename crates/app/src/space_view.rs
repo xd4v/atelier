@@ -316,6 +316,7 @@ impl SpaceView {
         match loaded {
             Ok(saved) => {
                 space.layout = saved.layout;
+                let arrange = saved.arrange;
                 let mut panes = saved.panes;
                 for pane in space.layout.tabs() {
                     let saved = panes.remove(&pane).unwrap_or_default();
@@ -342,6 +343,11 @@ impl SpaceView {
                     jobs: 0,
                     last_write: Arc::default(),
                 });
+                // Its task landed in a column with a layout while it was closed: arranged now, and
+                // saved so, the request with it, as any change to its layout is.
+                if let Some(preset) = arrange {
+                    space.arrange(preset, window, cx);
+                }
                 // Quitting saves where each shell is now, `cd`s since the last change included.
                 // Quitting waits for it, off the UI thread.
                 space._on_quit = Some(cx.on_app_quit(|space, cx| {
@@ -425,6 +431,28 @@ impl SpaceView {
         self._subscriptions.insert(pane, subscriptions);
         self.files.insert(pane, FilePane::Diff(view));
         self.tell_diff_its_agent(cx);
+    }
+
+    /// Arranges the space as `preset` (its task landed in a column with that layout): every tab
+    /// kept, the task file, the diff and the agent each in its place (`Layout::arranged`), what it
+    /// needs and has not opened; saved as any change to its layout is.
+    pub fn arrange(&mut self, preset: atelier_core::space::Preset, window: &mut Window, cx: &mut Context<Self>) {
+        let agent = self.agent_pane(cx).or_else(|| self.agents.keys().next().copied());
+        let roles = atelier_core::space::Roles { task_file: self.file_pane(false), diff: self.diff_pane(), agent };
+        let (layout, made) = self.layout.arranged(preset, roles);
+        self.layout = layout;
+        if let Some(tab) = made.task_file {
+            self.open_task_file(tab, window, cx);
+        }
+        if let Some(tab) = made.diff {
+            self.open_diff(tab, cx);
+        }
+        if let Some(tab) = made.shell {
+            self.open(tab, None, window, cx);
+        }
+        self.focus_pane(window, cx);
+        self.note_changes(cx);
+        cx.notify();
     }
 
     /// The pane of the space's agent that last said something: where a note from the diff goes.
@@ -2793,6 +2821,43 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(face(cx).and_then(|face| face.dot), Some(DotState::Waiting), "within a frame");
+    }
+
+    #[gpui::test]
+    fn a_space_marked_to_arrange_opens_as_its_column_lays_it_out_nothing_closed(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        // A shell and the task file, as a space first opens; its task landed in review meanwhile.
+        let mut saved = space_file::fresh();
+        saved.arrange = Some(atelier_core::space::Preset::Review);
+        space_file::save(&vault.0, &task(), &saved).unwrap();
+        let program = with_keymap(cx);
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let model = model(cx, &vault.0);
+        let load: crate::diff_pane::Load = Arc::new(|| crate::diff_pane::Loaded {
+            branch: "task/fix-auth".into(),
+            base: None,
+            files: Vec::new(),
+            trouble: None,
+            listed: 0,
+        });
+        let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source) };
+            SpaceView::reopen(program, store, model, opened, window, cx)
+        });
+        settle(cx);
+        let (diff, task_file, shown) =
+            space.read_with(cx, |space, _| (space.diff_pane(), space.file_pane(false), space.layout.shown().len()));
+        assert!(diff.is_some() && task_file.is_some(), "the diff made, the task file kept");
+        assert_eq!(shown, 3, "the task file over the shell, the diff beside");
+        assert_eq!(space.read_with(cx, |space, _| space.panes.len()), 1, "its shell kept");
+        // Done: saved without it, so it is not arranged again.
+        let saved = (0..200).any(|_| {
+            settle(cx);
+            space_file::load(&vault.0, &task()).unwrap().unwrap().arrange.is_none()
+        });
+        assert!(saved, "saved as arranged, the request gone");
     }
 
     #[gpui::test]

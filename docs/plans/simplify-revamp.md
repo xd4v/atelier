@@ -1,7 +1,7 @@
 # The simplify revamp
 
 - **Status:** in progress, one checklist item per commit, each stopped for David's review.
-  Items 1, 2, 3 and 5 built (5 December 2026).
+  Items 1 to 5 built (5 December 2026).
 - **Source:** David's handover of 5 December 2026, kept below as given (em dashes made colons).
   Its screens are the reference for spacing, type and colour; their HTML is not ported.
 - **Mockups:** the handover's HTML was drawn over an older copy of some of `mockups/` (its vault
@@ -22,7 +22,7 @@
    - [x] 3b. The work log, decisions, the command log, `## Commands` and their tools; the agents'
      hooks' test counts and the command they ran in a folder; Claude's trust rules for the two
      retired tools still read as Atelier's, so disconnecting takes them out.
-4. [ ] A column's layout, opened when a task arrives.
+4. [x] A column's layout, opened when a task arrives.
 5. [x] The diff pane as `atelier-review` draws it.
    - [x] 5a. The diff as a pane of the space (⇧⌘G), a section per file, saved with the layout.
    - [x] 5b. Since you looked, and viewed (a git snapshot per file, David: purely git, simple).

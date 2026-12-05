@@ -158,13 +158,16 @@ impl Workspace {
             }),
             cx.subscribe(&board, |workspace, _, event: &RenameColumn, cx| workspace.rename_column(event, cx)),
             cx.subscribe(&board, |workspace, _, event: &DeleteColumn, cx| workspace.delete_column(&event.0, cx)),
+            cx.subscribe(&board, |workspace, _, event: &crate::board::SetLayout, cx| workspace.set_layout(event, cx)),
             cx.subscribe_in(&board, window, |workspace, _, _: &EditBoardFile, window, cx| {
                 workspace.edit_board_file(window, cx)
             }),
             cx.subscribe_in(&model, window, |workspace, _, _: &VaultChanged, window, cx| {
                 workspace.leave_if_gone(window, cx)
             }),
-            cx.subscribe(&model, |workspace, _, entered: &Entered, cx| workspace.entered(entered, cx)),
+            cx.subscribe_in(&model, window, |workspace, _, entered: &Entered, window, cx| {
+                workspace.entered(entered, window, cx)
+            }),
             cx.subscribe(&model, |workspace, _, removed: &TaskRemoved, cx| workspace.forget_task(&removed.0, cx)),
             // Another app in front, you are not looking; back, you are.
             cx.observe_window_activation(window, |workspace, window, cx| workspace.look(window, cx)),
@@ -600,11 +603,42 @@ impl Workspace {
         self.open_task_at(task, pane, window, cx);
     }
 
+    /// A task landed in a column with a layout (§9, revamp item 4): its space arranged so, now if
+    /// it is open, else when it next opens (its space file asked, off the UI thread; one that
+    /// cannot be is said).
+    fn lay_out_arrived(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
+        let vault = self.model.read(cx).vault();
+        let Some(preset) = vault.board(&entered.board).and_then(|board| board.config().layout_of(&entered.status))
+        else {
+            return;
+        };
+        if let Some(space) = self.spaces.get(&entered.task).cloned() {
+            space.update(cx, |space, cx| space.arrange(preset, window, cx));
+            return;
+        }
+        let (root, task) = (self.model.read(cx).root().to_path_buf(), entered.task.clone());
+        let asking = cx.background_executor().spawn({
+            let task = task.clone();
+            async move { atelier_core::space_file::arrange_on_open(&root, &task, preset) }
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(why) = asking.await {
+                let _ = this.update(cx, |workspace, cx| {
+                    let said = format!("{task} not laid out for {}", preset.title());
+                    workspace.note = Some(Note::Done { said, failed: Some(why.to_string()) });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// A task landed in a column: that column's hooks run, off the UI thread, after any of its
     /// hooks still running. The last column's (the merge, the push) only for a move made in this
     /// app, as signing off was: one synced from another Mac never runs them twice (until revamp
     /// item 6 says which moves run hooks).
-    fn entered(&mut self, entered: &Entered, cx: &mut Context<Self>) {
+    fn entered(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
+        self.lay_out_arrived(entered, window, cx);
         let vault = self.model.read(cx).vault();
         let Some(board) = vault.board(&entered.board) else { return };
         if board.config().done() == Some(entered.status.as_str()) && !entered.here {
@@ -955,6 +989,30 @@ impl Workspace {
                 workspace.note = Some(match written {
                     Ok(()) => Note::Done { said: deleted_words(&name, hooks), failed: None },
                     Err(why) => Note::Done { said: format!("{name} stays"), failed: Some(why.to_string()) },
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Layout for tasks here: the column's layout written to `board.yml` off the UI thread, and said;
+    /// one that could not be, said in coral.
+    pub fn set_layout(&mut self, event: &crate::board::SetLayout, cx: &mut Context<Self>) {
+        let Some(board) = self.board_shown(cx) else { return };
+        let root = self.model.read(cx).root().to_path_buf();
+        let (column, layout) = (event.column.clone(), event.layout);
+        let writing = cx.background_executor().spawn({
+            let column = column.clone();
+            async move { ops::set_layout(&root, &board, &column, layout) }
+        });
+        cx.spawn(async move |this, cx| {
+            let written = writing.await;
+            let _ = this.update(cx, |workspace, cx| {
+                let words = layout.map_or("none", |layout| layout.title());
+                workspace.note = Some(match written {
+                    Ok(()) => Note::Done { said: format!("tasks landing in {column}: {words}"), failed: None },
+                    Err(why) => Note::Done { said: format!("{column}'s layout kept"), failed: Some(why.to_string()) },
                 });
                 cx.notify();
             });
@@ -2131,6 +2189,51 @@ mod tests {
         model.update(cx, |model, cx| model.move_task(&task("fix-auth"), "done", cx));
         let ran = vault.0.join("ran-done");
         assert!(until(cx, &|_| std::fs::read_to_string(&ran).is_ok_and(|text| text.ends_with('\n'))), "done's ran");
+    }
+
+    #[gpui::test]
+    fn a_task_landing_in_review_is_laid_out_for_review_now_or_when_it_next_opens(cx: &mut TestAppContext) {
+        use atelier_core::space::Preset;
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let model = workspace.read_with(cx, |w, _| w.model.clone());
+        let opened = (0..300).any(|_| {
+            settle(cx);
+            workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).is_some())
+        });
+        assert!(opened);
+        // Its space open: arranged at once, the diff beside.
+        model.update(cx, |model, cx| model.move_task(&task("drag-cards"), "review", cx));
+        let arranged = (0..300).any(|_| {
+            settle(cx);
+            let space = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned().unwrap());
+            space.read_with(cx, |space, _| space.diff_pane().is_some())
+        });
+        assert!(arranged, "laid out for review");
+        // Its space not open: arranged when it next opens.
+        model.update(cx, |model, cx| model.move_task(&task("export-md"), "review", cx));
+        let asked = (0..300).any(|_| {
+            settle(cx);
+            atelier_core::space_file::load(&vault.0, &task("export-md"))
+                .ok()
+                .flatten()
+                .is_some_and(|saved| saved.arrange.is_some())
+        });
+        assert!(asked, "asked of its space file");
+        assert_eq!(
+            atelier_core::space_file::load(&vault.0, &task("export-md")).unwrap().unwrap().arrange,
+            Some(Preset::Review)
+        );
+        // A column chosen another layout in its menu: board.yml says it.
+        workspace.update(cx, |w, cx| {
+            w.set_layout(&crate::board::SetLayout { column: "todo".into(), layout: Some(Preset::AgentTask) }, cx)
+        });
+        let written = (0..300).any(|_| {
+            settle(cx);
+            std::fs::read_to_string(vault.0.join("boards/b/board.yml"))
+                .is_ok_and(|raw| raw.contains("todo: agent-task"))
+        });
+        assert!(written, "{:?}", std::fs::read_to_string(vault.0.join("boards/b/board.yml")));
     }
 
     #[gpui::test]
