@@ -21,16 +21,13 @@ use gpui::{
 };
 
 use crate::add_vault::{AddVaultEvent, AddVaultSheet};
-use crate::board::{
-    BoardView, DeleteColumn, DeleteTask, EditBoardFile, NewTaskIn, OpenTask, RenameColumn, SignOffTask,
-};
+use crate::board::{BoardView, DeleteColumn, DeleteTask, EditBoardFile, NewTaskIn, OpenTask, RenameColumn};
 use crate::delete_sheet::{DeleteChoice, DeleteSheet};
 use crate::keymap::Scope;
 use crate::new_task::{NewTaskSheet, SheetEvent};
 use crate::palette::{Choice, Mode, Palette, PaletteEvent};
 use crate::reader::ReaderView;
 use crate::remove_vault::{RemoveChoice, RemoveVaultSheet};
-use crate::sign_off::{SignOffEvent, SignOffView};
 use crate::space_view::{CloseTab, Rang, Save, SpaceView, Store};
 use crate::theme::layout;
 use crate::vault_model::{Entered, TaskRemoved, VaultChanged, VaultModel};
@@ -56,6 +53,7 @@ actions!(
         GoForward,
         NewTask,
         NextWaiting,
+        ShowChanges,
         OpenBoard1,
         OpenBoard2,
         OpenBoard3,
@@ -69,7 +67,7 @@ actions!(
 );
 
 /// What the status bar says at its right of something just done: done, in grey (`export-md.md is
-/// in the Trash · its folder stays at ...`, `signed off pane-layout`), with what failed of it if
+/// in the Trash · its folder stays at ...`, `renamed column review to qa`), with what failed of it if
 /// anything (in coral); or a delete that failed, with retry (`atelier-task-delete-failed`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
@@ -114,8 +112,6 @@ pub struct Workspace {
     palette: Option<(Entity<Palette>, Subscription, Option<FocusHandle>)>,
     /// The tasks you opened, latest first (go to's `recent`), kept in `.atelier/recent.json`.
     recent: Vec<TaskId>,
-    /// Each task's sign-off screen once opened: a sign-off running goes on when you leave it.
-    sign_offs: HashMap<TaskId, (Entity<SignOffView>, Subscription)>,
     /// Boards' `board.yml`, each in Atelier's editor once opened (Edit board.yml…): kept while you
     /// are elsewhere, with what you have not saved.
     board_files: HashMap<String, Entity<ReaderView>>,
@@ -142,10 +138,6 @@ impl Workspace {
                 Some(board) => (Location::Space(task), Some(board)),
                 None => (first(), None),
             },
-            Some(Location::SignOff(task)) => match board_of(&task) {
-                Some(board) => (Location::SignOff(task), Some(board)),
-                None => (first(), None),
-            },
             Some(Location::Changes(task, file)) => match board_of(&task) {
                 Some(board) => (Location::Changes(task, file), Some(board)),
                 None => (first(), None),
@@ -158,7 +150,7 @@ impl Workspace {
         };
         let shown = match &place {
             Location::Board(board) | Location::BoardFile(board) => Some(board.clone()),
-            Location::Space(_) | Location::SignOff(_) | Location::Changes(..) => behind.clone(),
+            Location::Space(_) | Location::Changes(..) => behind.clone(),
         };
         let board = cx.new(|cx| BoardView::new(model.clone(), shown, cx));
         let subscriptions = vec![
@@ -170,9 +162,6 @@ impl Workspace {
             }),
             cx.subscribe_in(&board, window, |workspace, _, event: &DeleteTask, window, cx| {
                 workspace.delete_task(&event.0, window, cx)
-            }),
-            cx.subscribe_in(&board, window, |workspace, _, event: &SignOffTask, window, cx| {
-                workspace.open_sign_off(&event.0, window, cx)
             }),
             cx.subscribe(&board, |workspace, _, event: &RenameColumn, cx| workspace.rename_column(event, cx)),
             cx.subscribe(&board, |workspace, _, event: &DeleteColumn, cx| workspace.delete_column(&event.0, cx)),
@@ -209,7 +198,6 @@ impl Workspace {
             add_vault: None,
             remove_vault: None,
             recent: Vec::new(),
-            sign_offs: HashMap::new(),
             board_files: HashMap::new(),
             changes_views: HashMap::new(),
             focus: cx.focus_handle(),
@@ -349,17 +337,9 @@ impl Workspace {
                 let scopes = match self.current() {
                     Location::Board(_) => vec![Scope::Board, Scope::App],
                     Location::Space(_) => vec![Scope::Terminal, Scope::Space, Scope::App],
-                    Location::SignOff(_) => vec![Scope::SignOff, Scope::App],
                     Location::BoardFile(_) | Location::Changes(..) => vec![Scope::App],
                 };
-                // On a sign-off, its changes join the commands (`atelier-diff-palette`).
-                let changes = match self.current() {
-                    Location::SignOff(task) => {
-                        self.sign_offs.get(task).and_then(|(view, _)| view.read(cx).task_changes())
-                    }
-                    _ => None,
-                };
-                cx.new(|cx| Palette::commands(scopes, changes, window, cx))
+                cx.new(|cx| Palette::commands(scopes, window, cx))
             }
             Mode::Search => {
                 let model = self.model.clone();
@@ -394,11 +374,6 @@ impl Workspace {
             Choice::Go(Place::Task(task)) => self.open_task(&task, window, cx),
             Choice::Go(Place::Board(board)) => self.go(Location::Board(board), window, cx),
             Choice::Run(command) => window.dispatch_action(crate::command_action(command), cx),
-            Choice::Changes(file) => {
-                if let Some(task) = self.current().task().cloned() {
-                    self.open_changes(&task, file, window, cx);
-                }
-            }
         }
     }
 
@@ -633,15 +608,11 @@ impl Workspace {
         self.open_task_at(task, pane, window, cx);
     }
 
-    /// A task landed in a column: that column's hooks run, off the UI thread, after any of its
-    /// hooks still running. The last column's are sign-off's (§9, M3.8): a move alone never runs
-    /// them.
+    /// A task landed in a column, the last one too: that column's hooks run, off the UI thread,
+    /// after any of its hooks still running.
     fn entered(&mut self, entered: &Entered, cx: &mut Context<Self>) {
         let vault = self.model.read(cx).vault();
         let Some(board) = vault.board(&entered.board) else { return };
-        if board.config().done() == Some(entered.status.as_str()) {
-            return;
-        }
         let repos = vault.find(&entered.task).map(|(_, summary)| summary.repos.clone()).unwrap_or_default();
         let run = hooks::Run {
             board: entered.board.clone(),
@@ -740,76 +711,6 @@ impl Workspace {
         self.go(Location::Space(task.clone()), window, cx);
     }
 
-    /// Opens a task's sign-off (its row's `review and sign off ↵`, ↵ on it).
-    pub fn open_sign_off(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.read(cx).vault().find(task).is_ok() {
-            self.go(Location::SignOff(task.clone()), window, cx);
-        }
-    }
-
-    /// The sign-off screen of `task`, once opened.
-    #[cfg(test)]
-    pub fn sign_off(&self, task: &TaskId) -> Option<&Entity<SignOffView>> {
-        self.sign_offs.get(task).map(|(view, _)| view)
-    }
-
-    /// Starts a task's sign-off screen: what it needs read off the UI thread (git, the log, the
-    /// hooks' places), who finished it from the agents.
-    fn start_sign_off(&mut self, task: TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        let vault = self.model.read(cx).vault();
-        let Ok((board, summary)) = vault.find(&task) else { return };
-        let (config, repos) = (board.config().clone(), summary.repos.clone());
-        let board = board.name().to_string();
-        let Some(done) = config.done().map(String::from) else { return };
-        let root = self.model.read(cx).root().to_path_buf();
-        let file = root.join(task_path(&board, &task));
-        let agents = self.model.read(cx).agents().read(cx).agents();
-        let finished = agents.last_in_task(&task).map(|(_, harness, at)| (harness.map(String::from), at));
-        let machine = self.machine.clone();
-        let load = {
-            let task = task.clone();
-            move || load_sign_off(&root, &machine, &board, &task, &repos, &config)
-        };
-        let view = cx.new(|cx| SignOffView::new(file, done, finished, load, cx));
-        let signing = task.clone();
-        let subscription =
-            cx.subscribe_in(&view, window, move |workspace, _, event: &SignOffEvent, window, cx| match event {
-                SignOffEvent::Signed => workspace.signed(&signing, window, cx),
-                SignOffEvent::SendBack => workspace.send_back(&signing, window, cx),
-                SignOffEvent::Changes(file) => workspace.open_changes(&signing, file.clone(), window, cx),
-            });
-        window.focus(&view.focus_handle(cx), cx);
-        self.sign_offs.insert(task, (view, subscription));
-    }
-
-    /// Signed: back to its board, which shows it in its last column, and said.
-    fn signed(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        self.sign_offs.remove(task);
-        let board = self.model.read(cx).vault().board_of(task).map(String::from).unwrap_or_default();
-        self.go(Location::Board(board), window, cx);
-        self.note = Some(Note::Done { said: format!("signed off {task}"), failed: None });
-        cx.notify();
-    }
-
-    /// Sent back: to the column before the one it is in (its hooks run as for any move), and its
-    /// space opened at the agent that finished it, where you say why.
-    fn send_back(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        let vault = self.model.read(cx).vault();
-        let Ok((board, summary)) = vault.find(task) else { return };
-        let columns = &board.config().columns;
-        let here = columns.iter().position(|column| column == board.column_of(summary)).unwrap_or(0);
-        if let Some(back) = here.checked_sub(1).and_then(|at| columns.get(at)).cloned() {
-            self.model.update(cx, |model, cx| model.move_task(task, &back, cx));
-        }
-        self.sign_offs.remove(task);
-        let agents = self.model.read(cx).agents().read(cx).agents();
-        let pane = agents.last_in_task(task).map(|(pane, _, _)| pane);
-        match pane {
-            Some(pane) => self.open_task_at(task.clone(), pane, window, cx),
-            None => self.open_task(task, window, cx),
-        }
-    }
-
     /// Opens a task's space with `pane` focused, now or once the space has started.
     pub fn open_task_at(&mut self, task: TaskId, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         self.open_task(&task, window, cx);
@@ -852,7 +753,7 @@ impl Workspace {
         let vault = self.model.read(cx).vault();
         let exists = |place: &Location| match place {
             Location::Board(board) | Location::BoardFile(board) => vault.board(board).is_some(),
-            Location::Space(task) | Location::SignOff(task) | Location::Changes(task, _) => vault.find(task).is_ok(),
+            Location::Space(task) | Location::Changes(task, _) => vault.find(task).is_ok(),
         };
         let moved = if forward { self.history.forward(exists).is_some() } else { self.history.back(exists).is_some() };
         if moved {
@@ -969,15 +870,6 @@ impl Workspace {
         .detach();
     }
 
-    /// The sign-offs a hook stopped, what stopped each and when: said away from the window (§7).
-    pub fn stopped_sign_offs(&self, cx: &App) -> Vec<atelier_core::notify::Stopped> {
-        let stopped = self.sign_offs.iter().filter_map(|(task, (view, _))| {
-            let (said, since) = view.read(cx).stopped()?;
-            Some(atelier_core::notify::Stopped { task: task.clone(), said, since })
-        });
-        stopped.collect()
-    }
-
     /// Opens `task`'s changes, `file` alone or every file (`atelier-diff-all`, `atelier-diff-file`).
     pub fn open_changes(&mut self, task: &TaskId, file: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.read(cx).vault().find(task).is_ok() {
@@ -986,7 +878,7 @@ impl Workspace {
     }
 
     /// What reading `task`'s changes needs, as a job for the background: its worktrees made where
-    /// they are not, as sign-off does, then each one's diff.
+    /// they are not, as opening its space does, then each one's diff.
     fn changes_load(
         &self,
         task: &TaskId,
@@ -1032,7 +924,7 @@ impl Workspace {
         self.changes_views.insert(task, (view, subscriptions));
     }
 
-    /// Esc in a task's changes: back to where you came from (its sign-off), past each file shown.
+    /// Esc in a task's changes: back to where you came from (its space), past each file shown.
     fn leave_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while matches!(self.current(), Location::Changes(..)) {
             let before = self.current().clone();
@@ -1043,19 +935,6 @@ impl Workspace {
                 self.go(Location::Board(board), window, cx);
                 break;
             }
-        }
-    }
-
-    /// The status bar's `3 to review`: the sign-off of the task waiting longest in review, and from
-    /// one, the next.
-    pub fn next_to_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tasks = atelier_core::board_view::to_review(self.model.read(cx).vault());
-        let current = match self.current() {
-            Location::SignOff(task) => Some(task.clone()),
-            _ => None,
-        };
-        if let Some(next) = atelier_core::board_view::after(&tasks, current.as_ref()).cloned() {
-            self.open_sign_off(&next, window, cx);
         }
     }
 
@@ -1177,7 +1056,6 @@ impl Workspace {
     /// it is kept. (Only unreadable, it keeps them: see `TaskRemoved`.)
     fn forget_task(&mut self, task: &TaskId, cx: &mut Context<Self>) {
         self.spaces.remove(task);
-        self.sign_offs.remove(task);
         self.starting.remove(task);
         self.folders.remove(task);
         self.hooks_next.remove(task);
@@ -1248,17 +1126,6 @@ impl Workspace {
                 match self.spaces.get(&task) {
                     Some(space) => focus_space(space, window, cx),
                     None => self.start_space(task, window, cx),
-                }
-            }
-            Location::SignOff(task) => {
-                // Its board behind it, as behind a space.
-                let board = self.model.read(cx).vault().board_of(&task).map(String::from);
-                if let Some(board) = board {
-                    self.board.update(cx, |view, cx| view.open(&board, cx));
-                }
-                match self.sign_offs.get(&task) {
-                    Some((view, _)) => window.focus(&view.focus_handle(cx), cx),
-                    None => self.start_sign_off(task, window, cx),
                 }
             }
         }
@@ -1361,7 +1228,7 @@ fn load_changes(
         match atelier_core::diff::read(&worktree.path, atelier_core::diff::MAX_LINES) {
             Ok(diffs) => files.extend(diffs.into_iter().map(|diff| crate::changes_view::Changed {
                 worktree: worktree.path.clone(),
-                shown: crate::sign_off::shown_path(several.then_some(worktree.repo.as_str()), &diff.path),
+                shown: crate::changes_view::shown_path(several.then_some(worktree.repo.as_str()), &diff.path),
                 diff,
             })),
             Err(why) => trouble = Some(format!("{repo}: {why}")),
@@ -1418,57 +1285,6 @@ fn deleted_words(name: &str, hooks: usize) -> String {
     }
 }
 
-/// What a task's sign-off needs, read off the UI thread: its folder made where it is not (git),
-/// its summary and decisions from its file, its log distilled, each worktree's changes, and its
-/// board's last column's hooks planned where it works.
-fn load_sign_off(
-    root: &Path,
-    machine: &Machine,
-    board: &str,
-    task: &TaskId,
-    repos: &[String],
-    config: &atelier_core::board::BoardConfig,
-) -> crate::sign_off::Loaded {
-    use atelier_core::{changes, command_log, distil, hooks, signoff};
-    let (plan, _, _) = task_folder::make(root, machine, board, task, repos);
-    let file = atelier_core::task::Task::load(&root.join(task_path(board, task))).ok();
-    let log = command_log::read_last(&command_log::path(root, task), SIGN_OFF_LOG).unwrap_or_default();
-    let several = plan.worktrees.len() > 1;
-    let changes = plan
-        .worktrees
-        .iter()
-        .filter(|worktree| worktree.path.exists())
-        .map(|worktree| (several.then(|| worktree.repo.clone()), changes::read(&worktree.path)))
-        .collect();
-    let done = config.done().unwrap_or_default().to_string();
-    let defaults = hooks::load_defaults(&machine.hook_defaults);
-    let own = hooks::hooks_for(config, None, &done);
-    let board_says = config.on_status.iter().any(|(column, _)| *column == done);
-    // The board's own, else your defaults; unreadable defaults are said, and nothing runs.
-    let (list, hooks_from, trouble) = match (board_says, defaults) {
-        (true, _) => (own, "board.yml", None),
-        (false, Ok(defaults)) => (hooks::hooks_for(config, defaults.as_ref(), &done), "your defaults", None),
-        (false, Err(why)) => (Vec::new(), "your defaults", Some(format!("your default hooks are not read: {why}"))),
-    };
-    let runner = machine.hooks_shell.split_first().map(|(shell, args)| hooks::Runner {
-        shell: PathBuf::from(shell),
-        shell_args: args.to_vec(),
-        env: task_folder::env(root, board, task, &plan).into_iter().collect(),
-        timeout: hooks::TIMEOUT,
-    });
-    crate::sign_off::Loaded {
-        summary: file.as_ref().and_then(signoff::summary),
-        decisions: file.as_ref().map(signoff::decisions).unwrap_or_default(),
-        commands: distil::distil(&log),
-        counts: distil::counts(&log),
-        changes,
-        steps: hooks::steps(&list, &hooks::places(&plan)),
-        runner,
-        hooks_from,
-        trouble,
-    }
-}
-
 /// Reads, off the UI thread, what the removal sheet says of a vault: what stays on disk (with git
 /// or not) and what it has not pushed.
 fn read_removal(sheet: &Entity<RemoveVaultSheet>, root: PathBuf, cx: &mut App) {
@@ -1484,9 +1300,6 @@ fn read_removal(sheet: &Entity<RemoveVaultSheet>, root: PathBuf, cx: &mut App) {
     })
     .detach();
 }
-
-/// The most of a task's log sign-off reads: its last lines.
-const SIGN_OFF_LOG: usize = 10_000;
 
 /// Gives the keyboard to a space's focused pane.
 fn focus_space(space: &Entity<SpaceView>, window: &mut Window, cx: &mut App) {
@@ -1505,7 +1318,6 @@ impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen = match self.current() {
             Location::Space(task) => self.spaces.get(task).cloned().map(|space| space.into_any_element()),
-            Location::SignOff(task) => self.sign_offs.get(task).map(|(view, _)| view.clone().into_any_element()),
             Location::Changes(task, _) => self.changes_views.get(task).map(|(view, _)| view.clone().into_any_element()),
             // In the window as a space's one pane: its ⌘S and ⌘W, a space's keys.
             Location::BoardFile(board) => self.board_files.get(board).map(|reader| {
@@ -1526,7 +1338,7 @@ impl Render for Workspace {
             }),
             Location::Board(_) => None,
         };
-        // A space and a sign-off run edge to edge, with their own padding; the board has the
+        // A space and a task's changes run edge to edge, with their own padding; the board has the
         // main area's. While a space is being read, the board stays on screen.
         let main = match screen {
             Some(screen) => screen,
@@ -1563,6 +1375,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
             .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
             .on_action(cx.listener(|w, _: &NextWaiting, window, cx| w.next_waiting(window, cx)))
+            .on_action(cx.listener(|w, _: &ShowChanges, window, cx| {
+                if let Location::Space(task) = w.current().clone() {
+                    w.open_changes(&task, None, window, cx);
+                }
+            }))
             .on_action(cx.listener(|w, _: &OpenBoard1, window, cx| w.open_nth(0, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard2, window, cx| w.open_nth(1, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard3, window, cx| w.open_nth(2, window, cx)))
@@ -2097,7 +1914,7 @@ mod tests {
             "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
         )]);
         a_task_with_changes(&vault);
-        let (workspace, cx) = workspace(cx, &vault, Some(Location::SignOff(task("api-task"))));
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("api-task"))));
         workspace.update_in(cx, |w, window, cx| w.go(Location::Changes(task("api-task"), None), window, cx));
         changes_shown(&workspace, cx);
         let file = cx.debug_bounds("changes-file-1").unwrap().center();
@@ -2117,11 +1934,7 @@ mod tests {
         assert!(cx.debug_bounds("diff-pair-2").is_some(), "split: both sides, after its fold");
         cx.simulate_keystrokes("escape");
         settle(cx);
-        assert_eq!(
-            here(&workspace, cx),
-            Location::SignOff(task("api-task")),
-            "esc: back to its sign-off, past each file"
-        );
+        assert_eq!(here(&workspace, cx), Location::Space(task("api-task")), "esc: back to its space, past each file");
         // Split is kept for the next time, in this Mac's own state.
         let kept = vault.0.join(".atelier/changes.json");
         assert!(
@@ -2135,33 +1948,25 @@ mod tests {
     }
 
     #[gpui::test]
-    fn commands_on_a_sign_off_offer_its_changes_every_file_or_one(cx: &mut TestAppContext) {
+    fn a_space_shows_its_task_s_changes_by_a_key_or_a_command(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[(
             "boards/b/api-task.md",
             "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
         )]);
         a_task_with_changes(&vault);
-        let (workspace, cx) = workspace(cx, &vault, Some(Location::SignOff(task("api-task"))));
-        assert!((0..300).any(|_| {
-            settle(cx);
-            workspace.read_with(cx, |w, cx| w.sign_off(&task("api-task")).is_some_and(|view| view.read(cx).is_loaded()))
-        }));
-        cx.simulate_keystrokes("cmd-shift-p");
-        cx.simulate_input("changes");
-        cx.simulate_keystrokes("enter");
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("api-task"))));
         settle(cx);
-        assert_eq!(here(&workspace, cx), Location::Changes(task("api-task"), None), "Show changes · all files");
+        cx.simulate_keystrokes("cmd-shift-g");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Changes(task("api-task"), None), "⇧⌘G");
         cx.simulate_keystrokes("escape");
         settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("api-task")));
         cx.simulate_keystrokes("cmd-shift-p");
-        cx.simulate_input("new.rs");
+        cx.simulate_input("show changes");
         cx.simulate_keystrokes("enter");
         settle(cx);
-        assert_eq!(
-            here(&workspace, cx),
-            Location::Changes(task("api-task"), Some("new.rs".into())),
-            "changed in this task"
-        );
+        assert_eq!(here(&workspace, cx), Location::Changes(task("api-task"), None), "among the commands");
     }
 
     #[gpui::test]
@@ -2265,7 +2070,7 @@ mod tests {
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
-                "columns: [todo, doing, review, done]\nhooks:\n  on_status:\n    doing: [\"echo $TASK_ID > $ATELIER_VAULT/ran-doing\"]\n    review: [\"echo broke; exit 4\", \"touch $ATELIER_VAULT/never\"]\n    done: [\"touch $ATELIER_VAULT/ran-done\"]\n",
+                "columns: [todo, doing, review, done]\nhooks:\n  on_status:\n    doing: [\"echo $TASK_ID > $ATELIER_VAULT/ran-doing\"]\n    review: [\"echo broke; exit 4\", \"touch $ATELIER_VAULT/never\"]\n    done: [\"echo $TASK_ID > $ATELIER_VAULT/ran-done\"]\n",
             ),
             ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
         ]);
@@ -2295,12 +2100,10 @@ mod tests {
         let said = workspace.read_with(cx, |w, _| w.trouble().map(|said| said.to_string()));
         assert_eq!(said.as_deref(), Some("fix-auth \u{b7} review: echo broke; exit 4 failed \u{b7} exit 4"));
         assert!(!vault.0.join("never").exists(), "nothing after it ran");
-        // The last column's hooks are sign-off's: a move alone never runs them.
+        // The last column is a column like the others: moving into it runs its hooks.
         model.update(cx, |model, cx| model.move_task(&task("fix-auth"), "done", cx));
-        for _ in 0..30 {
-            settle(cx);
-        }
-        assert!(!vault.0.join("ran-done").exists());
+        let ran = vault.0.join("ran-done");
+        assert!(until(cx, &|_| std::fs::read_to_string(&ran).is_ok_and(|text| text.ends_with('\n'))), "done's ran");
     }
 
     #[gpui::test]
@@ -2973,71 +2776,6 @@ mod tests {
             sent.lock().unwrap().len() == 1
         }));
         assert!(matches!(note(&workspace, cx), Some(Note::Done { .. })));
-    }
-
-    const IN_REVIEW: &[(&str, &str)] = &[
-        ("boards/b/board.yml", "columns: [todo, in-progress, review, done]\n"),
-        (
-            "boards/b/pane-layout.md",
-            "---\nstatus: review\n---\n# Persist pane layout\n\n## Work log\n- 2026-12-04: It saves on every change.\n",
-        ),
-    ];
-
-    fn status_of(vault: &TempDir, id: &str) -> String {
-        let task = std::fs::read_to_string(vault.0.join(format!("boards/b/{id}.md"))).unwrap();
-        task.lines().find_map(|line| line.strip_prefix("status: ")).unwrap_or_default().trim().to_string()
-    }
-
-    /// Opens `task`'s sign-off and waits for it to have read what it needs.
-    fn signing(workspace: &Entity<Workspace>, task: &TaskId, cx: &mut VisualTestContext) {
-        workspace.update_in(cx, |w, window, cx| w.open_sign_off(task, window, cx));
-        let loaded = (0..300).any(|_| {
-            settle(cx);
-            workspace.read_with(cx, |w, cx| w.sign_off(task).is_some_and(|view| view.read(cx).is_loaded()))
-        });
-        assert!(loaded);
-    }
-
-    #[gpui::test]
-    fn signing_off_writes_the_task_done_and_goes_back_to_its_board(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(IN_REVIEW);
-        let (workspace, cx) = workspace(cx, &vault, None);
-        let task = task("pane-layout");
-        signing(&workspace, &task, cx);
-        assert_eq!(here(&workspace, cx), Location::SignOff(task.clone()));
-        cx.simulate_keystrokes("cmd-[");
-        settle(cx);
-        assert_eq!(here(&workspace, cx), Location::Board("b".into()), "back is its board");
-        cx.simulate_keystrokes("cmd-]");
-        settle(cx);
-        // No hooks for done: ⌘↵ signs at once.
-        cx.simulate_keystrokes("cmd-enter");
-        let done = (0..300).any(|_| {
-            settle(cx);
-            status_of(&vault, "pane-layout") == "done"
-        });
-        assert!(done, "signed");
-        assert!((0..300).any(|_| {
-            settle(cx);
-            here(&workspace, cx) == Location::Board("b".into())
-        }));
-        let note = workspace.read_with(cx, |w, _| w.note().cloned());
-        assert_eq!(note, Some(Note::Done { said: "signed off pane-layout".into(), failed: None }));
-    }
-
-    #[gpui::test]
-    fn send_back_moves_it_to_the_column_before_and_opens_its_space(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(IN_REVIEW);
-        let (workspace, cx) = workspace(cx, &vault, None);
-        let task = task("pane-layout");
-        signing(&workspace, &task, cx);
-        cx.simulate_keystrokes("cmd-shift-enter");
-        let back = (0..300).any(|_| {
-            settle(cx);
-            status_of(&vault, "pane-layout") == "in-progress"
-        });
-        assert!(back, "to the column before review");
-        assert_eq!(here(&workspace, cx), Location::Space(task), "its space, to say why");
     }
 
     #[gpui::test]

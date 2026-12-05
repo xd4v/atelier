@@ -655,13 +655,8 @@ impl Render for BoardView {
             .on_action(cx.listener(|view, _: &SelectFirstColumn, _, cx| view.select_toward(Arrow::Left, true, cx)))
             .on_action(cx.listener(|view, _: &SelectLastColumn, _, cx| view.select_toward(Arrow::Right, true, cx)))
             .on_action(cx.listener(|view, _: &OpenSelected, _, cx| {
-                let Some(task) = view.selected.clone() else { return };
-                // A task in review opens on its sign-off, as its link says.
-                let to_sign =
-                    view.columns.iter().flat_map(|column| &column.rows).any(|row| row.id == task && row.to_sign);
-                match to_sign {
-                    true => cx.emit(SignOffTask(task)),
-                    false => view.open_task(task, cx),
+                if let Some(task) = view.selected.clone() {
+                    view.open_task(task, cx);
                 }
             }))
             .on_action(cx.listener(|view, _: &DeleteSelected, _, cx| {
@@ -714,12 +709,6 @@ pub struct OpenTask(pub TaskId);
 
 impl EventEmitter<OpenTask> for BoardView {}
 
-/// A task in review to sign off: its row's link, or ↵ on it selected.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SignOffTask(pub TaskId);
-
-impl EventEmitter<SignOffTask> for BoardView {}
-
 /// ⌘⌫ on the selected task, or Delete task in its menu: delete it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeleteTask(pub TaskId);
@@ -754,7 +743,7 @@ impl Render for DragPreview {
             .font_family(text::FAMILY)
             .text_size(px(text::META))
             .line_height(relative(text::LINE_HEIGHT))
-            .child(row_body(&self.row, None, Face { active: true, quiet: false }, cx.reduce_motion()))
+            .child(row_body(&self.row, Face { active: true, quiet: false }, cx.reduce_motion()))
     }
 }
 
@@ -849,7 +838,7 @@ struct TaskMenu {
 struct Shown {
     veiled: bool,
     selected: bool,
-    /// Under the pointer: on the selected ground, and a task in review offers its sign-off.
+    /// Under the pointer: on the selected ground.
     hovered: bool,
     /// In the last column: its title quiet, no meta line.
     quiet: bool,
@@ -873,7 +862,7 @@ fn row(
     let (selector, veil) = (format!("row-{id}"), format!("veil-{id}"));
     let preview = row.clone();
     let dragged = DraggedTask { id: task.clone(), from: column };
-    let (on_drag_board, on_click_board, link_board) = (board.clone(), board.clone(), board.clone());
+    let (on_drag_board, on_click_board) = (board.clone(), board.clone());
     div()
         .id(SharedString::from(format!("row-{id}")))
         .debug_selector(move || selector)
@@ -966,7 +955,6 @@ fn row(
         })
         .child(div().mx(px(layout::ROW_SELECTED_OUTSET + layout::HAIRLINE)).child(row_body(
             row,
-            Some(link_board),
             Face { active: hovered || selected, quiet },
             reduce_motion,
         )))
@@ -1000,27 +988,8 @@ fn row(
 
 /// What a row shows: its dot, title and assignee, then the meta line, over a hairline.
 /// With `reduce_motion` (macOS's setting), a working task's dot holds still.
-fn row_body(row: &RowView, board: Option<WeakEntity<BoardView>>, face: Face, reduce_motion: bool) -> impl IntoElement {
+fn row_body(row: &RowView, face: Face, reduce_motion: bool) -> impl IntoElement {
     let id = row.id.to_string();
-    // In review: `review and sign off ↵` on the card under the pointer or selected, which a click
-    // on takes to its sign-off, not its space (`atelier-board-calm`).
-    let link = (row.to_sign && face.active).then(|| {
-        let (selector, task) = (format!("sign-off-link-{id}"), row.id.clone());
-        div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector)
-            .mt(px(layout::ROW_GAP))
-            .pl(px(layout::DOT + layout::ROW_COLUMN_GAP))
-            .text_color(colour::YOU)
-            .cursor_pointer()
-            .child(format!("review and sign off {}", keymap::shown(Command::OpenSelected)))
-            .when_some(board, |link, board| {
-                link.on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = board.update(cx, |_, cx| cx.emit(SignOffTask(task.clone())));
-                })
-            })
-    });
     let state = DotState::from(row.state);
     let quiet = face.quiet || row.state == RowState::Signed;
     let title_colour = if quiet { colour::TEXT_SECONDARY } else { colour::TEXT };
@@ -1084,7 +1053,6 @@ fn row_body(row: &RowView, board: Option<WeakEntity<BoardView>>, face: Face, red
                 ),
         )
         .children(meta)
-        .children(link)
 }
 
 /// How a card is drawn beyond its task: on a ground (under the pointer, or selected), and in the
@@ -1413,38 +1381,24 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_task_in_review_offers_its_sign_off_by_its_link_and_return(cx: &mut TestAppContext) {
+    fn a_task_in_review_opens_like_any_other(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (view, cx) = keyed(cx, &vault);
         let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let (signing, opening) = (said.clone(), said.clone());
+        let opening = said.clone();
         cx.update(|_, cx| {
-            cx.subscribe(&view, move |_, sign: &SignOffTask, _| signing.borrow_mut().push(format!("sign {}", sign.0)))
-                .detach();
-            cx.subscribe(&view, move |_, open: &OpenTask, _| opening.borrow_mut().push(format!("open {}", open.0)))
-                .detach();
+            cx.subscribe(&view, move |_, open: &OpenTask, _| opening.borrow_mut().push(open.0.to_string())).detach();
         });
-        assert!(cx.debug_bounds("sign-off-link-pane-layout").is_none(), "calm: not on every card");
-        // On the card under the pointer (`atelier-board-calm`), on the selected ground.
+        // On the selected ground under the pointer (`atelier-board-calm`), with no link of its own.
         let card = bounds(cx, "row-pane-layout").center();
         cx.simulate_mouse_move(card, None, gpui::Modifiers::default());
         drawn(cx);
-        assert!(cx.debug_bounds("sign-off-link-pane-layout").is_some(), "review and sign off");
         assert!(cx.debug_bounds("hover-ground").is_some());
-        let other = bounds(cx, "row-drag-cards").center();
-        cx.simulate_mouse_move(other, None, gpui::Modifiers::default());
-        drawn(cx);
-        assert!(cx.debug_bounds("sign-off-link-drag-cards").is_none(), "only in review");
-        cx.simulate_mouse_move(card, None, gpui::Modifiers::default());
-        drawn(cx);
-        click(cx, "sign-off-link-pane-layout");
-        assert_eq!(*said.borrow(), ["sign pane-layout"], "the link signs off, it does not open the space");
-        // ↵ on a task in review: its sign-off; on another: its space. (The pointer is on its row:
-        // the first arrow selects it.)
+        assert!(cx.debug_bounds("sign-off-link-pane-layout").is_none(), "no sign-off any more");
+        // ↵ on it: its space, as for any task. (The pointer is on its row: the first arrow selects it.)
         cx.simulate_keystrokes("down enter");
         assert_eq!(selected(&view, cx).as_deref(), Some("pane-layout"));
-        cx.simulate_keystrokes("left enter");
-        assert_eq!(*said.borrow(), ["sign pane-layout", "sign pane-layout", "open drag-cards"]);
+        assert_eq!(*said.borrow(), ["pane-layout"]);
     }
 
     #[gpui::test]

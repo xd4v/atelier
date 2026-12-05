@@ -320,24 +320,11 @@ pub mod layout {
     pub const SHEET_GAP: f32 = S16;
     /// The footer's padding: vertical, horizontal.
     pub const SHEET_FOOTER_PAD: (f32, f32) = (12.0, S16);
-    /// Sign-off (`atelier-sign-off`): its padding (top, sides, bottom), between its header, body
-    /// and actions, its header's parts, its two columns (each at least so wide, both at most so),
-    /// between a column's sections, below a section's hairline, a row's gap and padding (`.kv`),
-    /// the summary's widest (`60ch` at the body size), between the actions, and a failed hook's
-    /// output box (its margin and padding).
-    pub const SIGN_OFF_PAD: (f32, f32, f32) = (S32, S48, S48);
-    pub const SIGN_OFF_GAP: f32 = 40.0;
-    pub const SIGN_OFF_HEADER_GAP: f32 = 12.0;
-    pub const SIGN_OFF_COLUMN_GAP: f32 = S48;
-    pub const SIGN_OFF_COLUMN_MIN: f32 = 320.0;
-    pub const SIGN_OFF_MAX_WIDTH: f32 = 1100.0;
-    pub const SIGN_OFF_SECTION_GAP: f32 = S32;
-    pub const SIGN_OFF_LABEL_GAP: f32 = 12.0;
-    pub const SIGN_OFF_KV_GAP: f32 = S16;
-    pub const SIGN_OFF_KV_PAD: f32 = S4;
-    pub const SIGN_OFF_SUMMARY_WIDTH: f32 = 60.0 * 0.6 * 14.0;
-    pub const SIGN_OFF_ACTIONS_GAP: f32 = S16;
-    pub const SIGN_OFF_TAIL_PAD: f32 = 12.0;
+    /// A section's label over its hairline (the mockups' `.lab`): below it; a key-value row's gap
+    /// and padding (`.kv`).
+    pub const SECTION_LABEL_GAP: f32 = 12.0;
+    pub const KV_GAP: f32 = S16;
+    pub const KV_PAD: f32 = S4;
     /// A dialog that asks first (`atelier-task-delete`): its width, how far down, its padding
     /// (vertical, horizontal), its lines' padding and label column (`14ch` at the meta size), and
     /// the space between a button and its key.

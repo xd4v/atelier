@@ -43,8 +43,8 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | [`atelier-task-delete-failed`](../../mockups/atelier-task-delete-failed.html) | [png](../../screenshots/atelier-task-delete-failed.png) | a delete that could not finish | M2.7 |
 | [`atelier-settings-agents`](../../mockups/atelier-settings-agents.html) | [png](../../screenshots/atelier-settings-agents.png) | connecting agents | M3.3 |
 | [`atelier-space-run`](../../mockups/atelier-space-run.html) | [png](../../screenshots/atelier-space-run.png) | a long run popped into view | M3.5 |
-| [`atelier-sign-off`](../../mockups/atelier-sign-off.html) | [png](../../screenshots/atelier-sign-off.png) | ready to sign off | M3.8 |
-| [`atelier-sign-off-failed`](../../mockups/atelier-sign-off-failed.html) | [png](../../screenshots/atelier-sign-off-failed.png) | sign-off stopped by a hook | M3.8 |
+| ~~`atelier-sign-off`~~ | | removed by the simplify revamp, item 3 ([plan](simplify-revamp.md)) | M3.8 |
+| ~~`atelier-sign-off-failed`~~ | | removed by the simplify revamp, item 3 | M3.8 |
 | [`atelier-board-calm`](../../mockups/atelier-board-calm.html) | [png](../../screenshots/atelier-board-calm.png) | the board, calmer: one-line meta, the last column quiet | M5.8 |
 | [`atelier-diff-all`](../../mockups/atelier-diff-all.html) | [png](../../screenshots/atelier-diff-all.png) | a task's changes, every file | M5.8 |
 | [`atelier-diff-file`](../../mockups/atelier-diff-file.html) | [png](../../screenshots/atelier-diff-file.png) | a task's changes, one file | M5.8 |

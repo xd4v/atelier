@@ -105,7 +105,7 @@ pub fn affected(path: &Path, work: &Path, clones: &[PathBuf]) -> Affected {
 
 /// A task's worktrees, read from its folder (`<work>/<board>/<task>/<repo>`), by repo name. A
 /// worktree git cannot read (its repo has no default branch) is left off: its card says nothing,
-/// and sign-off says why.
+/// and its diff says why.
 pub fn read_task(dir: &Path) -> Vec<RepoCode> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut code: Vec<RepoCode> = entries

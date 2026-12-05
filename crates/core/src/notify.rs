@@ -17,14 +17,12 @@ pub const MERGE: Duration = Duration::from_secs(10);
 /// What a banner is about, most urgent first: one task shows its most urgent only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
-    /// A sign-off you started stopped on a hook.
-    Stopped,
     /// An agent asks to run something.
     Permission,
     /// An agent asks you something.
     Question,
     /// An agent finished the task and put it in review.
-    SignOff,
+    Review,
     /// An agent's turn is over elsewhere: yours to look (David, 4 December 2026).
     Finished,
 }
@@ -75,31 +73,18 @@ pub struct Banner {
 impl Banner {
     pub fn action(&self) -> Action {
         match self.kind {
-            Kind::Stopped | Kind::Permission | Kind::Finished => Action::OpenTask,
+            Kind::Permission | Kind::Finished => Action::OpenTask,
             Kind::Question => Action::Answer,
-            Kind::SignOff => Action::Review,
+            Kind::Review => Action::Review,
         }
     }
 }
 
-/// A sign-off that stopped on a hook: its task, what stopped it (`cargo test failed`), and when.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stopped {
-    pub task: TaskId,
-    pub said: String,
-    pub since: SystemTime,
-}
-
-/// What waits on you in `vault`, one banner per task, its most urgent: a sign-off stopped, an
-/// agent asking permission, then a question, then a task an agent finished into review, then an
+/// What waits on you in `vault`, one banner per task, its most urgent: an agent asking
+/// permission, then a question, then a task an agent finished into review, then an
 /// agent's turn over elsewhere; of these last two, only what you have not seen yet. Working, seen
 /// or idle never notify. `card` says a task's code (`+184 −22`).
-pub fn banners(
-    vault: &Vault,
-    agents: &Agents,
-    stopped: &[Stopped],
-    card: impl Fn(&TaskId) -> Option<String>,
-) -> Vec<Banner> {
+pub fn banners(vault: &Vault, agents: &Agents, card: impl Fn(&TaskId) -> Option<String>) -> Vec<Banner> {
     let mut banners: BTreeMap<TaskId, Banner> = BTreeMap::new();
     // The most urgent kind; of two alike, the one waiting longest.
     let mut offer = |banner: Banner| {
@@ -125,10 +110,10 @@ pub fn banners(
                 let body = agent.message.clone().unwrap_or_else(|| "it waits on you".into());
                 (Kind::Question, format!("{who} has a question"), body)
             }
-            Report::Done if !agent.seen && board_view::to_sign(&column) => {
+            Report::Done if !agent.seen && board_view::in_review(&column) => {
                 let finished = format!("{who} finished");
                 let body = card(task).map_or(finished.clone(), |code| format!("{finished} \u{b7} {code}"));
-                (Kind::SignOff, "Ready to sign off".into(), body)
+                (Kind::Review, "Ready for review".into(), body)
             }
             Report::Done if !agent.seen => {
                 let over = "its turn is over".to_string();
@@ -138,18 +123,6 @@ pub fn banners(
             Report::Working | Report::Done => continue,
         };
         offer(Banner { task: task.clone(), kind, since: agent.since, pane: Some(pane), title, place, body });
-    }
-    for stopped in stopped {
-        let Some((place, _)) = found(&stopped.task) else { continue };
-        offer(Banner {
-            task: stopped.task.clone(),
-            kind: Kind::Stopped,
-            since: stopped.since,
-            pane: None,
-            title: "Sign-off stopped".into(),
-            place,
-            body: format!("{} \u{b7} nothing was pushed", stopped.said),
-        });
     }
     banners.into_values().collect()
 }
@@ -172,7 +145,7 @@ pub struct Notifier {
 }
 
 impl Notifier {
-    /// The banners `wanted` now, while you look at `looking` (its space or sign-off on screen,
+    /// The banners `wanted` now, while you look at `looking` (its space or changes on screen,
     /// the window in front): what to post and withdraw.
     pub fn update(&mut self, wanted: Vec<Banner>, looking: Option<&TaskId>, now: Instant) -> Vec<Change> {
         let wanted: BTreeMap<TaskId, Banner> = wanted.into_iter().map(|banner| (banner.task.clone(), banner)).collect();
@@ -295,8 +268,7 @@ mod tests {
     #[test]
     fn only_what_waits_on_you_has_a_banner_each_in_its_own_words() {
         let card = |task: &TaskId| (task.as_str() == "pane-layout").then(|| "+184 \u{2212}22".to_string());
-        let stopped = [Stopped { task: id("shortcuts"), said: "cargo test failed".into(), since: at(7) }];
-        let banners = banners(&vault(), &agents(), &stopped, card);
+        let banners = banners(&vault(), &agents(), card);
         let shown: Vec<_> = banners.iter().map(said).collect();
         assert_eq!(
             shown,
@@ -309,19 +281,14 @@ mod tests {
                 ),
                 (
                     "pane-layout",
-                    "Ready to sign off",
+                    "Ready for review",
                     "monom-core \u{b7} pane-layout",
                     "Claude Code finished \u{b7} +184 \u{2212}22"
                 ),
-                (
-                    "shortcuts",
-                    "Sign-off stopped",
-                    "monom-core \u{b7} shortcuts",
-                    "cargo test failed \u{b7} nothing was pushed"
-                ),
+                ("shortcuts", "Codex finished", "monom-core \u{b7} shortcuts", "its turn is over"),
                 ("task-store", "pi has a question", "monom-core \u{b7} task-store", "SQLite, or keep JSON files?"),
             ],
-            "a stopped sign-off before the turn over in it; finished and seen says nothing"
+            "finished into review, ready for it; finished and seen says nothing"
         );
         let actions: Vec<_> = banners.iter().map(Banner::action).collect();
         assert_eq!(actions, [Action::OpenTask, Action::Review, Action::OpenTask, Action::Answer]);
@@ -331,7 +298,7 @@ mod tests {
     #[test]
     fn a_turn_over_you_have_not_seen_says_so_in_any_column() {
         // David, 4 December 2026: blue is unread in every column, so the banner follows it.
-        let banners = banners(&vault(), &agents(), &[], |task| (task.as_str() == "shortcuts").then(|| "+3".into()));
+        let banners = banners(&vault(), &agents(), |task| (task.as_str() == "shortcuts").then(|| "+3".into()));
         let shortcuts = banners.iter().find(|banner| banner.task.as_str() == "shortcuts").expect("its banner");
         assert_eq!(
             said(shortcuts),
@@ -346,11 +313,10 @@ mod tests {
         let mut agents = agents();
         // A second agent in drag-cards asks a question too: the permission is more urgent.
         agents.report_with(&id("drag-cards"), PaneId(2), Report::NeedsYou, detail("pi", Some("Which?")), at(9));
-        let stopped = [Stopped { task: id("drag-cards"), said: "cargo build failed".into(), since: at(10) }];
-        let banners = banners(&vault(), &agents, &stopped, |_| None);
+        let banners = banners(&vault(), &agents, |_| None);
         let drag: Vec<_> = banners.iter().filter(|banner| banner.task.as_str() == "drag-cards").collect();
         assert_eq!(drag.len(), 1);
-        assert_eq!(drag[0].kind, Kind::Stopped);
+        assert_eq!(drag[0].kind, Kind::Permission);
     }
 
     fn banner(task: &str, kind: Kind, since: u64, body: &str) -> Banner {

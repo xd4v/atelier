@@ -87,8 +87,7 @@ pub enum Command {
     NextField,
     PreviousField,
     ConfirmDelete,
-    SignOffMain,
-    SendBack,
+    ShowChanges,
     GoTo,
     ShowCommands,
     SearchVault,
@@ -119,8 +118,6 @@ pub enum Scope {
     Terminal,
     /// A form: the new task sheet, the first run.
     Form,
-    /// The sign-off screen (decisions.md §9).
-    SignOff,
     /// A dialog that asks before something is done (deleting a task with live agents): inside a
     /// form, its Escape cancelling.
     Dialog,
@@ -138,7 +135,6 @@ impl Scope {
             Scope::Terminal => Some("Terminal"),
             Scope::Form => Some("Form"),
             Scope::Dialog => Some("Dialog"),
-            Scope::SignOff => Some("SignOff"),
             Scope::Palette => Some("Palette"),
         }
     }
@@ -248,9 +244,8 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::NextField, "tab", Scope::Form),
     bind(Command::PreviousField, "shift-tab", Scope::Form),
     bind(Command::ConfirmDelete, "cmd-backspace", Scope::Dialog),
-    // Sign-off: ⌘↵ its main action (Sign off, or Send back once a hook failed).
-    bind(Command::SignOffMain, "cmd-enter", Scope::SignOff),
-    bind(Command::SendBack, "cmd-shift-enter", Scope::SignOff),
+    // A task's changes, from its space (until the diff is a pane, revamp item 5).
+    bind(Command::ShowChanges, "cmd-shift-g", Scope::Space),
     // Go to and commands, and their keys while open.
     bind(Command::GoTo, "cmd-p", Scope::App),
     // Several vaults (§4): the switcher's order. ⌃1 to ⌃9 are tabs', ⇧⌘3 and ⇧⌘4 macOS's.
@@ -316,6 +311,7 @@ impl Command {
             Settings => "Settings",
             SyncNow => "Sync now",
             ShowTaskFile => "Show task file",
+            ShowChanges => "Show changes",
             _ => return None,
         })
     }
@@ -540,9 +536,8 @@ mod tests {
             (PreviousField, "shift-tab", Scope::Form),
             // The delete dialog's own: in its scope only, never a text field's.
             (ConfirmDelete, "cmd-backspace", Scope::Dialog),
-            // Sign-off's: ⌘↵ its main action (Sign off, or Send back once a hook failed).
-            (SignOffMain, "cmd-enter", Scope::SignOff),
-            (SendBack, "cmd-shift-enter", Scope::SignOff),
+            // A task's changes, from its space (until the diff is a pane, revamp item 5).
+            (ShowChanges, "cmd-shift-g", Scope::Space),
             // Go to and commands (§6), and the palette's own keys.
             (GoTo, "cmd-p", Scope::App),
             (Vault1, "ctrl-cmd-1", Scope::App),

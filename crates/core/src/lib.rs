@@ -38,7 +38,6 @@ pub mod runs;
 pub mod search;
 pub mod selection;
 pub mod settings;
-pub mod signoff;
 pub mod socket;
 pub mod space;
 pub mod space_file;

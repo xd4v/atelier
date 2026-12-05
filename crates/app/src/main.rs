@@ -24,7 +24,6 @@ mod reader;
 mod remove_vault;
 mod settings_view;
 mod shell;
-mod sign_off;
 mod socket_server;
 mod space_view;
 mod switcher;
@@ -135,8 +134,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         NextField => Box::new(form::NextField),
         PreviousField => Box::new(form::PreviousField),
         ConfirmDelete => Box::new(delete_sheet::ConfirmDelete),
-        SignOffMain => Box::new(sign_off::SignOffMain),
-        SendBack => Box::new(sign_off::SendBack),
+        ShowChanges => Box::new(workspace::ShowChanges),
         GoTo => Box::new(workspace::GoTo),
         Vault1 => Box::new(workspace::SwitchVault1),
         Vault2 => Box::new(workspace::SwitchVault2),

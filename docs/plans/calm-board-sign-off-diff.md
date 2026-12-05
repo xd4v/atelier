@@ -1,7 +1,9 @@
 # A calmer board, the new sign-off, and the diff: plan
 
 - **Status:** built (5 December 2026), as decisions.md §6 Board "Calm", §7 and §9 say; open
-  below under "Not yet". Drawn by David's design agent, 5 December
+  below under "Not yet". Its sign-off was removed the same day by the simplify revamp (item 3);
+  the calm board and the diff stay, the diff reached from a task's space until it becomes a pane
+  (item 5). Drawn by David's design agent, 5 December
   2026: `atelier-board-calm`, `atelier-sign-off` (replacing the M3.8 drawing),
   `atelier-diff-all`, `atelier-diff-file`, `atelier-diff-split`, `atelier-diff-palette`. This is M5.8, and the calm board
   comes with it.

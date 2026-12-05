@@ -139,7 +139,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     let status: Slot = Box::new(move |_, cx| {
         let space = match workspace.read(cx).current() {
             Location::Space(task) => workspace.read(cx).space(task).cloned(),
-            Location::Board(_) | Location::SignOff(_) | Location::BoardFile(_) | Location::Changes(..) => None,
+            Location::Board(_) | Location::BoardFile(_) | Location::Changes(..) => None,
         };
         let vault = model.read(cx);
         let here = workspace.read(cx).current().task().cloned();
@@ -328,19 +328,12 @@ pub fn agents_said(agents: &Entity<AgentsModel>, cx: &App) -> (Option<String>, O
     (working, (waiting > 0).then(|| format!("{waiting} waiting on you")))
 }
 
-/// What the status bar says is to review in the vault shown (`3 to review`); nothing at none.
-pub fn to_review_said(workspace: &Entity<Workspace>, cx: &App) -> Option<String> {
-    let count = atelier_core::board_view::to_review(workspace.read(cx).model().read(cx).vault()).len();
-    (count > 0).then(|| format!("{count} to review"))
-}
-
-/// The status bar's line: "● 3 agents working · ● 1 waiting on you · 3 to review"
-/// (`atelier-board-calm`), the blue parts ways to what waits (as ⇧⌘U) and to what is to review.
+/// The status bar's line: "● 3 agents working · ● 1 waiting on you", the blue part the way to what
+/// waits (as ⇧⌘U).
 fn agents_line(workspace: &Entity<Workspace>, cx: &App) -> Option<gpui::AnyElement> {
     let agents = workspace.read(cx).model().read(cx).agents().clone();
     let (working, waiting) = agents_said(&agents, cx);
-    let to_review = to_review_said(workspace, cx);
-    if working.is_none() && waiting.is_none() && to_review.is_none() {
+    if working.is_none() && waiting.is_none() {
         return None;
     }
     let reduce_motion = cx.reduce_motion();
@@ -360,17 +353,6 @@ fn agents_line(workspace: &Entity<Workspace>, cx: &App) -> Option<gpui::AnyEleme
             .text_color(colour::YOU)
             .cursor_pointer()
             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NextWaiting), cx))
-            .into_any_element()
-    }));
-    parts.extend(to_review.map(|text| {
-        let workspace = workspace.clone();
-        div()
-            .id("to-review")
-            .debug_selector(|| "to-review".into())
-            .text_color(colour::YOU)
-            .cursor_pointer()
-            .on_click(move |_, window, cx| workspace.update(cx, |workspace, cx| workspace.next_to_review(window, cx)))
-            .child(text)
             .into_any_element()
     }));
     let mut line = div().flex().items_center().gap(px(layout::STATUS_BAR_GAP));
@@ -456,7 +438,7 @@ fn breadcrumb(
                 )
                 .into_any_element()
         }
-        Location::Space(_) | Location::SignOff(_) | Location::BoardFile(_) | Location::Changes(..) => {
+        Location::Space(_) | Location::BoardFile(_) | Location::Changes(..) => {
             // A task's title, or the board's file.
             let title = match here.task() {
                 Some(_) => title.clone().into_any_element(),
@@ -500,7 +482,7 @@ fn changes_crumbs(here: &Location) -> Vec<gpui::AnyElement> {
             .into_any_element(),
     ];
     if let Some(file) = file {
-        let (_, name) = atelier_core::signoff::file_parts(file);
+        let (_, name) = atelier_core::changes::file_parts(file);
         crumbs.push(slash());
         crumbs.push(
             div().debug_selector(|| "crumb-file".into()).child(SharedString::from(name.to_string())).into_any_element(),
@@ -690,37 +672,11 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_status_bar_says_what_is_to_review_and_goes_there(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(&[
-            ("boards/alpha/old.md", "---\nstatus: review\n---\n# Old\n"),
-            ("boards/alpha/new.md", "---\nstatus: review\n---\n# New\n"),
-            ("boards/alpha/todo.md", "---\nstatus: todo\n---\n# Todo\n"),
-        ]);
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        std::fs::File::options()
-            .write(true)
-            .open(vault.0.join("boards/alpha/old.md"))
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
+    fn tasks_in_review_add_nothing_to_the_status_bar(cx: &mut TestAppContext) {
+        // David, 5 December 2026: the status bar says agents, not columns.
+        let vault = TempDir::vault(&[("boards/alpha/old.md", "---\nstatus: review\n---\n# Old\n")]);
         let cx = open(cx, &vault);
-        let said = bounds(cx, "to-review").expect("said, in blue");
-        let workspace = shown_workspace(cx);
-        let words = cx.update(|_, cx| crate::window::to_review_said(&workspace, cx));
-        assert_eq!(words.as_deref(), Some("2 to review"));
-        cx.simulate_click(said.center(), Modifiers::default());
-        redraw(cx);
-        let here = shown_workspace(cx).read_with(cx, |w, _| w.current().clone());
-        assert_eq!(
-            here,
-            atelier_core::windows::Location::SignOff(TaskId::parse("old").unwrap()),
-            "the longest waiting"
-        );
-        let said = bounds(cx, "to-review").unwrap();
-        cx.simulate_click(said.center(), Modifiers::default());
-        redraw(cx);
-        let here = shown_workspace(cx).read_with(cx, |w, _| w.current().clone());
-        assert_eq!(here, atelier_core::windows::Location::SignOff(TaskId::parse("new").unwrap()), "then the next");
+        assert!(bounds(cx, "to-review").is_none());
     }
 
     #[gpui::test]

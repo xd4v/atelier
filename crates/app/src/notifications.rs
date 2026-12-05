@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use atelier_core::code_state;
-use atelier_core::notify::{Banner, Change, Kind, Notifier};
+use atelier_core::notify::{Banner, Change, Notifier};
 use atelier_core::task::TaskId;
 use atelier_core::windows::Location;
 use gpui::{App, Global, Subscription, SystemNotification, SystemNotificationAction, SystemNotificationResponse, Task};
@@ -61,14 +61,13 @@ pub fn refresh(cx: &mut App) {
     let agents = model.read(cx).agents().read(cx).agents();
     let code = crate::vaults::code(&root, cx);
     let card = |task: &TaskId| code.as_ref().and_then(|code| code_state::card_words(code.read(cx).of(task)));
-    let stopped = workspace.as_ref().map(|(_, workspace)| workspace.read(cx).stopped_sign_offs(cx)).unwrap_or_default();
-    let wanted = atelier_core::notify::banners(model.read(cx).vault(), agents, &stopped, card);
+    let wanted = atelier_core::notify::banners(model.read(cx).vault(), agents, card);
     let badge = agents.counts().1;
     // What you look at: the task on screen, the window in front.
     let looking = workspace.and_then(|(handle, workspace)| {
         let active = handle.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false);
         match workspace.read(cx).current() {
-            Location::Space(task) | Location::SignOff(task) if active => Some(task.clone()),
+            Location::Space(task) | Location::Changes(task, _) if active => Some(task.clone()),
             _ => None,
         }
     });
@@ -123,8 +122,8 @@ fn notification(banner: &Banner) -> SystemNotification {
     }
 }
 
-/// A banner clicked, or its button: the window comes forward where it waits: the pane that asks,
-/// the sign-off it is ready for, the task.
+/// A banner clicked, or its button: the window comes forward where it waits: the pane that asks or
+/// finished, else the task.
 pub fn respond(response: SystemNotificationResponse, cx: &mut App) {
     let Ok(task) = TaskId::parse(&response.tag) else { return };
     let banner = cx.try_global::<Notified>().and_then(|notified| notified.notifier.banner(&task).cloned());
@@ -136,10 +135,9 @@ pub fn respond(response: SystemNotificationResponse, cx: &mut App) {
     cx.activate(true);
     let _ = handle.update(cx, |_, window, cx| {
         window.activate_window();
-        workspace.update(cx, |workspace, cx| match banner.as_ref().map(|banner| (banner.kind, banner.pane)) {
-            Some((Kind::SignOff, _)) => workspace.open_sign_off(&task, window, cx),
-            Some((_, Some(pane))) => workspace.open_task_at(task.clone(), pane, window, cx),
-            _ => workspace.open_task(&task, window, cx),
+        workspace.update(cx, |workspace, cx| match banner.as_ref().and_then(|banner| banner.pane) {
+            Some(pane) => workspace.open_task_at(task.clone(), pane, window, cx),
+            None => workspace.open_task(&task, window, cx),
         });
     });
 }

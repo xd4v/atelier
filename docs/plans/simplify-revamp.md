@@ -1,7 +1,7 @@
 # The simplify revamp
 
 - **Status:** in progress, one checklist item per commit, each stopped for David's review.
-  Items 1 and 2 built (5 December 2026).
+  Items 1, 2 and 3a built (5 December 2026).
 - **Source:** David's handover of 5 December 2026, kept below as given (em dashes made colons).
   Its screens are the reference for spacing, type and colour; their HTML is not ported.
 - **Mockups:** the handover's HTML was drawn over an older copy of some of `mockups/` (its vault
@@ -17,6 +17,9 @@
    - [x] 2a. `atl task path [<task>]`, `atl task section <name> [<task>]`.
    - [x] 2b. Starting an agent from the new task sheet, with the path and the instruction.
 3. [ ] The sign-off view, Send back, the work log and the command log removed.
+   - [x] 3a. The sign-off screen, Send back, the review link, `to review`, the sign-off banners;
+     the last column's hooks run on arrival; the diff reached from a space (⇧⌘G).
+   - [ ] 3b. The work log, decisions, the command log, `## Commands` and their tools.
 4. [ ] A column's layout, opened when a task arrives.
 5. [ ] The diff pane as `atelier-review` draws it.
 6. [ ] Moving to the next status, its confirmation, failures.
@@ -41,7 +44,8 @@ the item that builds them; each item amends `decisions.md` in its own commit.
    (`Workspace::agent_on_start`, `SpaceView::start_agent_in_a_shell`). Not yet: the model in
    the picker, the agent last chosen remembered.
 3. **Removals.** `app/sign_off.rs`, `core/signoff.rs`, `distil.rs`, `command_log.rs`,
-   `redact.rs`; `Location::SignOff` and `Location::Changes` (the diff becomes a pane in 5);
+   `redact.rs`; `Location::SignOff` (`Location::Changes` stays, reached from a space by ⇧⌘G,
+   until the diff becomes a pane in 5); the last column's hooks run on arrival, as any column's;
    MCP `append_log` and `add_decision`, `atl task edit --log/--decision`;
    `Section::WorkLog/Commands`; search's `log` results and `cmd :n` lines; sign-off-stopped
    banners; the status bar's `to review` (David: drop it). Kept: `runs.rs`, which says

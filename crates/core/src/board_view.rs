@@ -17,8 +17,7 @@ pub struct ColumnView {
 }
 
 /// How a task's dot reads: its agents' state while any shows (working, waiting on you), else
-/// quiet: idle, or signed in the last column. One rule for every column: a task in review offers
-/// its sign-off in its link, not its dot.
+/// quiet: idle, or signed in the last column. One rule for every column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowState {
     Idle,
@@ -43,8 +42,6 @@ pub struct RowView {
     /// What is doing in it now, and for how long, said after `meta` (`testing 16s`): the word in
     /// the primary tone (`atelier-board-calm`).
     pub doing: Option<Doing>,
-    /// In review, waiting to be signed off: its row offers it (`review and sign off ↵`).
-    pub to_sign: bool,
 }
 
 /// What a task's agents or commands are doing, as its card says it: `testing`, `running`,
@@ -118,35 +115,15 @@ pub fn columns(
                     [Some(task.id.as_str()), code.as_deref(), bell, age.as_deref()].into_iter().flatten().collect();
                 parts.join(" \u{b7} ")
             },
-            to_sign: to_sign(column),
             doing,
         });
     }
     columns
 }
 
-/// The tasks to review in `vault`, every board's, the one waiting longest first: what the status
-/// bar counts (`3 to review`), and where a click on it goes, one after another.
-pub fn to_review(vault: &crate::vault::Vault) -> Vec<TaskId> {
-    let mut waiting: Vec<(Option<SystemTime>, &TaskId)> = vault
-        .boards()
-        .flat_map(|board| board.tasks().filter(move |task| to_sign(board.column_of(task))))
-        .map(|task| (task.modified, &task.id))
-        .collect();
-    // Oldest first; a tie, or no time, by id.
-    waiting.sort();
-    waiting.into_iter().map(|(_, id)| id.clone()).collect()
-}
-
-/// The one after `current` among `tasks`, round to the first; the first from anywhere else.
-pub fn after<'a>(tasks: &'a [TaskId], current: Option<&TaskId>) -> Option<&'a TaskId> {
-    let at = current.and_then(|current| tasks.iter().position(|task| task == current));
-    tasks.get(at.map_or(0, |at| (at + 1) % tasks.len()))
-}
-
-/// Whether a task in `column` is to sign off: its card offers it, and an agent that finished it
-/// there says so away from the window (§9).
-pub fn to_sign(column: &str) -> bool {
+/// Whether a task in `column` waits for your review: an agent that finished it there says so away
+/// from the window (§7).
+pub fn in_review(column: &str) -> bool {
     column == "review"
 }
 
@@ -244,7 +221,7 @@ mod tests {
         assert_eq!(untitled.title, "untitled", "no heading: the id");
         assert_eq!(untitled.state, RowState::Idle, "in review, its dot is its agents', as any task's");
         assert_eq!(untitled.meta, "untitled \u{b7} 2d ago");
-        assert!(untitled.to_sign && !fix.to_sign, "in review, it is to sign off");
+        assert!(in_review("review") && !in_review("todo"));
         assert_eq!(row(3).state, RowState::Signed, "the last column");
     }
 
@@ -299,24 +276,6 @@ mod tests {
         let running = super::columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None);
         let quiet = running.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == "quiet").unwrap();
         assert_eq!(quiet.doing, doing("running", "1m"), "another command");
-    }
-
-    #[test]
-    fn the_tasks_to_review_are_every_board_s_the_longest_waiting_first() {
-        let (vault, _) = board(&[
-            ("boards/a/new.md", "---\nstatus: review\n---\n", 5),
-            ("boards/b/old.md", "---\nstatus: review\n---\n", 90),
-            ("boards/b/doing.md", "---\nstatus: in-progress\n---\n", 200),
-            ("boards/b/middle.md", "---\nstatus: review\n---\n", 30),
-        ]);
-        let id = |s: &str| TaskId::parse(s).unwrap();
-        let tasks = to_review(&vault);
-        assert_eq!(tasks, [id("old"), id("middle"), id("new")]);
-        assert_eq!(after(&tasks, None), Some(&id("old")));
-        assert_eq!(after(&tasks, Some(&id("old"))), Some(&id("middle")));
-        assert_eq!(after(&tasks, Some(&id("new"))), Some(&id("old")), "round to the first");
-        assert_eq!(after(&tasks, Some(&id("doing"))), Some(&id("old")), "from elsewhere: the first");
-        assert_eq!(after(&[], None), None);
     }
 
     #[test]

@@ -23,7 +23,7 @@ Atelier is a fast, native desktop workspace for developers running coding agents
 - **CLI:** `atl` (free on the dev machine; `at` is avoided, it's an existing Unix command).
 - **Vocabulary stays plain:** boards, tasks, panes. The brand carries the theme; nouns are not themed.
 - **Direction:** a craft studio. Dieter Rams, "less, but better", Swiss grid. Draft lines: "The master composes. The atelier paints. You sign." / "Your atelier."
-- **Flattery lives in the product:** possessive copy ("your atelier"), and a **sign-off** moment when a task is completed.
+- **Flattery lives in the product:** possessive copy ("your atelier"), and a **sign-off** moment when a task is completed (since the revamp, moving it on: §9).
 - **Logotype:** the word `atelier`, lowercase, JetBrains Mono. No mark in the UI.
 - **App icon:** "Grille", a dark body with a 5 × 5 speaker grille whose top-right hole is a lens, lit lime. The icon never changes with agents' state (David, 4 December 2026); an icon that does is in `docs/ideas.md`. The files and their grid live in `crates/app/icon/` (see its README).
 - Visual system: see §16.
@@ -134,7 +134,7 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 | Several repos | one per repo, side by side | the task folder |
 
 - **Why one task can span repos** (rather than one task per repo): most multi-repo work is one change (an endpoint in `api` used in `web`), and the agent needs both at once to keep them consistent.
-- **PRs are a sign-off hook** (David, 4 December 2026): the last column's hooks run once per repo, in its worktree on `task/<id>`, so a board that wants one PR per repo says so in `board.yml` (`git push -u origin HEAD`, then `gh pr create --title "$TASK_ID" --body "$(atl task section Implementation)"`, or `glab`, or a draft, or none). Atelier neither opens, tracks nor waits on PRs, and a merge never moves a card (§7).
+- **PRs are a done hook** (David, 4 December 2026): the last column's hooks run once per repo, in its worktree on `task/<id>`, so a board that wants one PR per repo says so in `board.yml` (`git push -u origin HEAD`, then `gh pr create --title "$TASK_ID" --body "$(atl task section Implementation)"`, or `glab`, or a draft, or none). Atelier neither opens, tracks nor waits on PRs, and a merge never moves a card (§7).
 - The branch `task/<id>` links code to its task. A `Task-Id:` trailer on code commits is the team's to add, in a hook or its own git config; Atelier writes nothing into your repositories' config.
 - Lifecycle hooks (§11) run **once per repo**.
 - **Remote URL → local clone:** a small per-machine config. If a repo isn't known, Atelier asks once or offers to clone it.
@@ -147,10 +147,10 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ### Window
-- **Title bar:** sidebar toggle, `+` (new task), then a breadcrumb: `board / view ▾ · 9 tasks` on a board, `board / task title` in a space or at sign-off.
+- **Title bar:** sidebar toggle, `+` (new task), then a breadcrumb: `board / view ▾ · 9 tasks` on a board, `board / task title` in a space.
 - **A click on the task's title renames it** there, as for a tab, a column or a vault: the title becomes a field, all of it selected; Return or clicking away keeps it, Escape leaves it, and the keyboard goes back where it was. Nothing advertises it (no hover, no underline): you click a title to rename it. The new title shows at once and is written off the UI thread to the file's `# ` heading, one line; one that cannot be written comes back and the status bar says why. Only the title changes, never the id (§3). A press that moves more than a few pixels drags the window, as the rest of the title bar does (David, 5 December 2026).
 - **Sidebar:** the boards (projects), the current one highlighted. Each board shows **one dot per live agent** (lime working, blue waiting on you), so `monom-core ●●●●` reads at a glance. Settings icon at the bottom. ⌘B shows and hides it; ⌘1 to ⌘9 open the boards in sidebar order.
-- **Status bar:** left, the current vault's: `● 3 agents working · ● 4 waiting on you` (blue part is clickable). Right, in a space or at sign-off: the branch and its state (`task/drag-cards · 12m`, `task/pane-layout · 4 ahead of main`). Sync notes appear here too (§12).
+- **Status bar:** left, the current vault's: `● 3 agents working · ● 4 waiting on you` (blue part is clickable). Right, in a space: the branch and its state (`task/drag-cards · 12m`, `task/pane-layout · 4 ahead of main`). Sync notes appear here too (§12).
 - **⇧⌘U jumps to the next task waiting on you**, from anywhere: its space opens with the waiting pane focused. Pressed again, the next one, longest waiting first.
 - **⌘[ and ⌘] go back and forward** through where you have been (boards and spaces), like a browser. From a space you just opened, back is its board.
 
@@ -159,7 +159,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - **Column menu:** Rename, Sort by (updated ▸), Collapse, Hide, **When a task lands here** (its hooks, e.g. "2 hooks"), Delete column.
 - As built (M5.4, `docs/plans/column-menu.md`): the `···` opens it under itself, its right edge on the column's. **Rename** makes the name a field in the header, as for a tab or a vault (Return or clicking away keeps it, Escape leaves it); the new name shows at once, and is written off the UI thread where the name is: the `status:` line of each task in the column, then `board.yml`'s `columns:` and its key under `hooks.on_status`, each one line, surgically (a board on the defaults gets its `columns:` written). A task file that cannot be written stops it and the ones done are put back exactly, so a column is never half renamed; the name comes back and the status bar says why. A name the board has, or none, is refused. **Delete column** is for an empty column (one with tasks says how many, dimmed) and never the last, where tasks are done; its hooks go with it (git keeps them). The status bar says what was done (`renamed in-progress to doing, with its 2 tasks`, `deleted column qa and its hook`). Where the mockup has **When a task lands here** (`2 hooks`), the menu says **Edit board.yml…** with the column's hook count, and the window shows the board's file in Atelier's own editor (the file reader), as opening a task shows its space (David, 4 December 2026): `board / board.yml` in the breadcrumb, ⌘S saves, ⌘W or ⌘[ goes back (⌘W asks first with changes not saved, as in a space), ⌘] opens it again, and a window left there opens there. A board on the defaults gets its columns written first. The board follows the file as it is saved. Hooks are the file's, edited by hand (§11). Sort by, Collapse and Hide are not shown yet: they wait on calls, Collapse and Hide on a drawing (the plan).
 - **A task row:** state dot, title, assignee avatar on the right, then one grey meta line: `<id> · <latest activity> · <age>`. Examples: `shortcuts · by pi · 2m ago`, `drag-cards · 2 agents, 1 needs permission · 12m`, `task-store · cargo test · 4m`, `pane-layout · +184 −22 · done 6m ago`, `pty-resize · signed 2d ago`.
-- A task in review shows a blue **"review and sign off ↵"** link. As built (M3.8): the link and ↵ on the task selected open its sign-off; a click elsewhere on its row still opens its space.
+- ~~A task in review shows a blue "review and sign off ↵" link~~: gone with the sign-off (§9, revamp item 3); ↵ on any task opens its space.
 - Signed tasks go quiet: grey title.
 - Drag and drop between columns.
 - **Right-click a task row** for its menu, drawn like the column menu: **Open**, **Move to ▸** (the board's columns, its own marked), a hairline, **Delete task**. Moving writes the `status:` line, as a drag does.
@@ -252,8 +252,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Open / delete the selected task | ↵ / ⌘⌫ |
   | Move task left / right (the selected one, else under the pointer) | ⌥← / ⌥→ |
   | New view (on a board) | ⌘F |
-  | Sign off | ⌘↵ |
-  | Send back | ⇧⌘↵ |
+  | Show the task's changes (in a space) | ⇧⌘G |
   | **panes** | |
   | Split right / down | ⌘D / ⇧⌘D |
   | Close tab (its pane with the last) | ⌘W |
@@ -304,7 +303,7 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 
 - **Lime only where an agent is working. Blue only where you can act.** Coral for failure, danger and destructive actions.
 - Agents report their state through **`atl status working | waiting | done`**, called from their own hooks (§6, Settings → Agents). `TASK_ID` in the pane's env tells `atl` which task.
-- **A dot never moves a card.** `done` (Claude Code's `Stop`, which fires after every turn) turns the dot blue and nothing else. Moving a task to review is explicit (§9).
+- **A dot never moves a card.** `done` (Claude Code's `Stop`, which fires after every turn) turns the dot blue and nothing else. Moving a task to review is explicit (§9, §11).
 - **Blue is an agent stuck on you** (David, 5 December 2026, with `atelier-board-calm`; it replaces "blue is unread" below): only an agent asking a question or a permission is blue, until you answer, and counts in `waiting on you` and ⇧⌘U. A turn over lights no dot: its banner tells you away from the window, and until you have seen it its card says `done` and its age. Seen is kept as below, for the banner and the card's words.
 - ~~**Blue is unread.**~~ (as it was) A turn over is blue until you have seen it: its pane shown in the space on screen, the window active. Seen, the agent goes quiet, like a message read: its pane header keeps the hollow ring and says `done`, and nothing else shows it (no row dot, no sidebar dot, not in the status bar's count, not ⇧⌘U's). A turn that ends while you watch is seen as it ends. An agent stuck on you (a question, a permission) stays blue until you answer, seen or not. Its next turn over is unread again. A resumed agent comes back quiet if its last turn was seen (the space file keeps `seen`), else blue.
 - **One rule for every task, in every column:** a row's dot is its agents' (lime working, blue stuck on you), else quiet (the hollow ring; solid grey in the last column). A task in review is not blue for being there; its link is what offers the sign-off. A pane with an agent never lists the agent's own program (`pi --session ...`) as its task's running command.
@@ -315,13 +314,13 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 - As built (M3.2): every pane gets `ATELIER_PANE`, so `atl status` in it names its pane; it never exits non-zero (a hook that exits 2 blocks Claude Code), says what is wrong on stderr, and waits at most 200 ms on a stuck app. A report for a pane not open is refused, and a pane that closes takes its agent with it, so no dot outlives what lit it. A task is lime while any of its agents works, else blue while any waits; its meta line says `thinking`, `needs you`, `done`, or `2 agents, 1 needs you`, then how long ago (the mockup's "needs permission" waits for the hook's own words, M3.3). A command running in a pane (shell integration) is in its header and its task's row, `cargo test · 4m`, `quiet 1m` after a minute without output; on the row, an agent waiting on you is said first. The sidebar shows a dot per agent (at most 8), working first; the status bar's blue half and ⇧⌘U go to the task waiting longest, its waiting pane focused. Breathing dots hold still when macOS reduces motion.
 
 ### Away from the window (`atelier-notifications`)
-- Native macOS banners, never a window of ours, and **only for what waits on you**: an agent needs permission (Open task), asks a question (Answer), is ready to sign off (Review), or a sign-off hook failed (Open task). Working, done or idle never notify. Amended (David, 4 December 2026): an agent whose turn is over and that you have not seen notifies in any column (`pi finished`, Open task), as blue is unread everywhere and the Dock badge counts it.
+- Native macOS banners, never a window of ours, and **only for what waits on you**: an agent needs permission (Open task), asks a question (Answer), or is ready for review (Review, which opens its space at its pane). Working, done or idle never notify. Amended (David, 4 December 2026): an agent whose turn is over and that you have not seen notifies in any column (`pi finished`, Open task), as blue is unread everywhere and the Dock badge counts it.
 - The title says what you need to do; the second line is `board · task`; the body is the agent's own words. One action, the one that opens the right place.
 - Grouped per task, so a busy task stacks instead of flooding; changes within 10 seconds merge into one banner; nothing while you are looking at that task in Atelier.
 - No sound by default; Settings › Notifications can turn on a soft one.
 - The Dock icon stays as it is; its badge counts what waits on you in the current vault, and can be turned off. Banners come only from the current vault (§4 Several vaults).
 - Plan and blockers: `docs/plans/notifications.md`.
-- As built (M5.6, `core::notify`, through GPUI's notifications, no new crate): one banner per task, its most urgent: a sign-off a hook stopped (`Sign-off stopped`, `cargo test failed · nothing was pushed`), an agent asking permission (`Claude Code needs permission`, `Allow cargo test board::drag?`, the command it asked to run), a question (`pi has a question`, its own words), a task an agent finished into review that you have not seen (`Ready to sign off`, `Claude Code finished · +184 −22`), an agent's turn over elsewhere that you have not seen (`pi finished`, `its turn is over · +3`). Its tag is the task, so a task's banner replaces itself rather than stacking; its changes post at most once in 10 s, the latest words; it is taken down once nothing waits there or you look at the task (its space or sign-off on screen, the window in front), and never told again for the same wait. Its one button, or a click on it, brings the window forward on the pane that waits, or the sign-off. GPUI has no subtitle, so `board · task` is the body's first line. Only the shown vault's; switching takes the other's down. The Dock's badge is the status bar's blue count, nothing at none. Needs the app opened as a bundle (`cargo xtask bundle`, `docs/plans/dev-bundle.md`); the bare binary posts nothing. Not yet: the badge's off switch and the soft sound (Settings › Notifications, not drawn), and macOS's thread grouping.
+- As built (M5.6, `core::notify`, through GPUI's notifications, no new crate): one banner per task, its most urgent: an agent asking permission (`Claude Code needs permission`, `Allow cargo test board::drag?`, the command it asked to run), a question (`pi has a question`, its own words), a task an agent finished into review that you have not seen (`Ready for review`, `Claude Code finished · +184 −22`), an agent's turn over elsewhere that you have not seen (`pi finished`, `its turn is over · +3`). Its tag is the task, so a task's banner replaces itself rather than stacking; its changes post at most once in 10 s, the latest words; it is taken down once nothing waits there or you look at the task (its space or sign-off on screen, the window in front), and never told again for the same wait. Its one button, or a click on it, brings the window forward on the pane that waits, or the sign-off. GPUI has no subtitle, so `board · task` is the body's first line. Only the shown vault's; switching takes the other's down. The Dock's badge is the status bar's blue count, nothing at none. Needs the app opened as a bundle (`cargo xtask bundle`, `docs/plans/dev-bundle.md`); the bare binary posts nothing. Not yet: the badge's off switch and the soft sound (Settings › Notifications, not drawn), and macOS's thread grouping.
 
 ---
 
@@ -342,32 +341,15 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 
 ---
 
-## 9. Sign-off: Decided
+## 9. Review: Decided
 
-The product's key moment. When an agent finishes the task, it moves it to **review** through MCP `update_task`, passing its summary (written to `## Work log`); you can also drag it there. Its row offers "review and sign off ↵". Its dot follows the one rule of every task (§7): the agent that moved it there is blue until you have seen its turn, then quiet; the link stays until you sign. Atelier never has to prompt for the summary.
+Atelier gives building blocks, not a process (David, 5 December 2026; `docs/plans/simplify-revamp.md`). The sign-off screen is gone (revamp item 3): review is made of what every task already has, its file (`## Spec`, and the agent's `## Implementation`, §3), its diff, its column's hooks, and moving it on.
 
-### The screen (`atelier-sign-off`)
-- As redrawn (David, 5 December 2026, M5.8; built): the commands' section is **checks** (a failure's counts in coral); each changed file is its folder in the secondary tone and its name in the primary, then its counts, `image` for a picture and `binary` for another file git cannot count; a hook is numbered with its name (`1 · merge into main`, from `name` in `board.yml`) and its command under it in the secondary tone, or its command alone when it has no name; the footer is Sign off and Send back alone, no sentence. A file row (a click, or ↑ ↓ then ↵) opens its diff, `all files` every file.
-- **The diff** (M5.8, `atelier-diff-all`, `-file`, `-split`, `-palette`; built): a place in the window, `<board> / <task> / changes`, and `/ <file>` for one file; esc goes back to the sign-off, past each file shown, ⌘[ steps back one. At the left the files: `changes · 2 commits`, `all files` and its counts, each file by name with its counts (`image`, `binary`), the one shown on the selected grey, then `unified | split` and the keys (↑ ↓ file, n p next change, s unified or split, esc back). At the right each file is a card: its header (folder, name, `3 of 5` when alone, counts), then its lines, unified (old and new numbers, `+` / `−`, added on `#191B22`, removed on `#141519` in `#767985`) or split (old beside new, a change's removals beside its additions, the shorter side hatched); unchanged lines before, between and after hunks fold into `··· 57 unchanged lines`, a click showing them from the file as it is now. What a file cannot show it says (`an image: not shown`, `binary: not shown`, `too many lines changed to show here` past 20,000, a rename alone). New files never added are wholly added. Read off the UI thread, followed as the task's code moves, only the rows in view laid out. Unified or split is kept per Mac (`.atelier/changes.json`). On a sign-off, commands (⇧⌘P) offer `Show changes · all files` and, as you type, `changed in this task`. Not yet: the card's header sticking as it scrolls, the sidebar hiding in split, the change within a line.
-- Header: `● Ready to sign off · review · Claude Opus 5.5 finished 6m ago`.
-- Left column:
-  - **summary:** the agent's summary of what was done (goes into `## Work log`).
-  - **decisions:** the task's decisions (the last one can still be in progress, greyed).
-  - **work log:** the key commands with their results (`cargo test · ok · 41 passed`), then `48 commands · 2 agents · 1h 12m · open log`.
-- Right column:
-  - **changes:** `task/pane-layout · 4 commits`, files with `+/−`, total, **open diff**.
-  - **on sign off · from board.yml:** the hooks, numbered in the order they'll run (`cargo test`, `gh pr create --fill`, `git worktree remove`).
-- Actions: **Sign off** (⌘↵, the one solid blue button) and **Send back** (⇧⌘↵). Under them: "Signing moves the task to done, runs the hooks in order and writes the summary and key commands to pane-layout.md."
-
-### When a hook fails (`atelier-sign-off-failed`)
-- Hooks run in order and **stop at the first failure**. Nothing after it runs, **nothing is pushed**, the task stays in review.
-- Header: `Sign-off stopped: cargo test failed · still in review · nothing was pushed` (coral).
-- The failed hook shows `failed · exit 101 · 6.2s` and the tail of its output; the next ones say `not run`.
-- Actions flip: **Send back** becomes the default (⌘↵), then **Retry hooks**, then **Sign off without hooks**.
-
-**Signing off is the push button** for code: the `done` hooks push and open the PRs.
-
-As built (M3.8, `docs/plans/sign-off.md`): sign-off is a place of its own (`board / task title`; ⌘[ goes back; a relaunch reopens it). The header names who finished by harness (models once hooks report them) and how long ago, from the agent last heard in the task, else when its file last changed. The work log lists the distilled commands (§8) with their results and the whole log's counts; `open log` and `open diff` wait for their screens (M5.7, and M5.8 for the diff). Changes are each worktree's since its branch left the repo's default branch (`origin/HEAD`, else `main`, else `master`), uncommitted work included and said; a task with no repo has none. The hooks are the board's last column's, else your defaults (`on sign off · from board.yml` or `from your defaults`), once per repo, run on a thread of their own, each row following as it goes. All passing, `## Commands` and the status are written in **one edit of the file**, so no crash lands between them; the window goes back to the board and says `signed off <id>`. **Retry hooks** runs again from the hook that failed, not the first: the ones before passed, and a push cannot run twice. **Send back** moves the task to the column before the one it is in (its hooks run as for any move) and opens its space at the pane of the agent that finished it. While the hooks run, the actions give way to `running the hooks in order`; leaving the screen does not stop them.
+- An agent that finishes moves its task to **review** (MCP `update_task`), or you drag it there. Its dot follows the one rule of every task (§7); away from the window, a banner says `Ready for review` and opens its space at the agent's pane.
+- **Moving a task on is the sign-off.** The last column is a column like the others: a task landing in it runs its hooks (§11), whoever moved it, in order, stopping at the first failure, which the status bar says. Until revamp item 6 (⌘↵, its confirmation, a failure keeping the task where it was), nothing asks first.
+- **Moving into done is the push button** for code: the `done` hooks merge, push and open the PRs.
+- **The diff** (M5.8, `atelier-diff-all`, `-file`, `-split`, `-palette`; built): a place in the window, `<board> / <task> / changes`, and `/ <file>` for one file; esc goes back to the task's space, past each file shown, ⌘[ steps back one. At the left the files: `changes · 2 commits`, `all files` and its counts, each file by name with its counts (`image`, `binary`), the one shown on the selected grey, then `unified | split` and the keys (↑ ↓ file, n p next change, s unified or split, esc back). At the right each file is a card: its header (folder, name, `3 of 5` when alone, counts), then its lines, unified (old and new numbers, `+` / `−`, added on `#191B22`, removed on `#141519` in `#767985`) or split (old beside new, a change's removals beside its additions, the shorter side hatched); unchanged lines before, between and after hunks fold into `··· 57 unchanged lines`, a click showing them from the file as it is now. What a file cannot show it says (`an image: not shown`, `binary: not shown`, `too many lines changed to show here` past 20,000, a rename alone). New files never added are wholly added. Read off the UI thread, followed as the task's code moves, only the rows in view laid out. Unified or split is kept per Mac (`.atelier/changes.json`). From a task's space, ⇧⌘G or `Show changes` among the commands (until revamp item 5 makes it a pane). Not yet: the card's header sticking as it scrolls, the sidebar hiding in split, the change within a line.
+- Removed with the screen (`atelier-sign-off`, `atelier-sign-off-failed`): Sign off (⌘↵) and Send back (⇧⌘↵), the board's `review and sign off ↵`, the status bar's `3 to review` (David: it says agents, not columns), and the `Sign-off stopped` banner. A window left on a sign-off reopens on its task's space.
 
 ---
 
@@ -402,13 +384,13 @@ Rules:
   hooks:
     on_status:
       in-progress: ["git worktree add …", "npm run dev"]
-      done: ["cargo test", "gh pr create --fill", "git worktree remove"]   # run in order at sign-off, stop at the first failure
+      done: ["cargo test", "gh pr create --fill", "git worktree remove"]   # run in order when a task lands here, stop at the first failure
   ```
 
-- As built (M3.7, `docs/plans/lifecycle-hooks.md`): a task entering a column runs that column's hooks, whoever moved it, in your login shell with the task's environment and `REPO`, once per repo in its worktree (made first, as opening the task makes it), hook by hook, stopping at the first failure, each stopped with all it started past 10 minutes (a hook is a command that finishes: a server belongs in a pane). Only the last 40 lines of a hook's output are kept. A failure is said in the status bar; passing hooks say nothing. The last column's hooks are sign-off's (§9): a move alone never runs them. A board that says nothing for a column uses the app's `hooks.yml` (Atelier's folder, by hand); `[]` says none. Not yet: hooks on opening or closing a task.
+- As built (M3.7, `docs/plans/lifecycle-hooks.md`): a task entering a column runs that column's hooks, whoever moved it, in your login shell with the task's environment and `REPO`, once per repo in its worktree (made first, as opening the task makes it), hook by hook, stopping at the first failure, each stopped with all it started past 10 minutes (a hook is a command that finishes: a server belongs in a pane). Only the last 40 lines of a hook's output are kept. A failure is said in the status bar; passing hooks say nothing. The last column's hooks run as any column's (§9, revamp item 3; until then only signing off ran them). A board that says nothing for a column uses the app's `hooks.yml` (Atelier's folder, by hand); `[]` says none. Not yet: hooks on opening or closing a task.
 
 - **No plugin system in v1.** The extension surface is **MCP + CLI (`atl`) + hooks**. Revisit a plugin API only after seeing what users build.
-- **The loop is Atelier's; the rest is hooks** (David, 4 December 2026). Atelier builds what the loop needs (agents working visibly, their dots, sign-off) and what a hook cannot do: a task's worktrees made before its panes open, the vault's commits and sync, the command log read from the terminal, the agents' states. Anything a team does its own way (opening PRs, a commit trailer, removing worktrees, posting to a chat, deploying) is a column's hook, one line of `board.yml`, never a feature. A hook runs to completion, so what lives on (a dev server) belongs in a pane. Every proposal asks first: the loop, or a hook?
+- **The loop is Atelier's; the rest is hooks** (David, 4 December 2026). Atelier builds what the loop needs (agents working visibly, their dots, moving a task on) and what a hook cannot do: a task's worktrees made before its panes open, the vault's commits and sync, the command log read from the terminal, the agents' states. Anything a team does its own way (opening PRs, a commit trailer, removing worktrees, posting to a chat, deploying) is a column's hook, one line of `board.yml`, never a feature. A hook runs to completion, so what lives on (a dev server) belongs in a pane. Every proposal asks first: the loop, or a hook?
 
 ---
 
@@ -416,7 +398,7 @@ Rules:
 
 ### Board data (the vault)
 - **The app owns git for boards** (not the MCP).
-- Auto-commits on meaningful events (status change, sign-off), **debounced**, with structured messages.
+- Auto-commits on meaningful events (status change), **debounced**, with structured messages.
 - Agent-originated edits get an agent author and a `Task-Id: <id>` trailer.
 - Background pull/push on an interval and on window focus. You never push or pull by hand.
 - ~~Custom git merge driver for frontmatter~~: waits for multiplayer (David, 4 December 2026). Atelier is a solo product that uses git with good defaults; working together is what git gives as a by-product. A clash keeps yours, said (below). The driver's plan (`docs/plans/merge-driver.md`) and the resolve sheet (`atelier-sync-resolve`) are kept for when multiplayer comes.
@@ -425,8 +407,8 @@ Rules:
 ### Code (worktrees)
 - Git happens in the terminal, where you or the agent commit as usual. Atelier **only reads it**: branch, ahead/behind, diff stats, on the card and in the status bar (per repo when a task has several).
 - Code commits carry `Task-Id:` trailers → traceability code ↔ task.
-- Pushing and opening the PR are the `done` hook's job at sign-off.
-- As built (M4.4): a task's card says what its worktrees changed since their branch left the default branch, summed, committed or not (`pane-layout · +184 −22 · done 6m ago`), nothing while they changed nothing; its space's status bar says each worktree's branch and how it stands (`task/drag-cards · 2 ahead · 1 behind main`, zeros left out; `api: ...` per repo when there are several). Read off the UI thread at launch, then again from file events, never polled: the work folder (an edit in a worktree) and each known clone's `.git` (a `task/<id>` branch moving reads that task; another ref or `packed-refs` moving, the base, reads them all), once the files have held still 0.5 s or 5 s into a burst (an agent's build). A clone linked meanwhile (a task's space finding or cloning its repo) is followed from then, by every open vault; a worktree git cannot read shows nothing on its card (sign-off says why).
+- Pushing and opening the PR are the `done` hook's job when a task lands in done.
+- As built (M4.4): a task's card says what its worktrees changed since their branch left the default branch, summed, committed or not (`pane-layout · +184 −22 · done 6m ago`), nothing while they changed nothing; its space's status bar says each worktree's branch and how it stands (`task/drag-cards · 2 ahead · 1 behind main`, zeros left out; `api: ...` per repo when there are several). Read off the UI thread at launch, then again from file events, never polled: the work folder (an edit in a worktree) and each known clone's `.git` (a `task/<id>` branch moving reads that task; another ref or `packed-refs` moving, the base, reads them all), once the files have held still 0.5 s or 5 s into a burst (an agent's build). A clone linked meanwhile (a task's space finding or cloning its repo) is followed from then, by every open vault; a worktree git cannot read shows nothing on its card (its diff says why).
 
 ### In the interface: no git panel
 - **"The sync you don't see is the good sync."** The status bar speaks only when something is off (`atelier-sync-states`):
@@ -530,7 +512,7 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (signed dot), `
 - Coral is for failure, danger and destructive actions (David, 4 December 2026): what failed, and a menu item that removes or deletes (Delete task, Delete column, Remove from Atelier…), whose title turns coral under the pointer. Text and dots, never fills.
 - A hairline before a box. Space before a hairline.
 - Spacing in 4 · 8 · 16 · 24 · 32 · 48.
-- One solid blue button per screen, its main action: **Sign off**, the new task sheet's **Create and open**, the delete dialog's **Stop agents and delete** (David, M2.7).
+- One solid blue button per screen, its main action: the new task sheet's **Create and open**, the delete dialog's **Stop agents and delete** (David, M2.7).
 - Selected text is washed in `#2A2B32`, a neutral grey: blue stays for what you can act on.
 
 ### Terminal
@@ -588,14 +570,14 @@ Refined into one-conversation TDD milestones in `docs/plans/execution-plan.md`, 
 
 ## 18. Screens still to design
 
-Drawn so far: board (+ app, column and views menus, new view, the vault switcher, adding and removing a vault), space (+ a long run, `atelier-space-run`), new task, go to, search, commands, sign-off (+ failed), sync states, task states, notifications, settings (agents, shortcuts, theme), first run, type and colour.
+Drawn so far: board (+ app, column and views menus, new view, the vault switcher, adding and removing a vault), space (+ a long run, `atelier-space-run`), new task, go to, search, commands, sync states, task states, notifications, settings (agents, shortcuts, theme), first run, type and colour.
 
 Still to draw:
 1. **Board settings** (Settings → Boards): `board.yml`, columns and their hooks.
 2. **New board** (the sidebar's way to add one).
 3. **Markdown preview** (only the edit · preview icons exist).
-4. **The full work log** ("open log" at sign-off).
-5. **The diff** ("open diff" at sign-off). The brief (David, 4 December 2026; M5.8): a view of its own, read only (no staging, reverting or committing: not a git panel, §6), side by side against where the task's branch left the default branch, committed, uncommitted and untracked work alike. Two scopes: every file the task changed, their list beside, or one file. Like the file reader it lives two ways: a tab in a space, following the worktree live as an agent works, and a place from sign-off (`board / task title / changes`, ⌘[ back to it), where `open diff` opens every file, a file's row that file, and a key opens it (not ⌘D, split right). To draw: the two sides and how a removal lines up with what replaced it, the change inside a line, the file list, a window too narrow for two sides (one column then), a long line, a large or generated file (a lockfile) folded, a binary or renamed file, and the tones of added and removed lines (§16 keeps lime for agents and coral for failure).
+4. ~~**The full work log**~~: gone with the work log (revamp item 3).
+5. **The diff** (from a task's space, ⇧⌘G). The brief (David, 4 December 2026; M5.8): a view of its own, read only (no staging, reverting or committing: not a git panel, §6), side by side against where the task's branch left the default branch, committed, uncommitted and untracked work alike. Two scopes: every file the task changed, their list beside, or one file. Like the file reader it lives two ways: a tab in a space, following the worktree live as an agent works, and a place from sign-off (`board / task title / changes`, ⌘[ back to it), where `open diff` opens every file, a file's row that file, and a key opens it (not ⌘D, split right). To draw: the two sides and how a removal lines up with what replaced it, the change inside a line, the file list, a window too narrow for two sides (one column then), a long line, a large or generated file (a lockfile) folded, a binary or renamed file, and the tones of added and removed lines (§16 keeps lime for agents and coral for failure).
 6. **Empty board**, and **no agents connected**.
 7. ~~**Away from the window:** the macOS notification and Dock badge when an agent starts waiting.~~ Drawn: `atelier-notifications` (§7).
 8. **Settings → General.**
@@ -605,7 +587,7 @@ Still to draw:
 12. **The file reader** (§6 Space, ⌘-click). Drawn and built (M2.6): `atelier-file-reader`; editable since tabs (M1.8, `atelier-tabs`). Quitting never loses an edit not saved (David, 4 December 2026): it is kept as a draft per Mac (`drafts/` in Atelier's folder: your text and what the file held under it) and comes back, unsaved, the next time the file opens, as a space's tabs do at launch; a file changed meanwhile is said as an agent's change under your edit is. ⌘W twice still lets it go. The brief as it was: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).
 13. **The task menu** (§6 Board, right-click), and the confirmation when deleting a task with live agents. The column menu is the pattern. Drawn: `atelier-task-menu`, `atelier-task-delete`, `atelier-task-delete-failed`; built (M2.7, `docs/plans/task-menu.md`), with a selected task on the board.
 14. **Tabs in a pane** (§6 Space): the strip with two or more tabs, each with its dot, name and close; the focused tab; a tab being dragged and where it would land. With one tab it stays the pane header of `atelier-space`.
-15. ~~**A task's PRs**~~: not needed (David, 4 December 2026): PRs are a sign-off hook, never shown by Atelier (§5, §11).
+15. ~~**A task's PRs**~~: not needed (David, 4 December 2026): PRs are a done hook, never shown by Atelier (§5, §11).
 
 ---
 
@@ -644,8 +626,8 @@ All in this folder. Each HTML file has a matching PNG in `screenshots/`. The HTM
 | `atelier-task-menu` | a task row's right-click menu |
 | `atelier-task-delete` | deleting a task with live agents |
 | `atelier-task-delete-failed` | a delete that could not finish |
-| `atelier-sign-off` | ready to sign off |
-| `atelier-sign-off-failed` | sign-off stopped by a failing hook |
+| ~~`atelier-sign-off`~~ | removed (revamp item 3) |
+| ~~`atelier-sign-off-failed`~~ | removed (revamp item 3) |
 | `atelier-sync-states` | the status bar's six sync states |
 | `atelier-task-states` | the four dots |
 | `atelier-notifications` | macOS banners for what waits on you, light and dark, and their rules |

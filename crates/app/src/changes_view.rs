@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use atelier_core::diff::{self, FileDiff, Item, Kind, Line, Row, SplitRow};
-use atelier_core::signoff;
 use atelier_core::task::TaskId;
 use gpui::prelude::*;
 use gpui::{
@@ -223,7 +222,7 @@ impl ChangesView {
                 .id(SharedString::from(selector.clone()))
                 .debug_selector(move || selector)
                 .flex()
-                .gap(px(layout::SIGN_OFF_KV_GAP))
+                .gap(px(layout::KV_GAP))
                 .py(px(layout::MENU_ITEM_PAD.0))
                 .px(px(layout::MENU_ITEM_PAD.1))
                 .rounded(px(layout::RADIUS))
@@ -241,7 +240,7 @@ impl ChangesView {
         )
         .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Show(None))));
         let files = self.files().iter().enumerate().map(|(at, file)| {
-            let (_, name) = signoff::file_parts(&file.shown);
+            let (_, name) = atelier_core::changes::file_parts(&file.shown);
             let shown = file.shown.clone();
             let on = self.only.as_deref() == Some(file.shown.as_str());
             entry(format!("changes-file-{at}"), name.to_string(), counts(&file.diff), on)
@@ -251,7 +250,7 @@ impl ChangesView {
             div()
                 .id(selector)
                 .debug_selector(move || selector.into())
-                .py(px(layout::SIGN_OFF_KV_PAD))
+                .py(px(layout::KV_PAD))
                 .px(px(layout::MENU_ITEM_PAD.1))
                 .rounded(px(layout::RADIUS))
                 .cursor_pointer()
@@ -271,11 +270,11 @@ impl ChangesView {
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(layout::SIGN_OFF_KV_PAD))
+            .gap(px(layout::KV_PAD))
             .text_size(px(text::META))
             .child(
                 div()
-                    .mb(px(layout::SIGN_OFF_LABEL_GAP))
+                    .mb(px(layout::SECTION_LABEL_GAP))
                     .pb(px(layout::COLUMN_HEADER_PAD_BOTTOM))
                     .border_b(px(layout::HAIRLINE))
                     .border_color(colour::HAIRLINE)
@@ -283,7 +282,7 @@ impl ChangesView {
                     .child(format!("changes \u{b7} {}", atelier_core::words::count(commits, "commit"))),
             )
             .child(all)
-            .child(div().h(px(layout::SIGN_OFF_KV_PAD)))
+            .child(div().h(px(layout::KV_PAD)))
             .children(files)
             .child(
                 div()
@@ -295,11 +294,11 @@ impl ChangesView {
             )
             .child(
                 div()
-                    .mt(px(layout::SIGN_OFF_LABEL_GAP))
+                    .mt(px(layout::SECTION_LABEL_GAP))
                     .px(px(layout::MENU_ITEM_PAD.1))
                     .flex()
                     .flex_col()
-                    .gap(px(layout::SIGN_OFF_KV_PAD))
+                    .gap(px(layout::KV_PAD))
                     .text_color(colour::TEXT_SECONDARY)
                     .children(keys.into_iter().map(|key| div().child(key))),
             )
@@ -307,7 +306,7 @@ impl ChangesView {
                 self.loaded
                     .as_ref()
                     .and_then(|loaded| loaded.trouble.clone())
-                    .map(|trouble| div().mt(px(layout::SIGN_OFF_LABEL_GAP)).text_color(colour::FAILED).child(trouble)),
+                    .map(|trouble| div().mt(px(layout::SECTION_LABEL_GAP)).text_color(colour::FAILED).child(trouble)),
             )
             .into_any_element()
     }
@@ -348,7 +347,7 @@ impl Render for ChangesView {
             .files()
             .iter()
             .map(|file| {
-                let (folder, name) = signoff::file_parts(&file.shown);
+                let (folder, name) = atelier_core::changes::file_parts(&file.shown);
                 (folder.to_string(), name.to_string(), counts(&file.diff))
             })
             .collect();
@@ -402,7 +401,7 @@ fn item(drawn: &Drawn, ix: usize) -> AnyElement {
                 .px(px(layout::DIFF_HEADER_PAD_X))
                 .flex()
                 .items_center()
-                .gap(px(layout::SIGN_OFF_KV_GAP))
+                .gap(px(layout::KV_GAP))
                 .bg(colour::SHEET)
                 .border(px(layout::HAIRLINE))
                 .border_color(colour::HAIRLINE)
@@ -432,7 +431,7 @@ fn item(drawn: &Drawn, ix: usize) -> AnyElement {
             let selector = format!("diff-fold-{ix}");
             body(
                 div()
-                    .h(px(layout::DIFF_LINE_HEIGHT + 2. * layout::SIGN_OFF_KV_PAD))
+                    .h(px(layout::DIFF_LINE_HEIGHT + 2. * layout::KV_PAD))
                     .pl(px(layout::DIFF_FOLD_INSET))
                     .flex()
                     .items_center()
@@ -489,7 +488,7 @@ fn number(at: Option<u32>) -> gpui::Div {
     div()
         .w(px(layout::DIFF_NUMBER_WIDTH))
         .flex_none()
-        .pr(px(layout::SIGN_OFF_KV_GAP - 4.))
+        .pr(px(layout::KV_GAP - 4.))
         .flex()
         .justify_end()
         .text_color(colour::QUIET)
@@ -514,4 +513,23 @@ fn side(line: &Line, numbers: &[Option<u32>]) -> gpui::Div {
         .children(numbers.iter().map(|at| number(*at)))
         .child(div().w(px(layout::DIFF_SIGN_WIDTH)).flex_none().text_color(colour::TEXT).child(sign))
         .child(div().min_w_0().flex_1().truncate().child(SharedString::from(text)))
+}
+
+/// A changed file's path as the changes view shows it: its repo's name in front among several.
+pub fn shown_path(repo: Option<&str>, path: &str) -> String {
+    match repo {
+        Some(repo) => format!("{}/{path}", repo.rsplit('/').next().unwrap_or(repo)),
+        None => path.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_shown_by_its_path_its_repo_in_front_among_several() {
+        assert_eq!(shown_path(None, "src/a.rs"), "src/a.rs");
+        assert_eq!(shown_path(Some("github.com/org/api"), "src/a.rs"), "api/src/a.rs");
+    }
 }

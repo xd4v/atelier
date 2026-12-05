@@ -1,6 +1,8 @@
 # Sign-off (M3.8): plan
 
-- **Status:** built (M3.8), as decisions.md §8 and §9 say under "As built". David took every
+- **Status:** removed by the simplify revamp, item 3 (5 December 2026; `simplify-revamp.md`):
+  review is the task file, its diff, its column's hooks and moving it on (decisions.md §9). Kept
+  for the history of what was built (M3.8), as decisions.md §8 and §9 said under "As built". David took every
   recommendation below (12-04); `open log` and `open diff` wait for their screens (§18, M5.7 and M5.8).
   One change in building: signing writes `## Commands` and the status in one edit of the file,
   not two, so no crash can land between them.
