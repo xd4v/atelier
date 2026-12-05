@@ -2773,6 +2773,7 @@ mod tests {
             base: Some("main".into()),
             files: Vec::new(),
             trouble: None,
+            listed: 0,
         });
         let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
