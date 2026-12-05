@@ -219,8 +219,9 @@ impl Render for FirstRun {
                     .text_size(px(text::META))
                     .text_color(colour::TEXT_SECONDARY)
                     .child(
-                        "Boards are folders of markdown files, versioned with git. Choose where they live. \
-                         You can move the vault later.",
+                        "A vault is a folder of boards, and every task is a markdown file in it, versioned \
+                         with git. Start with one; add more from the sidebar later, one per client or side \
+                         of your life.",
                     ),
             );
         let fresh = div()

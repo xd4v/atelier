@@ -1,7 +1,7 @@
 # The simplify revamp
 
 - **Status:** in progress, one checklist item per commit, each stopped for David's review.
-  Items 1 to 9 built (5 December 2026).
+  Items 1 to 10 built (5 December 2026).
 - **Source:** David's handover of 5 December 2026, kept below as given (em dashes made colons).
   Its screens are the reference for spacing, type and colour; their HTML is not ported.
 - **Mockups:** the handover's HTML was drawn over an older copy of some of `mockups/` (its vault
@@ -33,7 +33,7 @@
 7. [x] Check results in app state, on cards and in the diff pane; a review card's summary.
 8. [x] `done` replaces `signed`; `failed` added.
 9. [x] The task file's preview (⌘E in it), ⇧⌘E for the task file, the `+` gone. Kept as built (David): the boxed strip, a plain header for one tab, ⌘O for a file, no split button. Dropped for now: the commands palette's "new pane" and "arrange" groups.
-10. [ ] Multiple vaults as drawn.
+10. [x] Multiple vaults as drawn: the menu, Open a folder and Clone a vault, Go to's other vaults, first run's words. Kept: ⌃⌘1–9 (⌃1–9 picks a tab), the switcher's dot.
 11. [ ] Views removed.
 12. [ ] Settings › Boards, and the shortcut changes.
 
