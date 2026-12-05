@@ -4,6 +4,7 @@ mod add_vault;
 mod agents_model;
 mod assets;
 mod board;
+mod changes_view;
 mod chrome;
 mod code_model;
 mod delete_sheet;

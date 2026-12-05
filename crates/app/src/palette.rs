@@ -26,6 +26,9 @@ use crate::vault_model::VaultModel;
 
 gpui::actions!(palette, [Up, Down, Run, Close]);
 
+/// The command that shows a sign-off's changes, every file.
+const SHOW_CHANGES: &str = "Show changes \u{b7} all files";
+
 /// Which list it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -39,6 +42,16 @@ pub enum Mode {
 pub enum Choice {
     Go(Place),
     Run(Command),
+    /// The task's changes on screen: one file (as the changes view shows it), or every file.
+    Changes(Option<String>),
+}
+
+/// What a sign-off's task changed, offered among the commands (`atelier-diff-palette`): its
+/// counts in all, and each file as it is shown, by name, with its counts.
+#[derive(Clone, Debug, Default)]
+pub struct TaskChanges {
+    pub counts: String,
+    pub files: Vec<(String, String, String)>,
 }
 
 pub enum PaletteEvent {
@@ -70,6 +83,7 @@ enum Source {
     },
     Commands {
         scopes: Vec<Scope>,
+        changes: Option<TaskChanges>,
     },
     /// The vault's tasks once read (off the UI thread, as it opens), and what is being searched:
     /// a newer phrase drops the search before it.
@@ -98,8 +112,13 @@ impl Palette {
     }
 
     /// Commands: what works where the focus was (`scopes`, innermost first).
-    pub fn commands(scopes: Vec<Scope>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Palette::new(Mode::Commands, Source::Commands { scopes }, "Run a command", window, cx)
+    pub fn commands(
+        scopes: Vec<Scope>,
+        changes: Option<TaskChanges>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Palette::new(Mode::Commands, Source::Commands { scopes, changes }, "Run a command", window, cx)
     }
 
     /// Search (⇧⌘F): every task, by what is written in it.
@@ -206,19 +225,51 @@ impl Palette {
                     })
                     .collect()
             }
-            Source::Commands { scopes } => {
+            Source::Commands { scopes, changes } => {
                 let named = keymap::named(scopes);
-                let items: Vec<Item> = fuzzy::rank(&query, &named, |(_, name)| name)
-                    .into_iter()
-                    .map(|(command, name)| Item {
-                        choice: Choice::Run(*command),
-                        name: name.to_string(),
-                        detail: keymap::shown(*command),
+                let mut items: Vec<Item> = Vec::new();
+                // On a sign-off: its changes, first when asked for (`atelier-diff-palette`).
+                let show = SHOW_CHANGES;
+                let asked = query.trim().is_empty() || fuzzy::score(&query, show).is_some();
+                if let Some(changes) = changes.as_ref().filter(|_| asked) {
+                    items.push(Item {
+                        choice: Choice::Changes(None),
+                        name: show.into(),
+                        detail: changes.counts.clone(),
                         dot: None,
                         lines: Vec::new(),
-                    })
-                    .collect();
-                if items.is_empty() { Vec::new() } else { vec![Group { title: "commands", items }] }
+                    });
+                }
+                items.extend(fuzzy::rank(&query, &named, |(_, name)| name).into_iter().map(|(command, name)| Item {
+                    choice: Choice::Run(*command),
+                    name: name.to_string(),
+                    detail: keymap::shown(*command),
+                    dot: None,
+                    lines: Vec::new(),
+                }));
+                let mut groups = Vec::new();
+                if !items.is_empty() {
+                    groups.push(Group { title: "commands", items });
+                }
+                // Its files: those whose name is typed, or all of them when its changes are.
+                if let Some(changes) = changes.as_ref() {
+                    let files: Vec<Item> = changes
+                        .files
+                        .iter()
+                        .filter(|(_, name, _)| asked || fuzzy::score(&query, name).is_some())
+                        .map(|(shown, name, words)| Item {
+                            choice: Choice::Changes(Some(shown.clone())),
+                            name: name.clone(),
+                            detail: words.clone(),
+                            dot: None,
+                            lines: Vec::new(),
+                        })
+                        .collect();
+                    if !files.is_empty() && !query.trim().is_empty() {
+                        groups.push(Group { title: "changed in this task", items: files });
+                    }
+                }
+                groups
             }
             Source::Search { docs, searching, .. } => {
                 // Until the vault is read, nothing to search; then the latest phrase, off the UI

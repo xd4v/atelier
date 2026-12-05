@@ -117,6 +117,8 @@ pub struct Workspace {
     /// Boards' `board.yml`, each in Atelier's editor once opened (Edit board.yml…): kept while you
     /// are elsewhere, with what you have not saved.
     board_files: HashMap<String, Entity<ReaderView>>,
+    /// Tasks' changes, each once opened (`atelier-diff-all`): kept while you are elsewhere.
+    pub(crate) changes_views: HashMap<TaskId, (Entity<crate::changes_view::ChangesView>, Vec<Subscription>)>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -142,6 +144,10 @@ impl Workspace {
                 Some(board) => (Location::SignOff(task), Some(board)),
                 None => (first(), None),
             },
+            Some(Location::Changes(task, file)) => match board_of(&task) {
+                Some(board) => (Location::Changes(task, file), Some(board)),
+                None => (first(), None),
+            },
             Some(Location::Board(board)) if vault.board(&board).is_some() => (Location::Board(board), None),
             Some(Location::BoardFile(board)) if vault.board(&board).is_some() => {
                 (Location::BoardFile(board.clone()), Some(board))
@@ -150,7 +156,7 @@ impl Workspace {
         };
         let shown = match &place {
             Location::Board(board) | Location::BoardFile(board) => Some(board.clone()),
-            Location::Space(_) | Location::SignOff(_) => behind.clone(),
+            Location::Space(_) | Location::SignOff(_) | Location::Changes(..) => behind.clone(),
         };
         let board = cx.new(|cx| BoardView::new(model.clone(), shown, cx));
         let subscriptions = vec![
@@ -202,6 +208,7 @@ impl Workspace {
             recent: Vec::new(),
             sign_offs: HashMap::new(),
             board_files: HashMap::new(),
+            changes_views: HashMap::new(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -340,9 +347,16 @@ impl Workspace {
                     Location::Board(_) => vec![Scope::Board, Scope::App],
                     Location::Space(_) => vec![Scope::Terminal, Scope::Space, Scope::App],
                     Location::SignOff(_) => vec![Scope::SignOff, Scope::App],
-                    Location::BoardFile(_) => vec![Scope::App],
+                    Location::BoardFile(_) | Location::Changes(..) => vec![Scope::App],
                 };
-                cx.new(|cx| Palette::commands(scopes, window, cx))
+                // On a sign-off, its changes join the commands (`atelier-diff-palette`).
+                let changes = match self.current() {
+                    Location::SignOff(task) => {
+                        self.sign_offs.get(task).and_then(|(view, _)| view.read(cx).task_changes())
+                    }
+                    _ => None,
+                };
+                cx.new(|cx| Palette::commands(scopes, changes, window, cx))
             }
             Mode::Search => {
                 let model = self.model.clone();
@@ -377,6 +391,11 @@ impl Workspace {
             Choice::Go(Place::Task(task)) => self.open_task(&task, window, cx),
             Choice::Go(Place::Board(board)) => self.go(Location::Board(board), window, cx),
             Choice::Run(command) => window.dispatch_action(crate::command_action(command), cx),
+            Choice::Changes(file) => {
+                if let Some(task) = self.current().task().cloned() {
+                    self.open_changes(&task, file, window, cx);
+                }
+            }
         }
     }
 
@@ -751,6 +770,7 @@ impl Workspace {
             cx.subscribe_in(&view, window, move |workspace, _, event: &SignOffEvent, window, cx| match event {
                 SignOffEvent::Signed => workspace.signed(&signing, window, cx),
                 SignOffEvent::SendBack => workspace.send_back(&signing, window, cx),
+                SignOffEvent::Changes(file) => workspace.open_changes(&signing, file.clone(), window, cx),
             });
         window.focus(&view.focus_handle(cx), cx);
         self.sign_offs.insert(task, (view, subscription));
@@ -826,7 +846,7 @@ impl Workspace {
         let vault = self.model.read(cx).vault();
         let exists = |place: &Location| match place {
             Location::Board(board) | Location::BoardFile(board) => vault.board(board).is_some(),
-            Location::Space(task) | Location::SignOff(task) => vault.find(task).is_ok(),
+            Location::Space(task) | Location::SignOff(task) | Location::Changes(task, _) => vault.find(task).is_ok(),
         };
         let moved = if forward { self.history.forward(exists).is_some() } else { self.history.back(exists).is_some() };
         if moved {
@@ -950,6 +970,74 @@ impl Workspace {
             Some(atelier_core::notify::Stopped { task: task.clone(), said, since })
         });
         stopped.collect()
+    }
+
+    /// Opens `task`'s changes, `file` alone or every file (`atelier-diff-all`, `atelier-diff-file`).
+    pub fn open_changes(&mut self, task: &TaskId, file: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.read(cx).vault().find(task).is_ok() {
+            self.go(Location::Changes(task.clone(), file), window, cx);
+        }
+    }
+
+    /// What reading `task`'s changes needs, as a job for the background: its worktrees made where
+    /// they are not, as sign-off does, then each one's diff.
+    fn changes_load(
+        &self,
+        task: &TaskId,
+        cx: &App,
+    ) -> Option<impl FnOnce() -> crate::changes_view::Loaded + Send + 'static> {
+        let vault = self.model.read(cx).vault();
+        let (board, summary) = vault.find(task).ok()?;
+        let (board, repos) = (board.name().to_string(), summary.repos.clone());
+        let root = self.model.read(cx).root().to_path_buf();
+        let (machine, task) = (self.machine.clone(), task.clone());
+        Some(move || load_changes(&root, &machine, &board, &task, &repos))
+    }
+
+    /// Starts `task`'s changes view: read off the UI thread, followed as its code moves.
+    fn start_changes(&mut self, task: TaskId, file: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(load) = self.changes_load(&task, cx) else { return };
+        let view = cx.new(|cx| crate::changes_view::ChangesView::new(task.clone(), file, load, cx));
+        let root = self.model.read(cx).root().to_path_buf();
+        let mut subscriptions = vec![cx.subscribe_in(&view, window, {
+            let root = root.clone();
+            move |workspace, _, event: &crate::changes_view::ChangesEvent, window, cx| match event {
+                crate::changes_view::ChangesEvent::Show(file) => {
+                    let task = match workspace.current() {
+                        Location::Changes(task, _) => task.clone(),
+                        _ => return,
+                    };
+                    workspace.go(Location::Changes(task, file.clone()), window, cx);
+                }
+                crate::changes_view::ChangesEvent::Back => workspace.leave_changes(window, cx),
+                crate::changes_view::ChangesEvent::Split(split) => keep_split(&root, *split, cx),
+            }
+        })];
+        // Its code moving (a commit, an edit): read again.
+        if let Some(code) = crate::vaults::code(&root, cx) {
+            let following = task.clone();
+            subscriptions.push(cx.observe(&code, move |workspace, _, cx| {
+                let Some(load) = workspace.changes_load(&following, cx) else { return };
+                if let Some((view, _)) = workspace.changes_views.get(&following) {
+                    view.update(cx, |view, cx| view.reload(load, cx));
+                }
+            }));
+        }
+        self.changes_views.insert(task, (view, subscriptions));
+    }
+
+    /// Esc in a task's changes: back to where you came from (its sign-off), past each file shown.
+    fn leave_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while matches!(self.current(), Location::Changes(..)) {
+            let before = self.current().clone();
+            self.step(false, window, cx);
+            if *self.current() == before {
+                // Nothing behind (opened at launch): its task's board.
+                let board = self.board.read(cx).board().map(String::from).unwrap_or_default();
+                self.go(Location::Board(board), window, cx);
+                break;
+            }
+        }
     }
 
     /// The status bar's `3 to review`: the sign-off of the task waiting longest in review, and from
@@ -1127,6 +1215,19 @@ impl Workspace {
                     .or_insert_with(|| cx.new(|cx| ReaderView::new(path, "board.yml".into(), None, None, window, cx)));
                 window.focus(&reader.focus_handle(cx), cx);
             }
+            Location::Changes(task, file) => {
+                let board = self.model.read(cx).vault().board_of(&task).map(String::from);
+                if let Some(board) = board {
+                    self.board.update(cx, |view, cx| view.open(&board, cx));
+                }
+                match self.changes_views.get(&task) {
+                    Some((view, _)) => view.update(cx, |view, cx| view.show(file, cx)),
+                    None => self.start_changes(task.clone(), file, window, cx),
+                }
+                if let Some((view, _)) = self.changes_views.get(&task) {
+                    window.focus(&view.focus_handle(cx), cx);
+                }
+            }
             Location::Space(task) => {
                 self.remember(&task, cx);
                 // Seen: its bell is said no more.
@@ -1229,6 +1330,64 @@ impl Workspace {
 }
 
 /// What a column renamed says: `renamed in-progress to doing, with its 2 tasks`.
+/// A task's changes, read: its worktrees made where they are not, each one's diff, its commits, and
+/// whether you left the view split (`.atelier/changes.json`, this Mac's own). Git: off the UI thread.
+fn load_changes(
+    root: &Path,
+    machine: &Machine,
+    board: &str,
+    task: &TaskId,
+    repos: &[String],
+) -> crate::changes_view::Loaded {
+    let (plan, _, _) = task_folder::make(root, machine, board, task, repos);
+    let several = plan.worktrees.len() > 1;
+    let (mut files, mut commits, mut trouble) = (Vec::new(), 0, None);
+    for worktree in plan.worktrees.iter().filter(|worktree| worktree.path.exists()) {
+        let repo = worktree.repo.rsplit('/').next().unwrap_or(&worktree.repo).to_string();
+        match atelier_core::diff::read(&worktree.path, atelier_core::diff::MAX_LINES) {
+            Ok(diffs) => files.extend(diffs.into_iter().map(|diff| crate::changes_view::Changed {
+                worktree: worktree.path.clone(),
+                shown: crate::sign_off::shown_path(several.then_some(worktree.repo.as_str()), &diff.path),
+                diff,
+            })),
+            Err(why) => trouble = Some(format!("{repo}: {why}")),
+        }
+        commits += atelier_core::changes::read(&worktree.path).map_or(0, |changes| changes.commits);
+    }
+    if plan.worktrees.is_empty() {
+        trouble = Some("this task works in no repo: there is no code to compare".into());
+    }
+    let kept = std::fs::read_to_string(root.join(atelier_core::state::STATE_DIR).join(CHANGES_STATE)).ok();
+    let split = kept
+        .and_then(|text| atelier_core::json::Json::parse(&text).ok())
+        .is_some_and(|json| matches!(json.get("split"), Some(atelier_core::json::Json::Bool(true))));
+    crate::changes_view::Loaded { commits, files, trouble, split }
+}
+
+/// Where this Mac keeps how you left a task's changes, in the vault's own state.
+const CHANGES_STATE: &str = "changes.json";
+
+/// Keeps whether the changes view is split, for next time, off the UI thread; one that cannot be
+/// written is said.
+fn keep_split(root: &Path, split: bool, cx: &mut Context<Workspace>) {
+    let root = root.to_path_buf();
+    let writing = cx.background_executor().spawn(async move {
+        let text = atelier_core::json::Json::object([("split", atelier_core::json::Json::Bool(split))]).to_string();
+        let path = atelier_core::state::prepare(&root, Path::new(CHANGES_STATE))?;
+        atelier_core::fs::write_atomic(&path, text.as_bytes())
+    });
+    cx.spawn(async move |workspace, cx| {
+        if let Err(e) = writing.await {
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.note =
+                    Some(Note::Done { said: "unified or split not kept".into(), failed: Some(e.to_string()) });
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
 fn renamed_words(from: &str, to: &str, tasks: usize) -> String {
     match tasks {
         0 => format!("renamed {from} to {to}"),
@@ -1333,6 +1492,7 @@ impl Render for Workspace {
         let screen = match self.current() {
             Location::Space(task) => self.spaces.get(task).cloned().map(|space| space.into_any_element()),
             Location::SignOff(task) => self.sign_offs.get(task).map(|(view, _)| view.clone().into_any_element()),
+            Location::Changes(task, _) => self.changes_views.get(task).map(|(view, _)| view.clone().into_any_element()),
             // In the window as a space's one pane: its ⌘S and ⌘W, a space's keys.
             Location::BoardFile(board) => self.board_files.get(board).map(|reader| {
                 let (saving, closing) = (reader.clone(), reader.clone());
@@ -1817,6 +1977,143 @@ mod tests {
         assert_eq!(PathBuf::from(&env["TASK_FILE"]), vault.0.join("boards/b/api-task.md"));
         assert_eq!(PathBuf::from(&env["ATELIER_VAULT"]), vault.0, "atl mcp acts on the pane's own vault");
         assert_eq!(workspace.read_with(cx, |w, _| w.folder(&task("api-task")).cloned()), Some(Folder::default()));
+    }
+
+    /// `api-task`'s worktree of `github.com/org/api`, made by hand, with a committed change to a
+    /// 40-line file (a fold before and after it) and a new file never added.
+    fn a_task_with_changes(vault: &TempDir) -> PathBuf {
+        let clone = known_clone(vault, "api");
+        let long: String = (1..=40).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(clone.join("long.txt"), &long).unwrap();
+        git(&clone, &["add", "."]);
+        git(&clone, &["commit", "-q", "-m", "long"]);
+        let worktree = root_work(vault).join("b/api-task/api");
+        std::fs::create_dir_all(worktree.parent().unwrap()).unwrap();
+        git(&clone, &["worktree", "add", "-q", "-b", "task/api-task", worktree.to_str().unwrap()]);
+        std::fs::write(worktree.join("long.txt"), long.replace("line 20\n", "line twenty\n")).unwrap();
+        git(&worktree, &["commit", "-q", "-am", "twenty"]);
+        std::fs::write(worktree.join("new.rs"), "fn new() {}\n").unwrap();
+        worktree
+    }
+
+    /// The task's changes view, once it has read them.
+    fn changes_shown(
+        workspace: &Entity<Workspace>,
+        cx: &mut VisualTestContext,
+    ) -> Entity<crate::changes_view::ChangesView> {
+        for _ in 0..300 {
+            settle(cx);
+            let view =
+                workspace.read_with(cx, |w, _| w.changes_views.get(&task("api-task")).map(|(view, _)| view.clone()));
+            if let Some(view) = view.filter(|view| view.read_with(cx, |view, _| view.is_loaded())) {
+                return view;
+            }
+        }
+        panic!("the changes never showed");
+    }
+
+    #[gpui::test]
+    fn a_task_s_changes_show_every_file_folded_and_a_fold_opens(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[(
+            "boards/b/api-task.md",
+            "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
+        )]);
+        a_task_with_changes(&vault);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        workspace.update_in(cx, |w, window, cx| w.go(Location::Changes(task("api-task"), None), window, cx));
+        let view = changes_shown(&workspace, cx);
+        assert!(
+            cx.debug_bounds("diff-header-0").is_some() && cx.debug_bounds("diff-header-1").is_some(),
+            "a card per file"
+        );
+        assert!(
+            cx.debug_bounds("changes-all").is_some() && cx.debug_bounds("changes-file-1").is_some(),
+            "the files at the left"
+        );
+        let before = view.read_with(cx, |view, _| view.item_count());
+        let fold = cx.debug_bounds("diff-fold-1").expect("long.txt's lines before its change, folded");
+        cx.simulate_click(fold.center(), gpui::Modifiers::default());
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                view.read_with(cx, |view, _| view.item_count()) > before
+            }),
+            "opened: its lines read from the file"
+        );
+    }
+
+    #[gpui::test]
+    fn a_file_alone_the_keys_and_unified_or_split_kept(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[(
+            "boards/b/api-task.md",
+            "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
+        )]);
+        a_task_with_changes(&vault);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::SignOff(task("api-task"))));
+        workspace.update_in(cx, |w, window, cx| w.go(Location::Changes(task("api-task"), None), window, cx));
+        changes_shown(&workspace, cx);
+        let file = cx.debug_bounds("changes-file-1").unwrap().center();
+        cx.simulate_click(file, gpui::Modifiers::default());
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Changes(task("api-task"), Some("new.rs".into())), "one file");
+        assert!(cx.debug_bounds("changes-of").is_some(), "2 of 2");
+        cx.simulate_keystrokes("up");
+        settle(cx);
+        assert_eq!(
+            here(&workspace, cx),
+            Location::Changes(task("api-task"), Some("long.txt".into())),
+            "↑: the file before"
+        );
+        cx.simulate_keystrokes("s");
+        settle(cx);
+        assert!(cx.debug_bounds("diff-pair-2").is_some(), "split: both sides, after its fold");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert_eq!(
+            here(&workspace, cx),
+            Location::SignOff(task("api-task")),
+            "esc: back to its sign-off, past each file"
+        );
+        // Split is kept for the next time, in this Mac's own state.
+        let kept = vault.0.join(".atelier/changes.json");
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                std::fs::read_to_string(&kept).is_ok_and(|text| text.contains("\"split\":true"))
+            }),
+            "kept: {:?}",
+            std::fs::read_to_string(&kept)
+        );
+    }
+
+    #[gpui::test]
+    fn commands_on_a_sign_off_offer_its_changes_every_file_or_one(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[(
+            "boards/b/api-task.md",
+            "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
+        )]);
+        a_task_with_changes(&vault);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::SignOff(task("api-task"))));
+        assert!((0..300).any(|_| {
+            settle(cx);
+            workspace.read_with(cx, |w, cx| w.sign_off(&task("api-task")).is_some_and(|view| view.read(cx).is_loaded()))
+        }));
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.simulate_input("changes");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Changes(task("api-task"), None), "Show changes · all files");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.simulate_input("new.rs");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert_eq!(
+            here(&workspace, cx),
+            Location::Changes(task("api-task"), Some("new.rs".into())),
+            "changed in this task"
+        );
     }
 
     #[gpui::test]

@@ -55,6 +55,12 @@ pub mod colour {
     /// A sheet over the board (`atelier-new-task`): a step above the ground. In that mockup, not
     /// in §16's list of greys.
     pub const SHEET: Rgba = hex(0x121318);
+    /// A task's changes (`atelier-diff-all`, `atelier-diff-split`): an added line's ground, a
+    /// removed line's ground and text, and a fold of unchanged lines.
+    pub const DIFF_ADDED: Rgba = hex(0x191B22);
+    pub const DIFF_REMOVED: Rgba = hex(0x141519);
+    pub const DIFF_REMOVED_TEXT: Rgba = hex(0x767985);
+    pub const DIFF_FOLD: Rgba = hex(0x111216);
     /// A pane's tab strip (`atelier-tabs`): a step below the ground, so the active tab, on the
     /// ground, joins its pane.
     pub const STRIP: Rgba = hex(0x0B0C0F);
@@ -192,6 +198,23 @@ pub mod layout {
     pub const COLUMN_LIST_PAD_TOP: f32 = S4;
     /// How far the selected row's grey reaches past its column on each side (`margin: 0 -8px`).
     pub const ROW_SELECTED_OUTSET: f32 = S8;
+    // A task's changes (`atelier-diff-all`, `-file`, `-split`).
+    /// The view's padding (top, sides), between its file list and its cards, the list's width.
+    pub const DIFF_PAD: (f32, f32) = (S32, S48);
+    pub const DIFF_GAP: f32 = 40.0;
+    pub const DIFF_LIST_WIDTH: f32 = 240.0;
+    /// A card: its header's height and side padding, its corners, the gap after it.
+    pub const DIFF_HEADER_HEIGHT: f32 = 36.0;
+    pub const DIFF_HEADER_PAD_X: f32 = S16;
+    pub const DIFF_RADIUS: f32 = 6.0;
+    pub const DIFF_CARD_GAP: f32 = S24;
+    /// A line: its height, its two numbers' columns, its `+` / `−` column; a fold's inset.
+    pub const DIFF_LINE_HEIGHT: f32 = 20.0;
+    pub const DIFF_NUMBER_WIDTH: f32 = 44.0;
+    pub const DIFF_SIGN_WIDTH: f32 = 20.0;
+    pub const DIFF_FOLD_INSET: f32 = 108.0;
+    /// The empty side of a split change: hatched, its stripes this wide and this far apart.
+    pub const DIFF_HATCH: (f32, f32) = (4.0, 8.0);
     /// The last column's cards shown before `27 more` (`atelier-board-calm`): it is quiet.
     pub const QUIET_COLUMN_SHOWN: usize = 8;
     /// Rows a list lays out beyond the visible ones, so a fast scroll never shows a gap.
@@ -559,6 +582,10 @@ mod tests {
             (BORDER, 0x2A2B32),
             (HOVER, 0x1A1B21),
             (SELECTED, 0x16171C),
+            (DIFF_ADDED, 0x191B22),
+            (DIFF_REMOVED, 0x141519),
+            (DIFF_REMOVED_TEXT, 0x767985),
+            (DIFF_FOLD, 0x111216),
         ];
         for (token, value) in golden {
             assert_eq!(token.a, 1.0);

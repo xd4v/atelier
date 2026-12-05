@@ -61,6 +61,8 @@ enum Phase {
 pub enum SignOffEvent {
     Signed,
     SendBack,
+    /// Its changes asked for: one file (by the path the changes view shows it by), or all.
+    Changes(Option<String>),
 }
 
 impl EventEmitter<SignOffEvent> for SignOffView {}
@@ -78,6 +80,8 @@ pub struct SignOffView {
     tail: Option<String>,
     phase: Phase,
     trouble: Option<String>,
+    /// The changed file ↵ opens the diff of, counted across repos.
+    selected_file: usize,
     focus: FocusHandle,
     _load: Option<Job<()>>,
     _run: Option<Job<()>>,
@@ -107,6 +111,7 @@ impl SignOffView {
             hooks: Vec::new(),
             tail: None,
             phase: Phase::Ready,
+            selected_file: 0,
             trouble: None,
             focus: cx.focus_handle(),
             _load: Some(job),
@@ -299,6 +304,43 @@ impl SignOffView {
         Some((signoff::stopped_words(&label, &outcome), *since))
     }
 
+    /// What the task changed, for the commands on its sign-off: its counts in all, and each file
+    /// as the changes view shows it, by name, with its counts. Nothing until read, or with none.
+    pub fn task_changes(&self) -> Option<crate::palette::TaskChanges> {
+        let loaded = self.loaded.as_ref()?;
+        let (mut added, mut removed, mut files) = (0, 0, Vec::new());
+        for (repo, changes) in &loaded.changes {
+            let Ok(changes) = changes else { continue };
+            let (a, r) = changes.totals();
+            (added, removed) = (added + a, removed + r);
+            for file in &changes.files {
+                let (_, name) = signoff::file_parts(&file.path);
+                files.push((shown_path(repo.as_deref(), &file.path), name.to_string(), signoff::file_words(file)));
+            }
+        }
+        (!files.is_empty())
+            .then(|| crate::palette::TaskChanges { counts: changes::counts_words(Some(added), Some(removed)), files })
+    }
+
+    /// ↑ / ↓ select a changed file, ↵ opens its diff.
+    fn key_down(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.number_of_modifiers() > 0 {
+            return;
+        }
+        let paths = self.loaded.as_ref().map(changed_paths).unwrap_or_default();
+        match event.keystroke.key.as_str() {
+            "up" => self.selected_file = self.selected_file.saturating_sub(1),
+            "down" => self.selected_file = (self.selected_file + 1).min(paths.len().saturating_sub(1)),
+            "enter" => match paths.get(self.selected_file) {
+                Some(path) => cx.emit(SignOffEvent::Changes(Some(path.clone()))),
+                None => return,
+            },
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     fn file_name(&self) -> String {
         self.file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
     }
@@ -357,19 +399,37 @@ impl SignOffView {
             .child(section("checks").children(commands).child(kv_quiet(loaded.counts.clone(), String::new())))
     }
 
-    fn right(&self, loaded: &Loaded) -> Div {
+    fn right(&self, loaded: &Loaded, cx: &mut Context<Self>) -> Div {
+        let mut counted = 0;
         let changes = loaded.changes.iter().map(|(repo, changes)| {
             let named = repo.as_ref().map(|repo| format!(" \u{b7} {repo}")).unwrap_or_default();
             match changes {
                 Ok(changes) => {
                     let commits = atelier_core::words::count(changes.commits, "commit");
                     let label = format!("changes{named} \u{b7} {} \u{b7} {commits}", changes.branch);
-                    // Its folder quiet, its name plain (`atelier-sign-off`).
+                    // Its folder quiet, its name plain (`atelier-sign-off`); a click, or ↵ on the
+                    // selected one, opens its diff.
+                    let first = counted;
+                    counted += changes.files.len();
                     let files = changes.files.iter().enumerate().map(|(at, file)| {
+                        let at = first + at;
                         let (folder, name) = signoff::file_parts(&file.path);
                         let selector = format!("sign-off-file-{at}");
+                        let shown = shown_path(repo.as_deref(), &file.path);
+                        let selected = at == self.selected_file;
                         div()
+                            .id(SharedString::from(selector.clone()))
                             .debug_selector(move || selector)
+                            .cursor_pointer()
+                            .px(px(layout::MENU_ITEM_PAD.1))
+                            .mx(px(-layout::MENU_ITEM_PAD.1))
+                            .rounded(px(layout::RADIUS))
+                            .when(selected, |row| row.bg(colour::SELECTED))
+                            .hover(|row| row.bg(colour::SELECTED))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.selected_file = at;
+                                cx.emit(SignOffEvent::Changes(Some(shown.clone())));
+                            }))
                             .flex()
                             .gap(px(layout::SIGN_OFF_KV_GAP))
                             .py(px(layout::SIGN_OFF_KV_PAD))
@@ -393,6 +453,14 @@ impl SignOffView {
                                     .text_color(colour::TEXT_SECONDARY)
                                     .child(signoff::file_words(file)),
                             )
+                            .when(selected, |row| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(colour::YOU)
+                                        .child(keymap::shown(Command::OpenSelected)),
+                                )
+                            })
                     });
                     let (added, removed) = changes.totals();
                     let count = if changes.files.len() == 1 {
@@ -405,7 +473,30 @@ impl SignOffView {
                         .children(
                             changes.uncommitted.then(|| kv_quiet("uncommitted".into(), "not committed yet".into())),
                         )
-                        .child(kv_quiet(count, changes::counts_words(Some(added), Some(removed))))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(layout::SIGN_OFF_KV_GAP))
+                                .py(px(layout::SIGN_OFF_KV_PAD))
+                                .text_size(px(text::META))
+                                .text_color(colour::TEXT_SECONDARY)
+                                .child(count)
+                                .child(
+                                    div()
+                                        .ml_auto()
+                                        .child(format!("{} \u{b7}", changes::counts_words(Some(added), Some(removed)))),
+                                )
+                                .child(
+                                    div()
+                                        .id("sign-off-all-files")
+                                        .debug_selector(|| "sign-off-all-files".into())
+                                        .text_color(colour::YOU)
+                                        .cursor_pointer()
+                                        .hover(|link| link.text_color(colour::YOU_HOVER))
+                                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SignOffEvent::Changes(None))))
+                                        .child("all files"),
+                                ),
+                        )
                 }
                 Err(why) => {
                     section(format!("changes{named}")).child(kv(why.clone(), String::new()).text_color(colour::FAILED))
@@ -528,6 +619,22 @@ fn column() -> Div {
 }
 
 /// A section: its label over a hairline (the mockups' `.lab`), its rows to add.
+/// A changed file's path as the changes view shows it: its repo's name in front among several.
+pub fn shown_path(repo: Option<&str>, path: &str) -> String {
+    match repo {
+        Some(repo) => format!("{}/{path}", repo.rsplit('/').next().unwrap_or(repo)),
+        None => path.to_string(),
+    }
+}
+
+/// Every changed file's shown path, in the screen's order, across repos.
+fn changed_paths(loaded: &Loaded) -> Vec<String> {
+    let files = loaded.changes.iter().filter_map(|(repo, changes)| Some((repo, changes.as_ref().ok()?)));
+    files
+        .flat_map(|(repo, changes)| changes.files.iter().map(move |file| shown_path(repo.as_deref(), &file.path)))
+        .collect()
+}
+
 fn section(label: impl Into<SharedString>) -> Div {
     let label: SharedString = label.into();
     // Found in tests by its first words: `section-checks`, `section-changes`.
@@ -620,7 +727,7 @@ impl Render for SignOffView {
                 .gap(px(layout::SIGN_OFF_COLUMN_GAP))
                 .max_w(px(layout::SIGN_OFF_MAX_WIDTH))
                 .child(self.left(loaded))
-                .child(self.right(loaded))
+                .child(self.right(loaded, cx))
         });
         let actions = self.loaded.is_some().then(|| self.actions(cx));
         let trouble = self.trouble.clone().map(|why| {
@@ -635,6 +742,7 @@ impl Render for SignOffView {
             .key_context(keymap::Scope::SignOff.context().unwrap_or_default())
             .track_focus(&self.focus)
             .on_action(cx.listener(|view, _: &SignOffMain, _, cx| view.main_action(cx)))
+            .on_key_down(cx.listener(Self::key_down))
             .on_action(cx.listener(|view, _: &SendBack, _, cx| {
                 if !matches!(view.phase, Phase::Running(..) | Phase::Writing) {
                     cx.emit(SignOffEvent::SendBack);
@@ -741,8 +849,23 @@ mod tests {
             files: vec![file("crates/app/src/new_task.rs", Some(12), Some(1)), file("screenshots/a.png", None, None)],
             uncommitted: false,
         };
-        let (_view, cx) = screen_with(cx, &dir, steps, vec![(None, Ok(changes))]);
+        let (view, cx) = screen_with(cx, &dir, steps, vec![(None, Ok(changes))]);
+        let said = signed(cx, &view);
         assert!(cx.debug_bounds("section-checks").is_some(), "checks, not work log");
+        // A file opens its diff: a click, or ↓ then ↵; `all files`, every file.
+        let row = cx.debug_bounds("sign-off-file-1").unwrap().center();
+        cx.simulate_click(row, gpui::Modifiers::default());
+        cx.simulate_keystrokes("up enter");
+        let all = cx.debug_bounds("sign-off-all-files").expect("all files").center();
+        cx.simulate_click(all, gpui::Modifiers::default());
+        assert_eq!(
+            *said.borrow(),
+            [
+                SignOffEvent::Changes(Some("screenshots/a.png".into())),
+                SignOffEvent::Changes(Some("crates/app/src/new_task.rs".into())),
+                SignOffEvent::Changes(None),
+            ]
+        );
         assert!(cx.debug_bounds("sign-off-file-0").is_some() && cx.debug_bounds("sign-off-file-1").is_some());
         assert!(cx.debug_bounds("sign-off-hook-cmd-0").is_some(), "a named hook: its command under it");
         assert!(cx.debug_bounds("sign-off-hook-cmd-1").is_none(), "unnamed: its command is its title");

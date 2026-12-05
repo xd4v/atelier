@@ -22,6 +22,8 @@ pub enum Location {
     SignOff(TaskId),
     /// A board's `board.yml`, edited in Atelier's own editor (§6 Board, Edit board.yml…).
     BoardFile(String),
+    /// A task's changes (`atelier-diff-all`), or one file of them (`atelier-diff-file`).
+    Changes(TaskId, Option<String>),
 }
 
 impl Location {
@@ -31,11 +33,11 @@ impl Location {
         !matches!(self, Location::Board(_))
     }
 
-    /// The task a space or a sign-off is of.
+    /// The task a space, a sign-off or a task's changes are of.
     pub fn task(&self) -> Option<&TaskId> {
         match self {
             Location::Board(_) | Location::BoardFile(_) => None,
-            Location::Space(task) | Location::SignOff(task) => Some(task),
+            Location::Space(task) | Location::SignOff(task) | Location::Changes(task, _) => Some(task),
         }
     }
 }
@@ -47,6 +49,10 @@ pub fn to_json(windows: &[Location]) -> Json {
         Location::Space(task) => Json::object([("space", Json::str(task.as_str()))]),
         Location::SignOff(task) => Json::object([("sign_off", Json::str(task.as_str()))]),
         Location::BoardFile(name) => Json::object([("board_file", Json::str(name))]),
+        Location::Changes(task, None) => Json::object([("changes", Json::str(task.as_str()))]),
+        Location::Changes(task, Some(file)) => {
+            Json::object([("changes", Json::str(task.as_str())), ("file", Json::str(file))])
+        }
     };
     Json::object([("schema", Json::Int(SCHEMA)), ("windows", Json::Array(windows.iter().map(entry).collect()))])
 }
@@ -70,7 +76,11 @@ pub fn from_json(json: &Json) -> Result<Vec<Location>, StateFileError> {
             return Some(Location::BoardFile(name));
         }
         let task = |key: &str| entry.get(key).and_then(Json::as_str).and_then(|id| TaskId::parse(id).ok());
-        task("space").map(Location::Space).or_else(|| task("sign_off").map(Location::SignOff))
+        let file = entry.get("file").and_then(Json::as_str).map(String::from);
+        task("space")
+            .map(Location::Space)
+            .or_else(|| task("sign_off").map(Location::SignOff))
+            .or_else(|| task("changes").map(|task| Location::Changes(task, file)))
     };
     Ok(json.get("windows").and_then(Json::as_array).unwrap_or_default().iter().filter_map(entry).collect())
 }
@@ -102,8 +112,10 @@ mod tests {
         vec![
             Location::Space(task.clone()),
             Location::Board("atelier".into()),
-            Location::SignOff(task),
+            Location::SignOff(task.clone()),
             Location::BoardFile("atelier".into()),
+            Location::Changes(task.clone(), None),
+            Location::Changes(task, Some("crates/app/src/workspace.rs".into())),
         ]
     }
 
@@ -112,7 +124,7 @@ mod tests {
         let text = to_json(&sample()).to_string();
         assert_eq!(
             text,
-            r#"{"schema":1,"windows":[{"space":"fix-auth"},{"board":"atelier"},{"sign_off":"fix-auth"},{"board_file":"atelier"}]}"#
+            r#"{"schema":1,"windows":[{"space":"fix-auth"},{"board":"atelier"},{"sign_off":"fix-auth"},{"board_file":"atelier"},{"changes":"fix-auth"},{"changes":"fix-auth","file":"crates/app/src/workspace.rs"}]}"#
         );
         assert_eq!(from_json(&Json::parse(&text).unwrap()).unwrap(), sample());
     }
