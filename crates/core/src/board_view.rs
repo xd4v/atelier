@@ -79,6 +79,7 @@ pub fn columns(
     for task in tasks {
         let column = board.column_of(task);
         let index = names.iter().position(|name| name == column).unwrap_or(0);
+        let reviewing = board.config().layout_of(column) == Some(crate::space::Preset::Review);
         // Its agents first: they are live. Without, the column says.
         let working = agents.of_task(&task.id);
         let state = state(working.lit(), index == last);
@@ -133,7 +134,8 @@ pub fn columns(
             },
             doing,
             failed_check,
-            summary: task.summary.clone().filter(|_| in_review(column)),
+            // In the column laid out for review, whatever its name.
+            summary: task.summary.clone().filter(|_| reviewing),
         });
     }
     columns
@@ -330,6 +332,20 @@ mod tests {
             ("failed \u{b7} 2m ago", Some("\u{d7} cargo test failed"))
         );
         assert_eq!(row("early").summary, None, "only in review");
+        // Review is the column laid out for it, whatever its name.
+        let (renamed, now) = board(&[
+            ("boards/b/board.yml", "columns: [todo, qa]\nlayouts:\n  qa: review\n", 0),
+            ("boards/b/passed.md", &format!("---\nstatus: qa\n---\n# Passed\n\n{implementation}"), 6),
+        ]);
+        let columns = super::columns(
+            renamed.board("b").unwrap(),
+            now,
+            &BTreeSet::new(),
+            &Agents::default(),
+            &|_| None,
+            &|_, _| None,
+        );
+        assert_eq!(columns[1].rows[0].summary.as_deref(), Some("Pane layout saves on every change."));
     }
 
     #[test]
