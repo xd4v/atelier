@@ -533,8 +533,15 @@ impl Vault {
         }
         for board in self.boards.values() {
             let columns = &board.config.columns;
-            for (line, why) in &board.config.bad_hooks {
+            for (line, why) in board.config.bad_hooks.iter().chain(&board.config.bad_layouts) {
                 add(config_path(&board.name), format!("line {line}: {why}"));
+            }
+            let laid = board.config.layouts.iter().flatten().map(|(column, _)| column);
+            for column in laid.filter(|column| !columns.contains(column)) {
+                add(
+                    config_path(&board.name),
+                    format!("a layout for `{column}` is never used: `{column}` is not a column of this board"),
+                );
             }
             for (key, line) in &board.config.unknown_hooks {
                 add(
@@ -896,6 +903,15 @@ mod tests {
         let vault = Vault::from_raw([("boards/b/board.yml", named)]);
         let said: Vec<String> = vault.problems().into_iter().map(|problem| problem.message).collect();
         assert_eq!(said, ["line 5: a hook named `push` has no `cmd` to run"]);
+        let laid = "columns: [todo, review]\nlayouts:\n  review: big\n  qa: review\n";
+        let vault = Vault::from_raw([("boards/b/board.yml", laid)]);
+        let said: Vec<String> = vault.problems().into_iter().map(|problem| problem.message).collect();
+        assert_eq!(
+            said,
+            ["line 3: `big` is no layout: review, agent-task or none; a layout for `qa` is never used: `qa` is not a \
+              column of this board"],
+            "a file's problems, said together"
+        );
     }
 
     #[test]

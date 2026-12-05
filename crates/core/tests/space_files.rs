@@ -25,7 +25,7 @@ fn sample() -> SavedSpace {
         right,
         SavedPane { cwd: Some("/work/api".into()), agent: None, task_file: false, file: None, diff: false },
     );
-    SavedSpace { layout, panes }
+    SavedSpace { layout, panes, arrange: None }
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn every_pane_reopens_in_a_folder_that_is_there() {
     );
     panes.insert(second, SavedPane { cwd: Some(gone), agent: None, task_file: false, file: None, diff: false });
     panes.insert(third, SavedPane { file: Some(api.join("notes.md")), ..SavedPane::default() });
-    space_file::save(&vault.0, &task(), &SavedSpace { layout: layout.clone(), panes }).unwrap();
+    space_file::save(&vault.0, &task(), &SavedSpace { layout: layout.clone(), panes, arrange: None }).unwrap();
     let reopened = space_file::load_to_reopen(&vault.0, &task(), fallback).unwrap();
     assert_eq!(reopened.layout, layout);
     let cwd = |pane| reopened.panes[&pane].cwd.clone();
@@ -87,4 +87,20 @@ fn a_damaged_file_is_an_error_not_an_empty_space() {
     let vault = TempDir::new();
     vault.file(".atelier/spaces/fix-auth.json", "{\"schema\":1,");
     assert!(matches!(space_file::load(&vault.0, &task()), Err(StateFileError::Json(_))));
+}
+
+#[test]
+fn a_task_landing_in_a_column_with_a_layout_arranges_its_space_when_it_next_opens() {
+    use atelier_core::space::Preset;
+    let vault = TempDir::new();
+    // Never opened: a fresh space, to be arranged.
+    space_file::arrange_on_open(&vault.0, &task(), Preset::Review).unwrap();
+    let saved = space_file::load(&vault.0, &task()).unwrap().expect("written");
+    assert_eq!(saved.arrange, Some(Preset::Review));
+    assert_eq!(saved.layout, space_file::fresh().layout, "as it would first open");
+    // Opened before: its layout and panes kept, the arrangement asked.
+    space_file::save(&vault.0, &task(), &sample()).unwrap();
+    space_file::arrange_on_open(&vault.0, &task(), Preset::AgentTask).unwrap();
+    let saved = space_file::load(&vault.0, &task()).unwrap().unwrap();
+    assert_eq!((saved.layout, saved.arrange), (sample().layout, Some(Preset::AgentTask)));
 }

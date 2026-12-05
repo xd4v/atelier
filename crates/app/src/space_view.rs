@@ -728,7 +728,7 @@ impl SpaceView {
                     )
                 })
                 .collect();
-            let saved = SavedSpace { layout, panes };
+            let saved = SavedSpace { layout, panes, arrange: None };
             space_file::save(&store.vault, &store.task, &saved).map_err(|e| e.to_string())?;
             *written = number;
             Ok(())
@@ -2604,7 +2604,7 @@ mod tests {
     #[gpui::test]
     fn the_menu_opens_the_task_file_as_a_tab_or_goes_to_it(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
-        let empty = SavedSpace { layout: Layout::default(), panes: Default::default() };
+        let empty = SavedSpace { layout: Layout::default(), panes: Default::default(), arrange: None };
         space_file::save(&vault.0, &task(), &empty).unwrap();
         let (space, cx) = saved_space(cx, &vault.0, &vault.0);
         all_installed(cx);
@@ -2714,7 +2714,7 @@ mod tests {
         let (shell, file) = (layout.new_tab(), layout.new_tab());
         layout.focus(shell);
         let panes = [(file, SavedPane { task_file: true, ..SavedPane::default() })].into();
-        space_file::save(&vault.0, &task(), &SavedSpace { layout, panes }).unwrap();
+        space_file::save(&vault.0, &task(), &SavedSpace { layout, panes, arrange: None }).unwrap();
         let (space, cx) = saved_space(cx, &vault.0, &vault.0);
         assert_eq!(strips(&space, cx), [vec![0, shell.0, file.0]]);
         assert_eq!(focused(&space, cx), shell.0, "showing the tab it showed");
@@ -2801,7 +2801,7 @@ mod tests {
         let mut layout = Layout::default();
         let right = layout.split(Axis::Row);
         let panes = [(right, SavedPane { diff: true, ..SavedPane::default() })].into();
-        space_file::save(&vault.0, &task(), &SavedSpace { layout, panes }).unwrap();
+        space_file::save(&vault.0, &task(), &SavedSpace { layout, panes, arrange: None }).unwrap();
         let program = with_keymap(cx);
         let store = Store { vault: vault.0.clone(), task: task() };
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
@@ -2998,8 +2998,12 @@ mod tests {
     fn an_agent_whose_program_ends_in_the_last_pane_goes_dark(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         // A space of one pane: when its program ends, the pane stays, saying how.
-        space_file::save(&vault.0, &task(), &SavedSpace { layout: Layout::default(), panes: Default::default() })
-            .unwrap();
+        space_file::save(
+            &vault.0,
+            &task(),
+            &SavedSpace { layout: Layout::default(), panes: Default::default(), arrange: None },
+        )
+        .unwrap();
         with_keymap(cx);
         let program = Some(("/bin/sh".to_string(), vec!["-c".into(), "sleep 0.3".into()]));
         let store = Store { vault: vault.0.clone(), task: task() };
@@ -3093,7 +3097,7 @@ mod tests {
             seen,
         };
         let pane = SavedPane { agent: Some(agent), ..SavedPane::default() };
-        let saved = SavedSpace { layout: Layout::default(), panes: [(PaneId(0), pane)].into() };
+        let saved = SavedSpace { layout: Layout::default(), panes: [(PaneId(0), pane)].into(), arrange: None };
         space_file::save(&vault.0, &task(), &saved).unwrap();
         let program = with_keymap(cx);
         let store = Store { vault: vault.0.clone(), task: task() };
@@ -3150,7 +3154,7 @@ mod tests {
         let mut layout = Layout::default();
         let file = layout.new_tab();
         let panes = [(file, SavedPane { task_file: true, ..SavedPane::default() })].into();
-        space_file::save(&vault.0, &task(), &SavedSpace { layout, panes }).unwrap();
+        space_file::save(&vault.0, &task(), &SavedSpace { layout, panes, arrange: None }).unwrap();
         with_keymap(cx);
         let script = "printf '\\033]133;C;cmdline_url=cargo%%20test\\007'; sleep 5";
         let program = Some(("/bin/sh".to_string(), vec!["-c".into(), script.into()]));
@@ -3646,7 +3650,7 @@ mod tests {
             right,
             SavedPane { cwd: Some(api.clone()), agent: None, task_file: false, file: None, diff: false },
         );
-        let saved = SavedSpace { layout: layout.clone(), panes };
+        let saved = SavedSpace { layout: layout.clone(), panes, arrange: None };
         space_file::save(&vault.0, &task(), &saved).unwrap();
 
         let (space, cx) = saved_space(cx, &vault.0, &vault.0);

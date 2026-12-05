@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use crate::space::Preset;
 use crate::task::EditError;
 use crate::task::frontmatter::{self, Value};
 use crate::text::{line_ending, lines_from, splice};
@@ -19,6 +20,10 @@ pub struct BoardConfig {
     /// Hooks that cannot run (a `name` with no `cmd`), each with its line and why: said, the
     /// others kept.
     pub bad_hooks: Vec<(usize, String)>,
+    /// Each column's layout as `layouts:` says it (`None`: none); not said at all, the defaults.
+    pub layouts: Option<Vec<(String, Option<Preset>)>>,
+    /// Layouts named that are none, each with its line and why: said, read as none.
+    pub bad_layouts: Vec<(usize, String)>,
 }
 
 impl Default for BoardConfig {
@@ -29,11 +34,33 @@ impl Default for BoardConfig {
             on_status: Vec::new(),
             unknown_hooks: Vec::new(),
             bad_hooks: Vec::new(),
+            layouts: None,
+            bad_layouts: Vec::new(),
         }
     }
 }
 
 impl BoardConfig {
+    /// The layout a task landing in `column` is arranged in, if any: as `layouts:` says, or, for a
+    /// board that says nothing, `review` for its `review` column.
+    pub fn layout_of(&self, column: &str) -> Option<Preset> {
+        match &self.layouts {
+            Some(layouts) => layouts.iter().find(|(named, _)| named == column).and_then(|(_, layout)| *layout),
+            None => (column == "review").then_some(Preset::Review),
+        }
+    }
+
+    /// Every column's layout as `layouts:` would write it: as said, or the defaults.
+    fn layouts_said(&self) -> Vec<(String, Option<Preset>)> {
+        match &self.layouts {
+            Some(layouts) => layouts.clone(),
+            None => {
+                let review = self.columns.iter().find(|column| *column == "review");
+                review.map(|column| (column.clone(), Some(Preset::Review))).into_iter().collect()
+            }
+        }
+    }
+
     /// The last column: where a task is done, its dot quiet (§7, §9).
     pub fn done(&self) -> Option<&str> {
         self.columns.last().map(String::as_str)
@@ -91,6 +118,24 @@ impl BoardConfig {
                     }
                 }
                 ("hooks", _) => return Err(error(entry.line, "`hooks` holds keys like `on_status`")),
+                ("layouts", Node::Map(columns)) => {
+                    let mut layouts = Vec::new();
+                    for column in columns {
+                        let layout = match column.value {
+                            Node::Text(name) if name.is_empty() || name == "none" => None,
+                            Node::Text(name) => Preset::parse(&name).or_else(|| {
+                                let why = format!("`{name}` is no layout: review, agent-task or none");
+                                config.bad_layouts.push((column.line, why));
+                                None
+                            }),
+                            _ => return Err(error(column.line, "a column's layout is one name, like `review`")),
+                        };
+                        layouts.push((column.key, layout));
+                    }
+                    config.layouts = Some(layouts);
+                }
+                ("layouts", Node::Text(text)) if text.is_empty() => config.layouts = Some(Vec::new()),
+                ("layouts", _) => return Err(error(entry.line, "`layouts` maps a column to its layout")),
                 _ => {}
             }
         }
@@ -145,22 +190,101 @@ pub fn rename_column(raw: &str, from: &str, to: &str) -> Result<String, EditErro
     let columns: Vec<String> = config.columns.iter().map(renamed).collect();
     let mut text = with_columns(raw, &columns)?;
     if let Some(status) = statuses(&text)?.into_iter().find(|status| status.key == from) {
-        let line = lines_from(&text, status.span.start).next().expect("an entry has its key line");
-        let indent = line.content.len() - line.content.trim_start().len();
-        let written = &line.content[indent..];
-        // The key as written: plain, or in quotes; anything else is left to a hand in board.yml.
-        let length = [from.to_string(), format!("\"{from}\""), format!("'{from}'")]
-            .into_iter()
-            .find(|key| written.starts_with(key.as_str()) && written[key.len()..].starts_with(':'))
-            .map(|key| key.len())
-            .ok_or_else(|| {
-                EditError::Invalid(format!("the hooks of `{from}` are written in a way Atelier does not edit"))
-            })?;
-        let key = line.start + indent;
-        text = splice(&text, key..key + length, &frontmatter::scalar_text(to, false));
+        text = rename_key(&text, &status, from, to, "hooks")?;
+    }
+    let top = yaml::parse_block(&numbered(&text)).map_err(|e| invalid(&e))?;
+    if let Some(layout) = under(&top, "layouts").into_iter().find(|entry| entry.key == from) {
+        text = rename_key(&text, &layout, from, to, "layout")?;
     }
     let on_status = config.on_status.iter().map(|(status, hooks)| (renamed(status), hooks.clone())).collect();
-    verified(text, &BoardConfig { columns, on_status, ..config.clone() })
+    let layouts = config
+        .layouts
+        .as_ref()
+        .map(|layouts| layouts.iter().map(|(column, layout)| (renamed(column), *layout)).collect::<Vec<_>>());
+    let text = verified(text, &BoardConfig { columns, on_status, layouts, ..config.clone() })?;
+    // A board on the defaults renaming its `review`: its layout said, so it keeps it.
+    match (&config.layouts, config.layout_of(from)) {
+        (None, Some(layout)) => set_layout(&text, to, Some(layout)),
+        _ => Ok(text),
+    }
+}
+
+/// `text` with the key of `entry` (`from`, plain or in quotes) written `to`; one written any other
+/// way is left to a hand in board.yml.
+fn rename_key(text: &str, entry: &Entry, from: &str, to: &str, what: &str) -> Result<String, EditError> {
+    let line = lines_from(text, entry.span.start).next().expect("an entry has its key line");
+    let indent = line.content.len() - line.content.trim_start().len();
+    let written = &line.content[indent..];
+    let length = [from.to_string(), format!("\"{from}\""), format!("'{from}'")]
+        .into_iter()
+        .find(|key| written.starts_with(key.as_str()) && written[key.len()..].starts_with(':'))
+        .map(|key| key.len())
+        .ok_or_else(|| {
+            EditError::Invalid(format!("the {what} of `{from}` is written in a way Atelier does not edit"))
+        })?;
+    let key = line.start + indent;
+    Ok(splice(text, key..key + length, &frontmatter::scalar_text(to, false)))
+}
+
+/// `raw` (a `board.yml`) with `column`'s layout set to `layout` (`None`: none), in its line under
+/// `layouts:`, or a line added there; a board that says none gets `layouts:` with the defaults it
+/// had, so they stay.
+pub fn set_layout(raw: &str, column: &str, layout: Option<Preset>) -> Result<String, EditError> {
+    let config = read(raw)?;
+    known(&config, column)?;
+    let mut layouts = config.layouts_said();
+    match layouts.iter_mut().find(|(named, _)| named == column) {
+        Some(said) => said.1 = layout,
+        None => layouts.push((column.to_string(), layout)),
+    }
+    let text = with_layouts(raw, &config, &layouts)?;
+    verified(text, &BoardConfig { layouts: Some(layouts), ..config.clone() })
+}
+
+/// The name a layout is written by.
+fn layout_name(layout: Option<Preset>) -> &'static str {
+    layout.map_or("none", Preset::name)
+}
+
+/// `raw` with `layouts:` saying `layouts`: each column's line changed only if its value is another,
+/// a line added for a column not there yet, the block written last for a board without one.
+fn with_layouts(raw: &str, config: &BoardConfig, layouts: &[(String, Option<Preset>)]) -> Result<String, EditError> {
+    let eol = line_ending(raw);
+    let top = yaml::parse_block(&numbered(raw)).map_err(|e| invalid(&e))?;
+    let line = |column: &str, layout: Option<Preset>, indent: &str| {
+        format!("{indent}{}: {}{eol}", frontmatter::scalar_text(column, false), layout_name(layout))
+    };
+    let Some(block) = top.iter().find(|entry| entry.key == "layouts") else {
+        let joined = if raw.is_empty() || raw.ends_with('\n') { "" } else { eol };
+        let lines: String = layouts.iter().map(|(column, layout)| line(column, *layout, "  ")).collect();
+        return Ok(format!("{raw}{joined}layouts:{eol}{lines}"));
+    };
+    let said = config.layouts.clone().unwrap_or_default();
+    let mut added = String::new();
+    let entries = under(&top, "layouts");
+    let indent = entries
+        .first()
+        .and_then(|entry| lines_from(raw, entry.span.start).next())
+        .map(|line| line.content[..line.content.len() - line.content.trim_start().len()].to_string())
+        .unwrap_or_else(|| "  ".into());
+    for (column, layout) in layouts {
+        if !entries.iter().any(|entry| entry.key == *column) {
+            added.push_str(&line(column, *layout, &indent));
+        }
+    }
+    // New lines at the block's end first: the lines before it stay where they were read.
+    let end = entries.last().map_or(block.span.end, |entry| entry.span.end);
+    let mut text = splice(raw, end..end, &added);
+    // Then each line whose value changes, from the last, so the spans before it hold.
+    for entry in entries.iter().rev() {
+        let wanted = layouts.iter().find(|(column, _)| *column == entry.key).map(|(_, layout)| *layout);
+        let had = said.iter().find(|(column, _)| *column == entry.key).map(|(_, layout)| *layout);
+        if let Some(layout) = wanted.filter(|wanted| Some(*wanted) != had) {
+            let value = Value::Text(layout_name(layout).into());
+            text = frontmatter::replace(&text, &entry.key, &entry.span, &entry.layout, &value);
+        }
+    }
+    Ok(text)
 }
 
 /// `raw` (a `board.yml`) without column `name`: its entry in `columns:` and its hooks. The last
@@ -188,8 +312,18 @@ pub fn delete_column(raw: &str, name: &str) -> Result<String, EditError> {
         Some(span) => splice(&text, span, ""),
         None => text,
     };
+    // Its layout's line goes too (`layouts:` stays, even empty: it still says).
+    let top = yaml::parse_block(&numbered(&text)).map_err(|e| invalid(&e))?;
+    let text = match under(&top, "layouts").into_iter().find(|entry| entry.key == name) {
+        Some(entry) => splice(&text, entry.span, ""),
+        None => text,
+    };
     let on_status = config.on_status.iter().filter(|(status, _)| status != name).cloned().collect();
-    verified(text, &BoardConfig { columns, on_status, ..config.clone() })
+    let layouts = config
+        .layouts
+        .as_ref()
+        .map(|layouts| layouts.iter().filter(|(column, _)| column != name).cloned().collect::<Vec<_>>());
+    verified(text, &BoardConfig { columns, on_status, layouts, ..config.clone() })
 }
 
 /// `raw` read as a board, or why it cannot be edited.
@@ -273,6 +407,42 @@ mod tests {
     }
 
     const BOARD: &str = "# the board\ncolumns: [todo, in-progress, done]   # ours\nhooks:\n  on_status:\n    in-progress: [npm run dev]\n    done:\n      - cargo test\nlater: x\n";
+
+    #[test]
+    fn a_column_s_layout_is_what_board_yml_says_review_s_by_default() {
+        let defaults = BoardConfig::from_raw("columns: [todo, review, done]\n").unwrap();
+        assert_eq!(defaults.layout_of("review"), Some(Preset::Review), "Review, by default");
+        assert_eq!(defaults.layout_of("todo"), None);
+        let said = BoardConfig::from_raw(
+            "columns: [todo, doing, review, done]\nlayouts:\n  doing: agent-task\n  review: none\n  done: big\n",
+        )
+        .unwrap();
+        assert_eq!(said.layout_of("doing"), Some(Preset::AgentTask));
+        assert_eq!(said.layout_of("review"), None, "none, said");
+        assert_eq!(said.layout_of("todo"), None, "a board that says, says for every column");
+        assert_eq!(said.layout_of("done"), None);
+        assert_eq!(said.bad_layouts, [(5, "`big` is no layout: review, agent-task or none".to_string())]);
+    }
+
+    #[test]
+    fn a_column_s_layout_is_written_in_its_place_and_nothing_else() {
+        // A board on the defaults: review's is written too, so it keeps it.
+        let set = set_layout("columns: [todo, doing, review]   # ours\n", "doing", Some(Preset::AgentTask)).unwrap();
+        assert_eq!(set, "columns: [todo, doing, review]   # ours\nlayouts:\n  review: review\n  doing: agent-task\n");
+        let changed = set_layout(&set, "review", None).unwrap();
+        assert_eq!(changed, set.replace("  review: review", "  review: none"), "only its line");
+        let added = set_layout(&changed, "todo", Some(Preset::Review)).unwrap();
+        assert!(added.ends_with("  doing: agent-task\n  todo: review\n"), "{added}");
+        assert_eq!(BoardConfig::from_raw(&added).unwrap().layout_of("todo"), Some(Preset::Review));
+        assert!(set_layout(&set, "nowhere", None).is_err(), "a column the board does not have");
+        // Renamed, a column keeps its layout; deleted, its layout goes.
+        let renamed = rename_column(&set, "review", "qa").unwrap();
+        assert_eq!(BoardConfig::from_raw(&renamed).unwrap().layout_of("qa"), Some(Preset::Review));
+        let on_defaults = rename_column("columns: [todo, review, done]\n", "review", "qa").unwrap();
+        assert_eq!(BoardConfig::from_raw(&on_defaults).unwrap().layout_of("qa"), Some(Preset::Review), "{on_defaults}");
+        let deleted = delete_column(&set, "doing").unwrap();
+        assert!(!deleted.contains("doing"), "{deleted}");
+    }
 
     #[test]
     fn a_column_renamed_changes_its_name_where_it_is_written_and_nothing_else() {

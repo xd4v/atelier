@@ -154,6 +154,63 @@ pub enum Back {
     Beside { split: SplitId, axis: Axis, ratio: f32, first: bool, sibling: Vec<PaneId> },
 }
 
+/// How a column lays out the space of a task that lands in it (revamp item 4, `atelier-review`):
+/// what `layouts:` in `board.yml` names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    /// The task file over the agent, the diff beside them.
+    Review,
+    /// The agent, the task file beside it.
+    AgentTask,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 2] = [Preset::Review, Preset::AgentTask];
+
+    /// Its name in `board.yml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Preset::Review => "review",
+            Preset::AgentTask => "agent-task",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Preset> {
+        Preset::ALL.into_iter().find(|preset| preset.name() == name)
+    }
+
+    /// How a menu says it: `review`, `agent + task`.
+    pub fn title(self) -> &'static str {
+        match self {
+            Preset::Review => "review",
+            Preset::AgentTask => "agent + task",
+        }
+    }
+}
+
+/// What fills a preset's places: the task file's tab and the diff's, if the space has them, and
+/// the agent's (its last agent's; `None`: its first other tab).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Roles {
+    pub task_file: Option<PaneId>,
+    pub diff: Option<PaneId>,
+    pub agent: Option<PaneId>,
+}
+
+/// The tabs an arrangement made for what its preset needs and the space did not have: each to be
+/// opened as what it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Made {
+    pub task_file: Option<PaneId>,
+    pub diff: Option<PaneId>,
+    pub shell: Option<PaneId>,
+}
+
+/// A preset's splits: halves, and the review's task file over its agent, the larger
+/// (`atelier-review`).
+const HALF: f32 = 0.5;
+const REVIEW_TASK_FILE: f32 = 0.65;
+
 /// The most closed tabs a space remembers for ⇧⌘T.
 pub const MAX_CLOSED: usize = 10;
 
@@ -196,6 +253,45 @@ impl Layout {
         let mut layout = Layout { focused: root.first_shown(), root, next_id, names };
         layout.focus(focused);
         Ok(layout)
+    }
+
+    /// This layout arranged as `preset`: every tab kept, the task file, the diff and the agent
+    /// each in its place, the rest tabs of the agent's pane; what the preset needs and the space
+    /// has not, made (`Made`).
+    pub fn arranged(&self, preset: Preset, roles: Roles) -> (Layout, Made) {
+        let mut ids = self.clone();
+        let mut made = Made::default();
+        let tabs = self.tabs();
+        let mine = |tab: Option<PaneId>| tab.filter(|tab| tabs.contains(tab));
+        let task_file = mine(roles.task_file).unwrap_or_else(|| *made.task_file.insert(ids.reserve()));
+        let diff = match (mine(roles.diff), preset) {
+            (Some(diff), _) => Some(diff),
+            (None, Preset::Review) => Some(*made.diff.insert(ids.reserve())),
+            (None, Preset::AgentTask) => None,
+        };
+        let placed = |tab: &PaneId| *tab == task_file || Some(*tab) == diff;
+        let agent = mine(roles.agent)
+            .filter(|agent| !placed(agent))
+            .or_else(|| tabs.iter().copied().find(|tab| !placed(tab)))
+            .unwrap_or_else(|| *made.shell.insert(ids.reserve()));
+        let mut group = vec![agent];
+        group.extend(tabs.iter().copied().filter(|tab| !placed(tab) && *tab != agent));
+        let pane = |tabs: Vec<PaneId>, shown: PaneId| Box::new(Node::Pane(Tabs::new(tabs, shown).expect("shown")));
+        let mut split = |axis, ratio, first, second| {
+            Box::new(Node::Split(Split { id: SplitId(ids.reserve().0), axis, ratio, first, second }))
+        };
+        let (root, focus) = match (preset, diff) {
+            (Preset::Review, Some(diff)) => {
+                let left = split(Axis::Column, REVIEW_TASK_FILE, pane(vec![task_file], task_file), pane(group, agent));
+                (split(Axis::Row, HALF, left, pane(vec![diff], diff)), diff)
+            }
+            (_, diff) => {
+                let beside: Vec<PaneId> = std::iter::once(task_file).chain(diff).collect();
+                (split(Axis::Row, HALF, pane(group, agent), pane(beside, task_file)), agent)
+            }
+        };
+        let arranged = Layout::restore(*root, focus, self.names.clone()).expect("every tab once, by construction");
+        (arranged, made)
     }
 
     /// Every tab's name, by tab.
@@ -794,6 +890,59 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pane's tabs, and the one it shows.
+    fn group(node: &Node) -> (Vec<u64>, u64) {
+        match node {
+            Node::Pane(tabs) => (tabs.tabs().iter().map(|tab| tab.0).collect(), tabs.shown().0),
+            Node::Split(_) => panic!("a split, not a pane"),
+        }
+    }
+
+    #[test]
+    fn a_review_puts_the_task_file_over_the_agent_and_the_diff_beside_keeping_every_tab() {
+        // A shell, the task file beside it, an agent and a file read as tabs of the shell's pane.
+        let mut layout = Layout::default();
+        let task_file = layout.split(Axis::Row);
+        layout.focus(PaneId(0));
+        let (agent, read) = (layout.new_tab(), layout.new_tab());
+        let roles = Roles { task_file: Some(task_file), diff: None, agent: Some(agent) };
+        let (arranged, made) = layout.arranged(Preset::Review, roles);
+        let diff = made.diff.expect("a diff made");
+        assert_eq!((made.task_file, made.shell), (None, None));
+        let Node::Split(outer) = arranged.root() else { panic!("a split") };
+        assert_eq!(outer.axis, Axis::Row);
+        let Node::Split(left) = outer.first.as_ref() else { panic!("the left, split") };
+        assert_eq!(left.axis, Axis::Column);
+        assert_eq!(group(&left.first), (vec![task_file.0], task_file.0), "the task file at the top");
+        assert_eq!(group(&left.second), (vec![agent.0, 0, read.0], agent.0), "the agent under it, the rest its tabs");
+        assert_eq!(group(&outer.second), (vec![diff.0], diff.0), "the diff beside");
+        assert_eq!(arranged.focused(), diff, "where you review");
+        let mut tabs = arranged.tabs();
+        tabs.sort();
+        assert_eq!(tabs, [PaneId(0), task_file, agent, read, diff], "nothing closed");
+        assert_eq!(arranged.names(), layout.names());
+    }
+
+    #[test]
+    fn agent_and_task_puts_the_agent_left_the_task_file_right_and_makes_what_is_missing() {
+        // Only a diff: the agent's place gets a shell, the task file its own.
+        let mut layout = Layout::default();
+        let roles = Roles { task_file: None, diff: Some(PaneId(0)), agent: None };
+        let (arranged, made) = layout.arranged(Preset::AgentTask, roles);
+        let (shell, task_file) = (made.shell.expect("a shell made"), made.task_file.expect("the task file made"));
+        assert_eq!(made.diff, None);
+        let Node::Split(outer) = arranged.root() else { panic!("a split") };
+        assert_eq!(group(&outer.first), (vec![shell.0], shell.0));
+        assert_eq!(group(&outer.second), (vec![task_file.0, 0], task_file.0), "the diff a tab beside the task file");
+        assert_eq!(arranged.focused(), shell);
+        // No agent named: the first shell is its place.
+        let task_file = layout.split(Axis::Row);
+        let roles = Roles { task_file: Some(task_file), diff: None, agent: None };
+        let (arranged, _) = layout.arranged(Preset::AgentTask, roles);
+        let Node::Split(outer) = arranged.root() else { panic!("a split") };
+        assert_eq!(group(&outer.first), (vec![0], 0));
+    }
 
     #[test]
     fn a_pane_kept_out_of_view_shows_beside_its_caller_without_taking_focus() {

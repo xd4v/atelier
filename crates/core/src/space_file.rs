@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use crate::json::Json;
-use crate::space::{Axis, Layout, Node, PaneId, Split, SplitId, Tabs};
+use crate::space::{Axis, Layout, Node, PaneId, Preset, Split, SplitId, Tabs};
 use crate::state::{self, STATE_DIR, StateFileError};
 use crate::task::TaskId;
 
@@ -57,6 +57,8 @@ pub struct SavedPane {
 pub struct SavedSpace {
     pub layout: Layout,
     pub panes: BTreeMap<PaneId, SavedPane>,
+    /// A column's layout to arrange it in when it next opens: its task landed there meanwhile.
+    pub arrange: Option<Preset>,
 }
 
 impl SavedSpace {
@@ -92,12 +94,16 @@ impl SavedSpace {
             }
             Json::Object(fields)
         });
-        Json::object([
+        let mut fields = vec![
             ("schema", Json::Int(SCHEMA)),
             ("focused", Json::Int(self.layout.focused().0 as i64)),
             ("root", node_json(self.layout.root())),
             ("panes", Json::Array(panes.collect())),
-        ])
+        ];
+        if let Some(preset) = self.arrange {
+            fields.push(("arrange", Json::str(preset.name())));
+        }
+        Json::object(fields)
     }
 
     pub fn from_json(json: &Json) -> Result<SavedSpace, StateFileError> {
@@ -134,7 +140,8 @@ impl SavedSpace {
         }
         let layout = Layout::restore(root, focused, names).map_err(|why| invalid(&why))?;
         panes.retain(|pane, _| layout.tabs().contains(pane));
-        Ok(SavedSpace { layout, panes })
+        let arrange = json.get("arrange").and_then(Json::as_str).and_then(Preset::parse);
+        Ok(SavedSpace { layout, panes, arrange })
     }
 }
 
@@ -228,13 +235,22 @@ pub fn load_to_reopen(vault: &Path, task: &TaskId, fallback: &Path) -> Result<Sa
     Ok(space)
 }
 
+/// Asks that `task`'s space be arranged as `preset` when it next opens (its task landed in a
+/// column with that layout while it was closed); a space never opened is written fresh. Disk:
+/// off the UI thread.
+pub fn arrange_on_open(vault: &Path, task: &TaskId, preset: Preset) -> Result<(), StateFileError> {
+    let mut space = load(vault, task)?.unwrap_or_else(fresh);
+    space.arrange = Some(preset);
+    save(vault, task, &space)
+}
+
 /// A task's space the first time it opens: a shell, and the task file beside it.
 pub fn fresh() -> SavedSpace {
     let mut layout = Layout::default();
     let task_file = layout.split(Axis::Row);
     layout.focus(PaneId(0));
     let pane = SavedPane { task_file: true, ..SavedPane::default() };
-    SavedSpace { layout, panes: BTreeMap::from([(task_file, pane)]) }
+    SavedSpace { layout, panes: BTreeMap::from([(task_file, pane)]), arrange: None }
 }
 
 /// Where a pane reopens: its saved folder if it is still there, else `fallback`.
@@ -277,7 +293,7 @@ mod tests {
                 file: None,
             },
         );
-        SavedSpace { layout, panes }
+        SavedSpace { layout, panes, arrange: None }
     }
 
     #[test]
@@ -362,6 +378,18 @@ mod tests {
         space.panes.entry(pane).or_default().task_file = true;
         let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
         assert!(back.panes[&pane].task_file);
+    }
+
+    #[test]
+    fn a_layout_to_arrange_on_open_is_remembered_until_done() {
+        let mut space = sample();
+        space.arrange = Some(Preset::Review);
+        let json = space.to_json().to_string();
+        assert!(json.contains(r#""arrange":"review""#), "{json}");
+        assert_eq!(SavedSpace::from_json(&Json::parse(&json).unwrap()).unwrap().arrange, Some(Preset::Review));
+        space.arrange = None;
+        let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
+        assert_eq!(back.arrange, None, "none said, none");
     }
 
     #[test]
