@@ -96,6 +96,26 @@ pub fn reference(path: &str, numbers: &[u32]) -> String {
     }
 }
 
+/// What a card in review says the agent did: the first sentence of `## Implementation`'s first
+/// paragraph (its lines joined), never the template's hint nor the reading list.
+pub fn first_sentence(implementation: &str) -> Option<String> {
+    let mut lines =
+        implementation.lines().map(str::trim).skip_while(|line| line.is_empty() || crate::task::lone_comment(line));
+    let first = lines.next()?;
+    let opens_a_list = list_item(first).is_some() || first.starts_with('#');
+    if opens_a_list || first.to_lowercase().contains("read in this order") {
+        return None;
+    }
+    let paragraph: Vec<&str> =
+        std::iter::once(first).chain(lines.take_while(|line| !line.is_empty() && list_item(line).is_none())).collect();
+    let paragraph = paragraph.join(" ");
+    let end = paragraph
+        .match_indices(['.', '!', '?'])
+        .map(|(at, _)| at + 1)
+        .find(|&end| paragraph[end..].starts_with(' ') || end == paragraph.len());
+    Some(end.map_or(paragraph.clone(), |end| paragraph[..end].to_string()))
+}
+
 /// The paths `git check-attr linguist-generated -- …` says are generated.
 pub fn generated_paths(check_attr: &str) -> Vec<String> {
     check_attr
@@ -172,6 +192,22 @@ mod tests {
         assert_eq!(reference("src/space/layout.rs", &[45, 44, 44]), "src/space/layout.rs:44\u{2013}45", "as numbered");
         assert_eq!(reference("a.rs", &[7, 7]), "a.rs:7", "a removed line beside its replacement");
         assert_eq!(reference("a.rs", &[]), "a.rs");
+    }
+
+    #[test]
+    fn a_card_s_summary_is_the_first_sentence_of_what_the_agent_wrote() {
+        let wrote = "Pane layout saves to .atelier/spaces on every change\nand comes back when the task reopens. Splits are kept.\n";
+        assert_eq!(
+            first_sentence(wrote).as_deref(),
+            Some("Pane layout saves to .atelier/spaces on every change and comes back when the task reopens.")
+        );
+        assert_eq!(first_sentence("<!-- the agent rewrites this when it stops -->\n"), None, "the hint is not it");
+        assert_eq!(
+            first_sentence("\n<!-- note -->\nDone, without a stop\n\nNext.\n").as_deref(),
+            Some("Done, without a stop")
+        );
+        assert_eq!(first_sentence("Read in this order:\n1. `a.rs`\n").as_deref(), None, "a list is not a summary");
+        assert_eq!(first_sentence("").as_deref(), None);
     }
 
     #[test]

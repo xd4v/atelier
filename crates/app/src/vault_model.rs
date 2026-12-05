@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+use atelier_core::checks::Checks;
 use atelier_core::task::{Task as TaskFile, TaskId};
 use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for, task_path};
 use atelier_core::watch::{Event, Watcher};
@@ -18,6 +19,13 @@ use crate::agents_model::AgentsModel;
 /// A board changed (its name), or the whole vault was read again (`None`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VaultChanged(pub Option<String>);
+
+/// A task's checks changed, on a board (its name), or every task's were read (`None`): what its
+/// cards say, not its files, so nothing is committed for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChecksChanged(pub Option<String>);
+
+impl EventEmitter<ChecksChanged> for VaultModel {}
 
 pub struct VaultModel {
     root: PathBuf,
@@ -39,6 +47,10 @@ pub struct VaultModel {
     /// The agents in this vault's panes (decisions.md §7): a vault's own, as its tasks are, so an
     /// agent is found by vault, then task, then pane (§4 Several vaults).
     agents: Entity<AgentsModel>,
+    /// Each task's checks as they last ran (revamp item 7), this Mac's: read as the vault opens.
+    checks: HashMap<TaskId, Checks>,
+    /// Checks that could not be read or kept.
+    checks_trouble: Option<SharedString>,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -120,9 +132,58 @@ impl VaultModel {
             reloaded: 0,
             said_gone: HashSet::new(),
             agents: cx.new(|_| AgentsModel::default()),
+            checks: HashMap::new(),
+            checks_trouble: None,
             _watcher: watcher,
             _follow: follow,
         }
+        .reading_checks(cx)
+    }
+
+    /// Reads every task's checks off the UI thread; those that cannot be read are said.
+    fn reading_checks(self, cx: &mut Context<Self>) -> VaultModel {
+        let root = self.root.clone();
+        let reading = cx.background_executor().spawn(async move { atelier_core::checks::load_all(&root) });
+        cx.spawn(async move |this, cx| {
+            let (read, said) = reading.await;
+            let _ = this.update(cx, |model, cx| {
+                // Those set meanwhile are newer.
+                for (task, checks) in read {
+                    model.checks.entry(task).or_insert(checks);
+                }
+                model.checks_trouble = said.first().map(|said| said.clone().into());
+                cx.emit(ChecksChanged(None));
+                cx.notify();
+            });
+        })
+        .detach();
+        self
+    }
+
+    /// A task's checks as they last ran, if they ever did.
+    pub fn checks(&self, task: &TaskId) -> Option<&Checks> {
+        self.checks.get(task)
+    }
+
+    /// A task's checks as they stand now: shown at once, kept off the UI thread; checks that
+    /// cannot be kept are said.
+    pub fn set_checks(&mut self, task: &TaskId, checks: Checks, cx: &mut Context<Self>) {
+        let (root, task, kept) = (self.root.clone(), task.clone(), checks.clone());
+        self.checks.insert(task.clone(), checks);
+        // Its card says them: its board is drawn again.
+        let board = self.vault.board_of(&task).map(String::from);
+        cx.emit(ChecksChanged(board));
+        cx.notify();
+        let keeping = cx.background_executor().spawn(async move { atelier_core::checks::save(&root, &task, &kept) });
+        cx.spawn(async move |this, cx| {
+            if let Err(why) = keeping.await {
+                let _ = this.update(cx, |model, cx| {
+                    model.checks_trouble = Some(format!("checks not kept: {why}").into());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
@@ -365,7 +426,7 @@ impl VaultModel {
 
     /// What went wrong following the vault, for the status bar.
     pub fn trouble(&self) -> Option<SharedString> {
-        self.move_trouble.clone().or_else(|| self.trouble.clone())
+        self.move_trouble.clone().or_else(|| self.trouble.clone()).or_else(|| self.checks_trouble.clone())
     }
 
     /// Files in the vault it cannot read, for the status bar; worked out when the vault changes.
@@ -580,6 +641,30 @@ pub mod tests {
     }
 
     const TASK: &str = "---\nstatus: todo # where it is\nassignee: david\ntags: [a, b]\n---\n\n# One\n\nBody.\n";
+
+    #[gpui::test]
+    fn a_vault_s_checks_are_read_as_it_opens_and_kept_as_they_change(cx: &mut TestAppContext) {
+        use atelier_core::checks::{self, Checks};
+        let vault = TempDir::vault(&[("boards/b/one.md", "---\nstatus: review\n---\n# One\n")]);
+        let one = TaskId::parse("one").unwrap();
+        let earlier = Checks::started("review", std::time::SystemTime::UNIX_EPOCH, &["cargo test".into()]);
+        checks::save(&vault.0, &one, &earlier).unwrap();
+        let model = model(cx, &vault);
+        let read = (0..200).any(|_| {
+            cx.run_until_parked();
+            model.read_with(cx, |model, _| model.checks(&one).is_some())
+        });
+        assert!(read, "read as it opened");
+        let mut now = earlier.clone();
+        now.stopped();
+        model.update(cx, |model, cx| model.set_checks(&one, now.clone(), cx));
+        assert_eq!(model.read_with(cx, |model, _| model.checks(&one).cloned()), Some(now.clone()), "at once");
+        let kept = (0..200).any(|_| {
+            cx.run_until_parked();
+            checks::load_all(&vault.0).0.get(&one) == Some(&now)
+        });
+        assert!(kept, "and on disk");
+    }
 
     #[gpui::test]
     fn a_task_whose_file_goes_is_said_gone_one_unreadable_or_moved_is_not(cx: &mut TestAppContext) {

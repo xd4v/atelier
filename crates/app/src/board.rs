@@ -24,7 +24,7 @@ use crate::dot::{DotState, dot};
 use crate::keymap::{self, Command};
 use crate::menu;
 use crate::theme::{colour, layout, motion, text};
-use crate::vault_model::{VaultChanged, VaultModel};
+use crate::vault_model::{ChecksChanged, VaultChanged, VaultModel};
 
 actions!(
     board,
@@ -89,6 +89,8 @@ pub struct BoardView {
     /// Where the pointer was last seen, to tell a real move from a row moving under it.
     pointer: Option<gpui::Point<gpui::Pixels>>,
     _changed: Subscription,
+    /// Its tasks' checks changed: its cards say them.
+    _checked: Subscription,
     /// The agents' states, which light the rows' dots.
     _agents: Option<Subscription>,
     _code: Option<Subscription>,
@@ -100,6 +102,11 @@ impl BoardView {
     pub fn new(model: Entity<VaultModel>, board: Option<String>, cx: &mut Context<Self>) -> BoardView {
         let changed = cx.subscribe(&model, |view: &mut BoardView, _, changed: &VaultChanged, cx| {
             // Another board's change leaves this one alone.
+            if changed.0.is_none() || changed.0 == view.board {
+                view.refresh(cx);
+            }
+        });
+        let checked = cx.subscribe(&model, |view: &mut BoardView, _, changed: &ChecksChanged, cx| {
             if changed.0.is_none() || changed.0 == view.board {
                 view.refresh(cx);
             }
@@ -140,6 +147,7 @@ impl BoardView {
             placed: Rc::default(),
             pointer: None,
             _changed: changed,
+            _checked: checked,
             _agents: agents,
             _code: code,
             _ages: ages,
@@ -521,8 +529,11 @@ impl BoardView {
         let code = crate::vaults::code(self.model.read(cx).root(), cx);
         let code = code.as_ref().map(|code| code.read(cx));
         let code_words = |task: &TaskId| code.and_then(|code| code_state::card_words(code.of(task)));
-        let columns: Vec<ColumnView> = shown
-            .map_or(Vec::new(), |board| board_view::columns(board, SystemTime::now(), &self.rang, agents, &code_words));
+        let model = self.model.read(cx);
+        let check_words = |task: &TaskId, column: &str| model.checks(task).and_then(|checks| checks.card_words(column));
+        let columns: Vec<ColumnView> = shown.map_or(Vec::new(), |board| {
+            board_view::columns(board, SystemTime::now(), &self.rang, agents, &code_words, &check_words)
+        });
         // A rename asked has landed once its old name is gone from the board.
         if self.renamed.as_ref().is_some_and(|(from, _)| !columns.iter().any(|column| column.name == *from)) {
             self.renamed = None;
@@ -1109,6 +1120,26 @@ fn row_body(row: &RowView, face: Face, reduce_motion: bool) -> impl IntoElement 
                     )
                     .child(SharedString::from(format!(" {}", doing.time)))
             }))
+            // A check that failed in its column, after it, in coral (§16: failure).
+            .children(row.failed_check.as_ref().map(|failed| {
+                let selector = format!("row-failed-{}", row.id);
+                div().flex_none().flex().child(SharedString::from(" \u{b7} ")).child(
+                    div()
+                        .debug_selector(move || selector)
+                        .text_color(colour::FAILED)
+                        .child(SharedString::from(failed.clone())),
+                )
+            }))
+    });
+    // In review: what its agent did, its first sentence, at most two lines (`atelier-board`).
+    let summary = row.summary.as_ref().filter(|_| !face.quiet).map(|summary| {
+        let selector = format!("row-summary-{id}");
+        div()
+            .debug_selector(move || selector)
+            .pl(px(layout::DOT + layout::ROW_COLUMN_GAP))
+            .line_clamp(2)
+            .text_color(colour::TEXT_SECONDARY)
+            .child(SharedString::from(summary.clone()))
     });
     div()
         .py(px(layout::ROW_PAD))
@@ -1143,6 +1174,7 @@ fn row_body(row: &RowView, face: Face, reduce_motion: bool) -> impl IntoElement 
                 ),
         )
         .children(meta)
+        .children(summary)
 }
 
 /// How a card is drawn beyond its task: on a ground (under the pointer, or selected), and in the
@@ -1468,6 +1500,31 @@ mod tests {
         drawn(cx);
         assert_eq!(selected(&view, cx), None);
         assert!(cx.debug_bounds("selected-ring").is_none());
+    }
+
+    #[gpui::test]
+    fn a_card_draws_a_failed_check_in_coral_and_in_review_what_its_agent_did(cx: &mut TestAppContext) {
+        use atelier_core::checks::Checks;
+        let vault = TempDir::vault(FILES);
+        std::fs::write(
+            vault.0.join("boards/b/pane-layout.md"),
+            "---\nstatus: review\n---\n# Persist pane layout per task\n\n## Implementation\nLayout saves on every change.\n",
+        )
+        .unwrap();
+        let (view, cx) = keyed(cx, &vault);
+        let model = view.read_with(cx, |view, _| view.model.clone());
+        let mut checks = Checks::started("review", std::time::SystemTime::now(), &["cargo test".into()]);
+        checks.stopped();
+        let failing = |checks: &mut Checks| {
+            checks.checks[0].state = atelier_core::checks::State::Failed;
+        };
+        failing(&mut checks);
+        model.update(cx, |model, cx| model.set_checks(&TaskId::parse("pane-layout").unwrap(), checks, cx));
+        drawn(cx);
+        assert!(cx.debug_bounds("row-failed-pane-layout").is_some(), "\u{d7} cargo test failed");
+        let (meta, summary) = (bounds(cx, "row-meta-pane-layout"), bounds(cx, "row-summary-pane-layout"));
+        assert!(summary.top() >= meta.bottom(), "the sentence under its meta");
+        assert!(cx.debug_bounds("row-summary-drag-cards").is_none(), "only in review");
     }
 
     #[gpui::test]

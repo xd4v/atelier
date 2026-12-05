@@ -691,6 +691,8 @@ impl Workspace {
     /// does not run twice), unasked for it, as you asked already.
     pub fn retry_move(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Stopped { moving, .. }) = self.clear_stopped(task, window, cx) else { return };
+        let (column, at) = (moving.to.clone(), moving.at);
+        self.change_checks(task, &column, |checks| checks.retrying(at), cx);
         self.moves.insert(task.clone(), moving);
         self.step_move(task, window, cx);
         cx.notify();
@@ -811,6 +813,14 @@ impl Workspace {
                 });
                 let Some(moving) = workspace.moves.get_mut(&task) else { return };
                 moving.trust = trust;
+                // Its checks, each waiting: a column without hooks leaves the last ones as they were.
+                if !prepared.hooks.is_empty() {
+                    let titles: Vec<String> = prepared.hooks.iter().map(|hook| hook.title().to_string()).collect();
+                    let checks =
+                        atelier_core::checks::Checks::started(&moving.to, std::time::SystemTime::now(), &titles);
+                    workspace.model.update(cx, |model, cx| model.set_checks(&task, checks, cx));
+                }
+                let Some(moving) = workspace.moves.get_mut(&task) else { return };
                 moving.prepared = Some(std::sync::Arc::new(prepared));
                 workspace.step_move(&task, window, cx);
             });
@@ -920,21 +930,28 @@ impl Workspace {
     fn run_hook(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(moving) = self.moves.get(task) else { return };
         let (Some(prepared), Some(hook)) = (moving.prepared.clone(), moving.hook().cloned()) else { return };
-        let (at, count) = (moving.at, prepared.hooks.len());
+        let (at, count, column) = (moving.at, prepared.hooks.len(), moving.to.clone());
         let said = format!("{task} \u{b7} {} \u{b7} {} of {count}", hook.title(), at + 1);
         self.note = Some(Note::Done { said, failed: None });
+        self.change_checks(task, &column, |checks| checks.running(at), cx);
         cx.notify();
         let running = crate::own_thread::spawn("atelier-hooks", move || prepared.run_hook(at));
         let task = task.clone();
         cx.spawn_in(window, async move |this, cx| {
             let ran = running.await;
-            let _ = this.update_in(cx, |workspace, window, cx| match atelier_core::moving::stopped_by(&hook, ran) {
-                Some(ran) => workspace.stop_move(&task, ran, window, cx),
-                None => {
-                    if let Some(moving) = workspace.moves.get_mut(&task) {
-                        moving.at += 1;
+            let _ = this.update_in(cx, |workspace, window, cx| {
+                let stopped = atelier_core::moving::stopped_by(&hook, ran.clone());
+                // As it ran: what it said, or, back with nothing, why it stopped.
+                let ran = ran.filter(|ran| !ran.is_empty()).or_else(|| stopped.clone().map(|ran| vec![ran]));
+                workspace.change_checks(&task, &column, |checks| checks.ran(at, &ran.unwrap_or_default()), cx);
+                match stopped {
+                    Some(ran) => workspace.stop_move(&task, ran, window, cx),
+                    None => {
+                        if let Some(moving) = workspace.moves.get_mut(&task) {
+                            moving.at += 1;
+                        }
+                        workspace.step_move(&task, window, cx);
                     }
-                    workspace.step_move(&task, window, cx);
                 }
             });
         })
@@ -966,6 +983,7 @@ impl Workspace {
         };
         let failed = atelier_core::moving::failed_words(&title, &ran);
         self.note = Some(Note::Done { said, failed: Some(failed) });
+        self.change_checks(task, &moving.to, |checks| checks.stopped(), cx);
         self.stopped.insert(task.clone(), Stopped { moving, ran });
         self.show_check(task, window, cx);
         self.next_move(task, window, cx);
@@ -979,9 +997,26 @@ impl Workspace {
             Some(from) => format!("{task} stays in {from}"),
             None => format!("{task} \u{b7} the rest of {}'s hooks not run", moving.to),
         };
+        self.change_checks(task, &moving.to, |checks| checks.stopped(), cx);
         self.note = Some(Note::Done { said, failed: None });
         self.next_move(task, window, cx);
         cx.notify();
+    }
+
+    /// A task's checks of `column`, changed as its hooks run: shown on its card and its diff, kept.
+    fn change_checks(
+        &mut self,
+        task: &TaskId,
+        column: &str,
+        change: impl FnOnce(&mut atelier_core::checks::Checks),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut checks) = self.model.read(cx).checks(task).filter(|checks| checks.column == column).cloned()
+        else {
+            return;
+        };
+        change(&mut checks);
+        self.model.update(cx, |model, cx| model.set_checks(task, checks, cx));
     }
 
     /// A task's move that waited for the last, started.
@@ -2592,6 +2627,12 @@ mod tests {
         cx.simulate_keystrokes("cmd-enter");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
         assert!(!in_done(&vault) && !vault.0.join("third-ran").exists(), "it stays, the rest not run");
+        let lines = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).map(|checks| checks.lines()))
+        };
+        let failed = lines(&workspace, cx).unwrap();
+        assert_eq!(failed.iter().map(|(_, failed)| *failed).collect::<Vec<_>>(), [false, true, false]);
+        assert!(failed[0].0.starts_with('\u{2713}') && failed[2].0.ends_with("not run"), "{failed:?}");
         let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
         let output = space.read_with(cx, |space, cx| space.check_output(cx));
         assert!(output.is_some_and(|output| output.contains("broke")), "its output, as a tab");
@@ -2600,6 +2641,10 @@ mod tests {
         cx.simulate_keystrokes("cmd-enter");
         assert!(until(cx, &|_| in_done(&vault)), "moved, once its hooks ran");
         assert_eq!(read(&vault, "first-ran"), "x\n", "the first ran once");
+        let card = workspace.read_with(cx, |w, cx| {
+            w.model.read(cx).checks(&task("fix-auth")).and_then(|checks| checks.card_words("done"))
+        });
+        assert_eq!(card, Some(("\u{2713} 3 checks".to_string(), false)), "retried: all passed");
         assert!(vault.0.join("third-ran").exists());
         assert_eq!(space.read_with(cx, |space, cx| space.check_output(cx)), None, "its output let go");
     }

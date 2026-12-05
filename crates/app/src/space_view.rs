@@ -423,7 +423,8 @@ impl SpaceView {
     /// Opens the task's diff in a pane of the tree.
     fn open_diff(&mut self, pane: PaneId, cx: &mut Context<Self>) {
         let Some(source) = self.diff_source.clone() else { return };
-        let view = cx.new(|cx| DiffPane::new(source.load, source.code, source.vault, source.task, cx));
+        let model = self.model.clone();
+        let view = cx.new(|cx| DiffPane::new(source.load, source.code, source.vault, source.task, model, cx));
         // Its tab says its branch once read: the space draws again when it changes. A note sent
         // from it is typed into the space's agent.
         let subscriptions = vec![
@@ -2952,6 +2953,15 @@ mod tests {
         });
         settle(cx);
         assert!(space.read_with(cx, |space, _| space.diff_pane()) == Some(right), "where it was");
+        assert!(cx.debug_bounds("diff-checks").is_none(), "no checks ran: no line");
+        let model = space.read_with(cx, |space, _| space.model.clone().unwrap());
+        let mut checks =
+            atelier_core::checks::Checks::started("review", std::time::SystemTime::now(), &["cargo test".into()]);
+        checks.checks[0].state = atelier_core::checks::State::Failed;
+        model.update(cx, |model, cx| model.set_checks(&task(), checks, cx));
+        settle(cx);
+        assert!(cx.debug_bounds("diff-checks").is_some(), "its checks, at the top");
+        assert!(cx.debug_bounds("diff-check-0-failed").is_some(), "the failure in coral");
         assert!(cx.debug_bounds("diff-empty").is_some(), "nothing changed on the branch, said");
         cx.simulate_keystrokes("cmd-shift-g");
         settle(cx);

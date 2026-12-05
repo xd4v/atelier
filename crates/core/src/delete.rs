@@ -15,6 +15,8 @@ pub struct Facts {
     pub layout: Option<PathBuf>,
     /// The files you marked viewed in its diff (`.atelier/looked/<task>.json`), if any.
     pub looked: Option<PathBuf>,
+    /// Its checks as they last ran (`.atelier/checks/<task>.json`), if any.
+    pub checks: Option<PathBuf>,
     /// Its task folder, if there is one, and how many worktrees are in it.
     pub folder: Option<PathBuf>,
     pub worktrees: usize,
@@ -33,6 +35,7 @@ pub fn facts(vault: &Path, work: &Path, board: &str, task: &TaskId) -> Facts {
     Facts {
         layout: there(crate::space_file::path(vault, task)),
         looked: there(crate::looked::path(vault, task)),
+        checks: there(crate::checks::path(vault, task)),
         folder: folder.is_dir().then_some(folder),
         worktrees,
     }
@@ -49,7 +52,7 @@ pub struct Plan {
 /// Plans deleting the task whose file is `file`, from what is on disk.
 pub fn plan(file: PathBuf, facts: Facts) -> Plan {
     let mut trash = vec![file];
-    trash.extend(facts.layout.iter().chain(&facts.looked).cloned());
+    trash.extend(facts.layout.iter().chain(&facts.looked).chain(&facts.checks).cloned());
     Plan { trash, facts }
 }
 
@@ -59,6 +62,7 @@ impl Plan {
         let mut goes = vec![self.file_name()];
         goes.extend(self.facts.layout.as_ref().map(|_| "saved layout".to_string()));
         goes.extend(self.facts.looked.as_ref().map(|_| "files viewed".to_string()));
+        goes.extend(self.facts.checks.as_ref().map(|_| "checks".to_string()));
         goes.join(" \u{b7} ")
     }
 
@@ -195,12 +199,14 @@ mod tests {
         let all = Facts {
             layout: Some("/v/.atelier/spaces/drag-cards.json".into()),
             looked: Some("/v/.atelier/looked/drag-cards.json".into()),
+            checks: Some("/v/.atelier/checks/drag-cards.json".into()),
             folder: Some("/v/work/b/drag-cards".into()),
             worktrees: 1,
         };
         let plan = plan(file(), all.clone());
-        assert_eq!(plan.trash, [file(), all.layout.clone().unwrap(), all.looked.clone().unwrap()]);
-        assert_eq!(plan.goes(), "drag-cards.md \u{b7} saved layout \u{b7} files viewed");
+        let rest = [all.layout.clone().unwrap(), all.looked.clone().unwrap(), all.checks.clone().unwrap()];
+        assert_eq!(plan.trash, [vec![file()], rest.to_vec()].concat());
+        assert_eq!(plan.goes(), "drag-cards.md \u{b7} saved layout \u{b7} files viewed \u{b7} checks");
         assert_eq!(plan.stays().as_deref(), Some("task folder \u{b7} worktree \u{b7} its branch"));
         assert_eq!(plan.file_name(), "drag-cards.md");
     }
@@ -280,7 +286,8 @@ mod tests {
         assert_eq!(facts(&vault, &work, "b", &task()), Facts::default(), "nothing beside its file");
         let layout = crate::space_file::path(&vault, &task());
         let looked = crate::looked::path(&vault, &task());
-        for file in [&layout, &looked] {
+        let checks = crate::checks::path(&vault, &task());
+        for file in [&layout, &looked, &checks] {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, "{}").unwrap();
         }
@@ -289,7 +296,14 @@ mod tests {
         std::fs::write(folder.join("api/.git"), "gitdir: /clones/api/.git/worktrees/drag-cards\n").unwrap();
         std::fs::create_dir_all(folder.join("notes")).unwrap();
         let found = facts(&vault, &work, "b", &task());
-        assert_eq!(found, Facts { layout: Some(layout), looked: Some(looked), folder: Some(folder), worktrees: 1 });
+        let facts = Facts {
+            layout: Some(layout),
+            looked: Some(looked),
+            checks: Some(checks),
+            folder: Some(folder),
+            worktrees: 1,
+        };
+        assert_eq!(found, facts);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

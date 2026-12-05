@@ -42,6 +42,11 @@ pub struct RowView {
     /// What is doing in it now, and for how long, said after `meta` (`testing 16s`): the word in
     /// the primary tone (`atelier-board-calm`).
     pub doing: Option<Doing>,
+    /// A check that failed in its column, said after its meta in coral (`× cargo test failed`).
+    pub failed_check: Option<String>,
+    /// In review, what its agent did: the first sentence of `## Implementation`, clamped to two
+    /// lines (`atelier-board`).
+    pub summary: Option<String>,
 }
 
 /// What a task's agents or commands are doing, as its card says it: `testing`, `running`,
@@ -62,6 +67,7 @@ pub fn columns(
     rang: &BTreeSet<TaskId>,
     agents: &Agents,
     code: &dyn Fn(&TaskId) -> Option<String>,
+    checks: &CheckWords<'_>,
 ) -> Vec<ColumnView> {
     let names = &board.config().columns;
     let mut tasks: Vec<_> = board.tasks().collect();
@@ -99,6 +105,13 @@ pub fn columns(
             }
             None => None,
         };
+        // Its checks in the column it is in: passing ones said with its code, a failure apart, in
+        // coral.
+        let (checked, failed_check) = match checks(&task.id, column) {
+            Some((words, true)) => (None, Some(words)),
+            Some((words, false)) => (Some(words), None),
+            None => (None, None),
+        };
         let age = match doing {
             Some(_) => None,
             None => task.modified.map(|since| date::ago(now.duration_since(since).unwrap_or_default())),
@@ -112,14 +125,23 @@ pub fn columns(
                 let bell = rang.contains(&task.id).then_some("bell");
                 let code = code(&task.id);
                 let parts: Vec<&str> =
-                    [Some(task.id.as_str()), code.as_deref(), bell, age.as_deref()].into_iter().flatten().collect();
+                    [Some(task.id.as_str()), code.as_deref(), checked.as_deref(), bell, age.as_deref()]
+                        .into_iter()
+                        .flatten()
+                        .collect();
                 parts.join(" \u{b7} ")
             },
             doing,
+            failed_check,
+            summary: task.summary.clone().filter(|_| in_review(column)),
         });
     }
     columns
 }
+
+/// What a task's card says of its checks in a column, and whether it is a failure
+/// (`Checks::card_words`).
+pub type CheckWords<'a> = dyn Fn(&TaskId, &str) -> Option<(String, bool)> + 'a;
 
 /// Whether a task in `column` waits for your review: an agent that finished it there says so away
 /// from the window (§7).
@@ -187,7 +209,8 @@ mod tests {
             ("boards/b/same-b.md", "---\nstatus: doing\n---\n", 5),
             ("boards/b/lost.md", "---\nstatus: nowhere\n---\n# Lost\n", 1),
         ]);
-        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &|_| None);
+        let columns =
+            columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &|_| None, &|_, _| None);
         assert_eq!(columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["todo", "doing", "done"]);
         assert_eq!(names(&columns[0]), ["lost", "new", "old"], "a status that is no column: the first one");
         assert_eq!(names(&columns[1]), ["same-a", "same-b"], "a tie goes by id");
@@ -198,7 +221,8 @@ mod tests {
     fn a_row_says_what_its_code_changed_after_its_id() {
         let (vault, now) = board(&[("boards/b/pane-layout.md", "---\nstatus: review\n---\n# Pane layout\n", 6)]);
         let code = |id: &TaskId| (id.as_str() == "pane-layout").then(|| "+184 \u{2212}22".to_string());
-        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &code);
+        let columns =
+            columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &code, &|_, _| None);
         assert_eq!(columns[2].rows[0].meta, "pane-layout \u{b7} +184 \u{2212}22 \u{b7} 6m ago");
     }
 
@@ -209,7 +233,8 @@ mod tests {
             ("boards/b/untitled.md", "---\nstatus: review\n---\n", 60 * 50),
             ("boards/b/shipped.md", "---\nstatus: done\n---\n# Shipped\n", 3 * 24 * 60),
         ]);
-        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &|_| None);
+        let columns =
+            columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &|_| None, &|_, _| None);
         let row = |column: usize| columns[column].rows[0].clone();
         let fix = row(0);
         assert_eq!(
@@ -240,7 +265,7 @@ mod tests {
         agents.report(&id("drag-cards"), PaneId(0), Report::Working, minutes_ago(20));
         agents.report(&id("drag-cards"), PaneId(1), Report::NeedsYou, minutes_ago(12));
         agents.report(&id("pane-layout"), PaneId(0), Report::Done, minutes_ago(6));
-        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None);
+        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None, &|_, _| None);
         let row = |id: &str| columns.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == id).unwrap().clone();
         let doing = |word: &str, time: &str| Some(Doing { word: word.into(), time: time.into() });
         let drag = row("drag-cards");
@@ -260,22 +285,51 @@ mod tests {
             crate::agents::Running { line: Some("cargo test".into()), started: minutes_ago(4), quiet_since: None };
         agents.set_running(&id("quiet"), PaneId(0), Some(running.clone()));
         agents.set_running(&id("drag-cards"), PaneId(0), Some(running));
-        let again = super::columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None);
+        let again = super::columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None, &|_, _| None);
         let row = |id: &str| again.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == id).unwrap().clone();
         assert_eq!((row("quiet").meta.as_str(), row("quiet").doing), ("quiet", doing("testing", "4m")), "a test run");
         assert_eq!(row("drag-cards").doing, doing("2 agents, 1 needs you", "12m"), "an agent waiting on you first");
         // One agent at work: what it runs says the word, else it thinks.
         agents.report(&id("quiet"), PaneId(1), Report::Working, minutes_ago(3));
         agents.set_running(&id("quiet"), PaneId(0), None);
-        let thinking = super::columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None);
+        let thinking =
+            super::columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None, &|_, _| None);
         let quiet = thinking.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == "quiet").unwrap();
         assert_eq!(quiet.doing, doing("thinking", "3m"));
         let build =
             crate::agents::Running { line: Some("cargo build".into()), started: minutes_ago(1), quiet_since: None };
         agents.set_running(&id("quiet"), PaneId(2), Some(build));
-        let running = super::columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None);
+        let running =
+            super::columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None, &|_, _| None);
         let quiet = running.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == "quiet").unwrap();
         assert_eq!(quiet.doing, doing("running", "1m"), "another command");
+    }
+
+    #[test]
+    fn a_card_says_its_checks_and_in_review_what_its_agent_did() {
+        let implementation = "## Implementation\nPane layout saves on every change. Sizes are ratios.\n";
+        let (vault, now) = board(&[
+            ("boards/b/board.yml", "columns: [todo, review, done]\n", 0),
+            ("boards/b/passed.md", &format!("---\nstatus: review\n---\n# Passed\n\n{implementation}"), 6),
+            ("boards/b/failed.md", "---\nstatus: done\n---\n# Failed\n", 2),
+            ("boards/b/early.md", &format!("---\nstatus: todo\n---\n# Early\n\n{implementation}"), 1),
+        ]);
+        let checks = |task: &TaskId, column: &str| match (task.as_str(), column) {
+            ("passed", "review") => Some(("\u{2713} 2 checks".to_string(), false)),
+            ("failed", "done") => Some(("\u{d7} cargo test failed".to_string(), true)),
+            _ => None,
+        };
+        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &|_| None, &checks);
+        let row = |id: &str| columns.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == id).unwrap().clone();
+        let passed = row("passed");
+        assert_eq!(passed.meta, "passed \u{b7} \u{2713} 2 checks \u{b7} 6m ago", "as drawn: after its code");
+        assert_eq!(passed.summary.as_deref(), Some("Pane layout saves on every change."), "in review, what it did");
+        let failed = row("failed");
+        assert_eq!(
+            (failed.meta.as_str(), failed.failed_check.as_deref()),
+            ("failed \u{b7} 2m ago", Some("\u{d7} cargo test failed"))
+        );
+        assert_eq!(row("early").summary, None, "only in review");
     }
 
     #[test]
@@ -299,12 +353,12 @@ mod tests {
     fn a_task_whose_pane_rang_says_bell() {
         let (vault, now) = board(&[("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n", 2)]);
         let rang = BTreeSet::from([TaskId::parse("fix-auth").unwrap()]);
-        let shown = columns(vault.board("b").unwrap(), now, &rang, &Agents::default(), &|_| None);
+        let shown = columns(vault.board("b").unwrap(), now, &rang, &Agents::default(), &|_| None, &|_, _| None);
         assert_eq!(shown[0].rows[0].meta, "fix-auth \u{b7} bell \u{b7} 2m ago");
         let plain = Vault::from_raw([("boards/b/plain.md", "---\nstatus: todo\n---\n")]);
         let rang = BTreeSet::from([TaskId::parse("plain").unwrap()]);
         assert_eq!(
-            columns(plain.board("b").unwrap(), now, &rang, &Agents::default(), &|_| None)[0].rows[0].meta,
+            columns(plain.board("b").unwrap(), now, &rang, &Agents::default(), &|_| None, &|_, _| None)[0].rows[0].meta,
             "plain \u{b7} bell"
         );
     }
@@ -312,8 +366,14 @@ mod tests {
     #[test]
     fn a_task_with_no_time_says_only_its_id() {
         let vault = Vault::from_raw([("boards/b/plain.md", "---\nstatus: todo\n---\n# Plain\n")]);
-        let columns =
-            columns(vault.board("b").unwrap(), SystemTime::now(), &BTreeSet::new(), &Agents::default(), &|_| None);
+        let columns = columns(
+            vault.board("b").unwrap(),
+            SystemTime::now(),
+            &BTreeSet::new(),
+            &Agents::default(),
+            &|_| None,
+            &|_, _| None,
+        );
         assert_eq!(columns[0].rows[0].meta, "plain");
     }
 }

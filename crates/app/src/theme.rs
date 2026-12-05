@@ -210,6 +210,10 @@ pub mod layout {
     pub const SEGMENT_PAD: f32 = 2.0;
     pub const SEGMENT_ITEM_PAD: (f32, f32) = (1.0, S8);
     pub const SEGMENT_ITEM_RADIUS: f32 = 3.0;
+    /// Its task's checks (`.checks`): their padding, and the gaps between them (vertical,
+    /// horizontal).
+    pub const DIFF_CHECKS_PAD: (f32, f32) = (10.0, S16);
+    pub const DIFF_CHECKS_GAP: (f32, f32) = (S4, S24);
     /// A line: its height, its number's column and the space after it, its `+` / `−` column, the
     /// blue rule of a line selected.
     pub const DIFF_LINE_HEIGHT: f32 = 22.0;

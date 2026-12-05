@@ -24,6 +24,7 @@ use gpui_base::input::{Input, InputEvent, InputState};
 use crate::code_model::CodeModel;
 use crate::pane;
 use crate::theme::{colour, layout, text};
+use crate::vault_model::{ChecksChanged, VaultModel};
 
 /// A task's changes as read: its branch and the one it is compared with, and each changed file.
 pub struct Loaded {
@@ -126,6 +127,9 @@ pub struct DiffPane {
     /// The space's agent a note goes to, by its tab's name; none in the space, none.
     agent: Option<SharedString>,
     this: WeakEntity<DiffPane>,
+    /// The vault's model, which holds its task's checks.
+    model: Option<Entity<VaultModel>>,
+    _checked: Option<Subscription>,
     items: Rc<Vec<Item>>,
     list: ListState,
     /// In a strip of tabs, which says what its header would.
@@ -137,14 +141,17 @@ pub struct DiffPane {
 
 impl DiffPane {
     /// The pane, reading by `load`, and again each time `code` (the vault's code state) moves; its
-    /// marks kept in `vault` for `task`.
+    /// marks kept in `vault` for `task`; its checks those `model` holds for it.
     pub fn new(
         load: Load,
         code: Option<Entity<CodeModel>>,
         vault: PathBuf,
         task: TaskId,
+        model: Option<Entity<VaultModel>>,
         cx: &mut Context<Self>,
     ) -> DiffPane {
+        // Its checks change as its task's hooks run: drawn again.
+        let checked = model.as_ref().map(|model| cx.subscribe(model, |_, _, _: &ChecksChanged, cx| cx.notify()));
         let follow = code.map(|code| {
             cx.observe(&code, |pane, code, cx| {
                 // The vault's code moved: read again if this task's did, not for another's.
@@ -168,6 +175,8 @@ impl DiffPane {
             composer: None,
             agent: None,
             this: cx.entity().downgrade(),
+            model,
+            _checked: checked,
             items: Rc::new(Vec::new()),
             list: ListState::new(0, ListAlignment::Top, px(layout::LIST_OVERDRAW)),
             in_strip: false,
@@ -548,6 +557,7 @@ impl Render for DiffPane {
                 list(self.list.clone(), move |ix, _, _| row(&drawn, ix)).flex_1().size_full().into_any_element()
             }
         };
+        let checks = self.model.as_ref().and_then(|model| model.read(cx).checks(&self.task)).map(checks_line);
         div()
             .id("diff-pane")
             .debug_selector(|| "diff-pane".into())
@@ -566,9 +576,35 @@ impl Render for DiffPane {
             .text_size(px(text::META))
             .text_color(colour::TEXT)
             .children(header)
+            .children(checks)
             .children(self.trouble.clone().map(|why| said("diff-trouble", why.to_string(), true)))
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
     }
+}
+
+/// Its task's checks as they last ran, under its header (`atelier-review`, `atelier-check-failed`):
+/// each hook's line, a failure in coral, and when at the right.
+fn checks_line(checks: &atelier_core::checks::Checks) -> AnyElement {
+    let lines = checks.lines().into_iter().enumerate().map(|(at, (words, failed))| {
+        let selector = if failed { format!("diff-check-{at}-failed") } else { format!("diff-check-{at}") };
+        div().debug_selector(move || selector).when(failed, |line| line.text_color(colour::FAILED)).child(words)
+    });
+    let (pad_y, pad_x) = layout::DIFF_CHECKS_PAD;
+    let (gap_y, gap_x) = layout::DIFF_CHECKS_GAP;
+    div()
+        .debug_selector(|| "diff-checks".into())
+        .flex()
+        .flex_wrap()
+        .gap_y(px(gap_y))
+        .gap_x(px(gap_x))
+        .py(px(pad_y))
+        .px(px(pad_x))
+        .border_b(px(layout::HAIRLINE))
+        .border_color(colour::HAIRLINE)
+        .text_color(colour::TEXT_SECONDARY)
+        .children(lines)
+        .child(div().ml_auto().child(checks.when_words(std::time::SystemTime::now())))
+        .into_any_element()
 }
 
 /// What the pane says in place of its files: reading, nothing changed, or why it cannot read.
