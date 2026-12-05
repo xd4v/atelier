@@ -1,15 +1,12 @@
 //! What a test run's tool said of it, in a few words (`41 passed`, `40 passed, 1 failed`), read
-//! from the end of its output as the run ends (decisions.md §8, as David agreed for sign-off,
-//! `docs/plans/sign-off.md` question 1). Only the counts are kept: never the output itself.
+//! from the end of its output: a check's line will say it (`✓ cargo test · 41 passed`, revamp
+//! item 7), and a card says a command that may say it is `testing`. Only the counts are kept,
+//! never the output itself.
 
 /// The most of a run's output looked at: its end, where tools put their summary.
 pub const MAX_LOOKED_AT: usize = 64 * 1024;
 
-/// The most lines of a pane read for a run's counts as it ends.
-pub const MAX_LINES_READ: usize = 2_000;
-
 /// Whether a command may be a test run whose tool says its counts: its words name a test runner.
-/// What is read for them (a pane's last lines) is only read for such a command.
 pub fn might_say(command: &str) -> bool {
     const RUNNERS: [&str; 6] = ["test", "tests", "pytest", "jest", "vitest", "nextest"];
     command.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| RUNNERS.contains(&word))

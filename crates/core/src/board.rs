@@ -34,7 +34,7 @@ impl Default for BoardConfig {
 }
 
 impl BoardConfig {
-    /// The last column: where a task signed off is done, its dot quiet (§7, §9).
+    /// The last column: where a task is done, its dot quiet (§7, §9).
     pub fn done(&self) -> Option<&str> {
         self.columns.last().map(String::as_str)
     }
@@ -164,12 +164,12 @@ pub fn rename_column(raw: &str, from: &str, to: &str) -> Result<String, EditErro
 }
 
 /// `raw` (a `board.yml`) without column `name`: its entry in `columns:` and its hooks. The last
-/// column is where a task is done and signed off (§9): it is never deleted, nor a board's only one.
+/// column is where a task is done (§9): it is never deleted, nor a board's only one.
 pub fn delete_column(raw: &str, name: &str) -> Result<String, EditError> {
     let config = read(raw)?;
     known(&config, name)?;
     if config.done() == Some(name) {
-        return Err(EditError::Invalid(format!("`{name}` is where a task is done and signed off: it stays")));
+        return Err(EditError::Invalid(format!("`{name}` is where a task is done: it stays")));
     }
     let columns: Vec<String> = config.columns.iter().filter(|column| *column != name).cloned().collect();
     let text = with_columns(raw, &columns)?;
