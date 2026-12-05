@@ -225,7 +225,7 @@ pub mod layout {
     /// advance is 0.6 em).
     pub const PREVIEW_PAD: (f32, f32) = (20.0, S24);
     pub const PREVIEW_LINE_HEIGHT: f32 = 1.6;
-    pub const PREVIEW_MEASURE: f32 = 62.0 * 0.6 * 14.0;
+    pub const PREVIEW_MEASURE: f32 = 62.0 * 0.6 * super::text::BODY;
     /// Under the fields' line, and between two fields.
     pub const PREVIEW_FIELDS_AFTER: f32 = S16;
     pub const PREVIEW_FIELDS_GAP: f32 = S16;

@@ -30,11 +30,16 @@ pub fn fold_reason(path: &str, generated: bool) -> Option<&'static str> {
     made.then_some("generated")
 }
 
+/// Whether `line` heads the reading list (`Read in this order:`, as a line or a heading).
+pub fn heads_reading_list(line: &str) -> bool {
+    line.to_lowercase().contains("read in this order")
+}
+
 /// The files `## Implementation`'s "Read in this order" list names, in its order: each item's
 /// path, in backticks or its first word.
 pub fn reading_order(implementation: &str) -> Vec<String> {
     let mut lines = implementation.lines();
-    if !lines.any(|line| line.to_lowercase().contains("read in this order")) {
+    if !lines.any(heads_reading_list) {
         return Vec::new();
     }
     let mut listed = Vec::new();
@@ -103,7 +108,7 @@ pub fn first_sentence(implementation: &str) -> Option<String> {
         implementation.lines().map(str::trim).skip_while(|line| line.is_empty() || crate::task::lone_comment(line));
     let first = lines.next()?;
     let opens_a_list = list_item(first).is_some() || first.starts_with('#');
-    if opens_a_list || first.to_lowercase().contains("read in this order") {
+    if opens_a_list || heads_reading_list(first) {
         return None;
     }
     let paragraph: Vec<&str> =
