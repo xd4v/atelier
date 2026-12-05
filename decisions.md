@@ -348,6 +348,7 @@ The product's job is to make agents' state felt at a glance. **One 6px dot, four
 The product's key moment. When an agent finishes the task, it moves it to **review** through MCP `update_task`, passing its summary (written to `## Work log`); you can also drag it there. Its row offers "review and sign off ↵". Its dot follows the one rule of every task (§7): the agent that moved it there is blue until you have seen its turn, then quiet; the link stays until you sign. Atelier never has to prompt for the summary.
 
 ### The screen (`atelier-sign-off`)
+- As redrawn (David, 5 December 2026, M5.8; built): the commands' section is **checks** (a failure's counts in coral); each changed file is its folder in the secondary tone and its name in the primary, then its counts, `image` for a picture and `binary` for another file git cannot count; a hook is numbered with its name (`1 · merge into main`, from `name` in `board.yml`) and its command under it in the secondary tone, or its command alone when it has no name; the footer is Sign off and Send back alone, no sentence. A file row and `all files` open the diff once it is built (M5.8).
 - Header: `● Ready to sign off · review · Claude Opus 5.5 finished 6m ago`.
 - Left column:
   - **summary:** the agent's summary of what was done (goes into `## Work log`).

@@ -354,7 +354,7 @@ impl SignOffView {
             .debug_selector(|| "sign-off-left".into())
             .child(section("summary").child(summary))
             .children(decisions)
-            .child(section("work log").children(commands).child(kv_quiet(loaded.counts.clone(), String::new())))
+            .child(section("checks").children(commands).child(kv_quiet(loaded.counts.clone(), String::new())))
     }
 
     fn right(&self, loaded: &Loaded) -> Div {
@@ -364,10 +364,36 @@ impl SignOffView {
                 Ok(changes) => {
                     let commits = atelier_core::words::count(changes.commits, "commit");
                     let label = format!("changes{named} \u{b7} {} \u{b7} {commits}", changes.branch);
-                    let files = changes
-                        .files
-                        .iter()
-                        .map(|file| kv(file.path.clone(), changes::counts_words(file.added, file.removed)));
+                    // Its folder quiet, its name plain (`atelier-sign-off`).
+                    let files = changes.files.iter().enumerate().map(|(at, file)| {
+                        let (folder, name) = signoff::file_parts(&file.path);
+                        let selector = format!("sign-off-file-{at}");
+                        div()
+                            .debug_selector(move || selector)
+                            .flex()
+                            .gap(px(layout::SIGN_OFF_KV_GAP))
+                            .py(px(layout::SIGN_OFF_KV_PAD))
+                            .text_size(px(text::META))
+                            .child(
+                                div().min_w_0().truncate().child(
+                                    div()
+                                        .flex()
+                                        .child(
+                                            div()
+                                                .text_color(colour::TEXT_SECONDARY)
+                                                .child(SharedString::from(folder.to_string())),
+                                        )
+                                        .child(SharedString::from(name.to_string())),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .ml_auto()
+                                    .flex_none()
+                                    .text_color(colour::TEXT_SECONDARY)
+                                    .child(signoff::file_words(file)),
+                            )
+                    });
                     let (added, removed) = changes.totals();
                     let count = if changes.files.len() == 1 {
                         "1 file".into()
@@ -400,17 +426,34 @@ impl SignOffView {
                 Some((now, since)) if now == at => HookState::Running(since.elapsed()),
                 _ => state.clone(),
             };
+            // Planned, its number is in its title; run, how it went.
             let words = match &state {
-                HookState::Planned => (at + 1).to_string(),
+                HookState::Planned => String::new(),
                 state => signoff::hook_words(state),
             };
             // The one that failed says so in coral; those it stopped are quiet.
             let says = if stopped == Some(at) { colour::FAILED } else { colour::TEXT_SECONDARY };
             let after = stopped.is_some_and(|stopped| at > stopped);
-            let selector = format!("sign-off-hook-{at}");
-            kv_said(signoff::hook_label(step, several), words, says)
-                .debug_selector(move || selector)
-                .when(after, |row| row.text_color(colour::TEXT_SECONDARY))
+            let (selector, command) = (format!("sign-off-hook-{at}"), format!("sign-off-hook-cmd-{at}"));
+            // A named hook (`name` and `cmd` in board.yml) says its command under its name.
+            let under = step.name.as_ref().map(|_| {
+                div()
+                    .debug_selector(move || command)
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(text::META))
+                    .text_color(colour::TEXT_SECONDARY)
+                    .child(step.command.clone())
+            });
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    kv_said(signoff::hook_title(step, at + 1, several), words, says)
+                        .debug_selector(move || selector)
+                        .when(after, |row| row.text_color(colour::TEXT_SECONDARY)),
+                )
+                .children(under)
         });
         let none = (loaded.steps.is_empty() && loaded.trouble.is_none())
             .then(|| kv_quiet("no hooks: signing off moves it to done".into(), String::new()));
@@ -439,10 +482,6 @@ impl SignOffView {
                     form::text_button("send-back", "Send back")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(SignOffEvent::SendBack))),
                 )
-                .child(quiet(format!(
-                    "Signing moves the task to done, runs the hooks in order and writes the summary and key commands to {}.",
-                    self.file_name()
-                )))
                 // Hooks it could not read (said in their section): it can still be signed, knowingly.
                 .when(self.loaded.as_ref().is_some_and(|loaded| loaded.trouble.is_some()), |row| {
                     row.child(
@@ -490,7 +529,10 @@ fn column() -> Div {
 
 /// A section: its label over a hairline (the mockups' `.lab`), its rows to add.
 fn section(label: impl Into<SharedString>) -> Div {
-    div().flex().flex_col().child(
+    let label: SharedString = label.into();
+    // Found in tests by its first words: `section-checks`, `section-changes`.
+    let name = label.split(" \u{b7} ").next().unwrap_or_default().replace(' ', "-");
+    div().debug_selector(move || format!("section-{name}")).flex().flex_col().child(
         div()
             .mb(px(layout::SIGN_OFF_LABEL_GAP))
             .pb(px(layout::COLUMN_HEADER_PAD_BOTTOM))
@@ -498,7 +540,7 @@ fn section(label: impl Into<SharedString>) -> Div {
             .border_color(colour::HAIRLINE)
             .text_size(px(text::META))
             .text_color(colour::TEXT_SECONDARY)
-            .child(label.into()),
+            .child(label),
     )
 }
 
@@ -632,6 +674,18 @@ mod tests {
         dir: &TempDir,
         hooks: &[&str],
     ) -> (Entity<SignOffView>, &'a mut VisualTestContext) {
+        let place = Place { dir: dir.0.clone(), repo: None };
+        let steps =
+            hooks.iter().map(|hook| Step { command: hook.to_string(), name: None, place: place.clone() }).collect();
+        screen_with(cx, dir, steps, Vec::new())
+    }
+
+    fn screen_with<'a>(
+        cx: &'a mut TestAppContext,
+        dir: &TempDir,
+        steps: Vec<Step>,
+        changes: Vec<(Option<String>, Result<Changes, String>)>,
+    ) -> (Entity<SignOffView>, &'a mut VisualTestContext) {
         cx.executor().allow_parking();
         cx.update(|cx| {
             gpui_base::init(cx);
@@ -640,9 +694,6 @@ mod tests {
         });
         let file = dir.0.join("pane-layout.md");
         std::fs::write(&file, TASK).unwrap();
-        let place = Place { dir: dir.0.clone(), repo: None };
-        let steps: Vec<Step> =
-            hooks.iter().map(|hook| Step { command: hook.to_string(), place: place.clone() }).collect();
         let runner =
             Runner { shell: "/bin/sh".into(), shell_args: vec!["-c".into()], env: Vec::new(), timeout: hooks::TIMEOUT };
         let commands = vec![Line {
@@ -656,7 +707,7 @@ mod tests {
             decisions: vec!["Save on every change".into()],
             commands,
             counts: "48 commands \u{b7} 2 agents \u{b7} 1h 12m".into(),
-            changes: Vec::new(),
+            changes,
             steps,
             runner: Some(runner),
             hooks_from: "board.yml",
@@ -667,6 +718,34 @@ mod tests {
         until(&view, cx, |view| view.is_loaded());
         cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
         (view, cx)
+    }
+
+    #[gpui::test]
+    fn the_screen_is_as_drawn_checks_its_files_and_its_named_hooks(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        let place = Place { dir: dir.0.clone(), repo: None };
+        let steps = vec![
+            Step {
+                command: "git merge --no-edit task/x".into(),
+                name: Some("merge into main".into()),
+                place: place.clone(),
+            },
+            Step { command: "git push".into(), name: None, place },
+        ];
+        let file = |path: &str, added, removed| atelier_core::changes::FileChange { path: path.into(), added, removed };
+        let changes = Changes {
+            branch: "task/x".into(),
+            base: "main".into(),
+            commits: 2,
+            behind: 0,
+            files: vec![file("crates/app/src/new_task.rs", Some(12), Some(1)), file("screenshots/a.png", None, None)],
+            uncommitted: false,
+        };
+        let (_view, cx) = screen_with(cx, &dir, steps, vec![(None, Ok(changes))]);
+        assert!(cx.debug_bounds("section-checks").is_some(), "checks, not work log");
+        assert!(cx.debug_bounds("sign-off-file-0").is_some() && cx.debug_bounds("sign-off-file-1").is_some());
+        assert!(cx.debug_bounds("sign-off-hook-cmd-0").is_some(), "a named hook: its command under it");
+        assert!(cx.debug_bounds("sign-off-hook-cmd-1").is_none(), "unnamed: its command is its title");
     }
 
     fn until(view: &Entity<SignOffView>, cx: &mut VisualTestContext, done: impl Fn(&SignOffView) -> bool) -> bool {

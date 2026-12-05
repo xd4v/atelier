@@ -80,6 +80,35 @@ pub fn hook_label(step: &Step, several: bool) -> String {
     }
 }
 
+/// A changed file's folder and name, as its row says them: the folder in the secondary tone
+/// (`crates/app/src/`), the name in the primary (`new_task.rs`).
+pub fn file_parts(path: &str) -> (&str, &str) {
+    let at = path.rfind('/').map_or(0, |at| at + 1);
+    path.split_at(at)
+}
+
+/// What a changed file's row says at its right: its counts (`+12 −1`), `image` for a picture
+/// git counts as binary, `binary` for anything else it does.
+pub fn file_words(file: &crate::changes::FileChange) -> String {
+    const PICTURES: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "tiff", "heic"];
+    if file.added.is_none() || file.removed.is_none() {
+        let extension = file.path.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase());
+        let picture = extension.is_some_and(|extension| PICTURES.contains(&extension.as_str()));
+        return if picture { "image".into() } else { "binary".into() };
+    }
+    crate::changes::counts_words(file.added, file.removed)
+}
+
+/// A hook's line, numbered as it runs: `1 · merge into main` (its name), else its command, and
+/// its repo among several.
+pub fn hook_title(step: &Step, number: usize, several: bool) -> String {
+    let said = step.name.as_deref().unwrap_or(&step.command);
+    match (&step.place.repo, several) {
+        (Some(repo), true) => format!("{number} \u{b7} {said} \u{b7} {repo}"),
+        _ => format!("{number} \u{b7} {said}"),
+    }
+}
+
 /// The hook that stopped the sign-off, if one did: where Retry hooks starts again.
 pub fn stopped_at(states: &[HookState]) -> Option<usize> {
     states.iter().position(
@@ -158,6 +187,26 @@ mod tests {
             "could not start: no shell"
         );
         assert_eq!(hook_words(&HookState::Ran(Outcome::NotRun, secs(0.))), "not run");
+    }
+
+    #[test]
+    fn a_changed_file_says_its_folder_its_name_and_what_changed() {
+        assert_eq!(file_parts("crates/app/src/new_task.rs"), ("crates/app/src/", "new_task.rs"));
+        assert_eq!(file_parts("README.md"), ("", "README.md"));
+        let file = |path: &str, added, removed| crate::changes::FileChange { path: path.into(), added, removed };
+        assert_eq!(file_words(&file("a.rs", Some(12), Some(1))), "+12 \u{2212}1");
+        assert_eq!(file_words(&file("shot.PNG", None, None)), "image");
+        assert_eq!(file_words(&file("tool.bin", None, None)), "binary");
+    }
+
+    #[test]
+    fn a_hook_s_title_is_its_number_and_its_name_else_its_command() {
+        let place = Place { dir: "/w/api".into(), repo: Some("api".into()) };
+        let named = Step { command: "git push".into(), name: Some("push".into()), place: place.clone() };
+        assert_eq!(hook_title(&named, 2, false), "2 \u{b7} push");
+        assert_eq!(hook_title(&named, 2, true), "2 \u{b7} push \u{b7} api");
+        let plain = Step { name: None, ..named };
+        assert_eq!(hook_title(&plain, 1, false), "1 \u{b7} git push");
     }
 
     #[test]
