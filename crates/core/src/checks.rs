@@ -92,11 +92,31 @@ impl Checks {
         }
     }
 
+    /// Whether one failed, said on a card in `column` (its dot coral).
+    pub fn failed_in(&self, column: &str) -> bool {
+        self.theirs(column) && self.checks.iter().any(|check| check.state == State::Failed)
+    }
+
+    /// Whether a card in `column` says them: the column they ran for, or the one a stopped move
+    /// left the task in.
+    fn theirs(&self, column: &str) -> bool {
+        self.column == column || self.stayed_in.as_deref() == Some(column)
+    }
+
+    /// The task landed in `column`: elsewhere than where its stopped move left it, that is over.
+    /// Whether that changed them.
+    pub fn landed(&mut self, column: &str) -> bool {
+        let over = self.stayed_in.as_deref().is_some_and(|stayed_in| stayed_in != column);
+        if over {
+            self.stayed_in = None;
+        }
+        over
+    }
+
     /// What a card in `column` says of them, and whether it is a failure: `✓ 2 checks`,
     /// `× cargo test failed`, `checks running`; nothing for a run of another column, or of none.
     pub fn card_words(&self, column: &str) -> Option<(String, bool)> {
-        let theirs = self.column == column || self.stayed_in.as_deref() == Some(column);
-        if !theirs || self.checks.is_empty() {
+        if !self.theirs(column) || self.checks.is_empty() {
             return None;
         }
         if let Some(failed) = self.checks.iter().find(|check| check.state == State::Failed) {
@@ -343,6 +363,20 @@ mod tests {
         checks.ran(0, &[ran(Outcome::Ok, "")]);
         assert_eq!(checks.card_words("review"), None, "passed: it moves on, no longer stopped there");
         assert_eq!(checks.card_words("done"), Some(("\u{2713} 1 check".into(), false)));
+    }
+
+    #[test]
+    fn a_task_that_lands_anywhere_no_longer_stopped_where_it_was() {
+        let mut checks = Checks::started("done", at(0), &titles(&["cargo test"]));
+        checks.ran(0, &[ran(Outcome::Failed(Some(1)), "")]);
+        checks.stopped();
+        checks.stayed_in = Some("review".into());
+        assert!(checks.failed_in("review") && checks.failed_in("done") && !checks.failed_in("todo"));
+        assert!(!checks.landed("review"), "landing where it stayed changes nothing");
+        assert!(checks.landed("done"), "moved anyway: changed, to be kept");
+        assert!(!checks.failed_in("review"), "back in review later, the old failure is not said again");
+        assert!(checks.failed_in("done"), "where they ran, still");
+        assert!(!checks.landed("todo"), "once only");
     }
 
     #[test]

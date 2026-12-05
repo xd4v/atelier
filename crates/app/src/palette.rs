@@ -28,7 +28,7 @@ gpui::actions!(palette, [Up, Down, Run, Close]);
 
 /// Whether a task's check failed in `column`: its dot is coral here as on its card.
 fn check_failed(model: &VaultModel, task: &TaskId, column: &str) -> bool {
-    model.checks(task).and_then(|checks| checks.card_words(column)).is_some_and(|(_, failed)| failed)
+    model.checks(task).is_some_and(|checks| checks.failed_in(column))
 }
 
 /// Which list it shows.

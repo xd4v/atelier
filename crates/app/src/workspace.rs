@@ -656,8 +656,13 @@ impl Workspace {
     /// ran them before it was written.
     fn entered(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
         self.lay_out_arrived(entered, window, cx);
-        // Moved on: what stopped its last move is over.
+        // Moved on: what stopped its last move is over, its card no longer says it where it stayed.
         self.clear_stopped(&entered.task, window, cx);
+        if let Some(mut checks) = self.model.read(cx).checks(&entered.task).cloned()
+            && checks.landed(&entered.status)
+        {
+            self.model.update(cx, |model, cx| model.set_checks(&entered.task, checks, cx));
+        }
         if !entered.here {
             self.start_move(&entered.task, &entered.status, None, window, cx);
         }
@@ -2685,6 +2690,12 @@ mod tests {
         assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: done")));
         assert!(!vault.0.join("third-ran").exists(), "the rest not run");
         assert!(workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_none()));
+        // Moved on: back in doing some day, the old failure is not said again; in done, it is.
+        let failed_in = |column: &'static str, cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).unwrap().failed_in(column))
+        };
+        assert!(until(cx, &|cx| !failed_in("doing", cx)), "no longer where it stopped");
+        assert!(failed_in("done", cx), "where they ran");
     }
 
     #[gpui::test]
