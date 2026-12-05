@@ -49,8 +49,10 @@ pub struct VaultModel {
     agents: Entity<AgentsModel>,
     /// Each task's checks as they last ran (revamp item 7), this Mac's: read as the vault opens.
     checks: HashMap<TaskId, Checks>,
-    /// Checks that could not be read or kept.
-    checks_trouble: Option<SharedString>,
+    /// Checks that could not be read as the vault opened, and the last that could not be kept
+    /// (said until one is).
+    checks_unread: Option<SharedString>,
+    checks_unkept: Option<SharedString>,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -133,7 +135,8 @@ impl VaultModel {
             said_gone: HashSet::new(),
             agents: cx.new(|_| AgentsModel::default()),
             checks: HashMap::new(),
-            checks_trouble: None,
+            checks_unread: None,
+            checks_unkept: None,
             _watcher: watcher,
             _follow: follow,
         }
@@ -151,7 +154,7 @@ impl VaultModel {
                 for (task, checks) in read {
                     model.checks.entry(task).or_insert(checks);
                 }
-                model.checks_trouble = said.first().map(|said| said.clone().into());
+                model.checks_unread = said.first().map(|said| said.clone().into());
                 cx.emit(ChecksChanged(None));
                 cx.notify();
             });
@@ -176,12 +179,14 @@ impl VaultModel {
         cx.notify();
         let keeping = cx.background_executor().spawn(async move { atelier_core::checks::save(&root, &task, &kept) });
         cx.spawn(async move |this, cx| {
-            if let Err(why) = keeping.await {
-                let _ = this.update(cx, |model, cx| {
-                    model.checks_trouble = Some(format!("checks not kept: {why}").into());
+            let kept = keeping.await;
+            let _ = this.update(cx, |model, cx| {
+                let said = kept.err().map(|why| SharedString::from(format!("checks not kept: {why}")));
+                if model.checks_unkept != said {
+                    model.checks_unkept = said;
                     cx.notify();
-                });
-            }
+                }
+            });
         })
         .detach();
     }
@@ -426,7 +431,8 @@ impl VaultModel {
 
     /// What went wrong following the vault, for the status bar.
     pub fn trouble(&self) -> Option<SharedString> {
-        self.move_trouble.clone().or_else(|| self.trouble.clone()).or_else(|| self.checks_trouble.clone())
+        let checks = || self.checks_unkept.clone().or_else(|| self.checks_unread.clone());
+        self.move_trouble.clone().or_else(|| self.trouble.clone()).or_else(checks)
     }
 
     /// Files in the vault it cannot read, for the status bar; worked out when the vault changes.
@@ -664,6 +670,22 @@ pub mod tests {
             checks::load_all(&vault.0).0.get(&one) == Some(&now)
         });
         assert!(kept, "and on disk");
+        // One that cannot be kept is said, until one is kept again.
+        std::fs::remove_dir_all(vault.0.join(".atelier/checks")).unwrap();
+        std::fs::write(vault.0.join(".atelier/checks"), "a file where the folder goes").unwrap();
+        model.update(cx, |model, cx| model.set_checks(&one, now.clone(), cx));
+        let said = (0..200).any(|_| {
+            cx.run_until_parked();
+            model.read_with(cx, |model, _| model.trouble().is_some_and(|said| said.contains("checks not kept")))
+        });
+        assert!(said, "said");
+        std::fs::remove_file(vault.0.join(".atelier/checks")).unwrap();
+        model.update(cx, |model, cx| model.set_checks(&one, now.clone(), cx));
+        let cleared = (0..200).any(|_| {
+            cx.run_until_parked();
+            model.read_with(cx, |model, _| model.trouble().is_none())
+        });
+        assert!(cleared, "kept again: no longer said");
     }
 
     #[gpui::test]
