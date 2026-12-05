@@ -285,13 +285,7 @@ impl NewTaskSheet {
     fn offer_agents(&mut self, cx: &mut Context<Self>) {
         let current = self.chosen_agent(cx);
         let agents = crate::tab_menu::offered(installed(cx).as_deref());
-        let kept = current.and_then(|current| agents.iter().position(|agent| *agent == current));
-        let chosen = match (self.agent.read(cx).selected(), kept) {
-            // No agent, chosen: kept.
-            (0, _) => 0,
-            (_, Some(at)) => at + 1,
-            (_, None) => usize::from(!agents.is_empty()),
-        };
+        let chosen = agent_kept(&agents, current);
         self.agent.update(cx, |select, cx| select.set_options(agent_options(&agents), chosen, cx));
         self.agents = agents;
     }
@@ -412,6 +406,18 @@ fn options(names: &[String]) -> Vec<SharedString> {
 
 fn repo_options(repos: &[String]) -> Vec<SharedString> {
     std::iter::once(SharedString::from(NO_REPO)).chain(options(repos)).collect()
+}
+
+/// The picker's choice once `agents` are offered in place of those before, `chosen` before
+/// (`None`: no agent): kept if still offered, "no agent" kept, else the first agent.
+fn agent_kept(agents: &[Harness], chosen: Option<Harness>) -> usize {
+    match chosen {
+        None => 0,
+        Some(chosen) => match agents.iter().position(|agent| *agent == chosen) {
+            Some(at) => at + 1,
+            None => usize::from(!agents.is_empty()),
+        },
+    }
 }
 
 fn agent_options(agents: &[Harness]) -> Vec<SharedString> {
@@ -601,6 +607,15 @@ mod tests {
     use super::*;
     use atelier_core::vault::Change;
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn the_agent_chosen_stays_chosen_when_this_mac_s_agents_are_known() {
+        let (claude, pi, codex) = (Harness::Claude, Harness::Pi, Harness::Codex);
+        assert_eq!(agent_kept(&[pi, codex], Some(codex)), 2, "still offered: kept");
+        assert_eq!(agent_kept(&[pi, codex], Some(claude)), 1, "gone: the first agent");
+        assert_eq!(agent_kept(&[pi, codex], None), 0, "no agent: kept");
+        assert_eq!(agent_kept(&[], Some(claude)), 0, "none on this Mac: no agent");
+    }
 
     #[test]
     fn the_repos_offered_are_the_vault_s_and_this_machine_s_and_the_last_used_is_chosen() {
