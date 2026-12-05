@@ -39,6 +39,10 @@ is the line that matters most on screen. Everything else earns its place by deep
 2. **Fewer, better.** A feature that is merely present is worse than one that is absent: it costs
    surface, upkeep, and the impression of care the whole product trades on. Cut scope before
    cutting quality; never ship a thin version of something just to have it on the list.
+3. **One sentence per concept.** If a behaviour cannot be said in one sentence a user would
+   remember, simplify it before building it. Prefer a forgiving reading over an error state: read
+   what can be read, ignore the rest, never make something disappear. Every rule the user must
+   learn is a cost; an edge case gets a better default, not a new rule.
 
 When two options are close, pick the one the user would feel, not the one with more capability.
 
