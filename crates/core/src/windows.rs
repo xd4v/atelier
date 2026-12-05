@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn unreadable_entries_are_skipped_and_newer_files_refused() {
         let read = |text: &str| from_json(&Json::parse(text).unwrap());
-        let mixed = r#"{"schema":1,"windows":[{"space":"Not An Id"},{"view":"x"},7,{"board":"atelier"}]}"#;
+        let mixed = r#"{"schema":1,"windows":[{"space":".hidden"},{"view":"x"},7,{"board":"atelier"}]}"#;
         assert_eq!(read(mixed).unwrap(), vec![Location::Board("atelier".into())]);
         assert!(matches!(read(r#"{"schema":2,"windows":[]}"#), Err(StateFileError::Newer(2))));
         assert!(matches!(read(r#"{"windows":[]}"#), Err(StateFileError::Invalid(_))));

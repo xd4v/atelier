@@ -505,9 +505,14 @@ impl Vault {
             return self.find(&TaskId::parse(reference).map_err(|_| FindError::Missing)?);
         };
         let id = TaskId::parse(id).map_err(|_| FindError::Missing)?;
-        // A task's branch, `task/<id>`, names it, unless a board is named `task`.
+        // A task's branch, `task/<id>`, names it, unless a board is named `task`: its id, or its
+        // name as cleaned up for git (`task/my-notes`).
         if board == "task" && !self.boards.contains_key(board) {
-            return self.find(&id);
+            return self.find(&id).or_else(|missing| {
+                let branch = reference;
+                let mut named = self.boards.values().flat_map(|b| b.tasks.values().map(move |t| (b, t)));
+                named.find(|(_, task)| task.id.branch() == branch).ok_or(missing)
+            });
         }
         let board = self.boards.get(board).ok_or(FindError::Missing)?;
         let task = board.tasks.get(&id).ok_or(FindError::Missing)?;
@@ -699,7 +704,7 @@ mod tests {
         newer.apply(written("boards/monom-core/drag-cards.md", &task("Drag", "done")));
         newer.apply(Change::Removed { path: "boards/website/landing-page.md".into() });
         newer.apply(written("boards/monom-core/board.yml", "columns: [todo, done]\n"));
-        newer.apply(written("boards/new/Broken Name.md", "---\nstatus: [\n"));
+        newer.apply(written("boards/new/board.yml", "columns: [a, a]\n"));
 
         assert_eq!(vault.keep(&newer, Path::new("boards/monom-core/undo-task-moves.md")), Some("monom-core".into()));
         let status = |vault: &Vault, task: &str| vault.find(&id(task)).ok().and_then(|(_, t)| t.status.clone());
@@ -712,8 +717,8 @@ mod tests {
         vault.keep(&newer, Path::new("boards/monom-core/board.yml"));
         assert_eq!(vault.board("monom-core").unwrap().config().columns, ["todo", "done"]);
 
-        vault.keep(&newer, Path::new("boards/new/Broken Name.md"));
-        assert!(problem_paths(&vault).contains(&"boards/new/Broken Name.md".into()), "a problem comes with its file");
+        vault.keep(&newer, Path::new("boards/new/board.yml"));
+        assert!(problem_paths(&vault).contains(&"boards/new/board.yml".into()), "a problem comes with its file");
         assert_eq!(vault.keep(&newer, Path::new("notes.txt")), None);
     }
 
@@ -771,9 +776,12 @@ mod tests {
         assert_eq!(vault.resolve("b/copied").unwrap().0.name(), "b");
         assert!(matches!(vault.resolve("copied"), Err(FindError::Ambiguous(_))));
         assert_eq!(vault.resolve("b/solo"), Err(FindError::Missing));
-        assert_eq!(vault.resolve("Not An Id"), Err(FindError::Missing));
+        assert_eq!(vault.resolve(".hidden"), Err(FindError::Missing));
         assert_eq!(vault.resolve("x/y/z"), Err(FindError::Missing));
         assert_eq!(vault.resolve("task/solo").unwrap().1.id.as_str(), "solo", "a branch names its task");
+        let named = Vault::from_raw([("boards/a/My notes.md", t.as_str())]);
+        assert_eq!(named.resolve("task/my-notes").unwrap().1.id.as_str(), "My notes", "its branch, cleaned up");
+        assert_eq!(named.resolve("My notes").unwrap().1.id.as_str(), "My notes");
         let with_task_board = Vault::from_raw([("boards/task/solo.md", t.as_str()), ("boards/a/solo.md", t.as_str())]);
         assert_eq!(with_task_board.resolve("task/solo").unwrap().0.name(), "task", "a board named task first");
     }
@@ -789,14 +797,15 @@ mod tests {
             ("boards/b/Not An Id.md", good.as_str()),
         ]);
         let board = vault.board("b").unwrap();
-        assert_eq!(board.tasks().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["good", "lost", "notes"]);
+        let ids: Vec<&str> = board.tasks().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["Not An Id", "good", "lost", "notes"], "whatever its name");
         let column = |task: &str| board.column_of(board.task(&id(task)).unwrap()).to_string();
         assert_eq!(
             (column("notes"), column("lost"), column("good")),
             (NO_STATUS.into(), NO_STATUS.into(), "todo".into())
         );
         assert_eq!(board.config(), &BoardConfig::default());
-        assert_eq!(problem_paths(&vault), ["boards/b/Not An Id.md", "boards/b/board.yml"], "nothing about the tasks");
+        assert_eq!(problem_paths(&vault), ["boards/b/board.yml"], "nothing about the tasks");
     }
 
     #[test]

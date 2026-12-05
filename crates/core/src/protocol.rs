@@ -447,7 +447,7 @@ mod tests {
         assert_eq!(response_from_line(&response_line(&Ok(Reply::Noted))), Ok(Ok(Reply::Noted)));
         let code = |line: &str| Request::from_line(line).unwrap_err().code;
         assert_eq!(
-            code("{\"v\":1,\"kind\":\"status\",\"task\":\"Bad Id\",\"pane\":3,\"report\":\"done\"}"),
+            code("{\"v\":1,\"kind\":\"status\",\"task\":\".hidden\",\"pane\":3,\"report\":\"done\"}"),
             Code::Malformed
         );
         assert_eq!(

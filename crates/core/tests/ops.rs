@@ -70,8 +70,8 @@ fn create_task_takes_an_id_status_and_spec_and_refuses_what_does_not_fit() {
     assert!(invalid(ops::create_task(&dir.0, &vault, &taken)).contains("already"));
     let bad_status = NewTask { status: Some("blocked"), ..new_task("core", "T") };
     assert!(invalid(ops::create_task(&dir.0, &vault, &bad_status)).contains("todo, doing, done"));
-    let bad_id = NewTask { id: Some("Bad Id"), ..new_task("core", "T") };
-    assert!(invalid(ops::create_task(&dir.0, &vault, &bad_id)).contains("lowercase"));
+    let bad_id = NewTask { id: Some(".hidden"), ..new_task("core", "T") };
+    assert!(invalid(ops::create_task(&dir.0, &vault, &bad_id)).contains("not starting with `.`"));
 }
 
 #[test]

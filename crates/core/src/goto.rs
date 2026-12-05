@@ -229,7 +229,7 @@ mod tests {
     fn the_recent_list_round_trips_through_its_file_and_skips_what_is_not_an_id() {
         let list = [id("drag-cards"), id("pane-layout")];
         assert_eq!(recent_from(&recent_text(&list)), list);
-        assert_eq!(recent_from(r#"["drag-cards", 3, "not an id!", "x"]"#), [id("drag-cards"), id("x")]);
+        assert_eq!(recent_from(r#"["drag-cards", 3, ".hidden", "x"]"#), [id("drag-cards"), id("x")]);
         assert_eq!(recent_from("{}"), Vec::<TaskId>::new());
         assert_eq!(recent_from("not json"), Vec::<TaskId>::new());
     }

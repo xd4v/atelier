@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-/// A valid task id: lowercase ASCII words joined by single hyphens, so `task/<id>` is always a
-/// valid git branch and the id reads well in a path, an env var and a commit trailer.
+/// A task's id: its file's name without `.md`, whatever it is (David, 5 December 2026). The ids
+/// Atelier makes are slugs (`TaskId::suggest`); where git needs one, `branch` cleans a name up.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TaskId(String);
 
@@ -15,7 +15,7 @@ pub struct InvalidId(pub String);
 
 impl fmt::Display for InvalidId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "`{}` is not a valid task id: use lowercase letters, digits and single hyphens", self.0)
+        write!(f, "`{}` is not a task's name: a file's name, without `/`, not starting with `.`", self.0)
     }
 }
 
@@ -32,8 +32,33 @@ pub fn is_slug(text: &str) -> bool {
 }
 
 impl TaskId {
+    /// Its branch: `task/<id>`, its name cleaned up where git needs it (`My notes`:
+    /// `task/my-notes`). An id Atelier made is a slug already, so its branch is as it always was.
+    pub fn branch(&self) -> String {
+        if is_slug(&self.0) {
+            return format!("task/{}", self.0);
+        }
+        let mut slug = String::new();
+        for word in slug_words(&self.0) {
+            if slug.len() + word.len() + 1 > MAX_LEN {
+                break;
+            }
+            if !slug.is_empty() {
+                slug.push('-');
+            }
+            slug.push_str(&word);
+        }
+        format!("task/{}", if slug.is_empty() { "task" } else { &slug })
+    }
+
+    /// Any name a task's file can have (every markdown file in a board is a task): not empty, no
+    /// `/`, no control character, not hidden (`.name`), at most 255 bytes, as a file name.
     pub fn parse(raw: &str) -> Result<TaskId, InvalidId> {
-        if is_slug(raw) { Ok(TaskId(raw.to_string())) } else { Err(InvalidId(raw.to_string())) }
+        let named = !raw.is_empty()
+            && raw.len() <= 255
+            && !raw.starts_with('.')
+            && !raw.chars().any(|c| c == '/' || c.is_control());
+        if named { Ok(TaskId(raw.to_string())) } else { Err(InvalidId(raw.to_string())) }
     }
 
     /// Suggests an id from a title, URL-slug style (§3): the first three words that are not
@@ -164,10 +189,32 @@ mod tests {
     }
 
     #[test]
-    fn rejects_anything_else() {
-        for bad in ["", "Fix", "fix--auth", "-fix", "fix-", "fix_auth", "fix auth", "café", &"x".repeat(MAX_LEN + 1)] {
-            assert_eq!(TaskId::parse(bad), Err(InvalidId(bad.to_string())), "{bad}");
+    fn any_file_name_is_an_id() {
+        for ok in [
+            "README",
+            "Fix",
+            "fix--auth",
+            "-fix",
+            "fix_auth",
+            "My notes",
+            "café",
+            "2026 plan (draft)",
+            &"x".repeat(200),
+        ] {
+            assert_eq!(TaskId::parse(ok).map(|id| id.to_string()), Ok(ok.to_string()), "{ok}");
         }
+        for bad in ["", ".hidden", "a/b/c", "a\nb", "a\0b", &"x".repeat(256)] {
+            assert_eq!(TaskId::parse(bad), Err(InvalidId(bad.to_string())), "no file is named that: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn its_branch_is_task_and_its_name_cleaned_up_for_git_where_it_must_be() {
+        let branch = |id: &str| TaskId::parse(id).unwrap().branch();
+        assert_eq!(branch("fix-auth"), "task/fix-auth", "a slug as it is: every branch made so far");
+        assert_eq!(branch("My notes"), "task/my-notes");
+        assert_eq!(branch("Café_plan v2"), "task/cafe-plan-v2");
+        assert_eq!(branch("!!!"), "task/task", "no letters: still a branch");
     }
 
     #[test]

@@ -142,7 +142,7 @@ pub fn plan(work: &Path, board: &str, task: &TaskId, repos: &[&str], clones: &Cl
         ([only], 1) => only.path.clone(),
         _ => dir.clone(),
     };
-    Plan { dir, branch: format!("task/{task}"), worktrees, missing, invalid, open_in }
+    Plan { dir, branch: task.branch(), worktrees, missing, invalid, open_in }
 }
 
 /// What making a task's folder did: the worktrees added, and what went wrong (each said).
@@ -368,13 +368,15 @@ pub fn make(root: &Path, machine: &Machine, board: &str, task: &TaskId, repos: &
     (plan, folder, fallback)
 }
 
-/// A task's environment, for its panes and its hooks: `TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`,
-/// and the vault it is in, for `atl` and `atl mcp` run there (decisions.md §10).
+/// A task's environment, for its panes and its hooks: `TASK_ID`, `TASK_FILE`, `TASK_DIR`,
+/// `TASK_BRANCH` (its name cleaned up for git where it must be), `BOARD`, and the vault it is in,
+/// for `atl` and `atl mcp` run there (decisions.md §10).
 pub fn env(root: &Path, board: &str, task: &TaskId, plan: &Plan) -> HashMap<String, String> {
     HashMap::from([
         ("TASK_ID".to_string(), task.to_string()),
         ("TASK_FILE".to_string(), root.join(crate::vault::task_path(board, task)).to_string_lossy().into_owned()),
         ("TASK_DIR".to_string(), plan.dir.to_string_lossy().into_owned()),
+        ("TASK_BRANCH".to_string(), plan.branch.clone()),
         ("BOARD".to_string(), board.to_string()),
         ("ATELIER_VAULT".to_string(), root.to_string_lossy().into_owned()),
     ])
@@ -463,6 +465,16 @@ mod tests {
         assert_eq!(plan.branch, "task/fix-auth");
         assert!(plan.worktrees.is_empty());
         assert_eq!(plan.open_in, plan.dir);
+        let notes = TaskId::parse("My notes").unwrap();
+        let plan = plan_for(Path::new("/w"), "core", &notes);
+        assert_eq!(plan.branch, "task/my-notes", "a name git takes");
+        let env = env(Path::new("/v"), "core", &notes, &plan);
+        assert_eq!((env["TASK_ID"].as_str(), env["TASK_BRANCH"].as_str()), ("My notes", "task/my-notes"));
+        assert_eq!(env["TASK_FILE"], "/v/boards/core/My notes.md");
+    }
+
+    fn plan_for(root: &Path, board: &str, task: &TaskId) -> Plan {
+        plan(root, board, task, &[], &Clones::new())
     }
 
     #[test]
