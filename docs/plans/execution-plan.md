@@ -533,7 +533,7 @@ Each matches its mockup by screenshot.
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu` · *Part built:* the menu, Rename,
   Edit board.yml… (for When a task lands here) and Delete column. Sort by, Collapse and Hide wait
   on David's calls, Collapse and Hide on a drawing: [plan](column-menu.md).
-- [ ] **M5.5 Settings: shortcuts and theme**, opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows 21 of the defaults (redrawn in revamp item 12d), and the page lists all of §6's; rebinding edits the M1.4 keymap
+- [ ] **M5.5 Settings: shortcuts and theme** (*shortcuts built*, M5.5a; theme waits, [plan](settings-theme.md)), opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows 21 of the defaults (redrawn in revamp item 12d), and the page lists all of §6's; rebinding edits the M1.4 keymap
 - [x] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · needs an app bundle: the development one (`cargo xtask bundle`, [plan](dev-bundle.md)), once it
   is checked to get banners; else M6.1's signing: `docs/plans/notifications.md`
 - [ ] **M5.7 Board settings, new board, empty states, full log, General, light theme** · DESIGN FIRST (§18)
