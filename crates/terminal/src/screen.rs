@@ -103,6 +103,8 @@ pub struct Frame {
     pub full: bool,
     /// The rows that changed, by viewport line, each as its runs.
     pub rows: Vec<(usize, Vec<Run>)>,
+    /// The image cells on each of those rows, line for line with `rows`.
+    pub tiles: Vec<(usize, Vec<Tile>)>,
     /// `None` when the program hid it, or it is scrolled out of view.
     pub cursor: Option<Cursor>,
     pub modes: Modes,
@@ -234,7 +236,14 @@ fn take_frame<L: EventListener>(term: &mut Term<L>, palette: &Palette, all: bool
     term.reset_damage();
     damaged.sort_unstable();
     damaged.dedup();
-    let rows = damaged.into_iter().filter(|line| *line < lines).map(|line| (line, row(term, line, palette))).collect();
+    let (rows, tiles) = damaged
+        .into_iter()
+        .filter(|line| *line < lines)
+        .map(|line| {
+            let (runs, tiles) = row_parts(term, line, palette);
+            ((line, runs), (line, tiles))
+        })
+        .unzip();
 
     let blinking = term.cursor_style().blinking;
     let content = term.renderable_content();
@@ -253,7 +262,7 @@ fn take_frame<L: EventListener>(term: &mut Term<L>, palette: &Palette, all: bool
     let selection = content
         .selection
         .map_or_else(Vec::new, |range| selected_columns(range, content.display_offset, columns, lines));
-    Frame { columns, lines, full, rows, cursor, modes, selection, scrolled: content.display_offset }
+    Frame { columns, lines, full, rows, tiles, cursor, modes, selection, scrolled: content.display_offset }
 }
 
 /// The input modes a program has set.
@@ -704,6 +713,21 @@ pub(crate) mod tests {
         let tile = |row| Tile { column: 1, placement: 5, row };
         assert_eq!(tiles_of(&tall), [(0, tile(0)), (1, tile(1)), (2, tile(2)), (3, tile(3))]);
         assert_eq!(tall.grid()[Line(0)][Column(0)].c, '2');
+    }
+
+    #[test]
+    fn a_frame_carries_each_changed_row_s_image_cells_beside_its_runs() {
+        let mut placed = term(&format!("ab{}", image(3, 2, 2, true, true)));
+        let first = frame(&mut placed, &PALETTE);
+        let lines = |frame: &Frame| frame.rows.iter().map(|(line, _)| *line).collect::<Vec<_>>();
+        assert_eq!(first.tiles.iter().map(|(line, _)| *line).collect::<Vec<_>>(), lines(&first), "a row's each");
+        let shown: Vec<(usize, Vec<Tile>)> = first.tiles.into_iter().filter(|(_, tiles)| !tiles.is_empty()).collect();
+        let tile = |row| Tile { column: 2, placement: 3, row };
+        assert_eq!(shown, [(0, vec![tile(0)]), (1, vec![tile(1)])]);
+        Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new().advance(&mut placed, b"\x1b[2;1H\x1b[2K");
+        let cleared = frame(&mut placed, &PALETTE);
+        assert!(cleared.tiles.contains(&(1, vec![])), "its second row cleared: none left there");
+        assert!(cleared.tiles.iter().all(|(line, tiles)| *line == 0 || tiles.is_empty()), "{:?}", cleared.tiles);
     }
 
     #[test]
