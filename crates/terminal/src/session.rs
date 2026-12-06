@@ -586,6 +586,21 @@ impl Session {
         let _ = self.sender.send(Msg::Resize(window));
     }
 
+    /// A cell's size in pixels, as the view measured it: what a program asking is told, and what
+    /// an image's size in cells is worked out with.
+    pub fn set_cell_size(&self, width: u16, height: u16) {
+        let window = {
+            let mut state = lock(&self.state);
+            if (state.window.cell_width, state.window.cell_height) == (width, height) {
+                return;
+            }
+            (state.window.cell_width, state.window.cell_height) = (width, height);
+            state.window
+        };
+        // The PTY's size carries it too; a program that already exited has none to learn.
+        let _ = self.sender.send(Msg::Resize(window));
+    }
+
     /// An image's placement, by the number its placeholder cells carry, while it is kept.
     pub fn placed(&self, placement: u32) -> Option<graphics::Placed> {
         lock(&self.images).placed(placement)

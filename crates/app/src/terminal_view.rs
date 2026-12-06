@@ -8,21 +8,22 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use atelier_terminal::keys::{self, Key, Modes, Mods, MouseAction, MouseButton as TermButton, MouseEvent, MouseMode};
 use atelier_terminal::links::{self, Opens};
-use atelier_terminal::screen::{CellPoint, Cursor, CursorShape, Frame, Run, SelectionKind, Spans};
+use atelier_terminal::screen::{CellPoint, Cursor, CursorShape, Frame, Run, SelectionKind, Spans, Tile};
 use atelier_terminal::session::{Options, Session};
 use atelier_terminal::size::{self, GridSize};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, ContentMask, Context, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, GlobalElementId, Hsla,
     InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, Keystroke, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, ScrollDelta, ScrollEvent, ShapedLine,
-    SharedString, StrikethroughStyle, Style, Styled, Subscription, Task, TextAlign, TextRun, UTF16Selection,
-    UnderlineStyle, Window, actions, div, fill, font, outline, point, prelude::FluentBuilder, px, relative,
-    size as gpui_size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, RenderImage, ScrollDelta, ScrollEvent,
+    ShapedLine, SharedString, StrikethroughStyle, Style, Styled, Subscription, Task, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, actions, div, fill, font, outline, point, prelude::FluentBuilder, px,
+    relative, size as gpui_size,
 };
 
 use gpui_base::input::{Input, InputEvent, InputState};
@@ -30,6 +31,7 @@ use gpui_base::input::{Input, InputEvent, InputState};
 use crate::dot::{DotState, dot};
 use crate::shell::ShellStart;
 use crate::socket_server::AppSocket;
+use crate::terminal_images::{self, Cache, Decoded};
 use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, terminal, text};
 use atelier_core::agents::{self, Agent, Running};
@@ -143,6 +145,11 @@ pub struct TerminalView {
     /// How many sizes reached the program: for tests, and the frame log.
     resizes: usize,
     log_frames: bool,
+    /// The images on screen, as the last frame found them; and those decoded, bounded.
+    images_shown: Vec<ShownImage>,
+    images: Cache<Arc<RenderImage>>,
+    /// The cell's size in device pixels last told to the session, for what programs ask.
+    cell_told: Option<(u16, u16)>,
     _wakeups: Option<Task<()>>,
     _blink: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -175,6 +182,17 @@ struct Row {
     runs: Vec<Run>,
     /// Each run shaped, with its x offset in the row; `None` until shaped.
     shaped: Option<Vec<(Pixels, ShapedLine)>>,
+    /// The image cells on it.
+    tiles: Vec<Tile>,
+}
+
+/// An image on screen this frame: its key, where it is drawn (its cells, perhaps partly out of
+/// view), and its decoded pixels when they are.
+#[derive(Clone)]
+struct ShownImage {
+    key: u64,
+    bounds: Bounds<Pixels>,
+    decoded: Decoded<Arc<RenderImage>>,
 }
 
 impl TerminalView {
@@ -261,6 +279,12 @@ impl TerminalView {
 
         let focus = cx.focus_handle();
         let subscriptions = vec![
+            // A pane gone frees the images it decoded from every window's atlas.
+            cx.on_release(|view: &mut TerminalView, cx| {
+                for image in view.images.drain() {
+                    cx.drop_image(image, None);
+                }
+            }),
             cx.on_focus(&focus, window, Self::refresh_blink),
             cx.on_blur(&focus, window, Self::refresh_blink),
             cx.observe_window_activation(window, Self::refresh_blink),
@@ -304,6 +328,9 @@ impl TerminalView {
             settle_timer: None,
             resizes: 0,
             log_frames: std::env::var_os("ATELIER_FRAME_LOG").is_some(),
+            images_shown: Vec::new(),
+            images: Cache::default(),
+            cell_told: None,
             _wakeups: wakeups,
             _blink: blink,
             _subscriptions: subscriptions,
@@ -364,9 +391,9 @@ impl TerminalView {
             self.rows.clear();
             self.rows.resize_with(frame.lines, Row::default);
         }
-        for (line, runs) in frame.rows {
+        for ((line, runs), (_, tiles)) in frame.rows.into_iter().zip(frame.tiles) {
             if let Some(row) = self.rows.get_mut(line) {
-                *row = Row { runs, shaped: None };
+                *row = Row { runs, shaped: None, tiles };
             }
         }
         self.cursor = frame.cursor;
@@ -963,6 +990,52 @@ impl TerminalView {
         }
     }
 
+    /// The images drawn this frame: where, and whether decoded (`ready`, `decoding`, `failed`).
+    #[cfg(test)]
+    fn images_drawn(&self) -> Vec<(Bounds<Pixels>, &'static str)> {
+        let state = |decoded: &Decoded<_>| match decoded {
+            Decoded::Ready(_) => "ready",
+            Decoded::Decoding => "decoding",
+            Decoded::Failed => "failed",
+        };
+        self.images_shown.iter().map(|shown| (shown.bounds, state(&shown.decoded))).collect()
+    }
+
+    /// The images on screen now, from the rows' image cells: where each is drawn, its pixels
+    /// decoded off the UI thread the first time it shows. Nothing to do without image cells.
+    fn show_images(&mut self, grid: Bounds<Pixels>, cell_width: f32, cx: &mut Context<Self>) {
+        self.images_shown.clear();
+        let Ok(session) = &self.session else { return };
+        let rows = self.rows.iter().enumerate().map(|(line, row)| (line, row.tiles.as_slice()));
+        for anchor in terminal_images::anchors(rows) {
+            // A placement or image no longer kept draws nothing; its cells are blank.
+            let Some(placed) = session.placed(anchor.placement) else { continue };
+            let key = placed.image.key;
+            if self.images.start(key) {
+                decode(key, placed.image.png.clone(), cx);
+            }
+            let origin = point(
+                grid.origin.x + px(cell_width * anchor.column as f32),
+                grid.origin.y + px(self.row_height * anchor.line as f32),
+            );
+            let size = gpui_size(px(cell_width * placed.columns as f32), px(self.row_height * placed.rows as f32));
+            let decoded = self.images.get(key).unwrap_or(Decoded::Decoding);
+            self.images_shown.push(ShownImage { key, bounds: Bounds::new(origin, size), decoded });
+        }
+    }
+
+    /// Tells the session a cell's size in device pixels when it changes: what a program asking
+    /// learns, and what it sizes images by.
+    fn tell_cell_size(&mut self, cell_width: f32, scale: f32) {
+        let Ok(session) = &self.session else { return };
+        let device = |logical: f32| (logical * scale).round().clamp(1.0, f32::from(u16::MAX)) as u16;
+        let told = (device(cell_width), device(self.row_height));
+        if self.cell_told != Some(told) {
+            self.cell_told = Some(told);
+            session.set_cell_size(told.0, told.1);
+        }
+    }
+
     fn cell_width(&mut self, window: &mut Window) -> f32 {
         *self.cell_width.get_or_insert_with(|| {
             let font_id = window.text_system().resolve_font(&font(text::FAMILY));
@@ -1112,6 +1185,7 @@ impl Element for Grid {
                 size::fit(f32::from(bounds.size.width), f32::from(bounds.size.height), cell_width, view.row_height);
             view.grid_bounds = Some(bounds);
             view.fit(grid, cx);
+            view.tell_cell_size(cell_width, window.scale_factor());
             let Ok(session) = &mut view.session else { return };
             let frame = session.frame();
             if view.apply(frame) {
@@ -1128,6 +1202,7 @@ impl Element for Grid {
                     row.shaped = Some(row.runs.iter().map(|run| shape(run, cell_width, text_size, window)).collect());
                 }
             }
+            view.show_images(bounds, cell_width, cx);
         });
         self.view.read(cx).log_frames.then_some(started)
     }
@@ -1182,6 +1257,23 @@ impl Grid {
                 if let Some(background) = run.background {
                     window.paint_quad(fill(cell(line, run.column, run.columns), colour_of(background)));
                 }
+            }
+        }
+        // Images over their cells' backgrounds, under the selection and text, as kitty draws them.
+        let images = self.view.read(cx).images_shown.clone();
+        for shown in &images {
+            match &shown.decoded {
+                Decoded::Ready(image) => {
+                    // Its drawing is the atlas's; one that fails leaves its cells blank this frame.
+                    let _ = window.paint_image(bounds, shown.bounds, Default::default(), image.clone(), 0, false);
+                }
+                Decoded::Failed => {
+                    let top = shown.bounds.origin.y.max(bounds.origin.y);
+                    let note = image_note(text_size, window);
+                    let _ =
+                        note.paint(point(shown.bounds.origin.x, top), row_height, TextAlign::Left, None, window, cx);
+                }
+                Decoded::Decoding => {}
             }
         }
         for (line, columns) in &selection {
@@ -1316,6 +1408,44 @@ fn term_button(button: MouseButton) -> Option<TermButton> {
 
 fn mods_of(modifiers: gpui::Modifiers) -> Mods {
     Mods { shift: modifiers.shift, alt: modifiers.alt, ctrl: modifiers.control }
+}
+
+/// What an image that could not be decoded says in its cells, quiet.
+fn image_note(text_size: f32, window: &mut Window) -> ShapedLine {
+    let note = "image could not be shown";
+    let run = TextRun {
+        len: note.len(),
+        font: font(text::FAMILY),
+        color: colour::TEXT_SECONDARY.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window.text_system().shape_line(note.into(), px(text_size), &[run], None)
+}
+
+/// Decodes an image's PNG off the UI thread, then keeps it; what that pushes out of the cache is
+/// freed from the atlas.
+fn decode(key: u64, png: Arc<[u8]>, cx: &mut Context<TerminalView>) {
+    let renderer = cx.svg_renderer();
+    let decoding = cx.background_executor().spawn(async move {
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.to_vec());
+        let data = image.to_image_data(renderer).ok()?;
+        let size = data.size(0);
+        let bytes = usize::try_from(size.width.0).unwrap_or(0) * usize::try_from(size.height.0).unwrap_or(0) * 4;
+        Some((data, bytes))
+    });
+    cx.spawn(async move |view, cx| {
+        let decoded = decoding.await;
+        let _ = view.update(cx, |view, cx| {
+            let on_screen: Vec<u64> = view.images_shown.iter().map(|shown| shown.key).collect();
+            for freed in view.images.finish(key, decoded, &on_screen) {
+                cx.drop_image(freed, None);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 fn colour_of(rgb: u32) -> Hsla {
@@ -1757,6 +1887,53 @@ mod tests {
         view.update(cx, |view, cx| view.set_run(Some(run.clone()), cx));
         assert_eq!(view.read_with(cx, |view, _| view.header_words()).1.as_deref(), Some("failed \u{b7} exit 101"));
         assert!(view.read_with(cx, |view, _| view.header_failed()), "in coral");
+    }
+
+    /// A 1 x 1 PNG, as base64; and a PNG's header with nothing after it, which no decoder takes.
+    const DOT: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const BROKEN: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAAAAAA";
+
+    #[gpui::test]
+    fn an_image_a_program_prints_is_drawn_over_its_cells_and_scrolls_with_them(cx: &mut TestAppContext) {
+        // 2 x 2 cells after `ab`; then the screen scrolls up a line (`CSI S`).
+        let script = format!(
+            "printf 'ab\\033_Ga=T,f=100,c=2,r=2,q=2;{DOT}\\033\\\\done'; sleep 0.5; printf '\\033[Smoved'; sleep 5"
+        );
+        let (view, cx) = pane(&script, "done", cx);
+        let drawn =
+            |view: &Entity<TerminalView>, cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.images_drawn());
+        assert!(wait_for(&view, cx, |view, cx| drawn(view, cx).first().is_some_and(|(_, state)| *state == "ready")));
+        let (cell_width, row_height, grid) =
+            view.read_with(cx, |view, _| (view.cell_width.unwrap(), view.row_height, view.grid_bounds.unwrap()));
+        let expected = |line: f32| {
+            Bounds::new(
+                point(grid.origin.x + px(cell_width * 2.0), grid.origin.y + px(row_height * line)),
+                gpui_size(px(cell_width * 2.0), px(row_height * 2.0)),
+            )
+        };
+        assert_eq!(drawn(&view, cx), [(expected(0.0), "ready")], "over its cells, as many as it asked");
+        assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains("moved")));
+        assert_eq!(drawn(&view, cx), [(expected(-1.0), "ready")], "up a line with them, half out of view");
+    }
+
+    #[gpui::test]
+    fn a_program_asking_a_cell_s_size_learns_the_one_measured_in_device_pixels(cx: &mut TestAppContext) {
+        let (view, cx) = pane("printf ready; sleep 0.5; printf '\\033[16t'; sleep 5", "ready", cx);
+        let (cell_width, row_height) = view.read_with(cx, |view, _| (view.cell_width.unwrap(), view.row_height));
+        let scale = cx.update(|window, _| window.scale_factor());
+        let answer = format!("[6;{};{}t", (row_height * scale).round(), (cell_width * scale).round());
+        assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains(&answer)), "{}", screen(&view, cx));
+    }
+
+    #[gpui::test]
+    fn an_image_that_cannot_be_decoded_says_so_in_its_cells(cx: &mut TestAppContext) {
+        let script = format!("printf '\\033_Ga=T,f=100,c=4,r=1,q=2;{BROKEN}\\033\\\\done'; sleep 5");
+        let (view, cx) = pane(&script, "done", cx);
+        let failed = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.images_drawn().iter().any(|(_, state)| *state == "failed"))
+        };
+        assert!(wait_for(&view, cx, failed));
     }
 
     fn pane<'a>(

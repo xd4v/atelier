@@ -252,6 +252,14 @@ fn a_program_asking_a_cell_s_size_or_about_images_is_answered() {
 }
 
 #[test]
+fn a_cell_s_size_is_the_one_the_view_measured() {
+    let session = Session::spawn(options("/bin/sh", &["-c", "sleep 0.3; printf '\\033[16t'; sleep 5"])).unwrap();
+    session.set_cell_size(17, 40);
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("[6;40;17t")), "{}", screen.text());
+}
+
+#[test]
 fn pi_is_told_a_pane_draws_kitty_images() {
     let session = Session::spawn(options("/bin/sh", &["-c", "printf '<%s>' \"$PI_IMAGE_PROTOCOL\"; sleep 5"])).unwrap();
     let mut screen = Screen::default();
