@@ -1,7 +1,8 @@
 # Setting up a task's copy of a repo
 
-Status: agreed with David (6 December 2026), the file filling itself from the ⌘N sheet; being
-built in the order below. Steps 6 and 7 need a drawing first (`atelier-setup`).
+Status: agreed with David (6 December 2026), the file filling itself from the ⌘N sheet. Steps 1
+to 5 built (`388ceb5` to `60e4c15`); `repos.yml` is committed and synced like a board's file
+(`079b0e1`). Steps 6 and 7 wait for their drawing (`atelier-setup`).
 
 A task's copy of a repo (its worktree in the task folder) holds only what git tracks. A `.env` or a
 `secrets.yml` your code needs stays in your own checkout, so scripts and agents fail in the copy.
