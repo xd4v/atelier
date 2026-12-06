@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier · vault with no boards</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#0e0f13;font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
+a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
+button{font:inherit}
+@keyframes breathe{0%,100%{opacity:.3}50%{opacity:1}}
+.dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+.idle{box-shadow:inset 0 0 0 1px #5c5f6b}
+.thinking{background:#c9ff3b;animation:breathe 2.4s ease-in-out infinite}
+.waiting{background:#7c9cff}
+.signed{background:#4a4c55}
+.signed-t{color:#8b8d98}
+.meta{font-size:12px;color:#8b8d98}.meta.unread{color:#e6e6ea}
+.av{width:18px;height:18px;flex:none;border-radius:50%;background:#1d1e24;display:block}
+.mi{all:unset;cursor:pointer;display:flex;gap:16px;padding:6px 10px;border-radius:4px;font-size:14px;color:#e6e6ea}.mi:hover{background:#1a1b21}.mi span{margin-left:auto;font-size:12px;color:#8b8d98}
+.tl{width:12px;height:12px;border-radius:50%;display:inline-block}.ic{all:unset;cursor:pointer;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;border-radius:4px;color:#8b8d98}.ic:hover{background:#1a1b21;color:#e6e6ea}
+@media (prefers-reduced-motion:reduce){.thinking{animation:none}}
+input::placeholder,textarea::placeholder{color:#8b8d98}
+.et{font-size:12px;font-weight:600;margin:0}
+.ep{font-size:12px;color:#8b8d98;margin:6px 0 16px;max-width:36ch}
+.ptab{display:flex;align-items:center;gap:8px;height:36px;padding:0 16px;border-right:1px solid #1d1e24;font-size:12px}
+.cmd{display:flex;align-items:center;gap:16px;font-size:12px;padding:8px 12px;border:1px solid #1d1e24;border-radius:4px;background:#121318}
+.cmd code{font-family:inherit;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</head>
+<body>
+<div style="min-height: 900px; display: flex; flex-direction: column; background: #0e0f13; color: #e6e6ea; font-size: 14px; line-height: 1.5">
+<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid #1d1e24; font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><span style="color: #e6e6ea">notes</span></span></header>
+<div style="flex: 1; display: flex; flex-wrap: wrap">
+
+<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid #1d1e24; display: flex; flex-direction: column; position: relative">
+<div class="vault" style="position: relative; padding: 12px 16px 0"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Vault: notes. Switch or add a vault" style="all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px; color: #8b8d98">notes<svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg></button></div>
+<nav style="flex: 1; padding: 8px 16px 20px; display: flex; flex-direction: column">
+
+</nav>
+
+<div style="border-top: 1px solid #1d1e24; padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: #8b8d98"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
+</aside>
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+
+<main style="flex: 1; box-sizing: border-box; padding: 24px 48px 48px">
+<div style="max-width: 480px; padding-top: 8px">
+<p style="margin: 0; font-size: 14px">notes has no boards</p>
+<p style="margin: 6px 0 24px; font-size: 12px; color: #8b8d98">~/code/notes/boards/ is empty. A board is a folder in it; Atelier writes the board.yml for you.</p>
+<button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: #7c9cff; color: #0e0f13; display: inline-flex; align-items: center; gap: 12px">New board<span style="font-size: 12px; opacity: 0.7">⇧⌘B</span></button>
+</div>
+</main>
+
+<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid #1d1e24; font-size: 12px; min-height: 18px">
+
+<span style="margin-left: auto; color: #8b8d98"></span>
+</footer>
+</div>
+</div>
+</div>
+</body>
+</html>

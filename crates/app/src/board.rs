@@ -628,6 +628,44 @@ fn empty_block(empty: &board_view::Empty) -> gpui::Div {
 }
 
 impl BoardView {
+    /// What a vault with no board says (`atelier-empty-vault`): its name, and where a board goes.
+    pub fn vault_empty_words(&self, cx: &App) -> (String, String) {
+        let root = self.model.read(cx).root();
+        let name = crate::vaults::display_name(root, cx);
+        let home = std::env::home_dir();
+        let folder = atelier_core::paths::tilde(&root.join("boards"), home.as_deref());
+        let text = format!("{folder}/ is empty. A board is a folder in it; Atelier writes the board.yml for you.");
+        (format!("{name} has no boards"), text)
+    }
+
+    /// A vault with no board: what it says, and New board, its one action.
+    fn vault_empty(&self, cx: &App) -> gpui::Div {
+        let (title, text) = self.vault_empty_words(cx);
+        let key = crate::keymap::shown(crate::keymap::Command::NewBoard);
+        div()
+            .debug_selector(|| "vault-empty".into())
+            .absolute()
+            .top(px(layout::VAULT_EMPTY_TOP))
+            .left_0()
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(div().text_size(px(text::BODY)).child(title))
+            .child(
+                div()
+                    .mt(px(layout::EMPTY_TEXT_GAP.0))
+                    .mb(px(layout::VAULT_EMPTY_BELOW))
+                    .max_w(px(layout::VAULT_EMPTY_MEASURE))
+                    .text_size(px(text::META))
+                    .text_color(colour::TEXT_SECONDARY)
+                    .child(text),
+            )
+            .child(
+                crate::form::solid_button("vault-empty-new", "New board", Some(key))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NewBoard), cx)),
+            )
+    }
+
     /// How many items column `index` of `count` lays out for its `rows`: the last one quiet, its
     /// newest few and a `27 more` row, unless shown whole.
     fn list_len(&self, index: usize, count: usize, rows: usize) -> usize {
@@ -815,6 +853,7 @@ impl Render for BoardView {
             .text_size(px(text::META))
             .line_height(relative(text::LINE_HEIGHT))
             .child(scroll)
+            .children(self.board.is_none().then(|| self.vault_empty(cx)))
             .children(menu)
             .children(column_menu)
     }

@@ -173,6 +173,13 @@ pub fn know(known: Vec<KnownVault>, settings: Option<PathBuf>, cx: &mut App) {
     (vaults.known, vaults.real, vaults.settings) = (known, real, settings);
 }
 
+/// The vault at `root` as the switcher names it, else after its folder.
+pub fn display_name(root: &Path, cx: &App) -> String {
+    let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let known = known(cx).iter().find(|vault| vault.path == root || vault.path == real);
+    known.map_or_else(|| atelier_core::settings::name_of(root), |vault| vault.name.clone())
+}
+
 /// This Mac's vaults' real paths: what is known already, not added twice.
 pub fn reals(cx: &App) -> Vec<PathBuf> {
     cx.try_global::<Vaults>().map(|vaults| vaults.real.clone()).unwrap_or_default()

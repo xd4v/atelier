@@ -598,10 +598,7 @@ impl Workspace {
         if self.holds_window() {
             return;
         }
-        let root = self.model.read(cx).root().to_path_buf();
-        let real = root.canonicalize().unwrap_or_else(|_| root.clone());
-        let known = crate::vaults::known(cx).iter().find(|vault| vault.path == root || vault.path == real);
-        let vault = known.map_or_else(|| atelier_core::settings::name_of(&root), |vault| vault.name.clone());
+        let vault = crate::vaults::display_name(self.model.read(cx).root(), cx);
         let model = self.model.clone();
         let sheet = cx.new(|cx| NewBoardSheet::new(model, vault, window, cx));
         let subscription = cx.subscribe_in(&sheet, window, |workspace, _, event: &BoardSheetEvent, window, cx| {
@@ -2097,6 +2094,28 @@ mod tests {
         assert_eq!(clones.get("github.com/xd4v/atelier"), Some(&folder), "known to this Mac from now");
         cx.simulate_keystrokes("cmd-enter");
         assert!(written_task(&vault, "try-it", cx).contains("repos: [github.com/xd4v/atelier]"));
+    }
+
+    #[gpui::test]
+    fn a_vault_with_no_board_says_so_and_its_new_board_makes_one(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        assert!(cx.debug_bounds("vault-empty").is_some(), "said");
+        let said = workspace.read_with(cx, |w, cx| w.board().read(cx).vault_empty_words(cx));
+        let folder = vault.0.join("boards").display().to_string();
+        let name = vault.0.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(said.0, format!("{name} has no boards"));
+        assert!(said.1.contains(&folder) || said.1.contains("/boards/ is empty"), "{}", said.1);
+        click_on(cx, "vault-empty-new");
+        settle(cx);
+        assert!(cx.debug_bounds("new-board").is_some(), "New board: its sheet");
+        cx.simulate_input("ideas");
+        cx.simulate_keystrokes("cmd-enter");
+        let shown = (0..300).any(|_| {
+            settle(cx);
+            here(&workspace, cx) == Location::Board("ideas".into())
+        });
+        assert!(shown && cx.debug_bounds("vault-empty").is_none(), "a board: nothing more to say");
     }
 
     #[gpui::test]

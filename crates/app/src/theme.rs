@@ -194,6 +194,11 @@ pub mod layout {
     pub const EMPTY_TEXT_GAP: (f32, f32) = (6.0, S16);
     pub const EMPTY_MEASURE: f32 = 36.0 * 0.6 * super::text::META;
     pub const EMPTY_KEY_GAP: f32 = 12.0;
+    /// A vault with no board (`atelier-empty-vault`): from the top of the main area, the space
+    /// below its sentence, and the sentence's measure.
+    pub const VAULT_EMPTY_TOP: f32 = S16;
+    pub const VAULT_EMPTY_BELOW: f32 = S24;
+    pub const VAULT_EMPTY_MEASURE: f32 = 64.0 * 0.6 * super::text::META;
     /// The title bar's `+` menu (`atelier-new-menu`): its width, the space down to it from the
     /// button, and how far left of the button it starts.
     pub const NEW_MENU_WIDTH: f32 = 200.0;
