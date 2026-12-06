@@ -62,7 +62,9 @@ github.com/me/b:
   each announced (`b · npm install`), its output live, colours and progress bars included.
 - The tab title carries its state: running (lime dot), done, failed (coral dot).
 - **A failed command stops that repo's setup** and says so at the tab's foot, in coral, with
-  **retry** (from the failed command, as a stopped move's hooks do). The other repos still run.
+  **retry**, which runs the setup again (its commands are the kind that run twice: `ln -sf`,
+  `npm install`). The other repos still run. Each command runs in a shell of its own, as each
+  hook does, through your login shell (`$SHELL -l -c`), so `npm` is found as in your terminal.
 - When it is done, the tab stays until you close it (⌘W). No rule about it closing itself.
 - Your shell pane opens beside it at once: you are never kept waiting to type.
 
@@ -100,9 +102,9 @@ need nothing.
    add a bare repo entry, and one setup line under a repo, surgically. Pure, from a `&str`.
 2. **App, the ⌘N sheet**: picking a repo writes its bare entry (off the UI thread, auto-committed
    as any vault change); the picker offers the repos `repos.yml` lists.
-3. **`core::setup`**: the script a repo's setup runs (each command announced, stopping at the
-   first failure, its exit code and index reported), and its environment with `MAIN_CHECKOUT`.
-   Pure.
+3. **`core::setup`**: the script the setup tab runs (each command announced, a repo stopping at
+   its first failure said with its exit code, the others still run), with `MAIN_CHECKOUT` and
+   `REPO`. Pure; run by real shells in `crates/core/tests/setup.rs`.
 4. **`core::setup::missing`**: filter `git ls-files` output against sizes and the copy. Pure; a
    thin wrapper runs git off the UI thread.
 5. **Trust** keyed by repo, in `hook_trust`.
