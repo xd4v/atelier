@@ -515,8 +515,11 @@ From `mockups/atelier-type-and-colour.html`. Dark first, Monom's palette, Rams' 
 | agent | `#C9FF3B` |
 | you | `#7C9CFF` |
 | failed | `#FF7A6B` |
+| automation | `#AE88BA` |
 | diff + | `#131C16` |
 | diff − | `#1E1517` |
+
+**Violet means automation** (David, 6 December 2026, `atelier-setup`): what your files run for you (`repos.yml`'s setup, and hooks where their output shows), never anything else. It is the terminal palette's own muted magenta, clear of lime, blue and coral; it marks the lines Atelier writes into a terminal (`core::ink`, which the theme reads, so `atl` and the app agree).
 
 The two diff tints are the only filled grounds (revamp item 5, `atelier-type-and-colour`): barely there. A removed line's text is `#A9ABB4`, a hunk's `@@` line `#111217`.
 

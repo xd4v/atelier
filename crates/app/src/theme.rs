@@ -29,7 +29,7 @@ pub mod colour {
 
     pub const GROUND_HEX: u32 = 0x0E0F13;
     pub const TEXT_HEX: u32 = 0xE6E6EA;
-    pub const TEXT_SECONDARY_HEX: u32 = 0x8B8D98;
+    pub const TEXT_SECONDARY_HEX: u32 = atelier_core::ink::SECONDARY;
 
     pub const GROUND: Rgba = hex(GROUND_HEX);
     pub const HAIRLINE: Rgba = hex(0x1D1E24);
@@ -41,11 +41,13 @@ pub mod colour {
     pub const YOU: Rgba = hex(0x7C9CFF);
     pub const YOU_HOVER: Rgba = hex(0xA3B8FF);
     /// Coral: only for what failed. Text and dots, never fills.
-    pub const FAILED: Rgba = hex(0xFF7A6B);
+    pub const FAILED: Rgba = hex(atelier_core::ink::FAILED);
+    /// Violet: only for what your files run for you (`repos.yml`'s setup, hooks): automations.
+    pub const AUTOMATION: Rgba = hex(atelier_core::ink::AUTOMATION);
     /// The idle dot's ring.
     pub const IDLE_RING: Rgba = hex(0x5C5F6B);
     /// The done dot, and quiet separators (`/`, `·`).
-    pub const QUIET: Rgba = hex(0x4A4C55);
+    pub const QUIET: Rgba = hex(atelier_core::ink::QUIET);
     /// Input borders.
     pub const BORDER: Rgba = hex(0x2A2B32);
     /// A control under the pointer.
@@ -731,6 +733,7 @@ mod tests {
             (YOU, 0x7C9CFF),
             (YOU_HOVER, 0xA3B8FF),
             (FAILED, 0xFF7A6B),
+            (AUTOMATION, 0xAE88BA),
             (IDLE_RING, 0x5C5F6B),
             (QUIET, 0x4A4C55),
             (BORDER, 0x2A2B32),

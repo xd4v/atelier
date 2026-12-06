@@ -25,6 +25,7 @@ pub mod histories;
 pub mod history;
 pub mod hook_trust;
 pub mod hooks;
+pub mod ink;
 pub mod json;
 pub mod looked;
 pub mod machine;
