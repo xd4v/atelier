@@ -96,6 +96,10 @@ pub struct Running {
     pub last_output: Instant,
 }
 
+/// The most read from the PTY in one pass through the image filter: placing images adds bytes
+/// (about 50 a row for a 30-byte command), so this bounds what one pass can grow into.
+const MAX_TAKEN: usize = 64 * 1024;
+
 /// Commands kept for a reader that has not come for them.
 const MAX_COMMANDS: usize = 256;
 
@@ -217,7 +221,8 @@ impl io::Read for Tapped {
         // A read that was all image comes to nothing: the PTY is read again, until it has
         // something for the emulator or would block.
         while self.sent == self.queue.len() {
-            let read = self.read_pty(buf)?;
+            let room = buf.len().min(MAX_TAKEN);
+            let read = self.read_pty(&mut buf[..room])?;
             if read == 0 {
                 return Ok(0);
             }
