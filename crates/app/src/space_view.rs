@@ -2150,6 +2150,28 @@ mod tests {
         (space, cx)
     }
 
+    #[gpui::test]
+    fn command_f_in_a_space_finds_what_its_pane_shows(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
+        cx.simulate_input("nvm use 22");
+        let shown = (0..300).any(|_| {
+            settle(cx);
+            terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("nvm use 22"))
+        });
+        assert!(shown, "{}", terminal.read_with(cx, |terminal, _| terminal.screen_text()));
+        cx.simulate_keystrokes("cmd-f");
+        settle(cx);
+        cx.simulate_input("nvm");
+        let found = (0..300).any(|_| {
+            settle(cx);
+            terminal.read_with(cx, |terminal, _| terminal.find_said()).as_deref() == Some("1 of 1")
+        });
+        let screen = terminal.read_with(cx, |terminal, _| terminal.screen_text());
+        assert!(found, "said {:?}; screen {screen:?}", terminal.read_with(cx, |terminal, _| terminal.find_said()));
+        assert!(!screen.contains("22nvm"), "typed into the field, not the pane");
+    }
+
     /// Lets sizes settle and every pane redraw: the app's timers on the test's clock, moved on;
     /// a moment of real time for what runs on its own threads (a shell's output) to arrive.
     fn settle(cx: &mut VisualTestContext) {

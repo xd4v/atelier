@@ -1029,7 +1029,7 @@ impl TerminalView {
 
     /// What find says beside its field (`2 of 3`, `no matches`), while it is open.
     #[cfg(test)]
-    fn find_said(&self) -> Option<String> {
+    pub fn find_said(&self) -> Option<String> {
         self.find.as_ref().map(|bar| find_words(&bar.phrase, bar.found.len(), bar.current))
     }
 
