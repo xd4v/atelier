@@ -44,6 +44,7 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | [`atelier-find`](../../mockups/atelier-find.html) | [png](../../screenshots/atelier-find.png) | find in a terminal pane | §6 Open |
 | [`atelier-done-timeline`](../../mockups/atelier-done-timeline.html), [`-range`](../../mockups/atelier-done-range.html) | [png](../../screenshots/atelier-done-timeline.png) | the done timeline | §6 Board |
 | [`atelier-tip-rules`](../../mockups/atelier-tip-rules.html) | [png](../../screenshots/atelier-tip-rules.png) | shortcut hints | §6 |
+| [`atelier-setup`](../../mockups/atelier-setup.html) | [png](../../screenshots/atelier-setup.png) | a new task's first pane: its setup, what its copies lack | §5 |
 | [`atelier-first-run`](../../mockups/atelier-first-run.html) | [png](../../screenshots/atelier-first-run.png) | choosing or cloning the first vault | M2.5 |
 | [`atelier-file-reader`](../../mockups/atelier-file-reader.html) | [png](../../screenshots/atelier-file-reader.png) | a file opened with ⌘-click | M2.6 |
 | [`atelier-task-menu`](../../mockups/atelier-task-menu.html) | [png](../../screenshots/atelier-task-menu.png) | a task row's right-click menu | M2.7 |
