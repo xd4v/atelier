@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use atelier_terminal::graphics::PNG_SIGNATURE;
 use gpui::{ImageFormat, RenderImage, SvgRenderer};
 
 use atelier_terminal::screen::Tile;
@@ -42,7 +43,7 @@ pub fn anchors<'a>(rows: impl IntoIterator<Item = (usize, &'a [Tile])>) -> Vec<A
 /// meets (PNG, JPEG, GIF, WebP); `None` for anything else.
 pub fn format_of(bytes: &[u8]) -> Option<ImageFormat> {
     match bytes {
-        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some(ImageFormat::Png),
+        _ if bytes.starts_with(PNG_SIGNATURE) => Some(ImageFormat::Png),
         [0xff, 0xd8, 0xff, ..] => Some(ImageFormat::Jpeg),
         [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some(ImageFormat::Gif),
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some(ImageFormat::Webp),
@@ -57,6 +58,13 @@ pub fn fit(pixels: (u32, u32), scale: f32, room: (f32, f32)) -> (f32, f32) {
         (pixels.0.max(1) as f32 / scale.max(f32::EPSILON), pixels.1.max(1) as f32 / scale.max(f32::EPSILON));
     let shrink = (room.0 / width).min(room.1 / height).clamp(0.0, 1.0);
     (width * shrink, height * shrink)
+}
+
+/// Whether an image of `pixels` decodes within `MAX_DECODED`: a pane never decodes one past it (a
+/// small file can say it is 30,000 pixels wide).
+pub fn decodes_within_bound((width, height): (u32, u32)) -> bool {
+    let bytes = u64::from(width).checked_mul(u64::from(height)).and_then(|pixels| pixels.checked_mul(4));
+    bytes.is_some_and(|bytes| bytes <= MAX_DECODED as u64)
 }
 
 /// Decodes an image: its pixels, and how many bytes they take. Slow for a large one: call it off
@@ -171,6 +179,13 @@ mod tests {
         assert_eq!(format_of(b"RIFF\x10\0\0\0WAVEfmt "), None, "a sound");
         assert_eq!(format_of(b"\x89PN"), None, "cut short");
         assert_eq!(format_of(b"# a heading"), None);
+    }
+
+    #[test]
+    fn a_pane_decodes_no_image_past_its_bound() {
+        assert!(decodes_within_bound((4096, 4096)), "64 MB exactly");
+        assert!(!decodes_within_bound((4097, 4096)));
+        assert!(!decodes_within_bound((u32::MAX, u32::MAX)), "no overflow");
     }
 
     #[test]

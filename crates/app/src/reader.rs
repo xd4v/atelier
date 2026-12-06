@@ -165,7 +165,7 @@ pub struct ReaderView {
     /// Its image's pixels, decoded off the UI thread, once per read; and which read that was, so a
     /// decode that finishes after a newer read is dropped.
     picture: Option<Decoded<Arc<RenderImage>>>,
-    pictures: u64,
+    picture_read: u64,
     /// Where its image was last drawn.
     drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     _edits: Subscription,
@@ -219,7 +219,7 @@ impl ReaderView {
             drafted: false,
             trouble: None,
             picture: None,
-            pictures: 0,
+            picture_read: 0,
             drawn: Rc::default(),
             _edits: edits,
             _quit: cx.on_app_quit(|reader, cx| reader.keep_at_quit(cx)),
@@ -302,13 +302,13 @@ impl ReaderView {
 
     /// Decodes an image read off the UI thread; the one shown stays until the new one is ready.
     fn decode_picture(&mut self, bytes: Arc<[u8]>, format: ImageFormat, cx: &mut Context<Self>) {
-        self.pictures += 1;
-        let (read, renderer) = (self.pictures, cx.svg_renderer());
+        self.picture_read += 1;
+        let (read, renderer) = (self.picture_read, cx.svg_renderer());
         let decoding = cx.background_executor().spawn(async move { images::decode(&bytes, format, renderer) });
         cx.spawn(async move |reader, cx| {
             let decoded = decoding.await;
             let _ = reader.update(cx, |reader, cx| {
-                if reader.pictures == read {
+                if reader.picture_read == read {
                     let picture = decoded.map_or(Decoded::Failed, |(image, _)| Decoded::Ready(image));
                     reader.set_picture(Some(picture), cx);
                 }
@@ -540,7 +540,7 @@ impl ReaderView {
             Content::Image(bytes, format) => self.decode_picture(bytes.clone(), *format, cx),
             _ => {
                 // Any decode still running is for a read before this one.
-                self.pictures += 1;
+                self.picture_read += 1;
                 self.set_picture(None, cx);
             }
         }
@@ -653,44 +653,42 @@ impl Render for ReaderView {
             _ => None,
         };
         let body = match (said, picture) {
+            (Some((said, failed, finder)), _) => {
+                let path = self.path.clone();
+                div()
+                    .debug_selector(|| "reader-said".into())
+                    .p(px(space::S16))
+                    .flex()
+                    .gap(px(space::S16))
+                    .text_size(px(text::META))
+                    .text_color(if failed { colour::FAILED } else { colour::TEXT_SECONDARY })
+                    .child(said)
+                    .children(finder.then(|| {
+                        div()
+                            .id("show-in-finder")
+                            .debug_selector(|| "show-in-finder".into())
+                            .cursor_pointer()
+                            .text_color(colour::YOU)
+                            .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path)))
+                            .child("show in Finder")
+                    }))
+                    .into_any_element()
+            }
             (None, Some(image)) => div()
                 .debug_selector(|| "reader-image".into())
                 .flex_1()
                 .min_h_0()
                 .children(image.map(|image| picture_canvas(image, self.drawn.clone())))
                 .into_any_element(),
-            (said, _) => match said {
-                None => div()
-                    .flex_1()
-                    .min_h_0()
-                    .font_family(text::FAMILY)
-                    .text_size(px(terminal::TEXT_SIZE))
-                    .line_height(px(terminal::ROW_HEIGHT))
-                    .text_color(colour::TEXT)
-                    .child(Editor::new(&self.editor).with_line_number_renderer(Gutter))
-                    .into_any_element(),
-                Some((said, failed, finder)) => {
-                    let path = self.path.clone();
-                    div()
-                        .debug_selector(|| "reader-said".into())
-                        .p(px(space::S16))
-                        .flex()
-                        .gap(px(space::S16))
-                        .text_size(px(text::META))
-                        .text_color(if failed { colour::FAILED } else { colour::TEXT_SECONDARY })
-                        .child(said)
-                        .children(finder.then(|| {
-                            div()
-                                .id("show-in-finder")
-                                .debug_selector(|| "show-in-finder".into())
-                                .cursor_pointer()
-                                .text_color(colour::YOU)
-                                .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path)))
-                                .child("show in Finder")
-                        }))
-                        .into_any_element()
-                }
-            },
+            (None, None) => div()
+                .flex_1()
+                .min_h_0()
+                .font_family(text::FAMILY)
+                .text_size(px(terminal::TEXT_SIZE))
+                .line_height(px(terminal::ROW_HEIGHT))
+                .text_color(colour::TEXT)
+                .child(Editor::new(&self.editor).with_line_number_renderer(Gutter))
+                .into_any_element(),
         };
         div().size_full().flex().flex_col().bg(colour::GROUND).children(header).child(body)
     }

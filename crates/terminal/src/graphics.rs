@@ -210,9 +210,12 @@ pub struct Pane {
     pub cell_height: u32,
 }
 
+/// The bytes every PNG starts with.
+pub const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
 /// A PNG's size in pixels, from its header; `None` when it is not a PNG.
 pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
-    if png.len() < 24 || !png.starts_with(b"\x89PNG\r\n\x1a\n") || &png[12..16] != b"IHDR" {
+    if png.len() < 24 || !png.starts_with(PNG_SIGNATURE) || &png[12..16] != b"IHDR" {
         return None;
     }
     let read = |at: usize| u32::from_be_bytes([png[at], png[at + 1], png[at + 2], png[at + 3]]);

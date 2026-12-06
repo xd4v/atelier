@@ -1428,8 +1428,11 @@ fn image_note(text_size: f32, window: &mut Window) -> ShapedLine {
 /// freed from the atlas.
 fn decode(key: u64, png: Arc<[u8]>, cx: &mut Context<TerminalView>) {
     let renderer = cx.svg_renderer();
-    let decoding =
-        cx.background_executor().spawn(async move { images::decode(&png, gpui::ImageFormat::Png, renderer) });
+    let decoding = cx.background_executor().spawn(async move {
+        // One that would decode past the pane's bound is not decoded: its cells say so.
+        let size = atelier_terminal::graphics::png_size(&png)?;
+        images::decodes_within_bound(size).then(|| images::decode(&png, gpui::ImageFormat::Png, renderer))?
+    });
     cx.spawn(async move |view, cx| {
         let decoded = decoding.await;
         let _ = view.update(cx, |view, cx| {
