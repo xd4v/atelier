@@ -34,7 +34,7 @@ pub enum Block {
     /// The frontmatter's keys and values, in their order (`status: review`).
     Fields(Vec<(String, String)>),
     Heading(Vec<Span>),
-    /// A paragraph; quiet for a quote, or the "Read in this order" line that heads a reading list.
+    /// A paragraph; quiet for a quote.
     Paragraph {
         text: Vec<Span>,
         quiet: bool,
@@ -79,8 +79,7 @@ impl Gathering {
             return;
         }
         let text = self.paragraph.join(" ");
-        // The line that heads a reading list (`review::reading_order`) is quiet, as drawn.
-        let quiet = self.quote || crate::review::heads_reading_list(&text);
+        let quiet = self.quote;
         self.blocks.push(Block::Paragraph { text: spans(&text), quiet });
         self.paragraph.clear();
         self.quote = false;
@@ -356,7 +355,7 @@ mod tests {
         assert_eq!(
             preview(raw),
             [
-                Block::Paragraph { text: vec![plain("Read in this order:")], quiet: true },
+                Block::Paragraph { text: vec![plain("Read in this order:")], quiet: false },
                 Block::List(vec![
                     Item {
                         marker: "1.".into(),

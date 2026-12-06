@@ -25,9 +25,6 @@ pub struct TaskSummary {
     pub repos: Vec<String>,
     /// When its file last changed, as the disk says; `None` for a vault built from text.
     pub modified: Option<SystemTime>,
-    /// What its agent did, in a sentence: the first of `## Implementation` (a card in review says
-    /// it).
-    pub summary: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,7 +246,6 @@ impl TaskSummary {
             tags: task.tags().into_iter().map(str::to_string).collect(),
             repos: task.repos().into_iter().map(str::to_string).collect(),
             modified: None,
-            summary: task.section_named("Implementation").and_then(crate::review::first_sentence),
         }
     }
 }

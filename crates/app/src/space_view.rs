@@ -2716,7 +2716,6 @@ mod tests {
             base: None,
             files: Vec::new(),
             trouble: None,
-            listed: 0,
         });
         let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
@@ -2754,7 +2753,6 @@ mod tests {
             base: Some("main".into()),
             files: Vec::new(),
             trouble: None,
-            listed: 0,
         });
         let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
@@ -2793,10 +2791,8 @@ mod tests {
                 diff: atelier_core::diff::wholly_added("a.rs", "one\ntwo\n"),
                 since: atelier_core::looked::Since::Never,
                 folded: None,
-                place: None,
             }],
             trouble: None,
-            listed: 0,
         });
         let program = with_keymap(cx);
         let store = Store { vault: vault.0.clone(), task: task() };

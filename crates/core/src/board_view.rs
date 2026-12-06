@@ -47,9 +47,6 @@ pub struct RowView {
     pub doing: Option<Doing>,
     /// A check that failed in its column, said after its meta in coral (`× cargo test failed`).
     pub failed_check: Option<String>,
-    /// In review, what its agent did: the first sentence of `## Implementation`, clamped to two
-    /// lines (`atelier-board`).
-    pub summary: Option<String>,
 }
 
 /// What a task's agents or commands are doing, as its card says it: `testing`, `running`,
@@ -82,7 +79,6 @@ pub fn columns(
     for task in tasks {
         let column = board.column_of(task);
         let index = names.iter().position(|name| *name == column).unwrap_or(0);
-        let reviewing = board.config().layout_of(column) == Some(crate::space::Preset::Review);
         // Its agents first: they are live. Without, the column says.
         let working = agents.of_task(&task.id);
 
@@ -143,7 +139,6 @@ pub fn columns(
             doing,
             failed_check,
             // In the column laid out for review, whatever its name.
-            summary: task.summary.clone().filter(|_| reviewing),
         });
     }
     columns
@@ -340,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn a_card_says_its_checks_and_in_review_what_its_agent_did() {
+    fn a_card_says_its_checks_never_what_its_agent_wrote() {
         let implementation = "## Implementation\nPane layout saves on every change. Sizes are ratios.\n";
         let (vault, now) = board(&[
             ("boards/b/board.yml", "columns: [todo, review, done]\n", 0),
@@ -357,27 +352,11 @@ mod tests {
         let row = |id: &str| columns.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == id).unwrap().clone();
         let passed = row("passed");
         assert_eq!(passed.meta, "passed \u{b7} \u{2713} 2 checks \u{b7} 6m ago", "as drawn: after its code");
-        assert_eq!(passed.summary.as_deref(), Some("Pane layout saves on every change."), "in review, what it did");
         let failed = row("failed");
         assert_eq!(
             (failed.meta.as_str(), failed.failed_check.as_deref()),
             ("failed \u{b7} done 2m ago", Some("\u{d7} cargo test failed"))
         );
-        assert_eq!(row("early").summary, None, "only in review");
-        // Review is the column laid out for it, whatever its name.
-        let (renamed, now) = board(&[
-            ("boards/b/board.yml", "columns: [todo, qa]\nlayouts:\n  qa: review\n", 0),
-            ("boards/b/passed.md", &format!("---\nstatus: qa\n---\n# Passed\n\n{implementation}"), 6),
-        ]);
-        let columns = super::columns(
-            renamed.board("b").unwrap(),
-            now,
-            &BTreeSet::new(),
-            &Agents::default(),
-            &|_| None,
-            &|_, _| None,
-        );
-        assert_eq!(columns[1].rows[0].summary.as_deref(), Some("Pane layout saves on every change."));
     }
 
     #[test]

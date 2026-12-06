@@ -34,8 +34,6 @@ pub struct Loaded {
     pub files: Vec<Changed>,
     /// Why some or all could not be read.
     pub trouble: Option<String>,
-    /// How many files the agent's "Read in this order" names, first among `files`.
-    pub listed: usize,
 }
 
 /// A changed file: the path it is shown by (its repo's name in front among several), where it is
@@ -48,8 +46,6 @@ pub struct Changed {
     pub since: Since,
     /// Why it is folded at first (`tests`, `generated`), if it is.
     pub folded: Option<&'static str>,
-    /// Its place in the agent's "Read in this order", if it names it.
-    pub place: Option<usize>,
 }
 
 impl Changed {
@@ -392,18 +388,11 @@ impl DiffPane {
         }
     }
 
-    /// Where a file is in the agent's reading order: `1 of 3`.
-    fn place(&self, file: &Changed) -> Option<String> {
-        let listed = self.loaded.as_ref().map_or(0, |loaded| loaded.listed);
-        file.place.map(|place| format!("{} of {listed}", place + 1))
-    }
-
-    /// A file's header as it reads, for tests: its path, its place, what it says.
+    /// A file's header as it reads, for tests: its path, what it says.
     #[cfg(test)]
     pub fn header_text(&self, at: usize) -> String {
         let Some(file) = self.files().get(at) else { return String::new() };
-        let place = self.place(file).map(|place| format!(" {place}")).unwrap_or_default();
-        format!("{}{place} {}", file.shown, self.words(file))
+        format!("{} {}", file.shown, self.words(file))
     }
 
     pub fn set_in_strip(&mut self, in_strip: bool, cx: &mut Context<Self>) {
@@ -485,7 +474,6 @@ struct ComposerShown {
 /// A file as its rows draw it.
 struct Shown {
     path: SharedString,
-    place: Option<SharedString>,
     words: SharedString,
     /// Folded as a test or a generated file: no `viewed` to mark.
     folded: bool,
@@ -526,7 +514,6 @@ impl Render for DiffPane {
                 let diff = self.shown_diff(file);
                 Shown {
                     path: file.shown.clone().into(),
-                    place: self.place(file).map(SharedString::from),
                     words: self.words(file).into(),
                     folded: file.folded.is_some(),
                     open: self.is_open(file),
@@ -537,14 +524,11 @@ impl Render for DiffPane {
             .collect();
         let (added, removed) =
             self.files().iter().map(|file| file.diff.counts()).fold((0, 0), |(a, r), (fa, fr)| (a + fa, r + fr));
-        let mut footer = format!(
+        let footer = format!(
             "{} \u{b7} {} on the branch",
             atelier_core::words::count(files.len(), "file"),
             atelier_core::changes::counts_words(Some(added), Some(removed))
         );
-        if self.loaded.as_ref().is_some_and(|loaded| loaded.listed > 0) {
-            footer.push_str(" \u{b7} order from ## Implementation");
-        }
         let body = match &self.loaded {
             None => said("diff-reading", "reading the branch\u{2026}".into(), false),
             Some(loaded) if loaded.files.is_empty() => {
@@ -736,7 +720,6 @@ fn file_header(drawn: &Drawn, at: usize) -> AnyElement {
         })
         .child(div().text_color(colour::TEXT_SECONDARY).child(if file.open { "\u{25be}" } else { "\u{25b8}" }))
         .child(div().min_w_0().truncate().child(file.path.clone()))
-        .children(file.place.clone().map(|place| div().flex_none().text_color(colour::TEXT_SECONDARY).child(place)))
         .child(div().ml_auto().flex_none().text_color(colour::TEXT_SECONDARY).child(file.words.clone()))
         .when(!file.folded, |header| header.child(viewed))
         .into_any_element()

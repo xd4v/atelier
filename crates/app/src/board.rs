@@ -1146,15 +1146,6 @@ fn row_body(row: &RowView, face: Face, reduce_motion: bool) -> impl IntoElement 
             }))
     });
     // In review: what its agent did, its first sentence, at most two lines (`atelier-board`).
-    let summary = row.summary.as_ref().filter(|_| !face.quiet).map(|summary| {
-        let selector = format!("row-summary-{id}");
-        div()
-            .debug_selector(move || selector)
-            .pl(px(layout::DOT + layout::ROW_COLUMN_GAP))
-            .line_clamp(2)
-            .text_color(colour::TEXT_SECONDARY)
-            .child(SharedString::from(summary.clone()))
-    });
     div()
         .py(px(layout::ROW_PAD))
         .border_b(px(layout::HAIRLINE))
@@ -1188,7 +1179,6 @@ fn row_body(row: &RowView, face: Face, reduce_motion: bool) -> impl IntoElement 
                 ),
         )
         .children(meta)
-        .children(summary)
 }
 
 /// How a card is drawn beyond its task: on a ground (under the pointer, or selected), and in the
@@ -1551,9 +1541,7 @@ mod tests {
         drawn(cx);
         assert!(cx.debug_bounds("row-failed-pane-layout").is_some(), "\u{d7} cargo test failed");
         assert!(cx.debug_bounds("row-dot-pane-layout-failed").is_some(), "check failed: a coral dot");
-        let (meta, summary) = (bounds(cx, "row-meta-pane-layout"), bounds(cx, "row-summary-pane-layout"));
-        assert!(summary.top() >= meta.bottom(), "the sentence under its meta");
-        assert!(cx.debug_bounds("row-summary-drag-cards").is_none(), "only in review");
+        assert!(cx.debug_bounds("row-summary-pane-layout").is_none(), "what the agent wrote is the task file's");
     }
 
     #[gpui::test]

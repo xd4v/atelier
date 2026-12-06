@@ -1561,12 +1561,7 @@ impl Workspace {
                 let file = atelier_core::task::Task::load(&root.join(task_path(&board, &task))).ok();
                 let repos: Vec<String> =
                     file.as_ref().map(|file| file.repos().into_iter().map(String::from).collect()).unwrap_or_default();
-                let listed = file
-                    .as_ref()
-                    .and_then(|file| file.section_named("Implementation"))
-                    .map(atelier_core::review::reading_order)
-                    .unwrap_or_default();
-                load_diff(&root, &machine, &board, &task, &repos, &listed, boards)
+                load_diff(&root, &machine, &board, &task, &repos, boards)
             }
         });
         let (vault, task) = (self.model.read(cx).root().to_path_buf(), task.clone());
@@ -1648,15 +1643,13 @@ impl Workspace {
 
 /// A task's diff, read for its diff pane: its worktrees made where they are not, as opening its
 /// space does, then each one's changes on its branch, how each file stands since you marked it
-/// viewed, whether it folds (tests, generated, as `boards` says), in the order `listed` (the agent's "Read in this
-/// order") names them. Git: off the UI thread.
+/// viewed, whether it folds (tests, generated, as `boards` says), by path. Git: off the UI thread.
 fn load_diff(
     root: &Path,
     machine: &Machine,
     board: &str,
     task: &TaskId,
     repos: &[String],
-    listed: &[String],
     boards: atelier_core::settings::Boards,
 ) -> crate::diff_pane::Loaded {
     let (plan, _, _) = task_folder::make(root, machine, board, task, repos);
@@ -1693,7 +1686,6 @@ fn load_diff(
                         diff,
                         since,
                         folded,
-                        place: None,
                     }
                 }));
             }
@@ -1704,16 +1696,7 @@ fn load_diff(
     if plan.worktrees.is_empty() {
         trouble = Some("this task works in no repo: there is no code to compare".into());
     }
-    // In the agent's order, numbered, the rest after.
-    let shown: Vec<&str> = files.iter().map(|file| file.shown.as_str()).collect();
-    let order = atelier_core::review::order(&shown, listed);
-    let mut files: Vec<Option<crate::diff_pane::Changed>> = files.into_iter().map(Some).collect();
-    let files: Vec<crate::diff_pane::Changed> = order
-        .into_iter()
-        .filter_map(|(at, place)| files[at].take().map(|file| crate::diff_pane::Changed { place, ..file }))
-        .collect();
-    let listed = files.iter().filter(|file| file.place.is_some()).count();
-    crate::diff_pane::Loaded { branch: plan.branch.clone(), base, files, trouble, listed }
+    crate::diff_pane::Loaded { branch: plan.branch.clone(), base, files, trouble }
 }
 
 /// What a column renamed says: `renamed in-progress to doing, with its 2 tasks`.
@@ -2390,7 +2373,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn files_come_in_the_agent_s_reading_order_tests_and_generated_ones_folded(cx: &mut TestAppContext) {
+    fn files_come_by_path_whatever_the_task_file_says_tests_and_generated_ones_folded(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[(
             "boards/b/api-task.md",
             "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n\n## Implementation\nA new fn.\n\nRead in this order:\n1. `new.rs`: the new fn\n",
@@ -2407,15 +2390,15 @@ mod tests {
         assert_eq!(
             headers,
             [
-                "new.rs 1 of 1 +1",
                 "Cargo.lock +1 \u{b7} folded: generated",
                 "long.txt +1 \u{2212}1",
+                "new.rs +1",
                 "tests/new_test.rs +2 \u{b7} folded: tests",
             ],
-            "the list first, the rest after"
+            "by path: a list in ## Implementation is the agent's to write and yours to read"
         );
-        assert!(cx.debug_bounds("diff-hunk-0-0").is_some() && cx.debug_bounds("diff-hunk-2-0").is_some());
-        assert!(cx.debug_bounds("diff-hunk-1-0").is_none() && cx.debug_bounds("diff-hunk-3-0").is_none(), "folded");
+        assert!(cx.debug_bounds("diff-hunk-1-0").is_some() && cx.debug_bounds("diff-hunk-2-0").is_some());
+        assert!(cx.debug_bounds("diff-hunk-0-0").is_none() && cx.debug_bounds("diff-hunk-3-0").is_none(), "folded");
         assert!(cx.debug_bounds("diff-viewed-3").is_none(), "nothing to mark on a folded file");
     }
 
