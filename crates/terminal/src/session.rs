@@ -795,6 +795,12 @@ impl Reader {
         screen::find(&self.0.lock(), phrase)
     }
 
+    /// All of it as lines of text, oldest first, a wrapped line as one: what search reads.
+    pub fn lines(&self) -> Vec<String> {
+        let text = screen::tail_text(&self.0.lock(), usize::MAX);
+        text.split('\n').map(String::from).collect()
+    }
+
     /// All of it as bytes to read back (`screen::history`).
     pub fn history(&self) -> Vec<u8> {
         screen::history(&self.0.lock())

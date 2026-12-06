@@ -113,6 +113,8 @@ pub struct Workspace {
     board_sheet: Option<(Entity<NewBoardSheet>, Subscription)>,
     /// A pane to give the keyboard to once its space has started (⇧⌘U to a space not yet open).
     focus_on_start: Option<(TaskId, PaneId)>,
+    /// What search found in a pane of a space still starting: its find, once it has.
+    find_on_start: Option<(TaskId, PaneId, String, usize)>,
     trouble: Option<SharedString>,
     /// What the last delete came to, for the status bar.
     note: Option<Note>,
@@ -227,6 +229,7 @@ impl Workspace {
             sheet: None,
             board_sheet: None,
             focus_on_start: None,
+            find_on_start: None,
             trouble: None,
             note: None,
             delete_sheet: None,
@@ -384,7 +387,15 @@ impl Workspace {
             }
             Mode::Search => {
                 let model = self.model.clone();
-                cx.new(|cx| Palette::search(model, window, cx))
+                let terminals = crate::palette::Terminals {
+                    live: self
+                        .spaces
+                        .iter()
+                        .map(|(task, space)| (task.clone(), space.read(cx).terminal_readers(cx)))
+                        .collect(),
+                    kept: cx.try_global::<crate::space_view::Histories>().map(|histories| histories.0.clone()),
+                };
+                cx.new(|cx| Palette::search(model, terminals, window, cx))
             }
         };
         let chosen = cx.subscribe_in(&palette, window, |workspace, _, event: &PaletteEvent, window, cx| match event {
@@ -413,6 +424,7 @@ impl Workspace {
         self.close_palette(window, cx);
         match choice {
             Choice::Go(Place::Task(task)) => self.open_task(&task, window, cx),
+            Choice::Find { task, pane, phrase, nth } => self.open_task_found(task, pane, phrase, nth, window, cx),
             Choice::Go(Place::Board(board)) => self.go(Location::Board(board), window, cx),
             Choice::Go(Place::Vault(path)) => crate::vaults::switch(&path, window, cx),
             Choice::Run(command) => window.dispatch_action(crate::command_action(command), cx),
@@ -1229,6 +1241,24 @@ impl Workspace {
         }
     }
 
+    /// Opens a task's space on what search found in a pane: the pane focused, its find on the
+    /// phrase at that place; now, or once the space has started.
+    fn open_task_found(
+        &mut self,
+        task: TaskId,
+        pane: PaneId,
+        phrase: String,
+        nth: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_task(&task, window, cx);
+        match self.spaces.get(&task).cloned() {
+            Some(space) => space.update(cx, |space, cx| space.find_in(pane, &phrase, nth, window, cx)),
+            None => self.find_on_start = Some((task, pane, phrase, nth)),
+        }
+    }
+
     /// Opens a board.
     pub fn open_board(&mut self, board: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.read(cx).vault().board(board).is_some() {
@@ -1675,9 +1705,13 @@ impl Workspace {
                     }
                 }));
                 if workspace.current() == &Location::Space(task.clone()) {
-                    match workspace.focus_on_start.take_if(|(waiting, _)| *waiting == task) {
-                        Some((_, pane)) => space.update(cx, |space, cx| space.focus_pane_at(pane, window, cx)),
-                        None => focus_space(&space, window, cx),
+                    let found = workspace.find_on_start.take_if(|(waiting, ..)| *waiting == task);
+                    match (workspace.focus_on_start.take_if(|(waiting, _)| *waiting == task), found) {
+                        (_, Some((_, pane, phrase, nth))) => {
+                            space.update(cx, |space, cx| space.find_in(pane, &phrase, nth, window, cx))
+                        }
+                        (Some((_, pane)), None) => space.update(cx, |space, cx| space.focus_pane_at(pane, window, cx)),
+                        (None, None) => focus_space(&space, window, cx),
                     }
                 }
                 // An agent asked for it: it hears its panes.
@@ -3661,6 +3695,47 @@ mod tests {
         settle(cx);
         assert_eq!(here(&workspace, cx), Location::Space(task("x")));
         assert!(!palette_open(&workspace, cx));
+    }
+
+    #[gpui::test]
+    fn search_finds_what_a_task_s_terminal_shows_and_opens_its_find_there(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("export-md"), window, cx));
+        let terminal = |cx: &mut VisualTestContext| {
+            workspace
+                .read_with(cx, |w, cx| w.space(&task("export-md")).and_then(|s| s.read(cx).focused_terminal().cloned()))
+        };
+        let ready = (0..300).any(|_| {
+            settle(cx);
+            terminal(cx).is_some_and(|t| t.read_with(cx, |t, _| !t.tail_text(3).trim().is_empty()))
+        });
+        assert!(ready, "its shell");
+        let pane = terminal(cx).unwrap();
+        cx.update(|window, cx| window.focus(&pane.focus_handle(cx), cx));
+        cx.simulate_input("echo nvm use 22");
+        cx.simulate_keystrokes("enter");
+        let ran = (0..300).any(|_| {
+            settle(cx);
+            pane.read_with(cx, |t, _| t.tail_text(5).matches("nvm use 22").count() == 2)
+        });
+        assert!(ran, "{}", pane.read_with(cx, |t, _| t.tail_text(5)));
+        workspace.update_in(cx, |w, window, cx| w.open_board("b", window, cx));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-shift-f");
+        cx.simulate_input("nvm");
+        let counted = (0..300).find_map(|_| {
+            settle(cx);
+            searched(&workspace, cx).filter(|counted| counted != "no matches")
+        });
+        assert_eq!(counted.as_deref(), Some("2 matches in 1 task \u{b7} 1 board"), "the line typed and its output");
+        cx.simulate_keystrokes("enter");
+        let shown = (0..300).any(|_| {
+            settle(cx);
+            pane.read_with(cx, |t, _| t.find_said()).as_deref() == Some("1 of 2")
+        });
+        assert_eq!(here(&workspace, cx), Location::Space(task("export-md")));
+        assert!(shown, "its find, on the first place found: {:?}", pane.read_with(cx, |t, _| t.find_said()));
     }
 
     #[gpui::test]

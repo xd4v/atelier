@@ -881,8 +881,9 @@ impl SpaceView {
         })
     }
 
-    /// Its shell panes' histories, read now, and the write that keeps them as the task's: none
-    /// for a space with no task, or where nothing sets where they are kept. Agent panes keep none.
+    /// Its terminal panes' histories, read now, and the write that keeps them as the task's: none
+    /// for a space with no task, or where nothing sets where they are kept. An agent's pane keeps
+    /// its too, for search: it reopens by its agent's resume, never with it.
     fn histories_job(&self, cx: &App) -> Option<impl FnOnce() -> std::io::Result<()> + Send + 'static> {
         let root = cx.try_global::<Histories>()?.0.clone();
         let store = &self.saving.as_ref()?.store;
@@ -891,7 +892,6 @@ impl SpaceView {
             .layout
             .tabs()
             .into_iter()
-            .filter(|pane| !self.agents.contains_key(pane))
             .filter_map(|pane| Some((pane.0, self.panes.get(&pane)?.read(cx).history())))
             .collect();
         Some(move || atelier_core::histories::keep(&dir, &panes))
@@ -1381,6 +1381,28 @@ impl SpaceView {
             self.layout.focus(pane);
             self.focus_pane(window, cx);
             cx.notify();
+        }
+    }
+
+    /// Its terminal panes as search reads them: each pane's number, its name (a renamed tab's,
+    /// else its agent's, else `shell`), and what reads its text off the UI thread.
+    pub fn terminal_readers(&self, cx: &App) -> Vec<(u64, Arc<str>, atelier_terminal::session::Reader)> {
+        self.layout
+            .tabs()
+            .into_iter()
+            .filter_map(|pane| {
+                let reader = self.panes.get(&pane)?.read(cx).reader()?;
+                let agent = self.agents.get(&pane).and_then(|agent| agent.harness.as_deref());
+                Some((pane.0, atelier_core::search::pane_name(self.layout.name(pane), agent), reader))
+            })
+            .collect()
+    }
+
+    /// Search found `phrase` in `pane`: it is focused, its find opened at the `nth` place.
+    pub fn find_in(&mut self, pane: PaneId, phrase: &str, nth: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_pane_at(pane, window, cx);
+        if let Some(terminal) = self.panes.get(&pane).cloned() {
+            terminal.update(cx, |terminal, cx| terminal.find_at(phrase, nth, window, cx));
         }
     }
 
@@ -2235,7 +2257,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_shell_pane_comes_back_with_what_it_showed_and_an_agent_pane_without(cx: &mut TestAppContext) {
+    fn a_shell_pane_comes_back_with_what_it_showed_and_an_agent_pane_s_is_kept_for_search(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         let support = TempDir::new();
         cx.update(|cx| cx.set_global(Histories(support.0.clone())));
@@ -2266,13 +2288,14 @@ mod tests {
         let back = again.read_with(cx, |space, _| space.panes.get(&pane).cloned().unwrap());
         let text = back.read_with(cx, |terminal, _| terminal.tail_text(10));
         assert!(text.contains("kept-line") && text.contains("restored \u{b7} just now"), "{text}");
-        // An agent's pane comes back by its agent's own resume: nothing kept of it.
+        // An agent's pane keeps its too, for search (`an_agent_pane_reopens_by_its_resume…`: never
+        // shown again).
         again.update(cx, |space, cx| {
             let agent = AgentSession { harness: Some("pi".into()), resume: "pi --session x".into(), seen: true };
             space.agents.insert(pane, agent);
             space.keep_histories_now(cx);
         });
-        assert!(!dir.join(pane.0.to_string()).exists(), "an agent pane keeps no history");
+        assert!(dir.join(pane.0.to_string()).is_file(), "an agent pane's kept, for search");
     }
 
     #[gpui::test]

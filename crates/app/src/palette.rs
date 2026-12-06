@@ -44,6 +44,21 @@ pub enum Mode {
 pub enum Choice {
     Go(Place),
     Run(Command),
+    /// A task found in a terminal: its space, that pane's find on the phrase at that place.
+    Find {
+        task: TaskId,
+        pane: atelier_core::space::PaneId,
+        phrase: String,
+        nth: usize,
+    },
+}
+
+/// The terminals search reads besides task files: open spaces' panes as they are (their readers,
+/// read off the UI thread), and closed ones' as kept on this Mac (`core::histories`).
+#[derive(Default)]
+pub struct Terminals {
+    pub live: std::collections::HashMap<TaskId, Vec<(u64, Arc<str>, atelier_terminal::session::Reader)>>,
+    pub kept: Option<std::path::PathBuf>,
 }
 
 pub enum PaletteEvent {
@@ -108,13 +123,32 @@ impl Palette {
     }
 
     /// Search (⇧⌘F): every task, by what is written in it.
-    pub fn search(model: Entity<VaultModel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // Where each task sits is taken here, where the vault is; its file is read elsewhere.
+    pub fn search(
+        model: Entity<VaultModel>,
+        terminals: Terminals,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // Where each task sits is taken here, where the vault is; its file is read elsewhere,
+        // and so is what its terminals show.
         let (root, cards) = {
             let model = model.read(cx);
             (model.root().to_path_buf(), search::cards(model.vault()))
         };
-        let reading = cx.background_executor().spawn(async move { search::read(&root, &cards) });
+        let reading = cx.background_executor().spawn(async move {
+            let live = terminals
+                .live
+                .into_iter()
+                .map(|(task, panes)| {
+                    let panes = panes
+                        .into_iter()
+                        .map(|(pane, name, reader)| search::Pane { pane, name, lines: reader.lines() })
+                        .collect();
+                    (task, panes)
+                })
+                .collect();
+            search::read_with_terminals(&root, &cards, terminals.kept.as_deref(), &live)
+        });
         let read = cx.spawn(async move |palette, cx| {
             let docs = Arc::new(reading.await);
             let _ = palette.update(cx, |palette, cx| {
@@ -153,7 +187,19 @@ impl Palette {
                     board_view::state(agents.of_task(&found.card.id).lit(), failed(&found), found.card.done).into(),
                 ),
                 detail: format!("{} \u{b7} {}", found.card.board, found.card.column),
-                choice: Choice::Go(Place::Task(found.card.id)),
+                // Found in a terminal: opened on its first place there.
+                choice: match found.lines.iter().find_map(|line| match &line.at {
+                    search::At::Terminal { pane, nth, .. } => Some((*pane, *nth)),
+                    _ => None,
+                }) {
+                    Some((pane, nth)) => Choice::Find {
+                        task: found.card.id,
+                        pane: atelier_core::space::PaneId(pane),
+                        phrase: self.field.read(cx).value().trim().to_string(),
+                        nth,
+                    },
+                    None => Choice::Go(Place::Task(found.card.id)),
+                },
                 name: found.name,
                 lines: found.lines,
             })
@@ -350,7 +396,7 @@ impl Palette {
             .text_size(px(text::META))
             .text_color(colour::TEXT_SECONDARY)
             .child(counted)
-            .child(div().ml_auto().child("titles \u{b7} task files"))
+            .child(div().ml_auto().child("titles \u{b7} task files \u{b7} terminals"))
     }
 }
 
