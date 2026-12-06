@@ -44,7 +44,9 @@ pub fn facts(vault: &Path, work: &Path, board: &str, task: &TaskId) -> Facts {
 /// A task's deletion, planned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    /// To the Trash, in order: the task's file first, then its layout and what you viewed.
+    /// To the Trash, in order: the task's file first, then its layout and what you viewed, then
+    /// its task folder with the copies of its repos (David, 6 December 2026): Put Back brings
+    /// back what they held; their branches stay in the repos.
     pub trash: Vec<PathBuf>,
     pub facts: Facts,
 }
@@ -52,7 +54,7 @@ pub struct Plan {
 /// Plans deleting the task whose file is `file`, from what is on disk.
 pub fn plan(file: PathBuf, facts: Facts) -> Plan {
     let mut trash = vec![file];
-    trash.extend(facts.layout.iter().chain(&facts.looked).chain(&facts.checks).cloned());
+    trash.extend(facts.layout.iter().chain(&facts.looked).chain(&facts.checks).chain(&facts.folder).cloned());
     Plan { trash, facts }
 }
 
@@ -63,29 +65,47 @@ impl Plan {
         goes.extend(self.facts.layout.as_ref().map(|_| "saved layout".to_string()));
         goes.extend(self.facts.looked.as_ref().map(|_| "files viewed".to_string()));
         goes.extend(self.facts.checks.as_ref().map(|_| "checks".to_string()));
+        goes.extend(self.facts.folder.as_ref().map(|_| "task folder".to_string()));
         goes.join(" \u{b7} ")
     }
 
-    /// What stays, as the dialog says it: `task folder · worktree · its branch`; `None` when there
-    /// is nothing.
+    /// What stays, as the dialog says it: the branches of its repos' copies (`its branch`), where
+    /// its committed work is; `None` when there is none.
     pub fn stays(&self) -> Option<String> {
         self.facts.folder.as_ref()?;
-        let stays = match self.facts.worktrees {
-            0 => vec!["task folder".to_string()],
-            1 => vec!["task folder".into(), "worktree".into(), "its branch".into()],
-            n => vec!["task folder".into(), format!("{n} worktrees"), "their branches".into()],
-        };
-        Some(stays.join(" \u{b7} "))
+        match self.facts.worktrees {
+            0 => None,
+            1 => Some("its branch".into()),
+            n => Some(format!("their {n} branches")),
+        }
     }
 
-    /// What the status bar says once it is done: `export-md.md is in the Trash · its folder stays
-    /// at ~/atelier-vault/work/b/export-md`.
-    pub fn done(&self, home: Option<&Path>) -> String {
-        let gone = format!("{} is in the Trash", self.file_name());
-        match &self.facts.folder {
-            Some(folder) => format!("{gone} \u{b7} its folder stays at {}", crate::paths::tilde(folder, home)),
-            None => gone,
+    /// What the status bar says once it is done: `export-md.md and its folder are in the Trash ·
+    /// its branch stays`.
+    pub fn done(&self) -> String {
+        let name = self.file_name();
+        let gone = match &self.facts.folder {
+            Some(_) => format!("{name} and its folder are in the Trash"),
+            None => format!("{name} is in the Trash"),
+        };
+        match (self.stays(), self.facts.worktrees) {
+            (Some(stays), 1) => format!("{gone} \u{b7} {stays} stays"),
+            (Some(stays), _) => format!("{gone} \u{b7} {stays} stay"),
+            (None, _) => gone,
         }
+    }
+
+    /// What the status bar says once it is done, and what failed of it: the thing at `stayed`
+    /// that would not go to the Trash, and why. Its folder staying is said with where it is,
+    /// and not claimed gone.
+    pub fn said(&self, stayed: Option<(&Path, String)>, home: Option<&Path>) -> (String, Option<String>) {
+        let Some((path, why)) = stayed else { return (self.done(), None) };
+        if self.facts.folder.as_deref() == Some(path) {
+            let gone = format!("{} is in the Trash", self.file_name());
+            return (gone, Some(format!("its folder stayed at {}: {why}", crate::paths::tilde(path, home))));
+        }
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        (self.done(), Some(format!("{name} stayed in .atelier: {why}")))
     }
 
     /// The task's file, which goes first.
@@ -204,32 +224,63 @@ mod tests {
             worktrees: 1,
         };
         let plan = plan(file(), all.clone());
-        let rest = [all.layout.clone().unwrap(), all.looked.clone().unwrap(), all.checks.clone().unwrap()];
-        assert_eq!(plan.trash, [vec![file()], rest.to_vec()].concat());
-        assert_eq!(plan.goes(), "drag-cards.md \u{b7} saved layout \u{b7} files viewed \u{b7} checks");
-        assert_eq!(plan.stays().as_deref(), Some("task folder \u{b7} worktree \u{b7} its branch"));
+        let rest = [
+            all.layout.clone().unwrap(),
+            all.looked.clone().unwrap(),
+            all.checks.clone().unwrap(),
+            all.folder.clone().unwrap(),
+        ];
+        assert_eq!(plan.trash, [vec![file()], rest.to_vec()].concat(), "its folder too, last (David)");
+        assert_eq!(
+            plan.goes(),
+            "drag-cards.md \u{b7} saved layout \u{b7} files viewed \u{b7} checks \u{b7} task folder"
+        );
+        assert_eq!(plan.stays().as_deref(), Some("its branch"), "committed work is never lost");
         assert_eq!(plan.file_name(), "drag-cards.md");
     }
 
     #[test]
-    fn what_stays_is_counted() {
+    fn what_stays_is_its_branches_counted() {
         let facts = |worktrees| Facts { folder: Some("/v/work/b/t".into()), worktrees, ..Facts::default() };
-        assert_eq!(plan(file(), facts(0)).stays().as_deref(), Some("task folder"));
-        assert_eq!(
-            plan(file(), facts(2)).stays().as_deref(),
-            Some("task folder \u{b7} 2 worktrees \u{b7} their branches")
-        );
+        assert_eq!(plan(file(), facts(0)).stays(), None, "a folder with no repo: nothing stays");
+        assert_eq!(plan(file(), facts(2)).stays().as_deref(), Some("their 2 branches"));
     }
 
     #[test]
-    fn done_says_where_the_folder_stays() {
-        let home = Path::new("/Users/me");
-        let kept = Facts { folder: Some("/Users/me/vault/work/b/drag-cards".into()), ..Facts::default() };
+    fn done_says_what_went_and_that_its_branch_stays() {
+        let folder = |worktrees| Facts { folder: Some("/v/work/b/drag-cards".into()), worktrees, ..Facts::default() };
         assert_eq!(
-            plan(file(), kept).done(Some(home)),
-            "drag-cards.md is in the Trash \u{b7} its folder stays at ~/vault/work/b/drag-cards"
+            plan(file(), folder(1)).done(),
+            "drag-cards.md and its folder are in the Trash \u{b7} its branch stays"
         );
-        assert_eq!(plan(file(), Facts::default()).done(Some(home)), "drag-cards.md is in the Trash");
+        assert_eq!(
+            plan(file(), folder(2)).done(),
+            "drag-cards.md and its folder are in the Trash \u{b7} their 2 branches stay"
+        );
+        assert_eq!(plan(file(), folder(0)).done(), "drag-cards.md and its folder are in the Trash");
+        assert_eq!(plan(file(), Facts::default()).done(), "drag-cards.md is in the Trash");
+    }
+
+    #[test]
+    fn what_would_not_go_is_said_where_it_stayed() {
+        let home = Path::new("/Users/me");
+        let folder = PathBuf::from("/Users/me/vault/work/b/drag-cards");
+        let layout = PathBuf::from("/Users/me/vault/.atelier/spaces/drag-cards.json");
+        let facts =
+            Facts { folder: Some(folder.clone()), layout: Some(layout.clone()), worktrees: 1, ..Facts::default() };
+        let plan = plan(file(), facts);
+        assert_eq!(plan.said(None, Some(home)), (plan.done(), None));
+        assert_eq!(
+            plan.said(Some((&folder, "in use".into())), Some(home)),
+            (
+                "drag-cards.md is in the Trash".into(),
+                Some("its folder stayed at ~/vault/work/b/drag-cards: in use".into())
+            )
+        );
+        assert_eq!(
+            plan.said(Some((&layout, "permission denied".into())), Some(home)),
+            (plan.done(), Some("drag-cards.json stayed in .atelier: permission denied".into()))
+        );
     }
 
     #[test]

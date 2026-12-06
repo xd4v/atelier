@@ -82,6 +82,26 @@ fn one_repo_gets_a_worktree_on_the_task_branch_and_the_clone_is_untouched() {
 }
 
 #[test]
+fn a_task_made_again_after_its_folder_went_to_the_trash_gets_its_worktree_back() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    let work = dir.0.join("work");
+    let clones = Clones::from([("github.com/org/api".to_string(), api.clone())]);
+    let plan = plan(&work, "core", &task(), &["github.com/org/api"], &clones);
+    assert_eq!(prepare(&work, &plan).errors, Vec::<String>::new());
+    let worktree = plan.dir.join("api");
+    std::fs::write(worktree.join("done"), "work\n").unwrap();
+    git(&worktree, &["add", "done"]);
+    git(&worktree, &["commit", "-q", "-m", "work"]);
+    // Deleted: its folder to the Trash, its branch kept in the clone.
+    std::fs::rename(&plan.dir, dir.0.join("trashed")).unwrap();
+    let again = prepare(&work, &plan);
+    assert_eq!(again.errors, Vec::<String>::new(), "git forgets the copy whose folder is gone");
+    assert_eq!(again.added, std::slice::from_ref(&worktree));
+    assert!(worktree.join("done").exists(), "on its branch, its work there");
+}
+
+#[test]
 fn several_repos_get_one_worktree_each() {
     let dir = TempDir::new();
     let (api, web) =

@@ -203,6 +203,9 @@ fn ensure_worktree(worktree: &Planned, branch: &str) -> Result<bool, String> {
         };
     }
     let target = path.to_string_lossy().into_owned();
+    // A copy whose folder went to the Trash with its task is forgotten first: git still counts
+    // its branch as checked out there, and would refuse it.
+    git::run(clone, &["worktree", "prune"])?;
     let branch_exists = git::run(clone, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
     if branch_exists {
         git::run(clone, &["worktree", "add", "--quiet", &target, branch])?;

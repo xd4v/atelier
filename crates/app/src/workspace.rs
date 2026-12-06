@@ -1455,12 +1455,8 @@ impl Workspace {
             let Ok(Some(rest)) = rest else { return };
             let (sent, forgot, plan) = rest.await;
             let _ = this.update(cx, |workspace, cx| {
-                let said = plan.done(std::env::home_dir().as_deref());
-                let failed = sent.err().map(|failed| {
-                    let name =
-                        failed.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-                    format!("{name} stayed in .atelier: {}", delete::why(&failed.error))
-                });
+                let stayed = sent.as_ref().err().map(|failed| (failed.path.as_path(), delete::why(&failed.error)));
+                let (said, failed) = plan.said(stayed, std::env::home_dir().as_deref());
                 let failed = failed.or_else(|| forgot.err().map(|e| format!("its pane history stayed: {e}")));
                 workspace.note = Some(Note::Done { said, failed });
                 cx.notify();
@@ -4170,7 +4166,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_task_with_no_agent_goes_to_the_trash_at_once_and_its_folder_stays(cx: &mut TestAppContext) {
+    fn a_task_with_no_agent_goes_to_the_trash_at_once_with_its_folder(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let folder = vault.0.join("work/b/export-md/api");
         std::fs::create_dir_all(&folder).unwrap();
@@ -4179,7 +4175,7 @@ mod tests {
         std::fs::create_dir_all(layout.parent().unwrap()).unwrap();
         std::fs::write(&layout, "{}").unwrap();
         let (workspace, cx) = workspace(cx, &vault, None);
-        let sent = fake_trash(cx, vault.0.join("../trash-of-the-test"), Default::default());
+        let sent = fake_trash(cx, vault.0.join(".test-trash"), Default::default());
         workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
         let gone = |cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| w.model.read(cx).vault().find(&task("export-md")).is_err())
@@ -4192,15 +4188,12 @@ mod tests {
         let file = vault.0.join("boards/b/export-md.md");
         assert!((0..300).any(|_| {
             settle(cx);
-            sent.lock().unwrap().len() == 2
+            sent.lock().unwrap().len() == 3
         }));
-        assert_eq!(*sent.lock().unwrap(), [file, layout], "the file first, then its layout");
-        assert!(folder.join(".git").exists(), "its worktree stays");
+        let task_folder = vault.0.join("work/b/export-md");
+        assert_eq!(*sent.lock().unwrap(), [file, layout, task_folder], "the file first, then its layout, its folder");
         let said = note(&workspace, cx);
-        let expected = format!(
-            "export-md.md is in the Trash \u{b7} its folder stays at {}",
-            vault.0.join("work/b/export-md").display()
-        );
+        let expected = "export-md.md and its folder are in the Trash \u{b7} its branch stays".to_string();
         assert_eq!(said, Some(Note::Done { said: expected, failed: None }));
     }
 
@@ -4209,7 +4202,7 @@ mod tests {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
         let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
-        let sent = fake_trash(cx, vault.0.join("../trash-of-the-test"), Default::default());
+        let sent = fake_trash(cx, vault.0.join(".test-trash"), Default::default());
         agents.update(cx, |agents, cx| {
             agents.opened(&task("export-md"), PaneId(0));
             let claude = atelier_core::agents::Detail { harness: Some("claude".into()), ..Default::default() };
@@ -4283,7 +4276,7 @@ mod tests {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
         let refuse = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let sent = fake_trash(cx, vault.0.join("../trash-of-the-test"), refuse.clone());
+        let sent = fake_trash(cx, vault.0.join(".test-trash"), refuse.clone());
         workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
         assert!((0..300).any(|_| {
             settle(cx);

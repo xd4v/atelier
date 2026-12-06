@@ -1,7 +1,9 @@
 # The task menu, deleting a task, and a selected task on the board (M2.7): plan
 
 - **Status:** built (M2.7), as decisions.md §6 Board says under "As built (M2.7)". David took
-  every recommendation below (12-04).
+  every recommendation below (12-04). Changed 6 December 2026 (David): the task folder goes to the
+  Trash with the task, its branches staying in the repos; where this plan says its folder stays,
+  decisions.md §6 Board now says otherwise.
 - **Spec:** `mockups/atelier-task-menu.html`, `atelier-task-delete.html`,
   `atelier-task-delete-failed.html` (their PNGs in `screenshots/`), decisions.md §6 Board (the
   task menu, deleting a task), execution plan M2.7, §18 item 13.
