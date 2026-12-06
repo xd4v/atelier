@@ -2340,6 +2340,35 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_done_timeline_does_nothing_while_out_of_view_and_catches_up_when_shown(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", "columns: [todo, done]\n"),
+            ("boards/b/one.md", "---\nstatus: done\n---\n# One\n"),
+        ]);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Done("b".into())));
+        settle(cx);
+        let timeline = workspace.read_with(cx, |w, _| w.timeline().cloned()).unwrap();
+        let laid_out = |cx: &mut VisualTestContext| timeline.read_with(cx, |t, _| t.layouts());
+        workspace.update_in(cx, |w, window, cx| w.open_board("b", window, cx));
+        settle(cx);
+        let before = laid_out(cx);
+        vault.write("boards/b/two.md", "---\nstatus: done\n---\n# Two\n");
+        let heard = (0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            workspace.read_with(cx, |w, cx| w.model.read(cx).vault().find(&task("two")).is_ok())
+        });
+        assert!(heard, "the vault has it");
+        assert_eq!(laid_out(cx), before, "out of view: nothing done");
+        workspace.update_in(cx, |w, window, cx| w.open_timeline(window, cx));
+        let caught_up = (0..300).any(|_| {
+            settle(cx);
+            timeline.read_with(cx, |t, _| t.rows_shown().len()) == 2
+        });
+        assert!(caught_up, "shown again: up to date");
+    }
+
+    #[gpui::test]
     fn the_done_timeline_says_when_a_task_got_there_as_the_vault_s_history_does(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[
             ("boards/b/board.yml", "columns: [todo, done]\n"),

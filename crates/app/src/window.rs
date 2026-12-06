@@ -678,6 +678,7 @@ fn timeline_crumb(workspace: &Entity<Workspace>, board: &str, cx: &mut gpui::App
         (view.column(cx), view.range().label(), view.count())
     };
     let menu = timeline.update(cx, |view, cx| view.menu_element(cx));
+    let button = timeline.read(cx).button.clone();
     let (going, open) = (workspace.clone(), board.to_string());
     let toggling = timeline.clone();
     let slash = || div().text_color(colour::QUIET).child("/");
@@ -716,7 +717,13 @@ fn timeline_crumb(workspace: &Entity<Workspace>, board: &str, cx: &mut gpui::App
                         .gap(px(layout::STATUS_DOT_GAP))
                         .on_click(move |_, window, cx| toggling.update(cx, |view, cx| view.toggle_menu(window, cx)))
                         .child(SharedString::from(range))
-                        .child(div().text_color(colour::TEXT_SECONDARY).child("\u{25be}")),
+                        .child(div().text_color(colour::TEXT_SECONDARY).child("\u{25be}"))
+                        // Where it is, for the menu's press elsewhere.
+                        .child(
+                            gpui::canvas(move |bounds, _, _| button.set(Some(bounds)), |_, _, _, _| {})
+                                .absolute()
+                                .size_full(),
+                        ),
                 )
                 .children(menu.map(|menu| {
                     gpui::deferred(
@@ -1862,6 +1869,24 @@ mod tests {
         click(cx, "range-4");
         assert_eq!(shown(cx), Some(vec![TaskId::parse("recent").unwrap(), TaskId::parse("old").unwrap()]), "all time");
         assert!(cx.debug_bounds("range-menu").is_none(), "chosen: closed");
+        // Opened by a click, the keyboard still on the timeline: Escape closes it, as a click
+        // elsewhere does.
+        click(cx, "range-button");
+        click(cx, "range-button");
+        assert!(cx.debug_bounds("range-menu").is_none(), "its button again: closed, not opened again");
+        click(cx, "range-button");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(cx.debug_bounds("range-menu").is_none(), "Escape closes it");
+        click(cx, "range-button");
+        // Below the rows, at the far right: clear of the menu, and of a row a click would open.
+        let (row, all) = (cx.debug_bounds("timeline-row-old").expect("a row"), cx.debug_bounds("timeline").unwrap());
+        let elsewhere = gpui::point(row.right() - gpui::px(4.), all.bottom() - gpui::px(8.));
+        cx.simulate_mouse_down(elsewhere, gpui::MouseButton::Left, gpui::Modifiers::default());
+        redraw(cx);
+        assert!(cx.debug_bounds("range-menu").is_none(), "a click elsewhere closes it");
+        cx.simulate_mouse_up(elsewhere, gpui::MouseButton::Left, gpui::Modifiers::default());
+        redraw(cx);
         // A custom range: typed, ↵.
         click(cx, "range-button");
         let field = workspace.read_with(cx, |w, _| w.timeline().cloned()).unwrap();

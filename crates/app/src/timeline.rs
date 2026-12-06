@@ -16,7 +16,7 @@ use gpui::{
 };
 use gpui_base::input::{InputEvent, InputState};
 
-use crate::board::{OpenSelected, SelectBottom, SelectDown, SelectTop, SelectUp};
+use crate::board::{Deselect, OpenSelected, SelectBottom, SelectDown, SelectTop, SelectUp};
 use crate::dot::{DotState, dot};
 use crate::theme::{colour, layout, text};
 use crate::vault_model::VaultModel;
@@ -44,7 +44,10 @@ pub struct TimelineView {
     /// for, so it is read again only when either changes.
     times: HashMap<TaskId, i64>,
     read_for: Option<(Vec<TaskId>, Range)>,
-    lines: Vec<Line>,
+    /// Shared with each frame's list, never copied.
+    lines: std::rc::Rc<Vec<Line>>,
+    /// The vault changed since it was laid out: laid out again when next drawn, never out of view.
+    stale: bool,
     /// The tasks shown, in order, and which is selected.
     tasks: Vec<TaskId>,
     selected: usize,
@@ -54,7 +57,12 @@ pub struct TimelineView {
     from: Entity<InputState>,
     to: Entity<InputState>,
     custom_refused: bool,
+    /// Where the range button is, as the breadcrumb drew it: a press there toggles the menu, any
+    /// other closes it.
+    pub button: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     focus: FocusHandle,
+    #[cfg(test)]
+    layouts: usize,
     _reading: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -69,7 +77,10 @@ impl TimelineView {
             }
         };
         let subscriptions = vec![
-            cx.observe(&model, |view, _, cx| view.refresh(cx)),
+            cx.observe(&model, |view, _, cx| {
+                view.stale = true;
+                cx.notify();
+            }),
             cx.subscribe(&from, applying),
             cx.subscribe(&to, applying),
         ];
@@ -79,7 +90,8 @@ impl TimelineView {
             range: Range::Days(28),
             times: HashMap::new(),
             read_for: None,
-            lines: Vec::new(),
+            lines: std::rc::Rc::default(),
+            stale: false,
             tasks: Vec::new(),
             selected: 0,
             list: ListState::new(0, ListAlignment::Top, px(layout::LIST_OVERDRAW)),
@@ -87,7 +99,10 @@ impl TimelineView {
             from,
             to,
             custom_refused: false,
+            button: std::rc::Rc::default(),
             focus: cx.focus_handle(),
+            #[cfg(test)]
+            layouts: 0,
             _reading: None,
             _subscriptions: subscriptions,
         };
@@ -119,6 +134,12 @@ impl TimelineView {
         self.tasks.len()
     }
 
+    /// How many times it has laid itself out.
+    #[cfg(test)]
+    pub fn layouts(&self) -> usize {
+        self.layouts
+    }
+
     /// The first day's heading.
     #[cfg(test)]
     pub fn first_day(&self) -> Option<String> {
@@ -134,16 +155,27 @@ impl TimelineView {
         self.tasks.iter().enumerate().map(|(at, task)| (task.clone(), at == self.selected)).collect()
     }
 
+    /// Lays out what the vault holds now, and draws it.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.layout(cx);
+        cx.notify();
+    }
+
     /// Lays out what the vault holds now with the times known; reads them again when the tasks
     /// there or the range changed since.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn layout(&mut self, cx: &mut Context<Self>) {
+        self.stale = false;
+        #[cfg(test)]
+        {
+            self.layouts += 1;
+        }
         let now = unix(SystemTime::now());
         let offset = local_offset(now);
         let model = self.model.read(cx);
         let vault = model.vault();
         let Some(board) = vault.board(&self.board) else {
-            (self.lines, self.tasks) = (Vec::new(), Vec::new());
-            return cx.notify();
+            (self.lines, self.tasks) = (std::rc::Rc::default(), Vec::new());
+            return;
         };
         let column = board.config().done().map(String::from).unwrap_or_default();
         let there: Vec<_> = board.tasks().filter(|task| board.column_of(task) == column).collect();
@@ -193,8 +225,7 @@ impl TimelineView {
             self.list.reset(lines.len());
         }
         self.selected = self.selected.min(tasks.len().saturating_sub(1));
-        (self.lines, self.tasks) = (lines, tasks);
-        cx.notify();
+        (self.lines, self.tasks) = (std::rc::Rc::new(lines), tasks);
     }
 
     /// The range shown from now: the menu closes.
@@ -311,6 +342,12 @@ impl TimelineView {
                     cx.stop_propagation();
                 }
             }))
+            .on_mouse_down_out(cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+                let on_button = view.button.get().is_some_and(|button| button.contains(&event.position));
+                if view.menu && !on_button {
+                    view.toggle_menu(window, cx);
+                }
+            }))
             .children(presets)
             .child(crate::menu::rule())
             .child(custom);
@@ -352,6 +389,9 @@ impl Focusable for TimelineView {
 
 impl Render for TimelineView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.stale {
+            self.layout(cx);
+        }
         let lines = self.lines.clone();
         let selected = self.tasks.get(self.selected).cloned();
         let this = cx.entity().downgrade();
@@ -386,6 +426,12 @@ impl Render for TimelineView {
             .on_action(cx.listener(|view, _: &SelectTop, _, cx| view.select_end(false, cx)))
             .on_action(cx.listener(|view, _: &SelectBottom, _, cx| view.select_end(true, cx)))
             .on_action(cx.listener(|view, _: &OpenSelected, _, cx| view.open_selected(cx)))
+            // Escape, the keyboard still here: the range menu closes.
+            .on_action(cx.listener(|view, _: &Deselect, window, cx| {
+                if view.menu {
+                    view.toggle_menu(window, cx);
+                }
+            }))
             .size_full()
             .bg(colour::GROUND)
             .font_family(text::FAMILY)
