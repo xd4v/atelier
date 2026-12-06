@@ -39,6 +39,13 @@ pub enum At {
     Title,
     Body(usize),
     Section(Arc<str>, usize),
+    /// A line a terminal pane of its space shows or showed: its pane, named as its tab is
+    /// (`shell`, `pi`), and which place of the phrase in that pane it is, the oldest first.
+    Terminal {
+        pane: u64,
+        name: Arc<str>,
+        nth: usize,
+    },
 }
 
 impl At {
@@ -48,6 +55,7 @@ impl At {
             At::Title => "title".into(),
             At::Body(line) => format!("body :{line}"),
             At::Section(name, line) => format!("{name} :{line}"),
+            At::Terminal { name, .. } => name.to_string(),
         }
     }
 }
@@ -62,12 +70,34 @@ fn section_word(heading: &str) -> Arc<str> {
     }
 }
 
-/// A task as search reads it: where it sits, and the lines it can be found by.
+/// A task as search reads it: where it sits, and the lines it can be found by: its file's, then
+/// its terminal panes'.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Doc {
     pub card: Card,
     title: Option<String>,
     lines: Vec<(At, String)>,
+    terminals: Vec<Pane>,
+}
+
+/// A terminal pane's text as search reads it: its number, its name, and its lines, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pane {
+    pub pane: u64,
+    pub name: Arc<str>,
+    pub lines: Vec<String>,
+}
+
+/// What a terminal pane is called in search: its tab's name when you gave it one, else its
+/// agent's (`pi`, `Claude Code`), else `shell`.
+pub fn pane_name(named: Option<&str>, agent: Option<&str>) -> Arc<str> {
+    if let Some(named) = named.map(str::trim).filter(|named| !named.is_empty()) {
+        return named.into();
+    }
+    match agent {
+        Some(agent) => crate::agents::Harness::parse(agent).map_or(agent, |known| known.title()).into(),
+        None => "shell".into(),
+    }
 }
 
 impl Doc {
@@ -97,7 +127,29 @@ impl Doc {
                 lines.push((at, plain(line).to_string()));
             }
         }
-        Doc { card, title, lines }
+        Doc { card, title, lines, terminals: Vec::new() }
+    }
+
+    /// The task with its terminal panes' text, found after its file's.
+    pub fn with_terminals(self, terminals: Vec<Pane>) -> Doc {
+        Doc { terminals, ..self }
+    }
+
+    /// The lines that have `needle`, in order: its file's, then its terminals', each terminal
+    /// line said with its first place among its pane's.
+    fn having<'a>(&'a self, needle: &'a [u8]) -> impl Iterator<Item = (At, &'a str)> + 'a {
+        let file =
+            self.lines.iter().filter(|(_, text)| has(text, needle)).map(|(at, text)| (at.clone(), text.as_str()));
+        let terminals = self.terminals.iter().flat_map(move |pane| {
+            let mut before = 0;
+            pane.lines.iter().filter_map(move |text| {
+                let places = marks(text, needle).len();
+                let nth = before;
+                before += places;
+                (places > 0).then(|| (At::Terminal { pane: pane.pane, name: pane.name.clone(), nth }, text.as_str()))
+            })
+        });
+        file.chain(terminals)
     }
 }
 
@@ -198,11 +250,8 @@ pub fn search(docs: &[Doc], query: &str) -> Results {
         return Results::default();
     }
     // Counted first, every task; the lines made only for the few shown.
-    let mut hit: Vec<(&Doc, usize)> = docs
-        .iter()
-        .map(|doc| (doc, doc.lines.iter().filter(|(_, text)| has(text, &needle)).count()))
-        .filter(|(_, count)| *count > 0)
-        .collect();
+    let mut hit: Vec<(&Doc, usize)> =
+        docs.iter().map(|doc| (doc, doc.having(&needle).count())).filter(|(_, count)| *count > 0).collect();
     let boards: HashSet<&str> = hit.iter().map(|(doc, _)| doc.card.board.as_str()).collect();
     let (matches, tasks, boards) = (hit.iter().map(|(_, count)| count).sum(), hit.len(), boards.len());
     hit.sort_by_key(|(doc, _)| (doc.card.done, Reverse(doc.card.modified), &doc.card.id));
@@ -213,11 +262,9 @@ pub fn search(docs: &[Doc], query: &str) -> Results {
             card: doc.card.clone(),
             name: doc.title.clone().unwrap_or_else(|| doc.card.id.to_string()),
             lines: doc
-                .lines
-                .iter()
-                .filter(|(_, text)| has(text, &needle))
+                .having(&needle)
                 .take(MAX_LINES)
-                .map(|(at, text)| Line { at: at.clone(), ..snippet(text, marks(text, &needle)) })
+                .map(|(at, text)| Line { at, ..snippet(text, marks(text, &needle)) })
                 .collect(),
         })
         .collect();
@@ -252,12 +299,48 @@ pub fn cards(vault: &Vault) -> Vec<Card> {
 
 /// The tasks at `cards` of the vault at `root` as search reads them: each file, read in parallel.
 pub fn read(root: &Path, cards: &[Card]) -> Vec<Doc> {
+    read_with_terminals(root, cards, None, &std::collections::HashMap::new())
+}
+
+/// As `read`, with each task's terminals: those `live` (its space open), else those kept on this
+/// Mac under `kept` (Atelier's folder) when it last quit.
+pub fn read_with_terminals(
+    root: &Path,
+    cards: &[Card],
+    kept: Option<&Path>,
+    live: &std::collections::HashMap<TaskId, Vec<Pane>>,
+) -> Vec<Doc> {
     vault::in_parallel(cards, |card| {
         let path = root.join(vault::task_path(&card.board, &card.id));
         // A file gone since the vault was read is found by nothing.
         let text = std::fs::read_to_string(path).unwrap_or_default();
-        Doc::new(card.clone(), &text)
+        let terminals = match live.get(&card.id) {
+            Some(panes) => panes.clone(),
+            None => kept.map(|kept| kept_terminals(kept, root, &card.id)).unwrap_or_default(),
+        };
+        Doc::new(card.clone(), &text).with_terminals(terminals)
     })
+}
+
+/// A closed task's panes as they were kept (`histories`), each named from its saved layout.
+pub fn kept_terminals(kept: &Path, vault: &Path, task: &TaskId) -> Vec<Pane> {
+    let histories = crate::histories::load(&crate::histories::dir(kept, vault, task));
+    if histories.is_empty() {
+        return Vec::new();
+    }
+    // Its names: a space file that cannot be read names every pane a shell.
+    let saved = crate::space_file::load(vault, task).ok().flatten();
+    let mut panes: Vec<Pane> = histories
+        .into_iter()
+        .map(|(pane, (history, _))| {
+            let id = crate::space::PaneId(pane);
+            let named = saved.as_ref().and_then(|saved| saved.layout.name(id));
+            let agent = saved.as_ref().and_then(|saved| saved.panes.get(&id)?.agent.as_ref()?.harness.as_deref());
+            Pane { pane, name: pane_name(named, agent), lines: crate::histories::text(&history) }
+        })
+        .collect();
+    panes.sort_by_key(|pane| pane.pane);
+    panes
 }
 
 #[cfg(test)]
@@ -279,6 +362,100 @@ mod tests {
 
     fn shown(found: &Found) -> Vec<(String, &str)> {
         found.lines.iter().map(|line| (line.at.label(), line.text.as_str())).collect()
+    }
+
+    #[test]
+    fn a_task_is_found_by_what_its_terminals_show_after_its_file_each_place_counted() {
+        let pane = |pane, name: &str, lines: &[&str]| Pane {
+            pane,
+            name: name.into(),
+            lines: lines.iter().map(|line| line.to_string()).collect(),
+        };
+        let file = "# T\n\n## Spec\n\nA worktree each.\n";
+        let docs = [Doc::new(card("t", "b", "review", 1), file).with_terminals(vec![
+            pane(0, "shell", &["$ ls", "worktree one, Worktree two", "", "$ git worktree list"]),
+            pane(2, "pi", &["reading the worktree"]),
+        ])];
+        let results = search(&docs, "worktree");
+        assert_eq!(
+            shown(&results.found[0]),
+            [
+                ("spec :5".to_string(), "A worktree each."),
+                ("shell".to_string(), "worktree one, Worktree two"),
+                ("shell".to_string(), "$ git worktree list"),
+            ],
+            "its file's lines first, at most three"
+        );
+        assert_eq!(results.matches, 4, "every line counted, the terminals' with them");
+        let ats: Vec<At> = results.found[0].lines.iter().skip(1).map(|line| line.at.clone()).collect();
+        assert_eq!(
+            ats,
+            [
+                At::Terminal { pane: 0, name: "shell".into(), nth: 0 },
+                At::Terminal { pane: 0, name: "shell".into(), nth: 2 },
+            ],
+            "each line's first place among its pane's, so its find shows that one"
+        );
+        let only =
+            [Doc::new(card("u", "b", "todo", 1), "# U\n").with_terminals(vec![pane(5, "pi", &["no", "the worktree"])])];
+        assert_eq!(search(&only, "worktree").found.len(), 1, "found by its terminal alone");
+    }
+
+    #[test]
+    fn a_closed_task_is_found_by_what_its_panes_showed_and_an_open_one_by_what_they_show() {
+        use crate::space::{Layout, PaneId};
+        use crate::space_file::{AgentSession, SavedPane, SavedSpace};
+        let dir = std::env::temp_dir().join(format!("atelier-search-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (vault, kept) = (dir.join("vault"), dir.join("support"));
+        for (task, file) in [("closed", "# Closed\n"), ("open", "# Open\n")] {
+            let path = vault.join("boards/b").join(format!("{task}.md"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, file).unwrap();
+        }
+        let closed = TaskId::parse("closed").unwrap();
+        let mut layout = Layout::default();
+        let second = layout.split(crate::space::Axis::Row);
+        layout.rename(PaneId(0), "server");
+        let agent = AgentSession { harness: Some("pi".into()), resume: String::new(), seen: true };
+        let panes = [(second, SavedPane { agent: Some(agent), ..SavedPane::default() })].into();
+        crate::space_file::save(&vault, &closed, &SavedSpace { layout, panes, arrange: None }).unwrap();
+        let history = |text: &str| text.as_bytes().to_vec();
+        crate::histories::keep(
+            &crate::histories::dir(&kept, &vault, &closed),
+            &[(0, history("\x1b[0;32mnvm use 22\x1b[0m")), (second.0, history("switched to node 22"))],
+        )
+        .unwrap();
+        let mut found: Vec<(u64, String, Vec<String>)> = kept_terminals(&kept, &vault, &closed)
+            .into_iter()
+            .map(|pane| (pane.pane, pane.name.to_string(), pane.lines))
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                (0, "server".to_string(), vec!["nvm use 22".to_string()]),
+                (second.0, "pi".to_string(), vec!["switched to node 22".to_string()])
+            ]
+        );
+        let cards = [card("closed", "b", "todo", 1), card("open", "b", "todo", 2)];
+        let live = std::collections::HashMap::from([(
+            TaskId::parse("open").unwrap(),
+            vec![Pane { pane: 0, name: "shell".into(), lines: vec!["nvm ls".into()] }],
+        )]);
+        let docs = read_with_terminals(&vault, &cards, Some(&kept), &live);
+        let results = search(&docs, "nvm");
+        assert_eq!(results.tasks, 2, "the closed one by what it kept, the open one by what it shows");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pane_is_named_by_its_tab_else_its_agent_else_shell() {
+        assert_eq!(&*pane_name(Some("server"), Some("pi")), "server");
+        assert_eq!(&*pane_name(None, Some("pi")), "pi");
+        assert_eq!(&*pane_name(None, Some("claude")), "Claude Code", "an agent Atelier knows, by its title");
+        assert_eq!(&*pane_name(None, None), "shell");
+        assert_eq!(&*pane_name(Some("  "), None), "shell");
     }
 
     #[test]

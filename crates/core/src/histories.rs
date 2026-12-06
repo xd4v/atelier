@@ -63,6 +63,34 @@ pub fn load(dir: &Path) -> HashMap<u64, (Vec<u8>, SystemTime)> {
     found
 }
 
+/// A kept history as lines of text, its colours and styles taken out: what search reads of a pane
+/// whose space is closed.
+pub fn text(history: &[u8]) -> Vec<String> {
+    if history.is_empty() {
+        return Vec::new();
+    }
+    let mut plain = Vec::with_capacity(history.len());
+    let mut at = 0;
+    while at < history.len() {
+        match history[at] {
+            // `ESC [ … m` and any other CSI: its parameters, then its final byte.
+            0x1b if history.get(at + 1) == Some(&b'[') => {
+                at += 2;
+                while at < history.len() && !(0x40..=0x7e).contains(&history[at]) {
+                    at += 1;
+                }
+                at += 1;
+            }
+            0x1b => at += 2,
+            byte => {
+                plain.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&plain).split("\r\n").map(String::from).collect()
+}
+
 /// Forgets the task's histories: the task is gone.
 pub fn forget(dir: &Path) -> io::Result<()> {
     match std::fs::remove_dir_all(dir) {
@@ -125,6 +153,14 @@ mod tests {
         assert!(!task_dir.exists(), "the task gone: its histories too");
         assert!(load(&root.join("never")).is_empty(), "nothing kept: nothing");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_kept_history_reads_as_its_lines_without_their_colours() {
+        let history =
+            "\x1b[0;1;31mred\x1b[0m line\r\n\r\n\x1b[0;38;2;1;2;3mrgb\x1b[0m \u{e9}t\u{e9}\r\nlast".as_bytes();
+        assert_eq!(text(history), ["red line", "", "rgb \u{e9}t\u{e9}", "last"]);
+        assert!(text(b"").is_empty());
     }
 
     #[test]
