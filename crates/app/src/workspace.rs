@@ -1958,44 +1958,40 @@ impl Focusable for Workspace {
     }
 }
 
+/// A file in the window, in Atelier's own editor (`board.yml`, `repos.yml`), as a space's one pane:
+/// its ⌘S saves, its ⌘W asks with changes not saved, then `close`s.
+fn file_screen(
+    reader: Entity<ReaderView>,
+    close: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
+    cx: &mut Context<Workspace>,
+) -> gpui::AnyElement {
+    let (saving, closing) = (reader.clone(), reader.clone());
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .key_context("Space")
+        .on_action(move |_: &Save, _, cx| saving.update(cx, |reader, cx| reader.save(cx)))
+        .on_action(cx.listener(move |workspace, _: &CloseTab, window, cx| {
+            if closing.update(cx, |reader, cx| reader.ask_to_close(cx)) {
+                close(workspace, window, cx);
+            }
+        }))
+        .child(reader)
+        .into_any_element()
+}
+
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen = match self.current() {
             Location::Space(task) => self.spaces.get(task).cloned().map(|space| space.into_any_element()),
             Location::Done(_) => self.timeline().cloned().map(|timeline| timeline.into_any_element()),
-            // In the window as a space's one pane: its ⌘S and ⌘W, a space's keys.
-            Location::BoardFile(board) => self.board_files.get(board).map(|reader| {
-                let (saving, closing) = (reader.clone(), reader.clone());
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .key_context("Space")
-                    .on_action(move |_: &Save, _, cx| saving.update(cx, |reader, cx| reader.save(cx)))
-                    .on_action(cx.listener(move |workspace, _: &CloseTab, window, cx| {
-                        if closing.update(cx, |reader, cx| reader.ask_to_close(cx)) {
-                            workspace.close_board_file(window, cx);
-                        }
-                    }))
-                    .child(reader.clone())
-                    .into_any_element()
-            }),
-            Location::ReposFile(_) => self.repos_file.clone().map(|reader| {
-                let (saving, closing) = (reader.clone(), reader.clone());
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .key_context("Space")
-                    .on_action(move |_: &Save, _, cx| saving.update(cx, |reader, cx| reader.save(cx)))
-                    .on_action(cx.listener(move |workspace, _: &CloseTab, window, cx| {
-                        if closing.update(cx, |reader, cx| reader.ask_to_close(cx)) {
-                            workspace.close_repos_file(window, cx);
-                        }
-                    }))
-                    .child(reader)
-                    .into_any_element()
-            }),
+            Location::BoardFile(board) => {
+                self.board_files.get(board).cloned().map(|reader| file_screen(reader, Workspace::close_board_file, cx))
+            }
+            Location::ReposFile(_) => {
+                self.repos_file.clone().map(|reader| file_screen(reader, Workspace::close_repos_file, cx))
+            }
             Location::Board(_) => None,
         };
         // A space and a task's changes run edge to edge, with their own padding; the board has the
