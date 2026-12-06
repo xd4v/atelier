@@ -41,6 +41,7 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | [`atelier-empty-first-run`](../../mockups/atelier-empty-first-run.html), [`atelier-empty-board`](../../mockups/atelier-empty-board.html) | [png](../../screenshots/atelier-empty-board.png) | a board with no task | M5.7 |
 | [`atelier-empty-vault`](../../mockups/atelier-empty-vault.html) | [png](../../screenshots/atelier-empty-vault.png) | a vault with no board | M5.7 |
 | [`atelier-agents-none`](../../mockups/atelier-agents-none.html) | [png](../../screenshots/atelier-agents-none.png) | Settings › Agents, no agent found | M5.7 |
+| [`atelier-find`](../../mockups/atelier-find.html) | [png](../../screenshots/atelier-find.png) | find in a terminal pane | §6 Open |
 | [`atelier-first-run`](../../mockups/atelier-first-run.html) | [png](../../screenshots/atelier-first-run.png) | choosing or cloning the first vault | M2.5 |
 | [`atelier-file-reader`](../../mockups/atelier-file-reader.html) | [png](../../screenshots/atelier-file-reader.png) | a file opened with ⌘-click | M2.6 |
 | [`atelier-task-menu`](../../mockups/atelier-task-menu.html) | [png](../../screenshots/atelier-task-menu.png) | a task row's right-click menu | M2.7 |

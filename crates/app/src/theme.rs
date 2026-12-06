@@ -204,6 +204,15 @@ pub mod layout {
     pub const NEW_MENU_WIDTH: f32 = 200.0;
     pub const NEW_MENU_BELOW: f32 = 6.0;
     pub const NEW_MENU_LEFT: f32 = -S4;
+    /// Find's bar (`atelier-find`): from the pane body's top right, the gap between its parts,
+    /// its padding (top and right, left), its corners, its field's width and its icons.
+    pub const FIND_TOP: f32 = S8;
+    pub const FIND_RIGHT: f32 = S16;
+    pub const FIND_GAP: f32 = S8;
+    pub const FIND_PAD: (f32, f32) = (S4, 10.0);
+    pub const FIND_RADIUS: f32 = 6.0;
+    pub const FIND_FIELD_WIDTH: f32 = 150.0;
+    pub const FIND_ICON: f32 = 12.0;
     pub const COLUMN_MENU_TOP: f32 = 30.0;
     /// A task row: padding above and below, between its title and meta lines, and between the dot,
     /// the title and the avatar (10 px in the mockup, off the 4 · 8 scale, kept for the grid).
@@ -552,6 +561,8 @@ pub mod terminal {
     pub const CURSOR_BAR: f32 = 2.0;
     /// Selected text's wash (§16: neutral, so blue keeps its meaning).
     pub const SELECTION: gpui::Rgba = super::colour::BORDER;
+    /// What find found, but the place shown (the selection): a quieter wash (`atelier-find`).
+    pub const FOUND: gpui::Rgba = super::colour::HOVER;
     /// One blink of the cursor: shown for half, hidden for half.
     pub const BLINK: Duration = Duration::from_millis(1100);
     /// Lines kept above the screen.

@@ -281,6 +281,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | In the task file, edit or preview | ⌘E |
   | Clear the pane, scrollback included | ⌘K |
   | Clear screen, keep scrollback | ⇧⌘K |
+  | Find in the pane; next, previous | ⌘F; ⌘G, ⌥⌘G |
   | Terminal text bigger / smaller / reset | ⌃⌘= / ⌃⌘- / ⌃⌘0 |
   | **window** | |
   | New window (not built; ⇧⌘N kept for it) | ⇧⌘N |
@@ -295,7 +296,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 - As built (M2.5): shown when there is no vault where Atelier looks: `ATELIER_VAULT`, else the vault this Mac remembers (`settings.json` in Atelier's Application Support folder, written by the first run), else `~/Atelier`; `atl` looks in the same order. **Create** makes `boards/` with one board, `tasks` (default columns), and runs `git init`, only in a missing or empty folder: any other folder is refused, since on a case-insensitive disk `~/Atelier` can be a code repo. **choose…** is the system's save panel (a place and a name). **Clone** puts the team's vault where the vault field says, and refuses what has no `boards/`. ⌘↵ in the remote's field clones rather than creates. Git runs off the UI thread; while it works the button's row says so, and a failure is said there in coral. Then the window becomes the vault's board.
 
 ### Open
-- [ ] Find in a terminal pane (⌘F in a space, cmux's binding; ⌘G / ⌥⌘G for next and previous). Not designed yet (§18 item 11).
+- [x] **Find in a terminal pane** (David, 6 December 2026, `atelier-find`): ⌘F opens a bar over the pane's top right, under its tabs: its field, `2 of 3`, previous, next and close. It finds the phrase as typed, letters in any case, not a pattern (as search does), in the screen and its history, a line wrapped onto the next read as one, at most 1,000 places (`1 of 1000+`), off the UI thread. A new phrase shows its newest place; ⌘G or ↵ the next, ⌥⌘G or ⇧↵ the one before, round at either end. The place shown is the selection (⌘C copies it), brought into view only when it is out of it; the others are washed quieter. Output finds again, keeping the place shown and the view where they are. Escape or × closes it, the place kept selected and the keyboard back in the pane; `no matches` when there are none.
 
 ---
 
@@ -602,7 +603,7 @@ Still to draw:
 8. **Settings → General.**
 9. ~~**Light theme.**~~ Not for now (David, 6 December 2026): dark only.
 10. **Settings → Shortcuts, the full list.** The mockup draws 21 of the defaults (revamp item 12d); §6 has more, in the same four groups.
-11. **Find in a terminal pane** (§6 Open).
+11. ~~**Find in a terminal pane**~~: drawn and built (`atelier-find`, 6 December 2026).
 12. **The file reader** (§6 Space, ⌘-click). Drawn and built (M2.6): `atelier-file-reader`; editable since tabs (M1.8, `atelier-tabs`). Quitting never loses an edit not saved (David, 4 December 2026): it is kept as a draft per Mac (`drafts/` in Atelier's folder: your text and what the file held under it) and comes back, unsaved, the next time the file opens, as a space's tabs do at launch; a file changed meanwhile is said as an agent's change under your edit is. ⌘W twice still lets it go. The brief as it was: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).
 13. **The task menu** (§6 Board, right-click), and the confirmation when deleting a task with live agents. The column menu is the pattern. Drawn: `atelier-task-menu`, `atelier-task-delete`, `atelier-task-delete-failed`; built (M2.7, `docs/plans/task-menu.md`), with a selected task on the board.
 14. **Tabs in a pane** (§6 Space): the strip with two or more tabs, each with its dot, name and close; the focused tab; a tab being dragged and where it would land. With one tab it stays the pane header of `atelier-space`.
@@ -657,6 +658,7 @@ All in this folder. Each HTML file has a matching PNG in `screenshots/`. The HTM
 | `atelier-notification-desktop` | a banner while you are in another app, with the Dock |
 | `atelier-settings-agents` | connecting Claude Code, pi, Codex, any CLI agent |
 | `atelier-agents-none` | Settings › Agents with no agent found: their docs, Look again |
+| `atelier-find` | find in a terminal pane, the second of three found |
 | `atelier-settings-boards` | how moves, agents and the diff go: hooks confirmed, layouts, `## Implementation`, folds |
 | `atelier-settings-shortcuts` | shortcuts, our keys; changing one (press keys, cancel) |
 | `atelier-settings-theme` | theme |

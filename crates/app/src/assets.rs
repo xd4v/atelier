@@ -15,7 +15,7 @@ pub const FONTS: [&[u8]; 2] = [
 /// small ones hand-tuned, so macOS picks the right one wherever it draws it.
 pub const APP_ICON: &[u8] = include_bytes!("../icon/AppIcon.icns");
 
-const ICONS: [(&str, &[u8]); 9] = [
+const ICONS: [(&str, &[u8]); 10] = [
     ("icons/sidebar.svg", include_bytes!("../assets/icons/sidebar.svg")),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
     ("icons/settings.svg", include_bytes!("../assets/icons/settings.svg")),
@@ -24,6 +24,7 @@ const ICONS: [(&str, &[u8]); 9] = [
     ("icons/close.svg", include_bytes!("../assets/icons/close.svg")),
     // The vault switcher's (`atelier-vault-menu`), and a column's `···` (`atelier-board-column-menu`).
     ("icons/chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),
+    ("icons/chevron-up.svg", include_bytes!("../assets/icons/chevron-up.svg")),
     ("icons/more.svg", include_bytes!("../assets/icons/more.svg")),
     // The task file's edit and preview (`atelier-space`, `atelier-review`).
     ("icons/edit.svg", include_bytes!("../assets/icons/edit.svg")),

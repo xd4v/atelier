@@ -13,7 +13,7 @@ use std::time::{Instant, SystemTime};
 
 use atelier_terminal::keys::{self, Key, Modes, Mods, MouseAction, MouseButton as TermButton, MouseEvent, MouseMode};
 use atelier_terminal::links::{self, Opens};
-use atelier_terminal::screen::{CellPoint, Cursor, CursorShape, Frame, Run, SelectionKind, Spans, Tile};
+use atelier_terminal::screen::{self, CellPoint, Cursor, CursorShape, Found, Frame, Run, SelectionKind, Spans, Tile};
 use atelier_terminal::session::{Options, Session};
 use atelier_terminal::size::{self, GridSize};
 use gpui::{
@@ -21,9 +21,9 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, GlobalElementId, Hsla,
     InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, Keystroke, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, RenderImage, ScrollDelta, ScrollEvent,
-    ShapedLine, SharedString, StrikethroughStyle, Style, Styled, Subscription, Task, TextAlign, TextRun,
-    UTF16Selection, UnderlineStyle, Window, actions, div, fill, font, outline, point, prelude::FluentBuilder, px,
-    relative, size as gpui_size,
+    ShapedLine, SharedString, StatefulInteractiveElement, StrikethroughStyle, Style, Styled, Subscription, Task,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, font, outline, point,
+    prelude::FluentBuilder, px, relative, size as gpui_size,
 };
 
 use gpui_base::input::{Input, InputEvent, InputState};
@@ -37,7 +37,7 @@ use crate::theme::{colour, hex, layout, terminal, text};
 use atelier_core::agents::{self, Agent, Running};
 use atelier_core::socket::SOCKET_ENV;
 
-actions!(terminal, [Copy, Paste, ClearPane, ClearScreen]);
+actions!(terminal, [Copy, Paste, ClearPane, ClearScreen, Find, FindNext, FindPrevious]);
 
 /// The pane's program exited: a space closes the pane unless it is its last.
 pub struct Exited;
@@ -145,6 +145,10 @@ pub struct TerminalView {
     /// How many sizes reached the program: for tests, and the frame log.
     resizes: usize,
     log_frames: bool,
+    /// Find in the pane, while its bar is open (⌘F, `atelier-find`).
+    find: Option<FindBar>,
+    /// The places find found on screen, but the one shown (the selection): washed.
+    found_shown: Vec<(usize, Range<usize>)>,
     /// The images on screen, as the last frame found them; and those decoded, bounded.
     images_shown: Vec<ShownImage>,
     images: Cache<Arc<RenderImage>>,
@@ -174,6 +178,32 @@ impl LinkHover {
     fn covers(&self, at: CellPoint) -> bool {
         let line = at.line as i32;
         self.found.as_ref().is_some_and(|(spans, _)| spans.iter().any(|(l, r)| *l == line && r.contains(&at.column)))
+    }
+}
+
+/// Find in a pane (`atelier-find`): its field, the places found, the one shown.
+struct FindBar {
+    input: Entity<InputState>,
+    found: Vec<Found>,
+    current: Option<usize>,
+    /// The phrase the places are of: a new one shows its newest place; output only finds again.
+    phrase: String,
+    /// A search running, and whether another is due once it is done (typed, or output came).
+    searching: bool,
+    again: bool,
+    _events: Subscription,
+}
+
+/// What find says beside its field: which of how many (`2 of 3`, `1 of 1000+` past the most it
+/// keeps), or `no matches`; nothing before a phrase.
+fn find_words(phrase: &str, found: usize, current: Option<usize>) -> String {
+    match (phrase.is_empty(), current) {
+        (true, _) => String::new(),
+        (false, None) => "no matches".into(),
+        (false, Some(at)) => {
+            let more = if found >= screen::MAX_FOUND { "+" } else { "" };
+            format!("{} of {found}{more}", at + 1)
+        }
     }
 }
 
@@ -246,6 +276,8 @@ impl TerminalView {
                         }
                         // And what runs now, for its task: a tab out of view is never painted.
                         view.check_running(cx);
+                        // Output came: what find found may have moved, or there is more of it.
+                        view.search(cx);
                         cx.notify();
                     });
                     if woken.is_err() {
@@ -328,6 +360,8 @@ impl TerminalView {
             settle_timer: None,
             resizes: 0,
             log_frames: std::env::var_os("ATELIER_FRAME_LOG").is_some(),
+            find: None,
+            found_shown: Vec::new(),
             images_shown: Vec::new(),
             images: Cache::default(),
             cell_told: None,
@@ -990,6 +1024,168 @@ impl TerminalView {
         }
     }
 
+    /// What find says beside its field (`2 of 3`, `no matches`), while it is open.
+    #[cfg(test)]
+    fn find_said(&self) -> Option<String> {
+        self.find.as_ref().map(|bar| find_words(&bar.phrase, bar.found.len(), bar.current))
+    }
+
+    /// ⌘F: opens find, or gives its field the keyboard again, its phrase selected.
+    fn open_find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_none() {
+            let input = cx.new(|cx| crate::form::input(InputState::new(window, cx).placeholder("find")));
+            let events = cx.subscribe(&input, |view, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => view.search(cx),
+                InputEvent::PressEnter { shift, .. } => view.step(!*shift, cx),
+                _ => {}
+            });
+            self.find = Some(FindBar {
+                input,
+                found: Vec::new(),
+                current: None,
+                phrase: String::new(),
+                searching: false,
+                again: false,
+                _events: events,
+            });
+        }
+        if let Some(bar) = &self.find {
+            let input = bar.input.clone();
+            input.update(cx, |input, cx| input.select_all(window, cx));
+            window.focus(&input.read(cx).focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    /// Escape or its ×: find closes, the place shown kept selected, the keyboard back to the pane.
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find = None;
+        self.found_shown.clear();
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Finds the phrase off the UI thread: one search at a time, and one more after it for
+    /// whatever changed meanwhile.
+    fn search(&mut self, cx: &mut Context<Self>) {
+        let (Some(bar), Ok(session)) = (&mut self.find, &self.session) else { return };
+        if bar.searching {
+            bar.again = true;
+            return;
+        }
+        bar.searching = true;
+        let phrase = bar.input.read(cx).value().to_string();
+        let finder = session.finder();
+        let finding = cx.background_executor().spawn({
+            let phrase = phrase.clone();
+            async move { finder.find(&phrase) }
+        });
+        cx.spawn(async move |view, cx| {
+            let found = finding.await;
+            let _ = view.update(cx, |view, cx| view.found(phrase, found, cx));
+        })
+        .detach();
+    }
+
+    /// A search done: a new phrase shows its newest place; the same phrase, found again after
+    /// output, keeps its place and the view where it is.
+    fn found(&mut self, phrase: String, found: Vec<Found>, cx: &mut Context<Self>) {
+        let (Some(bar), Ok(session)) = (&mut self.find, &self.session) else { return };
+        bar.searching = false;
+        let new_phrase = phrase != bar.phrase;
+        bar.current = match bar.current {
+            _ if found.is_empty() => None,
+            Some(at) if !new_phrase => Some(at.min(found.len() - 1)),
+            _ => Some(found.len() - 1),
+        };
+        (bar.found, bar.phrase) = (found, phrase);
+        if new_phrase {
+            match bar.current {
+                Some(at) => session.show_found(&bar.found[at]),
+                None => session.clear_selection(),
+            }
+        }
+        let again = std::mem::take(&mut bar.again);
+        cx.notify();
+        if again {
+            self.search(cx);
+        }
+    }
+
+    /// The next place found (`forward`, ⌘G, ↵) or the one before (⌥⌘G, ⇧↵), round at either end.
+    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let (Some(bar), Ok(session)) = (&mut self.find, &self.session) else { return };
+        let count = bar.found.len();
+        if count == 0 {
+            return;
+        }
+        let at = match bar.current {
+            None => count - 1,
+            Some(at) if forward => (at + 1) % count,
+            Some(at) => (at + count - 1) % count,
+        };
+        bar.current = Some(at);
+        session.show_found(&bar.found[at]);
+        cx.notify();
+    }
+
+    /// Find's bar, over the pane's top right (`atelier-find`).
+    fn find_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let bar = self.find.as_ref()?;
+        fn button(selector: &'static str, icon: &'static str) -> gpui::Stateful<gpui::Div> {
+            crate::chrome::icon_button_sized(selector.into(), selector.into(), icon, layout::FIND_ICON)
+        }
+        let bar = div()
+            .id("find-bar")
+            .debug_selector(|| "find-bar".into())
+            .absolute()
+            .top(px(layout::FIND_TOP))
+            .right(px(layout::FIND_RIGHT))
+            .flex()
+            .items_center()
+            .gap(px(layout::FIND_GAP))
+            .py(px(layout::FIND_PAD.0))
+            .pl(px(layout::FIND_PAD.1))
+            .pr(px(layout::FIND_PAD.0))
+            .bg(colour::SELECTED)
+            .border(px(layout::HAIRLINE))
+            .border_color(colour::BORDER)
+            .rounded(px(layout::FIND_RADIUS))
+            .text_size(px(text::META))
+            .text_color(colour::TEXT_SECONDARY)
+            // A click on it is not a selection in the pane under it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    view.close_find(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(div().w(px(layout::FIND_FIELD_WIDTH)).text_color(colour::TEXT).child(Input::new(&bar.input)))
+            .child(div().debug_selector(|| "find-count".into()).child(find_words(
+                &bar.phrase,
+                bar.found.len(),
+                bar.current,
+            )))
+            .child(
+                div()
+                    .flex()
+                    .child(
+                        button("find-previous", "icons/chevron-up.svg")
+                            .on_click(cx.listener(|view, _, _, cx| view.step(false, cx))),
+                    )
+                    .child(
+                        button("find-next", "icons/chevron-down.svg")
+                            .on_click(cx.listener(|view, _, _, cx| view.step(true, cx))),
+                    )
+                    .child(
+                        button("find-close", "icons/close.svg")
+                            .on_click(cx.listener(|view, _, window, cx| view.close_find(window, cx))),
+                    ),
+            );
+        Some(bar.into_any_element())
+    }
+
     /// The images drawn this frame: where, and whether decoded (`ready`, `decoding`, `failed`).
     #[cfg(test)]
     fn images_drawn(&self) -> Vec<(Bounds<Pixels>, &'static str)> {
@@ -1022,6 +1218,15 @@ impl TerminalView {
             let decoded = self.images.get(key).unwrap_or(Decoded::Decoding);
             self.images_shown.push(ShownImage { key, bounds: Bounds::new(origin, size), decoded });
         }
+    }
+
+    /// The places find found that show on screen now, but the one shown.
+    fn show_found(&mut self) {
+        self.found_shown.clear();
+        let Some(bar) = &self.find else { return };
+        let others: Vec<Found> =
+            bar.found.iter().enumerate().filter(|(at, _)| Some(*at) != bar.current).map(|(_, place)| *place).collect();
+        self.found_shown = screen::found_on_screen(&others, self.scrolled, self.rows.len(), self.grid.columns);
     }
 
     /// Tells the session a cell's size in device pixels when it changes: what a program asking
@@ -1104,7 +1309,9 @@ impl Render for TerminalView {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
-            .on_scroll(cx.listener(Self::scroll_wheel));
+            .on_scroll(cx.listener(Self::scroll_wheel))
+            .relative();
+        let find_bar = self.find_bar(cx);
         let body = match &self.session {
             Err(why) => body.child(div().text_color(colour::FAILED).text_size(px(text::META)).child(why.clone())),
             Ok(_) => body.child(Grid { view: cx.entity() }).children(self.exit_code.map(|code| {
@@ -1133,8 +1340,11 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::clear_pane))
             .on_action(cx.listener(Self::clear_screen))
+            .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(|view, _: &FindNext, _, cx| view.step(true, cx)))
+            .on_action(cx.listener(|view, _: &FindPrevious, _, cx| view.step(false, cx)))
             .children(header)
-            .child(body)
+            .child(body.children(find_bar))
     }
 }
 
@@ -1203,6 +1413,7 @@ impl Element for Grid {
                 }
             }
             view.show_images(bounds, cell_width, cx);
+            view.show_found();
         });
         self.view.read(cx).log_frames.then_some(started)
     }
@@ -1258,6 +1469,11 @@ impl Grid {
                     window.paint_quad(fill(cell(line, run.column, run.columns), colour_of(background)));
                 }
             }
+        }
+        // What find found, but the place shown, which is the selection.
+        let found = self.view.read(cx).found_shown.clone();
+        for (line, columns) in &found {
+            window.paint_quad(fill(cell(*line, columns.start, columns.len()), terminal::FOUND));
         }
         // Images over their cells' backgrounds, under the selection and text, as kitty draws them.
         let images = self.view.read(cx).images_shown.clone();
@@ -2073,6 +2289,79 @@ mod tests {
             screen(&view, cx)
         );
         assert!(!screen(&view, cx).contains("one"), "{}", screen(&view, cx));
+    }
+
+    /// A pane whose screen says `ready`, the app's keys bound.
+    fn bound_pane<'a>(
+        script: &str,
+        ready: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<TerminalView>, &'a mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        pane(script, ready, cx)
+    }
+
+    #[gpui::test]
+    fn command_f_finds_in_the_pane_and_command_g_steps_through_what_it_found(cx: &mut TestAppContext) {
+        let script = "echo Needle one; echo x; echo needle two; echo NEEDLE three; echo ready; sleep 5";
+        let (view, cx) = bound_pane(script, "ready", cx);
+        let said =
+            |view: &Entity<TerminalView>, cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.find_said());
+        let selected = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.session.as_ref().ok().and_then(Session::selected_text))
+        };
+        cx.simulate_keystrokes("cmd-f");
+        assert!(wait_for(&view, cx, |view, cx| said(view, cx).is_some()), "the bar opens");
+        assert!(cx.debug_bounds("find-bar").is_some());
+        cx.simulate_input("needle");
+        assert!(wait_for(&view, cx, |view, cx| said(view, cx).as_deref() == Some("3 of 3")), "{:?}", said(&view, cx));
+        assert_eq!(selected(&view, cx).as_deref(), Some("NEEDLE"), "the newest first, selected");
+        let others = view.read_with(cx, |view, _| view.found_shown.clone());
+        assert_eq!(others.len(), 2, "the others washed: {others:?}");
+        for (keys, words, text) in [
+            ("cmd-g", "1 of 3", "Needle"),
+            ("alt-cmd-g", "3 of 3", "NEEDLE"),
+            ("alt-cmd-g", "2 of 3", "needle"),
+            ("enter", "3 of 3", "NEEDLE"),
+            ("shift-enter", "2 of 3", "needle"),
+        ] {
+            cx.simulate_keystrokes(keys);
+            assert!(
+                wait_for(&view, cx, |view, cx| said(view, cx).as_deref() == Some(words)),
+                "{keys}: {:?}",
+                said(&view, cx)
+            );
+            assert_eq!(selected(&view, cx).as_deref(), Some(text), "{keys}");
+        }
+        cx.simulate_keystrokes("escape");
+        assert!(wait_for(&view, cx, |view, cx| said(view, cx).is_none()), "Escape closes it");
+        assert!(cx.update(|window, cx| view.focus_handle(cx).is_focused(window)), "the keyboard back to the pane");
+    }
+
+    #[test]
+    fn find_says_which_of_how_many_and_when_it_stopped_counting() {
+        assert_eq!(find_words("", 0, None), "", "nothing typed: nothing said");
+        assert_eq!(find_words("zzz", 0, None), "no matches");
+        assert_eq!(find_words("a", 3, Some(1)), "2 of 3");
+        assert_eq!(find_words("a", screen::MAX_FOUND, Some(0)), "1 of 1000+", "it keeps no more");
+    }
+
+    #[gpui::test]
+    fn find_says_when_nothing_is_found(cx: &mut TestAppContext) {
+        let (view, cx) = bound_pane("echo ready; sleep 5", "ready", cx);
+        cx.simulate_keystrokes("cmd-f");
+        cx.simulate_input("zzz");
+        let said =
+            |view: &Entity<TerminalView>, cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.find_said());
+        assert!(
+            wait_for(&view, cx, |view, cx| said(view, cx).as_deref() == Some("no matches")),
+            "{:?}",
+            said(&view, cx)
+        );
     }
 
     #[gpui::test]
