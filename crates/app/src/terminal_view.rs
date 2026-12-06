@@ -1239,12 +1239,20 @@ impl TerminalView {
                 div()
                     .flex()
                     .child(
-                        button("find-previous", "icons/chevron-up.svg")
-                            .on_click(cx.listener(|view, _, _, cx| view.step(false, cx))),
+                        crate::hints::hinted(
+                            button("find-previous", "icons/chevron-up.svg"),
+                            "find-previous",
+                            crate::keymap::Command::FindPrevious,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.step(false, cx))),
                     )
                     .child(
-                        button("find-next", "icons/chevron-down.svg")
-                            .on_click(cx.listener(|view, _, _, cx| view.step(true, cx))),
+                        crate::hints::hinted(
+                            button("find-next", "icons/chevron-down.svg"),
+                            "find-next",
+                            crate::keymap::Command::FindNext,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.step(true, cx))),
                     )
                     .child(
                         button("find-close", "icons/close.svg")

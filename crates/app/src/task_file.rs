@@ -265,7 +265,8 @@ impl TaskFileView {
         } else {
             ("task-file-preview", "icons/preview.svg")
         };
-        let switch = chrome::toggle_button_sized(id, icon, false, size)
+        let switch = chrome::toggle_button_sized(id, icon, false, size);
+        let switch = crate::hints::hinted(switch, id, crate::keymap::Command::TogglePreview)
             .on_click(cx.listener(|view, _, window, cx| view.set_preview(!view.preview, window, cx)));
         let clash = div()
             .flex()

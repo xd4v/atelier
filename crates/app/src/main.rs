@@ -16,6 +16,7 @@ mod dot;
 mod first_run;
 mod form;
 mod gallery;
+mod hints;
 mod images;
 mod keymap;
 mod menu;

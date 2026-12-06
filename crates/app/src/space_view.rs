@@ -1885,8 +1885,8 @@ impl SpaceView {
         // into the gap before it and the tab's padding after, so the tab is no wider for it.
         let inset = (layout::TAB_CLOSE_TARGET - layout::TAB_CLOSE_ICON) / 2.0;
         let close = hovered.then(|| {
-            div()
-                .id(("tab-close", tab.0))
+            let control = div().id(("tab-close", tab.0));
+            crate::hints::hinted(control, format!("tab-close-{}", tab.0), crate::keymap::Command::CloseTab)
                 .debug_selector(move || format!("tab-close-{}", tab.0))
                 .flex_none()
                 .size(px(layout::TAB_CLOSE_TARGET))

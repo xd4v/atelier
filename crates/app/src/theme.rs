@@ -204,6 +204,13 @@ pub mod layout {
     pub const NEW_MENU_WIDTH: f32 = 200.0;
     pub const NEW_MENU_BELOW: f32 = 6.0;
     pub const NEW_MENU_LEFT: f32 = -S4;
+    /// A shortcut hint (`atelier-tip-rules`'s `.tip`): its space from its control, height (its 18
+    /// px line, padding and border), side padding, the gap between its name and keys, its shadow.
+    pub const HINT_BELOW: f32 = 6.0;
+    pub const HINT_HEIGHT: f32 = 28.0;
+    pub const HINT_PAD: f32 = S8;
+    pub const HINT_GAP: f32 = 12.0;
+    pub const HINT_SHADOW: (f32, f32, f32) = (S8, S24, 0.4);
     /// An assignee's circle at a card's top right (`atelier-board-calm`).
     pub const AVATAR: f32 = 18.0;
     /// The done timeline (`atelier-done-timeline`): the main area's padding (top, sides) and

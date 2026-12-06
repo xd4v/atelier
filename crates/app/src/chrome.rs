@@ -75,8 +75,14 @@ impl Render for Chrome {
         let breadcrumb = self.breadcrumb.as_ref().map(|breadcrumb| breadcrumb(window, cx));
         let actions = self.actions.as_ref().map(|actions| actions(window, cx));
         let visible = self.sidebar_visible;
+        let hint = crate::hints::overlay(window, cx);
         div()
             .debug_selector(|| "chrome".into())
+            // A click or a key anywhere hides a shortcut hint (`atelier-tip-rules`); first, before
+            // what it reaches.
+            .capture_any_mouse_down(|_, _, cx| crate::hints::dismiss(cx))
+            .capture_key_down(|_, _, cx| crate::hints::dismiss(cx))
+            .child(hint)
             .on_action(|_: &crate::FullScreen, window, _| window.toggle_fullscreen())
             // A mouse's back and forward buttons (and three-finger swipes, when macOS sends them
             // as such) go back and forward from anywhere in the window, like ⌘[ and ⌘].
@@ -248,8 +254,12 @@ fn title_bar(
                     .flex()
                     .gap(px(ICON_GAP))
                     .child(
-                        icon_button("toggle-sidebar", "icons/sidebar.svg")
-                            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
+                        crate::hints::hinted(
+                            icon_button("toggle-sidebar", "icons/sidebar.svg"),
+                            "toggle-sidebar",
+                            crate::keymap::Command::ToggleSidebar,
+                        )
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
                     )
                     .child(new_button),
             )
@@ -300,7 +310,11 @@ fn sidebar(boards: Option<AnyElement>) -> impl IntoElement {
                 .border_color(colour::HAIRLINE)
                 .py(px(SIDEBAR_FOOTER_PAD.0))
                 .px(px(SIDEBAR_FOOTER_PAD.1))
-                .child(icon_button("settings", "icons/settings.svg")),
+                .child(crate::hints::hinted(
+                    icon_button("settings", "icons/settings.svg"),
+                    "settings",
+                    crate::keymap::Command::Settings,
+                )),
         )
 }
 

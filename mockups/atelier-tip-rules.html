@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier · shortcut hints</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#0e0f13;font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
+a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
+button{font:inherit}
+@keyframes breathe{0%,100%{opacity:.3}50%{opacity:1}}
+.dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+.idle{box-shadow:inset 0 0 0 1px #5c5f6b}
+.thinking{background:#c9ff3b;animation:breathe 2.4s ease-in-out infinite}
+.waiting{background:#7c9cff}
+.signed{background:#4a4c55}
+.signed-t{color:#8b8d98}
+.meta{font-size:12px;color:#8b8d98}.meta.unread{color:#e6e6ea}
+.av{width:18px;height:18px;flex:none;border-radius:50%;background:#1d1e24;display:block}
+.mi{all:unset;cursor:pointer;display:flex;gap:16px;padding:6px 10px;border-radius:4px;font-size:14px;color:#e6e6ea}.mi:hover{background:#1a1b21}.mi span{margin-left:auto;font-size:12px;color:#8b8d98}
+.tl{width:12px;height:12px;border-radius:50%;display:inline-block}.ic{all:unset;cursor:pointer;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;border-radius:4px;color:#8b8d98}.ic:hover{background:#1a1b21;color:#e6e6ea}
+@media (prefers-reduced-motion:reduce){.thinking{animation:none}}
+input::placeholder,textarea::placeholder{color:#8b8d98}
+.tip{position:absolute;z-index:6;display:inline-flex;align-items:center;gap:12px;white-space:nowrap;padding:4px 8px;background:#1a1b21;border:1px solid #2a2b32;border-radius:4px;box-shadow:0 8px 24px rgba(0,0,0,.4);font-size:12px;line-height:18px;color:#e6e6ea;pointer-events:none}.tip span{color:#8b8d98}
+.lg td{padding:10px 24px 10px 0;border-bottom:1px solid #1d1e24;vertical-align:top}
+</style>
+</head>
+<body>
+<div style="min-height: 620px; box-sizing: border-box; padding: 48px; background: #0e0f13; color: #8b8d98; font-size: 12px; line-height: 1.6">
+<p style="margin: 0 0 4px; font-size: 14px; color: #e6e6ea">shortcut hints</p>
+<p style="margin: 0 0 32px; max-width: 640px">A quiet reminder of the keys, for people who linger. Nothing appears for a quick pass of the pointer.</p>
+<div style="display: grid; grid-template-columns: repeat(3, 220px); height: 72px; margin-bottom: 32px"><div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-start">
+<span style="position: relative; display: inline-flex; height: 28px; align-items: center; padding: 0 6px; border-radius: 4px; background: #1a1b21; color: #e6e6ea"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1.5"></rect><path d="M6.5 3.5v9"></path></svg>
+<span role="tooltip" class="tip" style="top: calc(100% + 6px); left: 0">Toggle sidebar<span>⌘\</span></span></span>
+</div><div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-start">
+<span style="position: relative; display: inline-flex; height: 28px; align-items: center; padding: 0 6px; border-radius: 4px; background: #1a1b21; color: #e6e6ea"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg>
+<span role="tooltip" class="tip" style="top: calc(100% + 6px); left: 0">New task<span>⌘N</span></span></span>
+</div><div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-start">
+<span style="position: relative; display: inline-flex; height: 28px; align-items: center; padding: 0 6px; border-radius: 4px; background: #1a1b21; color: #e6e6ea"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2.5 5h11M2.5 11h11"></path><circle cx="10" cy="5" r="1.6" fill="#1a1b21"></circle><circle cx="6" cy="11" r="1.6" fill="#1a1b21"></circle></svg>
+<span role="tooltip" class="tip" style="top: calc(100% + 6px); left: 0">Settings<span>⌘,</span></span></span>
+</div></div>
+<table class="lg" style="border-collapse: collapse; width: 100%"><tr><td style="color: #e6e6ea; width: 8ch">when</td><td>the pointer rests 2s on a control that has a shortcut</td></tr><tr><td style="color: #e6e6ea; width: 8ch">then</td><td>the next control shows its hint at once, until the pointer has been off controls for 1s</td></tr><tr><td style="color: #e6e6ea; width: 8ch">hides</td><td>on click, any key, scroll, or when the pointer leaves</td></tr><tr><td style="color: #e6e6ea; width: 8ch">never</td><td>on controls without a shortcut, or while you type</td></tr><tr><td style="color: #e6e6ea; width: 8ch">words</td><td>the same name and keys as Settings › Shortcuts, and they follow when you change one</td></tr><tr><td style="color: #e6e6ea; width: 8ch">where</td><td>below the control, its left edge on the control; above it when there is no room</td></tr></table>
+</div>
+</body>
+</html>

@@ -153,7 +153,8 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             let Location::Space(task) = workspace.read(cx).current().clone() else { return div().into_any_element() };
             let Some(space) = workspace.read(cx).space(&task).cloned() else { return div().into_any_element() };
             let open = space.read(cx).task_file().is_some();
-            crate::chrome::toggle_button("toggle-task-file", "icons/file.svg", open)
+            let toggle = crate::chrome::toggle_button("toggle-task-file", "icons/file.svg", open);
+            crate::hints::hinted(toggle, "toggle-task-file", crate::keymap::Command::ShowTaskFile)
                 .on_click(move |_, window, cx| space.update(cx, |space, cx| space.toggle_task_file(window, cx)))
                 .into_any_element()
         })
@@ -1900,6 +1901,47 @@ mod tests {
         cx.simulate_keystrokes("enter");
         redraw(cx);
         assert!(cx.debug_bounds("range-refused").is_some(), "a day that is not, said");
+    }
+
+    #[gpui::test]
+    fn a_control_s_shortcut_is_hinted_after_two_seconds_and_the_next_at_once(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let vault = TempDir::vault(FILES);
+        let cx = open(cx, &vault);
+        let hint = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::hints::showing_words(cx));
+        let sidebar = bounds(cx, "toggle-sidebar").unwrap();
+        cx.simulate_mouse_move(sidebar.center(), None, Modifiers::default());
+        cx.executor().advance_clock(crate::hints::DELAY - std::time::Duration::from_millis(100));
+        redraw(cx);
+        assert_eq!(hint(cx), None, "a pass shows nothing");
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        redraw(cx);
+        assert_eq!(hint(cx).as_deref(), Some("Toggle sidebar \u{2318}B"), "the name and keys Settings has");
+        let tip = bounds(cx, "shortcut-hint").expect("drawn");
+        assert_eq!(tip.left(), sidebar.left(), "its left edge on the control's");
+        assert!(tip.top() > sidebar.bottom(), "below it");
+        cx.simulate_keystrokes("shift");
+        redraw(cx);
+        assert_eq!(hint(cx), None, "a key hides it");
+        // A key hid it: no hint until the pointer is on a control again, and the next control has
+        // its own rest. The settings gear, at the bottom: above it.
+        cx.executor().advance_clock(crate::hints::DELAY);
+        let settings = bounds(cx, "settings").unwrap();
+        cx.simulate_mouse_move(sidebar.center() + gpui::point(gpui::px(1.), gpui::px(0.)), None, Modifiers::default());
+        cx.executor().advance_clock(crate::hints::DELAY);
+        redraw(cx);
+        assert!(hint(cx).is_none(), "hidden by the key, until the pointer comes onto a control again");
+        cx.simulate_mouse_move(settings.center(), None, Modifiers::default());
+        redraw(cx);
+        cx.executor().advance_clock(crate::hints::DELAY);
+        redraw(cx);
+        assert_eq!(hint(cx).as_deref(), Some("Settings \u{2318},"));
+        let tip = bounds(cx, "shortcut-hint").expect("drawn");
+        assert!(tip.bottom() < settings.top(), "no room below: above it");
     }
 
     #[gpui::test]
