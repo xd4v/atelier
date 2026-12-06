@@ -10,10 +10,13 @@ use std::time::Duration;
 use args::{Cli, Command};
 use atelier_core::actions::{self, Action};
 use atelier_core::agents::{self, Detail, Report};
+use atelier_core::board::Hook;
 use atelier_core::date::today;
 use atelier_core::json::Json;
+use atelier_core::machine::Machine;
 use atelier_core::protocol::{Request, Sent};
 use atelier_core::settings;
+use atelier_core::setup::{self, Answer, Copy, Ended, Ink};
 use atelier_core::socket::{self, ClientError};
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
@@ -39,6 +42,20 @@ fn main() -> ExitCode {
     }
     if cli.command == Command::Mcp {
         return mcp(cli.vault.as_deref());
+    }
+    let done = match &cli.command {
+        Command::Setup => Some(setup(cli.vault.as_deref())),
+        Command::Link(file) => Some(link(cli.vault.as_deref(), file)),
+        _ => None,
+    };
+    if let Some(done) = done {
+        return match done {
+            Ok(code) => code,
+            Err(message) => {
+                eprintln!("atl: {message}");
+                ExitCode::from(1)
+            }
+        };
     }
     match vault_root(cli.vault.as_deref()).and_then(|root| run(&root, cli)) {
         Ok(out) => {
@@ -73,6 +90,137 @@ fn mcp(vault: Option<&str>) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// The task this pane is in: `TASK_ID`, else the branch checked out where it runs.
+fn here() -> Option<String> {
+    let branch = std::env::current_dir().ok().and_then(|dir| atelier_core::git::branch(&dir));
+    actions::here(std::env::var("TASK_ID").ok().as_deref(), branch.as_deref())
+}
+
+/// This pane's task's copies, made where missing, with what went wrong on the way.
+fn task_copies(root: &Path) -> Result<(Machine, Vec<Copy>, Vec<String>), String> {
+    let task = here().ok_or("run it in a task's pane, or in a copy on its branch (task/<id>)")?;
+    let machine = Machine::here(root);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let (copies, trouble) = setup::of_task(root, &machine, &task, home.as_deref())?;
+    Ok((machine, copies, trouble))
+}
+
+/// Runs a setup command in its copy through your login shell, as hooks run, in this terminal:
+/// what it prints shows as it prints it, and it can ask you things.
+fn exec(machine: &Machine, copy: &Copy, hook: &Hook) -> Ended {
+    let started = std::time::Instant::now();
+    let Some((shell, args)) = machine.hooks_shell.split_first() else {
+        return Ended { exit: Err("no shell to run it in".into()), took: started.elapsed() };
+    };
+    let status = std::process::Command::new(shell)
+        .args(args)
+        .arg(&hook.cmd)
+        .current_dir(&copy.dir)
+        .env("MAIN_CHECKOUT", &copy.main_checkout)
+        .env("REPO", &copy.name)
+        .status();
+    let exit = status.map(|status| status.code()).map_err(|e| format!("{shell}: {e}"));
+    Ended { exit, took: started.elapsed() }
+}
+
+/// `atl setup`: sets this pane's task's copies up as `repos.yml` says, before your eyes, and says
+/// what they lack; a new task's first pane runs it before your shell. A command never trusted is
+/// asked about here, and skipped where nothing can be asked. Fails when a command did.
+fn setup(vault: Option<&str>) -> Result<ExitCode, String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    let root = vault_root(vault)?;
+    let (machine, copies, mut trouble) = task_copies(&root)?;
+    let trust = atelier_core::hook_trust::load(&root).unwrap_or_else(|e| {
+        trouble.push(format!("the commands you trusted cannot be read ({e}): each is asked about"));
+        Default::default()
+    });
+    let ink = Ink::terminal();
+    let bar = format!("{}\u{258d}{}", ink.automation, ink.reset);
+    let terminal = std::io::stdin().is_terminal();
+    let ask = |copy: &Copy, hook: &Hook, out: &mut dyn Write| {
+        let secondary = (&ink.secondary, &ink.reset);
+        if !terminal {
+            let _ = writeln!(out, "{bar} {}not asked: no terminal to ask in, so not run{}", secondary.0, secondary.1);
+            return Answer::No;
+        }
+        let _ = write!(out, "{bar} {}new here: run it? y yes \u{b7} a always \u{b7} n no{} ", secondary.0, secondary.1);
+        let _ = out.flush();
+        let mut said = String::new();
+        let _ = std::io::stdin().lock().read_line(&mut said);
+        match said.trim() {
+            "a" | "always" => {
+                let trusted = atelier_core::hook_trust::Trusted::setup(&copy.repo, &hook.cmd);
+                if let Err(e) = atelier_core::hook_trust::trust(&root, &trusted) {
+                    let _ = writeln!(out, "{bar} {}\u{d7} not kept as trusted: {e}{}", ink.failed, ink.reset);
+                }
+                Answer::Always
+            }
+            "y" | "yes" => Answer::Yes,
+            _ => Answer::No,
+        }
+    };
+    let lacks = |copy: &Copy| {
+        setup::missing_in(&copy.main_checkout, &copy.dir, &[]).unwrap_or_else(|why| {
+            eprintln!("atl setup: what {} lacks cannot be read: {why}", copy.name);
+            Vec::new()
+        })
+    };
+    let trusted = |copy: &Copy, hook: &Hook| trust.trusts_setup(&copy.repo, &hook.cmd);
+    let mut out = std::io::stdout().lock();
+    let done =
+        setup::run(&copies, &trouble, &ink, trusted, ask, |copy, hook| exec(&machine, copy, hook), lacks, &mut out)
+            .map_err(|e| format!("cannot write: {e}"))?;
+    Ok(if done.failed > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS })
+}
+
+/// `atl link <file>`: links `file` of your checkout into the copy you are in (the task's only one,
+/// elsewhere in its pane), and adds the line that does it to `repos.yml`, trusted, so every task's
+/// copy of that repo gets it. Said as setup says what it runs.
+fn link(vault: Option<&str>, file: &str) -> Result<ExitCode, String> {
+    use std::io::Write;
+    let root = vault_root(vault)?;
+    let (machine, copies, _) = task_copies(&root)?;
+    let cwd = std::env::current_dir().map_err(|e| format!("cannot tell where this is: {e}"))?;
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let inside = copies.iter().find(|copy| cwd.starts_with(real(&copy.dir)));
+    let copy = match (inside, copies.as_slice()) {
+        (Some(copy), _) | (None, [copy]) => copy,
+        (None, []) => return Err("this task has no copy of a repo".into()),
+        (None, _) => {
+            let names: Vec<&str> = copies.iter().map(|copy| copy.name.as_str()).collect();
+            return Err(format!("run it in the copy it is for: {}", names.join(", ")));
+        }
+    };
+    // Named from where you are in the copy, as the shell would.
+    let below = cwd.strip_prefix(real(&copy.dir)).unwrap_or(Path::new(""));
+    let file = below.join(file).to_string_lossy().into_owned();
+    if !copy.main_checkout.join(&file).exists() {
+        return Err(format!("no {file} in {}", copy.main_said));
+    }
+    let line = setup::link_line(&file);
+    atelier_core::repos_file::add_setup(&root, &copy.repo, &line)?;
+    let trusted = atelier_core::hook_trust::Trusted::setup(&copy.repo, &line);
+    atelier_core::hook_trust::trust(&root, &trusted).map_err(|e| format!("cannot keep it as trusted: {e}"))?;
+    let linking = Copy { setup: vec![Hook { name: None, cmd: line }], ..copy.clone() };
+    let ink = Ink::terminal();
+    let mut out = std::io::stdout().lock();
+    let done = setup::run(
+        &[linking],
+        &[],
+        &ink,
+        |_, _| true,
+        |_, _, _| Answer::Yes,
+        |copy, hook| exec(&machine, copy, hook),
+        |_| Vec::new(),
+        &mut out,
+    )
+    .map_err(|e| format!("cannot write: {e}"))?;
+    let (bar, secondary, reset) = (format!("{}\u{258d}{}", ink.automation, ink.reset), &ink.secondary, &ink.reset);
+    let said = format!("{bar} {secondary}in repos.yml: every new copy of {} links it{reset}\n\n", copy.name);
+    out.write_all(said.as_bytes()).map_err(|e| format!("cannot write: {e}"))?;
+    Ok(if done.failed > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS })
 }
 
 /// Where the app that owns this pane listens: `ATELIER_SOCKET`, else where an app listens by

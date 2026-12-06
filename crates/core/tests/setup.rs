@@ -1,83 +1,13 @@
-//! The setup script, run by real shells.
+//! What a setup finds a copy lacks, read from real repos.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-use atelier_core::board::Hook;
-use atelier_core::setup::{Copy, script};
 
 fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("atelier-setup-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-fn copy(root: &Path, name: &str, cmds: &[&str]) -> Copy {
-    let dir = root.join("task").join(name);
-    std::fs::create_dir_all(&dir).unwrap();
-    let setup = cmds.iter().map(|cmd| Hook { name: None, cmd: cmd.to_string() }).collect();
-    Copy { name: name.into(), dir, main_checkout: root.join("code").join(name), setup }
-}
-
-/// What `shell -c script` printed, and whether it succeeded.
-fn run(shell: &str, script: &str) -> (String, bool) {
-    let out = Command::new(shell).arg("-c").arg(script).output().unwrap();
-    (String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr), out.status.success())
-}
-
-#[test]
-fn each_copy_runs_its_commands_in_order_in_its_folder_announced() {
-    for shell in ["/bin/sh", "/bin/zsh"] {
-        let root = temp(&format!("order-{}", shell.rsplit('/').next().unwrap()));
-        let a = copy(&root, "a", &["echo \"$MAIN_CHECKOUT\" > main.txt", "printf '%s' \"it's $REPO\" > q.txt"]);
-        let b = copy(&root, "b", &["touch two"]);
-        let (said, ok) = run(shell, &script(&[a.clone(), b.clone()]).expect("commands to run"));
-        assert!(ok, "{shell}: {said}");
-        assert_eq!(std::fs::read_to_string(a.dir.join("main.txt")).unwrap().trim(), a.main_checkout.to_str().unwrap());
-        assert_eq!(std::fs::read_to_string(a.dir.join("q.txt")).unwrap(), "it's a", "quotes kept");
-        assert!(b.dir.join("two").exists(), "in its own folder");
-        let order: Vec<_> = ["a \u{b7} echo", "a \u{b7} printf", "b \u{b7} touch two", "setup done"]
-            .iter()
-            .map(|words| said.find(words).unwrap_or_else(|| panic!("{shell}: `{words}` in {said}")))
-            .collect();
-        assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{shell}: in order: {said}");
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-}
-
-#[test]
-fn a_failure_stops_its_copy_said_with_its_exit_and_the_others_still_run() {
-    for shell in ["/bin/sh", "/bin/zsh"] {
-        let root = temp(&format!("fail-{}", shell.rsplit('/').next().unwrap()));
-        let a = copy(&root, "a", &["exit 3", "touch never"]);
-        let b = copy(&root, "b", &["touch still"]);
-        let (said, ok) = run(shell, &script(&[a.clone(), b.clone()]).unwrap());
-        assert!(!ok, "{shell}: failed overall");
-        assert!(said.contains("a \u{b7} exit 3 failed (exit 3)"), "{shell}: {said}");
-        assert!(!a.dir.join("never").exists(), "{shell}: stopped there");
-        assert!(b.dir.join("still").exists(), "{shell}: the next copy ran");
-        assert!(said.contains("setup failed") && !said.contains("setup done"), "{shell}: {said}");
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-}
-
-#[test]
-fn a_command_that_does_not_parse_fails_alone() {
-    let root = temp("parse");
-    let a = copy(&root, "a", &["echo 'unclosed"]);
-    let b = copy(&root, "b", &["touch fine"]);
-    let (said, ok) = run("/bin/zsh", &script(&[a, b.clone()]).unwrap());
-    assert!(!ok && b.dir.join("fine").exists(), "{said}");
-    std::fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn nothing_to_run_is_no_script() {
-    let root = temp("none");
-    assert_eq!(script(&[copy(&root, "a", &[])]), None);
-    assert_eq!(script(&[]), None);
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -102,5 +32,49 @@ fn what_is_offered_is_read_from_the_checkout_and_the_copy() {
     std::os::unix::fs::symlink(root.join("moved-away"), task.join(".env")).unwrap();
     assert_eq!(atelier_core::setup::missing_in(&main, &task, &[]).unwrap(), ["config/secrets.yml"]);
     assert!(atelier_core::setup::missing_in(&root.join("nowhere"), &task, &[]).is_err(), "no checkout: said");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_task_s_copies_are_made_and_come_with_their_setup_and_what_went_wrong() {
+    let root = temp("of-task");
+    let (vault, home) = (root.join("vault"), root.join("home"));
+    let api = root.join("code/api");
+    std::fs::create_dir_all(&api).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=T", "-c", "user.email=t@e", "-c", "init.defaultBranch=main"])
+            .args(args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&api, &["init", "-q"]);
+    std::fs::write(api.join("README"), "api\n").unwrap();
+    git(&api, &["add", "README"]);
+    git(&api, &["commit", "-q", "-m", "first"]);
+    std::fs::create_dir_all(vault.join("boards/b")).unwrap();
+    let task = "---\nstatus: todo\nrepos: [github.com/org/api, github.com/org/gone]\n---\n# Fix\n";
+    std::fs::write(vault.join("boards/b/fix.md"), task).unwrap();
+    std::fs::write(vault.join("repos.yml"), "github.com/org/api:\n  setup: [npm install]\nnotes: x\n").unwrap();
+    let machine = atelier_core::machine::Machine {
+        work: vault.join("work"),
+        clones: root.join("repos.json"),
+        hooks_shell: vec!["/bin/sh".into(), "-c".into()],
+        hook_defaults: root.join("hooks.yml"),
+    };
+    let clones = atelier_core::task_folder::Clones::from([("github.com/org/api".to_string(), api.clone())]);
+    atelier_core::task_folder::save_clones(&machine.clones, &clones).unwrap();
+    let (copies, trouble) = atelier_core::setup::of_task(&vault, &machine, "task/fix", Some(&home)).unwrap();
+    assert_eq!(copies.len(), 1);
+    assert!(copies[0].dir.join("README").is_file(), "the copy made");
+    assert_eq!(copies[0].setup[0].cmd, "npm install");
+    assert_eq!(copies[0].main_checkout, api);
+    assert!(trouble.iter().any(|why| why.contains("github.com/org/gone")), "{trouble:?}");
+    assert!(trouble.iter().any(|why| why.contains("repos.yml line 3")), "{trouble:?}");
+    assert!(atelier_core::setup::of_task(&vault, &machine, "nothing", None).is_err(), "no such task: said");
     std::fs::remove_dir_all(&root).unwrap();
 }

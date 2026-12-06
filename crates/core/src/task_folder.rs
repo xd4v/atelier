@@ -344,6 +344,8 @@ pub struct Folder {
     /// Repos being cloned, said meanwhile.
     pub cloning: Vec<String>,
     pub errors: Vec<String>,
+    /// The copies made this time, not there before: what a new task's first pane sets up.
+    pub added: Vec<PathBuf>,
 }
 
 /// Makes a task's folder and its worktrees as this machine's clones allow (git: run it off the UI
@@ -361,7 +363,9 @@ pub fn make(root: &Path, machine: &Machine, board: &str, task: &TaskId, repos: &
     folder.errors.extend(plan.invalid.iter().map(|repo| format!("`{repo}` in repos: names no repo")));
     let fallback = match check_work_root(&machine.work, root) {
         Ok(()) => {
-            folder.errors.extend(prepare(&machine.work, &plan).errors);
+            let prepared = prepare(&machine.work, &plan);
+            folder.added = prepared.added;
+            folder.errors.extend(prepared.errors);
             plan.open_in.clone()
         }
         Err(why) => {

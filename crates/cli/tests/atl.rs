@@ -422,3 +422,132 @@ fn a_task_s_path_and_one_of_its_sections_for_its_agent_and_its_hooks() {
     assert_eq!(code, 1);
     assert!(err.contains("name a task"), "{err}");
 }
+
+/// A world for `atl setup` and `atl link`: a vault whose task `fix` works in `github.com/org/api`,
+/// that repo checked out at `code/api` with a `.env` git ignores, and this Mac's home and shell
+/// inside it (never the real ones).
+struct World {
+    root: PathBuf,
+}
+
+impl World {
+    fn new(repos_yml: &str) -> World {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("atl-setup-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let api = root.join("code/api");
+        fs::create_dir_all(&api).unwrap();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(&api)
+                .args(["-c", "user.name=T", "-c", "user.email=t@e", "-c", "init.defaultBranch=main"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        fs::write(api.join(".gitignore"), ".env\n").unwrap();
+        fs::write(api.join(".env"), "KEY=1\n").unwrap();
+        git(&["add", ".gitignore"]);
+        git(&["commit", "-q", "-m", "first"]);
+        let vault = root.join("vault");
+        fs::create_dir_all(vault.join("boards/b")).unwrap();
+        fs::write(vault.join("boards/b/fix.md"), "---\nstatus: todo\nrepos: [github.com/org/api]\n---\n# Fix\n")
+            .unwrap();
+        fs::write(vault.join("repos.yml"), repos_yml).unwrap();
+        let support = atelier_core::settings::support_dir(&root.join("home"));
+        let clones = atelier_core::task_folder::Clones::from([("github.com/org/api".to_string(), api)]);
+        atelier_core::task_folder::save_clones(&support.join("repos.json"), &clones).unwrap();
+        World { root }
+    }
+
+    fn vault(&self) -> PathBuf {
+        self.root.join("vault")
+    }
+
+    /// The task's copy of the repo.
+    fn copy(&self) -> PathBuf {
+        self.vault().join("work/b/fix/api")
+    }
+
+    /// Runs `atl` in the task's pane, in `dir`: (exit code, stdout, stderr).
+    fn atl(&self, dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+            .args(args)
+            .current_dir(dir)
+            .env("ATELIER_VAULT", self.vault())
+            .env("TASK_ID", "fix")
+            .env("HOME", self.root.join("home"))
+            .env("SHELL", "/bin/sh")
+            .env_remove("ATELIER_WORK")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        (out.status.code().unwrap(), text(out.stdout), text(out.stderr))
+    }
+
+    fn trust(&self, cmd: &str) {
+        let trusted = atelier_core::hook_trust::Trusted::setup("github.com/org/api", cmd);
+        atelier_core::hook_trust::trust(&self.vault(), &trusted).unwrap();
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn setup_runs_each_trusted_command_in_the_copy_and_says_what_it_lacks() {
+    let world = World::new("github.com/org/api:\n  setup:\n    - touch set-up\n");
+    world.trust("touch set-up");
+    let (code, out, err) = world.atl(&world.root, &["setup"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(world.copy().join("set-up").exists(), "run in the copy, made first: {out}{err}");
+    assert!(out.contains("\u{258d}") && out.contains("api \u{b7}") && out.contains("touch set-up"), "{out}");
+    assert!(out.contains("\u{2713}"), "{out}");
+    assert!(out.contains("has files git ignores that this copy lacks:") && out.contains("   .env\n"), "{out}");
+    assert!(out.contains("atl link .env"), "{out}");
+}
+
+#[test]
+fn setup_never_runs_a_command_it_could_not_ask_about() {
+    let world = World::new("github.com/org/api:\n  setup:\n    - touch set-up\n");
+    let (code, out, err) = world.atl(&world.root, &["setup"]);
+    assert_eq!(code, 0, "skipped is no failure: {out}{err}");
+    assert!(!world.copy().join("set-up").exists(), "not run");
+    assert!(out.contains("skipped"), "{out}");
+}
+
+#[test]
+fn a_failed_command_fails_setup_and_says_how_to_run_it_again() {
+    let world = World::new("github.com/org/api:\n  setup:\n    - exit 4\n");
+    world.trust("exit 4");
+    let (code, out, _) = world.atl(&world.root, &["setup"]);
+    assert_eq!(code, 1);
+    assert!(out.contains("\u{d7} exit 4") && out.contains("atl setup"), "{out}");
+}
+
+#[test]
+fn link_links_a_file_of_your_checkout_into_this_copy_and_every_task_s() {
+    let world = World::new("");
+    world.atl(&world.root, &["setup"]);
+    let (code, out, err) = world.atl(&world.copy(), &["link", ".env"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let linked = world.copy().join(".env");
+    assert_eq!(fs::read_link(&linked).unwrap(), world.root.join("code/api/.env"), "{out}");
+    let repos = fs::read_to_string(world.vault().join("repos.yml")).unwrap();
+    assert_eq!(repos, "github.com/org/api:\n  setup:\n    - ln -sf \"$MAIN_CHECKOUT/.env\" .env\n");
+    let trust = atelier_core::hook_trust::load(&world.vault()).unwrap();
+    assert!(trust.trusts_setup("github.com/org/api", "ln -sf \"$MAIN_CHECKOUT/.env\" .env"), "you asked for it");
+    assert!(out.contains("\u{258d}"), "{out}");
+    let (code, _, err) = world.atl(&world.copy(), &["link", "nope"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("nope") && err.contains("code/api"), "{err}");
+}

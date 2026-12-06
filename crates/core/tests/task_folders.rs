@@ -102,6 +102,26 @@ fn a_task_made_again_after_its_folder_went_to_the_trash_gets_its_worktree_back()
 }
 
 #[test]
+fn making_a_task_s_folder_says_the_copies_it_just_made_and_only_then() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    let vault = dir.0.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let machine = atelier_core::machine::Machine {
+        work: dir.0.join("work"),
+        clones: dir.0.join("repos.json"),
+        hooks_shell: vec!["/bin/sh".into(), "-c".into()],
+        hook_defaults: dir.0.join("hooks.yml"),
+    };
+    save_clones(&machine.clones, &Clones::from([("github.com/org/api".to_string(), api)])).unwrap();
+    let repos = ["github.com/org/api".to_string()];
+    let (plan, folder, _) = task_folder::make(&vault, &machine, "core", &task(), &repos);
+    assert_eq!(folder.added, [plan.dir.join("api")], "made now: its setup runs");
+    let (_, again, _) = task_folder::make(&vault, &machine, "core", &task(), &repos);
+    assert_eq!(again.added, Vec::<PathBuf>::new(), "there already: nothing to set up");
+}
+
+#[test]
 fn several_repos_get_one_worktree_each() {
     let dir = TempDir::new();
     let (api, web) =

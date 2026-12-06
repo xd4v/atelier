@@ -68,12 +68,23 @@ pub fn load(root: &std::path::Path) -> Result<Repos, String> {
 /// Lists `repo` in the vault at `root`'s `repos.yml` (`with_repo`), made when it is not there.
 /// Written only when it changes. Disk: off the UI thread.
 pub fn add_repo(root: &std::path::Path, repo: &str) -> Result<(), String> {
+    rewrite(root, |raw| with_repo(raw, repo))
+}
+
+/// Adds `cmd` to `repo`'s setup in the vault at `root`'s `repos.yml` (`with_setup`), made when it
+/// is not there. Written only when it changes. Disk.
+pub fn add_setup(root: &std::path::Path, repo: &str, cmd: &str) -> Result<(), String> {
+    rewrite(root, |raw| with_setup(raw, repo, cmd))
+}
+
+/// The file at `root` as `edit` makes it, written only when that changes it.
+fn rewrite(root: &std::path::Path, edit: impl FnOnce(&str) -> Result<String, EditError>) -> Result<(), String> {
     let raw = raw_at(root)?;
-    let listed = with_repo(&raw, repo).map_err(|e| e.to_string())?;
-    if listed == raw {
+    let edited = edit(&raw).map_err(|e| e.to_string())?;
+    if edited == raw {
         return Ok(());
     }
-    crate::fs::write_atomic(&root.join(FILE), listed.as_bytes()).map_err(|e| format!("cannot write {FILE}: {e}"))
+    crate::fs::write_atomic(&root.join(FILE), edited.as_bytes()).map_err(|e| format!("cannot write {FILE}: {e}"))
 }
 
 /// The file's text; empty when it is not there.
@@ -324,6 +335,18 @@ mod tests {
         std::fs::write(root.join(FILE), "github.com/me/b: [\n").unwrap();
         assert!(add_repo(&root, "github.com/me/c").is_err(), "a file that does not read is left alone, said");
         assert!(load(&root).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_setup_line_added_on_disk_makes_the_file_and_is_written_once() {
+        let root = temp("setup");
+        add_setup(&root, "github.com/me/b", "npm install").unwrap();
+        add_setup(&root, "github.com/me/b", "npm install").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(FILE)).unwrap(),
+            "github.com/me/b:\n  setup:\n    - npm install\n"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 

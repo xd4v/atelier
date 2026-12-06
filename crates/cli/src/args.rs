@@ -19,6 +19,10 @@ usage: atl [--vault <path>] [--json] <command>
   task section <name> [<task>]        one `## <name>` section of it, e.g. Implementation
   task move <task> <status>
   task edit <task> [--title <t>] [--set key=value]...
+  setup                               this task's copies of its repos set up (repos.yml), and what
+                                      they lack said; a new task's first pane runs it
+  link <file>                         a file of your checkout linked into this copy, and into every
+                                      task's (repos.yml), e.g. atl link .env
   status working|waiting|done         an agent's state, from its hooks, in a task's pane
   mcp                                 the MCP server, for an agent (its MCP config runs it)
 
@@ -39,6 +43,10 @@ pub enum Command {
     Act(Action),
     /// Serves MCP on stdin and stdout, for an agent.
     Mcp,
+    /// Sets this pane's task's copies up (`repos.yml`), and says what they lack.
+    Setup,
+    /// Links a file from your checkout into this copy, and into every task's (`repos.yml`).
+    Link(String),
 }
 
 /// A command line `atl` cannot run, and why.
@@ -89,6 +97,15 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
         ["mcp"] => {
             options(&flags, "mcp", &[])?;
             Command::Mcp
+        }
+        ["setup"] => {
+            options(&flags, "setup", &[])?;
+            Command::Setup
+        }
+        ["link"] => return usage("`link` needs a file from your checkout, like `atl link .env`"),
+        ["link", file] => {
+            options(&flags, "link", &[])?;
+            Command::Link(file.to_string())
         }
         ["board"] => return usage("`board` needs a subcommand: board list, board new <name>"),
         ["board", "list"] => {
@@ -226,6 +243,14 @@ mod tests {
         assert_eq!(command("mcp"), Command::Mcp);
         assert_eq!(cli("mcp --vault /v").unwrap().vault.as_deref(), Some("/v"));
         assert!(cli("mcp now").is_err());
+    }
+
+    #[test]
+    fn setup_and_link_set_a_task_s_copies_up() {
+        assert_eq!(command("setup"), Command::Setup);
+        assert_eq!(command("link .env"), Command::Link(".env".into()));
+        assert!(usage("link").contains("a file"), "{}", usage("link"));
+        assert!(cli("setup now").is_err());
     }
 
     #[test]

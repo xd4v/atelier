@@ -1,27 +1,232 @@
-//! Setting up a task's copies of its repos (`docs/plans/repo-setup.md`): the script the setup tab
-//! runs, each repo's `repos.yml` commands in its copy, one after another, before your eyes.
+//! Setting up a task's copies of its repos (`docs/plans/repo-setup.md`): `atl setup`, which a
+//! new task's first pane runs before your shell. Each copy's `repos.yml` commands run in it, shown
+//! as if you had typed them, marked in violet (automations); then what your checkout has that the
+//! copy lacks. Pure here: running a command, asking about one, and looking for files are given.
 
+use std::io::Write;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::board::Hook;
 
 /// One copy of a repo in a task's folder, and how it is set up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Copy {
+    /// The repo (`github.com/org/api`), as `repos.yml` and trust name it.
+    pub repo: String,
     /// How it is said (`api`): its folder's name in the task folder.
     pub name: String,
     /// The copy: the task's worktree of the repo.
     pub dir: PathBuf,
-    /// This Mac's checkout of the repo, as `MAIN_CHECKOUT`.
+    /// This Mac's checkout of the repo, as `MAIN_CHECKOUT`, and as it is said (`~/code/api`).
     pub main_checkout: PathBuf,
+    pub main_said: String,
     /// Its commands, from `repos.yml`.
     pub setup: Vec<Hook>,
 }
 
-/// The largest file "Link it?" offers: secrets and configs are small; caches and databases are not.
+/// Each copy `plan` makes, with its setup from `repos`; `home` to say where its checkout is.
+pub fn copies(
+    plan: &crate::task_folder::Plan,
+    repos: &crate::repos_file::Repos,
+    home: Option<&std::path::Path>,
+) -> Vec<Copy> {
+    let name =
+        |path: &std::path::Path| path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    plan.worktrees
+        .iter()
+        .map(|planned| Copy {
+            repo: planned.repo.clone(),
+            name: name(&planned.path),
+            dir: planned.path.clone(),
+            main_checkout: planned.clone.clone(),
+            main_said: crate::paths::tilde(&planned.clone, home),
+            setup: repos.setup_of(&planned.repo).to_vec(),
+        })
+        .collect()
+}
+
+/// How a command ended: its exit code (`None`: a signal ended it), or why it never started; and
+/// how long it took.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    pub exit: Result<Option<i32>, String>,
+    pub took: Duration,
+}
+
+/// What you said to a command you never trusted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    /// Yes, and never ask again for it.
+    Always,
+    No,
+}
+
+/// The colours the lines are written in (`core::ink`): a terminal's, or none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ink {
+    pub automation: String,
+    pub secondary: String,
+    pub quiet: String,
+    pub failed: String,
+    pub reset: String,
+}
+
+impl Ink {
+    /// As a terminal shows them: 24-bit colour.
+    pub fn terminal() -> Ink {
+        use crate::ink::{AUTOMATION, FAILED, QUIET, RESET, SECONDARY, fg};
+        Ink {
+            automation: fg(AUTOMATION),
+            secondary: fg(SECONDARY),
+            quiet: fg(QUIET),
+            failed: fg(FAILED),
+            reset: RESET.into(),
+        }
+    }
+
+    /// Words only.
+    pub fn plain() -> Ink {
+        Ink {
+            automation: String::new(),
+            secondary: String::new(),
+            quiet: String::new(),
+            failed: String::new(),
+            reset: String::new(),
+        }
+    }
+}
+
+/// What a setup came to: how many commands failed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Done {
+    pub failed: usize,
+}
+
+/// Sets `copies` up, writing to `out` as it goes: each copy's commands in order, each announced
+/// (`▍ api · npm install  repos.yml`) and its end said (`▍ ✓ 0.2s`, `▍ × exit 1 · 4.1s` in coral);
+/// a command not `trusted` asked about first (`ask`), skipped on no; a copy stopping at its first
+/// failure, the others going on. Then, for each copy, what its checkout has that it lacks
+/// (`lacks`), and the `atl link` line that links one for every task; `atl setup` again after a
+/// failure. What went wrong before any of it (`trouble`: a copy that could not be made, a line of
+/// `repos.yml` left out) is said first, in coral. Nothing to say, nothing written.
+#[allow(clippy::too_many_arguments)]
+pub fn run(
+    copies: &[Copy],
+    trouble: &[String],
+    ink: &Ink,
+    trusted: impl Fn(&Copy, &Hook) -> bool,
+    mut ask: impl FnMut(&Copy, &Hook, &mut dyn Write) -> Answer,
+    mut exec: impl FnMut(&Copy, &Hook) -> Ended,
+    mut lacks: impl FnMut(&Copy) -> Vec<String>,
+    out: &mut dyn Write,
+) -> std::io::Result<Done> {
+    let Ink { automation, secondary, quiet, failed, reset } = ink;
+    // Each line Atelier writes starts with the violet bar, where a prompt would be.
+    let bar = format!("{automation}\u{258d}{reset}");
+    let mut done = Done::default();
+    let mut said = false;
+    for why in trouble {
+        said = true;
+        writeln!(out, "{bar} {failed}\u{d7} {why}{reset}")?;
+    }
+    for copy in copies {
+        for hook in &copy.setup {
+            said = true;
+            writeln!(
+                out,
+                "{bar} {secondary}{} \u{b7}{reset} {}  {quiet}{}{reset}",
+                copy.name,
+                hook.cmd,
+                crate::repos_file::FILE
+            )?;
+            if !trusted(copy, hook) && ask(copy, hook, out) == Answer::No {
+                writeln!(out, "{bar} {secondary}skipped{reset}")?;
+                continue;
+            }
+            out.flush()?;
+            let ended = exec(copy, hook);
+            let took = crate::date::clock(ended.took);
+            let failure = match ended.exit {
+                Ok(Some(0)) => None,
+                Ok(Some(code)) => Some(format!("exit {code} \u{b7} {took}")),
+                Ok(None) => Some(format!("stopped by a signal \u{b7} {took}")),
+                Err(why) => Some(format!("could not start: {why}")),
+            };
+            match failure {
+                None => writeln!(out, "{bar} {secondary}\u{2713} {took}{reset}")?,
+                Some(failure) => {
+                    writeln!(out, "{bar} {failed}\u{d7} {failure}{reset}")?;
+                    done.failed += 1;
+                    break;
+                }
+            }
+        }
+    }
+    let mut after = String::new();
+    for copy in copies {
+        let files = lacks(copy);
+        let Some(first) = files.first() else { continue };
+        after.push_str(&format!(
+            "{bar} {secondary}{} has files git ignores that this copy lacks:{reset}\n",
+            copy.main_said
+        ));
+        for file in &files {
+            after.push_str(&format!("{bar}   {file}\n"));
+        }
+        after.push_str(&format!("{bar} {secondary}link one into every task's copy:{reset} atl link {first}\n"));
+    }
+    if done.failed > 0 {
+        after.push_str(&format!("{bar} {secondary}run the setup again:{reset} atl setup\n"));
+    }
+    // A blank line closes the commands, and what follows them, before your prompt.
+    if said {
+        writeln!(out)?;
+    }
+    if !after.is_empty() {
+        writeln!(out, "{after}")?;
+    }
+    out.flush()?;
+    Ok(done)
+}
+
+/// The setup line that links `file` from your checkout into a copy: what `atl link` adds.
+pub fn link_line(file: &str) -> String {
+    let word = crate::quote::shell_word(file);
+    match word == file {
+        true => format!("ln -sf \"$MAIN_CHECKOUT/{file}\" {file}"),
+        // A name the shell would split or read: quoted, outside the variable's quotes.
+        false => format!("ln -sf \"$MAIN_CHECKOUT\"/{word} {word}"),
+    }
+}
+
+/// A task's copies, made where they are missing (only adding, as opening its space does), each
+/// with its setup; and what went wrong on the way, to say: what `atl setup` sets up. `reference`
+/// names the task as `atl` does (an id, `board/id`, or its branch). Disk and git.
+pub fn of_task(
+    root: &std::path::Path,
+    machine: &crate::machine::Machine,
+    reference: &str,
+    home: Option<&std::path::Path>,
+) -> Result<(Vec<Copy>, Vec<String>), String> {
+    let vault = crate::vault::Vault::load(root).map_err(|e| format!("cannot read the vault: {e}"))?;
+    let (board, task) = vault.resolve(reference).map_err(|e| format!("{reference}: {e}"))?;
+    let (plan, folder, _) = crate::task_folder::make(root, machine, board.name(), &task.id, &task.repos);
+    let repos = crate::repos_file::load(root)?;
+    let mut trouble = folder.errors;
+    trouble.extend(folder.missing.iter().map(|repo| format!("{repo} has no checkout on this Mac: not set up")));
+    let file = crate::repos_file::FILE;
+    trouble.extend(repos.bad.iter().map(|(line, why)| format!("{file} line {line}: {why}")));
+    // A copy that could not be made has nothing to set up: said above.
+    let copies = copies(&plan, &repos, home).into_iter().filter(|copy| copy.dir.is_dir()).collect();
+    Ok((copies, trouble))
+}
+
+/// The largest file offered for linking: secrets and configs are small; caches and databases are not.
 pub const MAX_OFFERED: u64 = 64 * 1024;
 
-/// What "Link it?" offers (`docs/plans/repo-setup.md`), from `listed`, `git ls-files --others
+/// What a copy lacks, as setup says it (`docs/plans/repo-setup.md`), from `listed`, `git ls-files --others
 /// --ignored --exclude-standard --directory -z` in your checkout: the files git ignores there that
 /// are small (`size`, none for one that cannot be read), not noise (`.DS_Store`, logs), missing
 /// from the copy (`in_copy`) and not declined. Folders (`node_modules/`) are what setup commands
@@ -45,7 +250,7 @@ pub fn missing(
         .collect()
 }
 
-/// What "Link it?" offers for a copy: `missing`, read from the checkout at `main` (git, then the
+/// What a copy lacks: `missing`, read from the checkout at `main` (git, then the
 /// files' sizes) and the copy at `copy`. Disk and git: off the UI thread.
 pub fn missing_in(main: &std::path::Path, copy: &std::path::Path, declined: &[String]) -> Result<Vec<String>, String> {
     let args = ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"];
@@ -57,52 +262,182 @@ pub fn missing_in(main: &std::path::Path, copy: &std::path::Path, declined: &[St
     Ok(missing(&listed, size, in_copy, declined))
 }
 
-/// The words the script ends on.
-pub const DONE: &str = "setup done";
-pub const FAILED: &str = "setup failed";
-
-/// The script that sets `copies` up, for a login shell to run (`zsh -l -c`, as hooks run): each
-/// copy's commands in it, announced (`api · npm install`), `MAIN_CHECKOUT` and `REPO` set; a copy
-/// stops at its first failure, said with its exit code, and the others still run. It ends on
-/// `setup done`, or `setup failed` and a non-zero exit. None when no copy has a command.
-pub fn script(copies: &[Copy]) -> Option<String> {
-    use crate::quote::shell_word as word;
-    let copies: Vec<&Copy> = copies.iter().filter(|copy| !copy.setup.is_empty()).collect();
-    if copies.is_empty() {
-        return None;
-    }
-    // Plain POSIX, read the same by zsh and bash. Each command in a shell of its own, as each hook
-    // is: its `exit`, or a line that does not parse, ends only it. Dim for what runs, red for what failed (the terminal's colours, the theme's).
-    let mut script = String::from("atelier_failed=0\n");
-    for copy in copies {
-        let (dir, main) = (copy.dir.to_string_lossy(), copy.main_checkout.to_string_lossy());
-        script.push_str(&format!(
-            "(\ncd {} || exit 1\nexport MAIN_CHECKOUT={} REPO={}\n",
-            word(&dir),
-            word(&main),
-            word(&copy.name)
-        ));
-        for hook in &copy.setup {
-            let said = format!("{} \u{b7} {}", copy.name, hook.title());
-            script.push_str(&format!(
-                "printf '\\n\\033[2m%s\\033[0m\\n' {said}\n(eval {cmd})\natelier_code=$?\n\
-                 if [ $atelier_code -ne 0 ]; then printf '\\033[31m%s (exit %s)\\033[0m\\n' {failed} \"$atelier_code\"; exit $atelier_code; fi\n",
-                said = word(&said),
-                cmd = word(&hook.cmd),
-                failed = word(&format!("{said} failed")),
-            ));
-        }
-        script.push_str(") || atelier_failed=1\n");
-    }
-    script.push_str(&format!(
-        "if [ $atelier_failed -eq 0 ]; then printf '\\n%s\\n' {DONE:?}; else printf '\\n\\033[31m%s\\033[0m\\n' {FAILED:?}; exit 1; fi\n"
-    ));
-    Some(script)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn copy(name: &str, cmds: &[&str]) -> Copy {
+        Copy {
+            repo: format!("github.com/org/{name}"),
+            name: name.into(),
+            dir: format!("/w/t/{name}").into(),
+            main_checkout: format!("/Users/me/code/{name}").into(),
+            main_said: format!("~/code/{name}"),
+            setup: cmds.iter().map(|cmd| Hook { name: None, cmd: cmd.to_string() }).collect(),
+        }
+    }
+
+    fn ended(exit: i32, millis: u64) -> Ended {
+        Ended { exit: Ok(Some(exit)), took: Duration::from_millis(millis) }
+    }
+
+    /// What `run` wrote, words only, and what it ran.
+    fn said(
+        copies: &[Copy],
+        trusted: impl Fn(&Copy, &Hook) -> bool,
+        answer: Answer,
+        exits: &[(&str, i32)],
+        lacking: &[(&str, &[&str])],
+    ) -> (String, Vec<String>, Done) {
+        let mut out = Vec::new();
+        let mut ran = Vec::new();
+        let done = run(
+            copies,
+            &[],
+            &Ink::plain(),
+            trusted,
+            |_, _, out| {
+                let _ = write!(out, "[asked] ");
+                answer
+            },
+            |copy, hook| {
+                ran.push(format!("{} {}", copy.name, hook.cmd));
+                let exit = exits.iter().find(|(cmd, _)| *cmd == hook.cmd).map_or(0, |(_, exit)| *exit);
+                ended(exit, 200)
+            },
+            |copy| {
+                let files = lacking.iter().find(|(name, _)| *name == copy.name).map(|(_, files)| files.to_vec());
+                files.unwrap_or_default().into_iter().map(String::from).collect()
+            },
+            &mut out,
+        )
+        .unwrap();
+        (String::from_utf8(out).unwrap(), ran, done)
+    }
+
+    #[test]
+    fn each_copy_the_task_makes_comes_with_its_repo_s_setup() {
+        use crate::task_folder::{Plan, Planned};
+        let planned = |name: &str| Planned {
+            repo: format!("github.com/org/{name}"),
+            clone: format!("/Users/me/code/{name}").into(),
+            path: format!("/w/t/{name}").into(),
+        };
+        let plan = Plan {
+            dir: "/w/t".into(),
+            branch: "task/t".into(),
+            worktrees: vec![planned("api"), planned("web")],
+            missing: vec![],
+            invalid: vec![],
+            open_in: "/w/t".into(),
+        };
+        let repos = crate::repos_file::Repos::from_raw("github.com/org/web:\n  setup: [npm install]\n").unwrap();
+        let copies = copies(&plan, &repos, Some(std::path::Path::new("/Users/me")));
+        assert_eq!(copies.len(), 2, "every copy: what it lacks is said even with no setup");
+        assert_eq!((copies[0].name.as_str(), copies[0].setup.len()), ("api", 0));
+        assert_eq!(copies[1], copy("web", &["npm install"]));
+    }
+
+    #[test]
+    fn each_command_is_announced_run_and_its_end_said() {
+        let (out, ran, done) =
+            said(&[copy("api", &["ln -sf x .env"]), copy("web", &["npm install"])], |_, _| true, Answer::Yes, &[], &[]);
+        assert_eq!(ran, ["api ln -sf x .env", "web npm install"]);
+        assert_eq!(
+            out,
+            "\u{258d} api \u{b7} ln -sf x .env  repos.yml\n\u{258d} \u{2713} 0.2s\n\u{258d} web \u{b7} npm install  repos.yml\n\u{258d} \u{2713} 0.2s\n\n"
+        );
+        assert_eq!(done, Done { failed: 0 });
+    }
+
+    #[test]
+    fn a_failure_stops_its_copy_in_coral_and_the_others_go_on() {
+        let copies = [copy("api", &["exit 3", "never"]), copy("web", &["touch still"])];
+        let (out, ran, done) = said(&copies, |_, _| true, Answer::Yes, &[("exit 3", 3)], &[]);
+        assert_eq!(ran, ["api exit 3", "web touch still"], "stopped there, the next copy ran");
+        assert!(out.contains("\u{258d} \u{d7} exit 3 \u{b7} 0.2s\n"), "{out}");
+        assert!(out.ends_with("\u{258d} run the setup again: atl setup\n\n"), "{out}");
+        assert_eq!(done, Done { failed: 1 });
+    }
+
+    #[test]
+    fn a_command_never_trusted_is_asked_about_and_skipped_on_no() {
+        let copies = [copy("api", &["npm install"])];
+        let (out, ran, _) = said(&copies, |_, _| false, Answer::No, &[], &[]);
+        assert!(ran.is_empty(), "not run");
+        assert!(out.contains("[asked] ") && out.contains("\u{258d} skipped\n"), "{out}");
+        let (_, ran, _) = said(&copies, |_, _| false, Answer::Always, &[], &[]);
+        assert_eq!(ran, ["api npm install"]);
+    }
+
+    #[test]
+    fn what_a_copy_lacks_is_said_with_the_line_that_links_one() {
+        let copies = [copy("api", &[]), copy("web", &[])];
+        let (out, ran, _) =
+            said(&copies, |_, _| true, Answer::Yes, &[], &[("web", &[".env.local", "config/keys.json"])]);
+        assert!(ran.is_empty());
+        assert_eq!(
+            out,
+            "\u{258d} ~/code/web has files git ignores that this copy lacks:\n\u{258d}   .env.local\n\u{258d}   config/keys.json\n\u{258d} link one into every task's copy: atl link .env.local\n\n"
+        );
+    }
+
+    #[test]
+    fn what_went_wrong_before_is_said_first_in_coral() {
+        let mut out = Vec::new();
+        let trouble = ["repos.yml line 3: its commands go under `setup:`".to_string()];
+        let ink = Ink { failed: "<coral>".into(), ..Ink::plain() };
+        run(
+            &[copy("api", &[])],
+            &trouble,
+            &ink,
+            |_, _| true,
+            |_, _, _| Answer::Yes,
+            |_, _| ended(0, 0),
+            |_| vec![],
+            &mut out,
+        )
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(out, "\u{258d} <coral>\u{d7} repos.yml line 3: its commands go under `setup:`\n\n");
+    }
+
+    #[test]
+    fn a_link_line_names_the_file_in_your_checkout_and_in_the_copy() {
+        assert_eq!(link_line(".env"), "ln -sf \"$MAIN_CHECKOUT/.env\" .env");
+        assert_eq!(link_line("config/keys.json"), "ln -sf \"$MAIN_CHECKOUT/config/keys.json\" config/keys.json");
+        assert_eq!(
+            link_line("my keys"),
+            "ln -sf \"$MAIN_CHECKOUT\"/'my keys' 'my keys'",
+            "a name the shell would split"
+        );
+    }
+
+    #[test]
+    fn nothing_to_run_or_say_writes_nothing() {
+        let (out, _, _) = said(&[copy("api", &[])], |_, _| true, Answer::Yes, &[], &[]);
+        assert_eq!(out, "");
+    }
+
+    #[test]
+    fn its_lines_are_marked_in_violet_and_a_failure_in_coral() {
+        let mut out = Vec::new();
+        let ink = Ink::terminal();
+        run(
+            &[copy("api", &["false"])],
+            &[],
+            &ink,
+            |_, _| true,
+            |_, _, _| Answer::Yes,
+            |_, _| ended(1, 0),
+            |_| vec![],
+            &mut out,
+        )
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.starts_with(&format!("{}\u{258d}{}", ink.automation, ink.reset)), "{out:?}");
+        assert!(out.contains(&format!("{}\u{d7} exit 1", ink.failed)), "{out:?}");
+    }
 
     #[test]
     fn what_is_offered_is_small_ignored_files_the_copy_lacks() {
