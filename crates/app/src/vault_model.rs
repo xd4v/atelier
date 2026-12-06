@@ -20,6 +20,12 @@ use crate::agents_model::AgentsModel;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VaultChanged(pub Option<String>);
 
+/// The vault's `repos.yml` changed on disk: nothing on screen shows it, but it is committed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReposChanged;
+
+impl EventEmitter<ReposChanged> for VaultModel {}
+
 /// A task's checks changed, on a board (its name), or every task's were read (`None`): what its
 /// cards say, not its files, so nothing is committed for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,9 +120,16 @@ impl VaultModel {
             cx.spawn(async move |this, cx| {
                 while wakeup.wait().await {
                     let events = std::mem::take(&mut *pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+                    let repos = events.iter().any(|event| refresh_for(&root, &event.path, false) == Refresh::Repos);
                     let root = root.clone();
                     let update = cx.background_executor().spawn(async move { read(&root, events) }).await;
-                    if this.update(cx, |model, cx| model.apply(update, cx)).is_err() {
+                    let applied = this.update(cx, |model, cx| {
+                        model.apply(update, cx);
+                        if repos {
+                            cx.emit(ReposChanged);
+                        }
+                    });
+                    if applied.is_err() {
                         return;
                     }
                 }
@@ -519,7 +532,7 @@ fn read(root: &Path, events: Vec<Event>) -> Update {
     let mut files = std::collections::BTreeSet::new();
     for event in events {
         match refresh_for(root, &event.path, event.rescan) {
-            Refresh::Ignore => {}
+            Refresh::Ignore | Refresh::Repos => {}
             Refresh::Reload => {
                 let seq = next_read();
                 return Update::Reload(Vault::load(root), seq);

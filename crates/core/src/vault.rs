@@ -64,6 +64,9 @@ pub enum Refresh {
     File(PathBuf),
     /// A board folder came, went or was renamed, or the system lost track: load the vault again.
     Reload,
+    /// The vault's `repos.yml` (`crate::repos_file`): versioned like a board's file, read where it
+    /// is used.
+    Repos,
 }
 
 /// What the change at `path` (absolute, under `root`) means for the vault; `rescan` when the
@@ -74,6 +77,7 @@ pub fn refresh_for(root: &Path, path: &Path, rescan: bool) -> Refresh {
     let in_boards = relative.starts_with("boards");
     match depth {
         0 if rescan => Refresh::Reload,
+        1 if relative == Path::new(crate::repos_file::FILE) => Refresh::Repos,
         _ if !in_boards => Refresh::Ignore,
         _ if rescan => Refresh::Reload,
         1 | 2 => Refresh::Reload,
@@ -777,6 +781,8 @@ mod tests {
         assert_eq!(refresh("/v/.atelier/spaces/x.json"), Refresh::Ignore, "our own state");
         assert_eq!(refresh("/v/.git/index"), Refresh::Ignore);
         assert_eq!(refresh("/v/README.md"), Refresh::Ignore);
+        assert_eq!(refresh("/v/repos.yml"), Refresh::Repos, "how each repo's copy is set up");
+        assert_eq!(refresh("/v/boards/repos.yml"), Refresh::Reload, "not there");
         assert_eq!(refresh("/elsewhere/boards/b/x.md"), Refresh::Ignore);
         assert_eq!(refresh("/v"), Refresh::Ignore, "the root itself changing says nothing");
         assert_eq!(refresh_for(root, Path::new("/v/boards/b/x.md"), true), Refresh::Reload, "lost track");

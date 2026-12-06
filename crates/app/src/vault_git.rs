@@ -14,7 +14,7 @@ use atelier_terminal::wakeup::Wakeup;
 use gpui::{Context, Entity, SharedString, Subscription, Task};
 
 use crate::agents_model::AgentsModel;
-use crate::vault_model::{VaultChanged, VaultModel};
+use crate::vault_model::{ReposChanged, VaultChanged, VaultModel};
 
 gpui::actions!(vault_git, [SyncNow]);
 
@@ -40,7 +40,7 @@ pub struct Committer {
     _timer: Option<Task<()>>,
     _fade: Option<Task<()>>,
     _interval: Task<()>,
-    _changes: Subscription,
+    _changes: [Subscription; 2],
 }
 
 impl Committer {
@@ -49,6 +49,7 @@ impl Committer {
     pub fn new(model: Entity<VaultModel>, cx: &mut Context<Self>) -> Committer {
         let (root, agents) = (model.read(cx).root().to_path_buf(), model.read(cx).agents().clone());
         let changes = cx.subscribe(&model, |committer, _, _: &VaultChanged, cx| committer.changed(cx));
+        let repos = cx.subscribe(&model, |committer, _, _: &ReposChanged, cx| committer.changed(cx));
         // Quitting commits what waits, as quitting saves a space: waited for, off the UI thread.
         cx.on_app_quit(|committer, cx| {
             let root = committer.root.clone();
@@ -88,7 +89,7 @@ impl Committer {
             _timer: None,
             _fade: None,
             _interval: interval,
-            _changes: changes,
+            _changes: [changes, repos],
         };
         // At launch: what waited from before is committed, and the vault syncs.
         committer.run(true, cx);
@@ -469,6 +470,17 @@ mod tests {
             "{message}"
         );
         assert_eq!(git(&vault.0, &["status", "--porcelain", "--", "boards"]), "", "nothing left");
+    }
+
+    #[gpui::test]
+    fn a_change_to_repos_yml_is_committed_as_a_board_s_file_is(cx: &mut TestAppContext) {
+        let (vault, _model, _committer) = committed_vault(cx, true);
+        std::fs::write(vault.0.join("repos.yml"), "github.com/me/b:\n").unwrap();
+        pass(cx, SETTLE.as_secs() + 2);
+        assert_eq!(commits(&vault), 2, "versioned, so it reaches your other Macs");
+        let message = git(&vault.0, &["log", "-1", "--format=%B"]);
+        assert!(message.contains("repos.yml"), "{message}");
+        assert_eq!(git(&vault.0, &["status", "--porcelain", "--", "repos.yml"]), "", "nothing left");
     }
 
     #[gpui::test]
