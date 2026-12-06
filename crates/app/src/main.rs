@@ -14,6 +14,7 @@ mod dot;
 mod first_run;
 mod form;
 mod gallery;
+mod images;
 mod keymap;
 mod menu;
 mod move_flow;
@@ -34,7 +35,6 @@ mod space_view;
 mod switcher;
 mod task_file;
 mod task_title;
-mod terminal_images;
 mod terminal_view;
 #[cfg(test)]
 mod test_support;

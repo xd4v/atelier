@@ -1,7 +1,12 @@
-//! Images in a pane as its view draws them (`docs/plans/terminal-images.md`): where each placement
-//! on screen starts, read from its placeholder cells, and the decoded images, kept within a bound.
+//! Images as the app draws them: in a terminal pane (`docs/plans/terminal-images.md`), where each
+//! placement on screen starts, read from its placeholder cells, and the decoded images, kept within
+//! a bound; in the file reader, an image file at its size on this screen, shrunk to fit. Both
+//! decode the same way, off the UI thread.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{ImageFormat, RenderImage, SvgRenderer};
 
 use atelier_terminal::screen::Tile;
 
@@ -31,6 +36,36 @@ pub fn anchors<'a>(rows: impl IntoIterator<Item = (usize, &'a [Tile])>) -> Vec<A
         }
     }
     found
+}
+
+/// The image format `bytes` are, from their first bytes: those GPUI decodes that a file reader
+/// meets (PNG, JPEG, GIF, WebP); `None` for anything else.
+pub fn format_of(bytes: &[u8]) -> Option<ImageFormat> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some(ImageFormat::Png),
+        [0xff, 0xd8, 0xff, ..] => Some(ImageFormat::Jpeg),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some(ImageFormat::Gif),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some(ImageFormat::Webp),
+        _ => None,
+    }
+}
+
+/// The size an image of `pixels` is drawn at in `room`, both in points: its own size on a screen
+/// of `scale` pixels a point, shrunk to fit and never enlarged, its shape kept.
+pub fn fit(pixels: (u32, u32), scale: f32, room: (f32, f32)) -> (f32, f32) {
+    let (width, height) =
+        (pixels.0.max(1) as f32 / scale.max(f32::EPSILON), pixels.1.max(1) as f32 / scale.max(f32::EPSILON));
+    let shrink = (room.0 / width).min(room.1 / height).clamp(0.0, 1.0);
+    (width * shrink, height * shrink)
+}
+
+/// Decodes an image: its pixels, and how many bytes they take. Slow for a large one: call it off
+/// the UI thread.
+pub fn decode(bytes: &[u8], format: ImageFormat, renderer: SvgRenderer) -> Option<(Arc<RenderImage>, usize)> {
+    let data = gpui::Image::from_bytes(format, bytes.to_vec()).to_image_data(renderer).ok()?;
+    let size = data.size(0);
+    let bytes = usize::try_from(size.width.0).unwrap_or(0) * usize::try_from(size.height.0).unwrap_or(0) * 4;
+    Some((data, bytes))
 }
 
 /// An image being decoded, decoded, or that could not be.
@@ -124,6 +159,27 @@ mod tests {
 
     fn tile(column: usize, placement: u32, row: u32) -> Tile {
         Tile { column, placement, row }
+    }
+
+    #[test]
+    fn an_image_file_is_known_by_its_first_bytes() {
+        assert_eq!(format_of(b"\x89PNG\r\n\x1a\n...."), Some(ImageFormat::Png));
+        assert_eq!(format_of(b"\xff\xd8\xff\xe0..JFIF"), Some(ImageFormat::Jpeg));
+        assert_eq!(format_of(b"GIF89a...."), Some(ImageFormat::Gif));
+        assert_eq!(format_of(b"GIF87a...."), Some(ImageFormat::Gif));
+        assert_eq!(format_of(b"RIFF\x10\0\0\0WEBPVP8 "), Some(ImageFormat::Webp));
+        assert_eq!(format_of(b"RIFF\x10\0\0\0WAVEfmt "), None, "a sound");
+        assert_eq!(format_of(b"\x89PN"), None, "cut short");
+        assert_eq!(format_of(b"# a heading"), None);
+    }
+
+    #[test]
+    fn an_image_shows_at_its_size_on_this_screen_shrunk_to_fit_never_enlarged() {
+        assert_eq!(fit((1440, 900), 2.0, (1000.0, 1000.0)), (720.0, 450.0), "a 2x screenshot, at half its pixels");
+        assert_eq!(fit((1440, 900), 1.0, (720.0, 1000.0)), (720.0, 450.0), "too wide: shrunk, its shape kept");
+        assert_eq!(fit((1000, 2000), 1.0, (800.0, 500.0)), (250.0, 500.0), "too tall");
+        assert_eq!(fit((10, 10), 2.0, (800.0, 500.0)), (5.0, 5.0), "small stays small");
+        assert_eq!(fit((10, 10), 1.0, (0.0, 500.0)), (0.0, 0.0), "no room");
     }
 
     #[test]

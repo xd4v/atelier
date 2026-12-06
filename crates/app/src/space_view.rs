@@ -3496,9 +3496,9 @@ mod tests {
     fn a_file_that_is_not_text_is_said_with_finder_offered(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         std::fs::create_dir_all(vault.0.join("work")).unwrap();
-        std::fs::write(vault.0.join("work/logo.png"), b"\x89PNG\r\n\x1a\n\0\0\0").unwrap();
+        std::fs::write(vault.0.join("work/logo.bin"), b"\0\x01\x02 a binary").unwrap();
         let (space, cx) = saved_space(cx, &vault.0, &vault.0);
-        let path = vault.0.join("work/logo.png");
+        let path = vault.0.join("work/logo.bin");
         space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path, None, None, window, cx));
         let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
         for _ in 0..300 {
@@ -3509,6 +3509,72 @@ mod tests {
         }
         assert_eq!(reader.read_with(cx, |reader, _| reader.content().cloned()), Some(crate::reader::Content::NotText));
         assert!(cx.debug_bounds("reader-said").is_some() && cx.debug_bounds("show-in-finder").is_some());
+    }
+
+    /// A 40 x 20 PNG and a 20 x 40 one, as base64.
+    const WIDE: &str = "iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAYAAAD/Rn+7AAAAM0lEQVR4nO3OMQ0AAAjAMOQgEYm4AhVkHDv6N7pyPgs6YNAgHTBokA4YNEgHDBqkAwavLRbbgkpofaoYAAAAAElFTkSuQmCC";
+    const TALL: &str = "iVBORw0KGgoAAAANSUhEUgAAABQAAAAoCAYAAAD+MdrbAAAAKUlEQVR4nO3MMQEAAAQAMHFEFFErQnDu2LvI6vkUQqFQKBQKhUKhUHizRdiCSsPcRSUAAAAASUVORK5CYII=";
+
+    fn png(base64: &str) -> Vec<u8> {
+        atelier_terminal::graphics::base64(base64.as_bytes()).unwrap()
+    }
+
+    #[gpui::test]
+    fn an_image_file_shows_at_its_size_on_this_screen_and_follows_its_file(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        std::fs::create_dir_all(vault.0.join("work")).unwrap();
+        let path = vault.0.join("work/shot.png");
+        std::fs::write(&path, png(WIDE)).unwrap();
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path.clone(), None, None, window, cx));
+        let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
+        let drawn = |cx: &mut VisualTestContext| {
+            (0..300).find_map(|_| {
+                settle_quick(cx);
+                reader.read_with(cx, |reader, _| reader.image_drawn())
+            })
+        };
+        let scale = cx.update(|window, _| window.scale_factor());
+        let wide = drawn(cx).expect("drawn");
+        let body = cx.debug_bounds("reader-image").expect("in the reader's body");
+        assert_eq!(
+            wide.origin,
+            body.origin + point(px(crate::theme::space::S16), px(crate::theme::space::S16)),
+            "top-left, the reader's padding"
+        );
+        assert_eq!(
+            (wide.size.width, wide.size.height),
+            (px(40.0 / scale), px(20.0 / scale)),
+            "its size on this screen"
+        );
+        assert!(cx.debug_bounds("reader-said").is_none());
+        // An agent takes the screenshot again: the tab follows.
+        std::fs::write(&path, png(TALL)).unwrap();
+        let followed = (0..300).any(|_| {
+            settle_quick(cx);
+            reader
+                .read_with(cx, |reader, _| reader.image_drawn())
+                .is_some_and(|tall| tall.size.height > wide.size.height)
+        });
+        assert!(followed, "the new picture, once decoded");
+    }
+
+    #[gpui::test]
+    fn an_image_that_cannot_be_decoded_is_said_with_finder_offered(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        std::fs::create_dir_all(vault.0.join("work")).unwrap();
+        std::fs::write(vault.0.join("work/cut.png"), b"\x89PNG\r\n\x1a\n\0\0\0").unwrap();
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let path = vault.0.join("work/cut.png");
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path, None, None, window, cx));
+        let said = (0..300).any(|_| {
+            settle_quick(cx);
+            cx.debug_bounds("reader-said").is_some()
+        });
+        assert!(said && cx.debug_bounds("show-in-finder").is_some());
+        let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
+        let read_as = reader.read_with(cx, |reader, _| reader.content().cloned());
+        assert!(matches!(read_as, Some(crate::reader::Content::Image(_, gpui::ImageFormat::Png))), "{read_as:?}");
     }
 
     #[gpui::test]

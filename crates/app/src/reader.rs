@@ -3,21 +3,25 @@
 //! an agent changes it. Since tabs (`atelier-tabs`) it is editable: `*` until ⌘S saves it, and
 //! never written over an agent's change unless you say so.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use atelier_core::drafts;
 use atelier_core::watch::Watcher;
 use atelier_terminal::wakeup::Wakeup;
 use gpui::Subscription;
 use gpui::{
-    App, AppContext, Context, Edges, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Render, ShapedLine, SharedString, StatefulInteractiveElement, Styled, Task, TextRun, TextStyle, Window,
-    div, px,
+    App, AppContext, Bounds, Context, Edges, Entity, FocusHandle, Focusable, ImageFormat, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, RenderImage, ShapedLine, SharedString, StatefulInteractiveElement,
+    Styled, Task, TextRun, TextStyle, Window, div, point, px, size,
 };
 use gpui_base::input::{Editor, EditorLineNumberRenderer, EditorState, InputEditorStyle, InputEvent};
 
 use crate::keymap::{Command, shown};
 
+use crate::images::{self, Decoded};
 use crate::pane;
 use crate::theme::{colour, layout, space, terminal, text};
 
@@ -29,7 +33,9 @@ pub const MAX_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Content {
     Text(String),
-    /// Bytes that are not UTF-8 text (an image, a binary).
+    /// An image file (`images::format_of`): shown at its size on this screen, shrunk to fit.
+    Image(Arc<[u8]>, ImageFormat),
+    /// Bytes that are neither text nor an image (a binary).
     NotText,
     TooLarge(u64),
     Gone,
@@ -38,6 +44,9 @@ pub enum Content {
 
 /// Whether bytes are text to show: UTF-8, with no NUL (which no text file holds).
 pub fn classify(bytes: Vec<u8>) -> Content {
+    if let Some(format) = images::format_of(&bytes) {
+        return Content::Image(bytes.into(), format);
+    }
     if bytes.contains(&0) {
         return Content::NotText;
     }
@@ -153,8 +162,15 @@ pub struct ReaderView {
     drafted: bool,
     /// Why the last ⌘S did not save.
     trouble: Option<String>,
+    /// Its image's pixels, decoded off the UI thread, once per read; and which read that was, so a
+    /// decode that finishes after a newer read is dropped.
+    picture: Option<Decoded<Arc<RenderImage>>>,
+    pictures: u64,
+    /// Where its image was last drawn.
+    drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     _edits: Subscription,
     _quit: Subscription,
+    _release: Subscription,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -202,8 +218,13 @@ impl ReaderView {
             closing: false,
             drafted: false,
             trouble: None,
+            picture: None,
+            pictures: 0,
+            drawn: Rc::default(),
             _edits: edits,
             _quit: cx.on_app_quit(|reader, cx| reader.keep_at_quit(cx)),
+            // A reader gone frees its image from every window's atlas.
+            _release: cx.on_release(|reader: &mut ReaderView, cx| reader.set_picture(None, cx)),
             _watcher: None,
             _follow: None,
         };
@@ -271,6 +292,37 @@ impl ReaderView {
             return None;
         };
         Some(said.into_any_element())
+    }
+
+    /// Where its image was last drawn, once decoded.
+    #[cfg(test)]
+    pub fn image_drawn(&self) -> Option<Bounds<Pixels>> {
+        self.drawn.get().filter(|_| matches!(self.picture, Some(Decoded::Ready(_))))
+    }
+
+    /// Decodes an image read off the UI thread; the one shown stays until the new one is ready.
+    fn decode_picture(&mut self, bytes: Arc<[u8]>, format: ImageFormat, cx: &mut Context<Self>) {
+        self.pictures += 1;
+        let (read, renderer) = (self.pictures, cx.svg_renderer());
+        let decoding = cx.background_executor().spawn(async move { images::decode(&bytes, format, renderer) });
+        cx.spawn(async move |reader, cx| {
+            let decoded = decoding.await;
+            let _ = reader.update(cx, |reader, cx| {
+                if reader.pictures == read {
+                    let picture = decoded.map_or(Decoded::Failed, |(image, _)| Decoded::Ready(image));
+                    reader.set_picture(Some(picture), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Shows `picture` in place of the one before, freeing that one from the atlas.
+    fn set_picture(&mut self, picture: Option<Decoded<Arc<RenderImage>>>, cx: &mut App) {
+        if let Some(Decoded::Ready(before)) = std::mem::replace(&mut self.picture, picture) {
+            cx.drop_image(before, None);
+        }
+        self.drawn.set(None);
     }
 
     /// What changed on disk under your edit, if anything did: said in coral.
@@ -484,6 +536,14 @@ impl ReaderView {
                 editor.set_scroll_offset(scroll, cx);
             });
         }
+        match &content {
+            Content::Image(bytes, format) => self.decode_picture(bytes.clone(), *format, cx),
+            _ => {
+                // Any decode still running is for a read before this one.
+                self.pictures += 1;
+                self.set_picture(None, cx);
+            }
+        }
         // Text is yours to edit; what is not text is only said.
         let editable = matches!(content, Content::Text(_));
         self.editor.update(cx, |editor, cx| editor.set_readonly(!editable, cx));
@@ -576,47 +636,84 @@ impl Render for ReaderView {
         // What cannot be shown is said, with Finder to take it from there.
         let said = match &self.content {
             Some(Content::NotText) => Some((format!("{name} is not text"), false, true)),
+            Some(Content::Image(..)) if matches!(self.picture, Some(Decoded::Failed)) => {
+                Some((format!("{name} could not be shown"), false, true))
+            }
             Some(Content::TooLarge(bytes)) => {
                 Some((format!("{name} is too large to read here ({})", megabytes(*bytes)), false, true))
             }
             Some(Content::Gone) => Some((format!("{name} is not there any more"), false, false)),
             Some(Content::Unreadable(why)) => Some((format!("cannot read {name}: {why}"), true, true)),
-            Some(Content::Text(_)) | None => None,
+            Some(Content::Text(_) | Content::Image(..)) | None => None,
         };
-        let body = match said {
-            None => div()
+        let picture = match (&self.content, &self.picture) {
+            (Some(Content::Image(..)), Some(Decoded::Ready(image))) => Some(Some(image.clone())),
+            // Still decoding: nothing yet, rather than the editor.
+            (Some(Content::Image(..)), _) => Some(None),
+            _ => None,
+        };
+        let body = match (said, picture) {
+            (None, Some(image)) => div()
+                .debug_selector(|| "reader-image".into())
                 .flex_1()
                 .min_h_0()
-                .font_family(text::FAMILY)
-                .text_size(px(terminal::TEXT_SIZE))
-                .line_height(px(terminal::ROW_HEIGHT))
-                .text_color(colour::TEXT)
-                .child(Editor::new(&self.editor).with_line_number_renderer(Gutter))
+                .children(image.map(|image| picture_canvas(image, self.drawn.clone())))
                 .into_any_element(),
-            Some((said, failed, finder)) => {
-                let path = self.path.clone();
-                div()
-                    .debug_selector(|| "reader-said".into())
-                    .p(px(space::S16))
-                    .flex()
-                    .gap(px(space::S16))
-                    .text_size(px(text::META))
-                    .text_color(if failed { colour::FAILED } else { colour::TEXT_SECONDARY })
-                    .child(said)
-                    .children(finder.then(|| {
-                        div()
-                            .id("show-in-finder")
-                            .debug_selector(|| "show-in-finder".into())
-                            .cursor_pointer()
-                            .text_color(colour::YOU)
-                            .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path)))
-                            .child("show in Finder")
-                    }))
-                    .into_any_element()
-            }
+            (said, _) => match said {
+                None => div()
+                    .flex_1()
+                    .min_h_0()
+                    .font_family(text::FAMILY)
+                    .text_size(px(terminal::TEXT_SIZE))
+                    .line_height(px(terminal::ROW_HEIGHT))
+                    .text_color(colour::TEXT)
+                    .child(Editor::new(&self.editor).with_line_number_renderer(Gutter))
+                    .into_any_element(),
+                Some((said, failed, finder)) => {
+                    let path = self.path.clone();
+                    div()
+                        .debug_selector(|| "reader-said".into())
+                        .p(px(space::S16))
+                        .flex()
+                        .gap(px(space::S16))
+                        .text_size(px(text::META))
+                        .text_color(if failed { colour::FAILED } else { colour::TEXT_SECONDARY })
+                        .child(said)
+                        .children(finder.then(|| {
+                            div()
+                                .id("show-in-finder")
+                                .debug_selector(|| "show-in-finder".into())
+                                .cursor_pointer()
+                                .text_color(colour::YOU)
+                                .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path)))
+                                .child("show in Finder")
+                        }))
+                        .into_any_element()
+                }
+            },
         };
         div().size_full().flex().flex_col().bg(colour::GROUND).children(header).child(body)
     }
+}
+
+/// An image at its size on this screen, shrunk to fit inside the reader's padding, at its top left;
+/// where it lands is kept in `drawn`.
+fn picture_canvas(image: Arc<RenderImage>, drawn: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let pad = space::S16;
+            let room = (f32::from(bounds.size.width) - 2.0 * pad, f32::from(bounds.size.height) - 2.0 * pad);
+            let pixels = image.size(0);
+            let pixels = (u32::try_from(pixels.width.0).unwrap_or(0), u32::try_from(pixels.height.0).unwrap_or(0));
+            let (width, height) = images::fit(pixels, window.scale_factor(), (room.0.max(0.0), room.1.max(0.0)));
+            let at = Bounds::new(bounds.origin + point(px(pad), px(pad)), size(px(width), px(height)));
+            drawn.set(Some(at));
+            // Its drawing is the atlas's; one that fails leaves the tab blank this frame.
+            let _ = window.paint_image(bounds, at, Default::default(), image, 0, false);
+        },
+    )
+    .size_full()
 }
 
 /// A size as the reader says it: `24 MB`.
@@ -677,7 +774,8 @@ mod tests {
     fn text_is_utf_8_without_nul() {
         assert_eq!(classify(b"fn main() {}\n".to_vec()), Content::Text("fn main() {}\n".into()));
         assert_eq!(classify("caf\u{e9}".as_bytes().to_vec()), Content::Text("caf\u{e9}".into()));
-        assert_eq!(classify(b"\x89PNG\r\n\x1a\n\0\0".to_vec()), Content::NotText);
+        let png = b"\x89PNG\r\n\x1a\n\0\0".to_vec();
+        assert_eq!(classify(png.clone()), Content::Image(png.into(), ImageFormat::Png), "an image, to be shown");
         assert_eq!(classify(b"text\0with a nul".to_vec()), Content::NotText);
         assert_eq!(classify(vec![0xff, 0xfe, b'a']), Content::NotText, "not UTF-8");
         assert_eq!(classify(Vec::new()), Content::Text(String::new()), "an empty file is text");

@@ -29,9 +29,9 @@ use gpui::{
 use gpui_base::input::{Input, InputEvent, InputState};
 
 use crate::dot::{DotState, dot};
+use crate::images::{self, Cache, Decoded};
 use crate::shell::ShellStart;
 use crate::socket_server::AppSocket;
-use crate::terminal_images::{self, Cache, Decoded};
 use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, terminal, text};
 use atelier_core::agents::{self, Agent, Running};
@@ -1007,7 +1007,7 @@ impl TerminalView {
         self.images_shown.clear();
         let Ok(session) = &self.session else { return };
         let rows = self.rows.iter().enumerate().map(|(line, row)| (line, row.tiles.as_slice()));
-        for anchor in terminal_images::anchors(rows) {
+        for anchor in images::anchors(rows) {
             // A placement or image no longer kept draws nothing; its cells are blank.
             let Some(placed) = session.placed(anchor.placement) else { continue };
             let key = placed.image.key;
@@ -1428,13 +1428,8 @@ fn image_note(text_size: f32, window: &mut Window) -> ShapedLine {
 /// freed from the atlas.
 fn decode(key: u64, png: Arc<[u8]>, cx: &mut Context<TerminalView>) {
     let renderer = cx.svg_renderer();
-    let decoding = cx.background_executor().spawn(async move {
-        let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png.to_vec());
-        let data = image.to_image_data(renderer).ok()?;
-        let size = data.size(0);
-        let bytes = usize::try_from(size.width.0).unwrap_or(0) * usize::try_from(size.height.0).unwrap_or(0) * 4;
-        Some((data, bytes))
-    });
+    let decoding =
+        cx.background_executor().spawn(async move { images::decode(&png, gpui::ImageFormat::Png, renderer) });
     cx.spawn(async move |view, cx| {
         let decoded = decoding.await;
         let _ = view.update(cx, |view, cx| {
