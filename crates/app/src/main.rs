@@ -152,7 +152,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         ShowDiff => Box::new(space_view::ShowDiff),
         SendSelection => Box::new(diff_pane::SendSelection),
         SendOutput => Box::new(check_pane::SendOutput),
-        MoveOn => Box::new(workspace::MoveOn),
+        RetryMove => Box::new(workspace::RetryMove),
         GoTo => Box::new(workspace::GoTo),
         Vault1 => Box::new(workspace::SwitchVault1),
         Vault2 => Box::new(workspace::SwitchVault2),

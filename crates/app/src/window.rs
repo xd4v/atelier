@@ -198,11 +198,6 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         let stopped = here.clone().filter(|_| in_space).and_then(|task| stopped_elements(&workspace, &task, cx));
         let noted = noted.filter(|_| stopped.is_none());
         let (stopped_said, stopped_actions) = stopped.unzip();
-        let move_on = here.clone().filter(|_| in_space).and_then(|task| {
-            let workspace = workspace.read(cx);
-            let free = !workspace.is_moving(&task) && workspace.stopped(&task).is_none();
-            workspace.next_column(&task, cx).filter(|_| free).map(|(_, to)| move_on_element(&to))
-        });
         div()
             .flex_1()
             .flex()
@@ -232,7 +227,6 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .children(code_lines)
                     .children(synced)
                     .children(noted)
-                    .children(move_on)
                     .children(stopped_actions),
             )
             .into_any_element()
@@ -319,7 +313,7 @@ fn stopped_elements(
                 .hover(|link| link.text_color(colour::YOU_HOVER))
                 .on_click(move |_, window, cx| to_retry.update(cx, |w, cx| w.retry_move(&retry, window, cx)))
                 .child("retry")
-                .child(crate::chrome::key_hint(crate::keymap::shown(crate::keymap::Command::MoveOn))),
+                .child(crate::chrome::key_hint(crate::keymap::shown(crate::keymap::Command::RetryMove))),
         )
         .children(moving.from.is_some().then(|| {
             div()
@@ -333,23 +327,6 @@ fn stopped_elements(
         }))
         .into_any_element();
     Some((said, actions))
-}
-
-/// `move to done ⌘↵`, at the status bar's right in a space: its task to the next column.
-fn move_on_element(to: &str) -> gpui::AnyElement {
-    div()
-        .id("move-on")
-        .debug_selector(|| "move-on".into())
-        .flex()
-        .items_center()
-        .gap(px(layout::STATUS_NOTE_GAP))
-        .cursor_pointer()
-        .text_color(colour::YOU)
-        .hover(|link| link.text_color(colour::YOU_HOVER))
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::MoveOn), cx))
-        .child(format!("move to {to}"))
-        .child(crate::chrome::key_hint(crate::keymap::shown(crate::keymap::Command::MoveOn)))
-        .into_any_element()
 }
 
 /// What the last delete came to, at the status bar's right (`atelier-task-delete-failed`): done, in
@@ -923,23 +900,15 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_space_s_footer_says_where_its_task_moves_on_and_the_last_column_none(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(&[
-            ("boards/alpha/old.md", "---\nstatus: review\n---\n# Old\n"),
-            ("boards/alpha/shipped.md", "---\nstatus: done\n---\n# Shipped\n"),
-        ]);
+    fn a_space_s_footer_offers_no_move_to_the_next_column(cx: &mut TestAppContext) {
+        // David, 6 December 2026: the agent sets the status; a drag or the file, when you want to.
+        let vault = TempDir::vault(&[("boards/alpha/old.md", "---\nstatus: review\n---\n# Old\n")]);
         let cx = open(cx, &vault);
         let workspace = shown_workspace(cx);
-        let go = |cx: &mut VisualTestContext, id: &str| {
-            let task = TaskId::parse(id).unwrap();
-            workspace.update_in(cx, |w, window, cx| w.open_task(&task, window, cx));
-            redraw(cx);
-        };
-        assert!(bounds(cx, "move-on").is_none(), "on a board, none");
-        go(cx, "old");
-        assert!(bounds(cx, "move-on").is_some(), "move to done");
-        go(cx, "shipped");
-        assert!(bounds(cx, "move-on").is_none(), "done is the last");
+        let task = TaskId::parse("old").unwrap();
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task, window, cx));
+        redraw(cx);
+        assert!(bounds(cx, "move-on").is_none(), "no move to done");
     }
 
     #[gpui::test]
@@ -965,7 +934,6 @@ mod tests {
         });
         assert!(stopped, "not moved to done: exit 3 failed");
         assert!(bounds(cx, "move-retry").is_some() && bounds(cx, "move-anyway").is_some());
-        assert!(bounds(cx, "move-on").is_none(), "retry instead");
     }
 
     #[gpui::test]

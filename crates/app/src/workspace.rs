@@ -57,7 +57,7 @@ actions!(
         NewTask,
         NewBoard,
         NextWaiting,
-        MoveOn,
+        RetryMove,
         PreviousBoard,
         NextBoard,
         OpenBoard1,
@@ -749,7 +749,7 @@ impl Workspace {
         }
     }
 
-    /// Moves a task to `to` from here (⌘↵, a drag, the menu, ⌥← →): written once the column's hooks
+    /// Moves a task to `to` from here (a drag, the menu, ⌥← →): written once the column's hooks
     /// ran, each asked about until trusted; one a hook stops stays where it is.
     pub fn move_task(&mut self, task: &TaskId, to: &str, window: &mut Window, cx: &mut Context<Self>) {
         let vault = self.model.read(cx).vault();
@@ -762,14 +762,11 @@ impl Workspace {
         self.start_move(task, to, Some(from), window, cx);
     }
 
-    /// ⌘↵: the task on screen moves to its next column; one a hook stopped is retried.
-    fn move_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// ⌘↵: the move of the task on screen a hook stopped is retried.
+    fn retry_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = self.current().task().cloned() else { return };
         if self.stopped.contains_key(&task) {
-            return self.retry_move(&task, window, cx);
-        }
-        if let Some((_, to)) = self.next_column(&task, cx) {
-            self.move_task(&task, &to, window, cx);
+            self.retry_move(&task, window, cx);
         }
     }
 
@@ -819,16 +816,8 @@ impl Workspace {
         space.update(cx, |space, cx| space.show_check(title, output, ended, message, window, cx));
     }
 
-    /// The column a task is in, and the one after it, where ⌘↵ moves it; none from the last.
-    pub fn next_column(&self, task: &TaskId, cx: &App) -> Option<(String, String)> {
-        let vault = self.model.read(cx).vault();
-        let (board, summary) = vault.find(task).ok()?;
-        let from = board.column_of(summary);
-        let to = atelier_core::moving::next_column(&board.config().columns, from)?;
-        Some((from.to_string(), to.to_string()))
-    }
-
     /// Whether a task's move is under way: its hooks prepared, asked about or running.
+    #[cfg(test)]
     pub fn is_moving(&self, task: &TaskId) -> bool {
         self.moves.contains_key(task)
     }
@@ -1960,7 +1949,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
             .on_action(cx.listener(|w, _: &NewBoard, window, cx| w.new_board(window, cx)))
             .on_action(cx.listener(|w, _: &NextWaiting, window, cx| w.next_waiting(window, cx)))
-            .on_action(cx.listener(|w, _: &MoveOn, window, cx| w.move_on(window, cx)))
+            .on_action(cx.listener(|w, _: &RetryMove, window, cx| w.retry_here(window, cx)))
             .on_action(cx.listener(|w, _: &PreviousBoard, window, cx| w.open_beside(false, window, cx)))
             .on_action(cx.listener(|w, _: &NextBoard, window, cx| w.open_beside(true, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard1, window, cx| w.open_nth(0, window, cx)))
@@ -3024,6 +3013,11 @@ mod tests {
         workspace.read_with(cx, |w, cx| w.confirming().map(|view| view.read(cx).asking()))
     }
 
+    /// You move `fix-auth` to `to`, here (a drag, the task menu, ⌥← →).
+    fn you_move(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, to: &str) {
+        workspace.update_in(cx, |w, window, cx| w.move_task(&task("fix-auth"), to, window, cx));
+    }
+
     #[gpui::test]
     fn a_task_landing_anywhere_runs_its_column_s_hooks_each_asked_until_trusted(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[
@@ -3111,7 +3105,7 @@ mod tests {
             w.model.read(cx).vault().find(&task("fix-auth")).is_ok_and(|(_, t)| t.status.as_deref() == Some("todo"))
                 && !w.is_moving(&task("fix-auth"))
         })));
-        cx.simulate_keystrokes("cmd-enter");
+        you_move(&workspace, cx, "done");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         assert!(confirm_has_keys(cx), "your move");
     }
@@ -3128,7 +3122,7 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
         // You move it on: doing's hook asks first.
-        cx.simulate_keystrokes("cmd-enter");
+        you_move(&workspace, cx, "doing");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         // Meanwhile its agent moves it to review.
         std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
@@ -3165,7 +3159,7 @@ mod tests {
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
         let idle = |cx: &mut VisualTestContext| !workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")));
         // Yours to doing, its hook running; its agent moves it there too: one move, one run.
-        cx.simulate_keystrokes("cmd-enter");
+        you_move(&workspace, cx, "doing");
         assert!(until(cx, &|cx| !idle(cx)));
         std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
         assert!(until(cx, &idle));
@@ -3176,7 +3170,7 @@ mod tests {
             && workspace.read_with(cx, |w, cx| {
                 w.model.read(cx).vault().find(&task("fix-auth")).is_ok_and(|(_, t)| t.status.as_deref() == Some("todo"))
             })));
-        cx.simulate_keystrokes("cmd-enter");
+        you_move(&workspace, cx, "doing");
         assert!(until(cx, &|cx| !idle(cx)));
         std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
         let review = "1 of 1 \u{b7} touch $ATELIER_VAULT/ran-review";
@@ -3192,7 +3186,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn command_return_moves_a_task_on_once_its_hooks_ran_and_cancel_keeps_it(cx: &mut TestAppContext) {
+    fn your_move_runs_its_hooks_first_and_cancel_keeps_it(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
@@ -3203,7 +3197,7 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
         let status = |vault: &TempDir| read(vault, "boards/b/fix-auth.md").contains("status: done");
-        cx.simulate_keystrokes("cmd-enter");
+        you_move(&workspace, cx, "done");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         assert_eq!(asked(&workspace, cx).as_deref(), Some("1 of 2 \u{b7} tests"));
         assert!(!status(&vault), "not moved before its hooks");
@@ -3216,7 +3210,7 @@ mod tests {
         assert!(vault.0.join("ran-tests").exists() && !vault.0.join("ran-push").exists());
         assert!(!status(&vault), "cancelled: it stays");
         // Again, the first trusted on the way: the second asked, then moved.
-        cx.simulate_keystrokes("cmd-enter");
+        you_move(&workspace, cx, "done");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         click_on(cx, "hook-confirm-trust");
         cx.simulate_keystrokes("cmd-enter");
@@ -3233,7 +3227,7 @@ mod tests {
                 w.model.read(cx).vault().find(&task("fix-auth")).is_ok_and(|(b, t)| b.column_of(t) == "doing")
             })
         }));
-        cx.simulate_keystrokes("cmd-enter");
+        you_move(&workspace, cx, "done");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         assert_eq!(asked(&workspace, cx).as_deref(), Some("2 of 2 \u{b7} touch $ATELIER_VAULT/ran-push"));
     }
@@ -3266,7 +3260,7 @@ mod tests {
     fn a_failed_hook_keeps_the_task_and_opens_its_output_and_retry_goes_on_from_it(cx: &mut TestAppContext) {
         let (vault, workspace, cx) = failing_move(cx);
         let in_done = |vault: &TempDir| read(vault, "boards/b/fix-auth.md").contains("status: done");
-        cx.simulate_keystrokes("cmd-enter");
+        you_move(&workspace, cx, "done");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
         assert!(!in_done(&vault) && !vault.0.join("third-ran").exists(), "it stays, the rest not run");
         let lines = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
@@ -3283,7 +3277,7 @@ mod tests {
         let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
         let output = space.read_with(cx, |space, cx| space.check_output(cx));
         assert!(output.is_some_and(|output| output.contains("broke")), "its output, as a tab");
-        // Fixed, then ⌘↵: retried from the hook that failed, not the first.
+        // Fixed, then ⌘↵, retry: from the hook that failed, not the first.
         std::fs::write(vault.0.join("fixed"), "").unwrap();
         cx.simulate_keystrokes("cmd-enter");
         assert!(until(cx, &|_| in_done(&vault)), "moved, once its hooks ran");
@@ -3299,7 +3293,7 @@ mod tests {
     #[gpui::test]
     fn a_task_moved_on_otherwise_lets_its_stopped_move_and_its_output_go(cx: &mut TestAppContext) {
         let (vault, workspace, cx) = failing_move(cx);
-        cx.simulate_keystrokes("cmd-enter");
+        you_move(&workspace, cx, "done");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
         let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
         assert!(space.read_with(cx, |space, cx| space.check_output(cx)).is_some());
@@ -3311,7 +3305,7 @@ mod tests {
     #[gpui::test]
     fn move_anyway_writes_the_move_and_runs_nothing_more(cx: &mut TestAppContext) {
         let (vault, workspace, cx) = failing_move(cx);
-        cx.simulate_keystrokes("cmd-enter");
+        you_move(&workspace, cx, "done");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
         workspace.update_in(cx, |w, window, cx| w.move_anyway(&task("fix-auth"), window, cx));
         assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: done")));
@@ -3338,7 +3332,7 @@ mod tests {
             let now = std::time::SystemTime::now();
             agents.report_with(&task("fix-auth"), PaneId(0), Report::Working, claude, now, cx).unwrap();
         });
-        cx.simulate_keystrokes("cmd-enter");
+        you_move(&workspace, cx, "done");
         assert!(until(cx, &|cx| cx.debug_bounds("check-send").is_some()), "send to the agent, at its foot");
         click_on(cx, "check-send");
         space.update_in(cx, |space, window, cx| space.focus_pane_at(PaneId(0), window, cx));
@@ -3383,11 +3377,23 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_column_without_hooks_is_moved_into_at_once(cx: &mut TestAppContext) {
+    fn command_return_in_a_space_moves_nothing(cx: &mut TestAppContext) {
+        // David, 6 December 2026: the agent sets the status; a drag or the file, when you want to.
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n")]);
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
         cx.simulate_keystrokes("cmd-enter");
+        settle(cx);
+        assert!(!workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth"))));
+        assert!(read(&vault, "boards/b/fix-auth.md").contains("status: todo"), "where it was");
+    }
+
+    #[gpui::test]
+    fn a_column_without_hooks_is_moved_into_at_once(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n")]);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
+        you_move(&workspace, cx, "in-progress");
         assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: in-progress")));
         assert_eq!(asked(&workspace, cx), None);
     }

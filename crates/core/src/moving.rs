@@ -17,15 +17,6 @@ pub fn stopped_by(hook: &Hook, ran: Option<Vec<Ran>>) -> Option<Ran> {
     }
 }
 
-/// The column after `current` in `columns`: where ⌘↵ moves a task; none from the last.
-pub fn next_column<'a>(columns: &'a [String], current: &str) -> Option<&'a str> {
-    if current == crate::vault::NO_STATUS {
-        return columns.first().map(String::as_str);
-    }
-    let at = columns.iter().position(|column| column == current)?;
-    columns.get(at + 1).map(String::as_str)
-}
-
 /// What stopped a move, as said: the hook and how (`cargo test failed`), and where it was
 /// among several repos (`cargo test failed in api`).
 pub fn failed_words(title: &str, ran: &Ran) -> String {
@@ -90,15 +81,6 @@ mod tests {
             assert!(matches!(said.outcome, Outcome::NotStarted(_)));
             assert_eq!(said.step.command, "cargo test");
         }
-    }
-
-    #[test]
-    fn a_task_moves_on_to_the_next_column_and_not_past_the_last() {
-        let columns = ["todo", "doing", "review", "done"].map(String::from);
-        assert_eq!(next_column(&columns, "review"), Some("done"));
-        assert_eq!(next_column(&columns, "todo"), Some("doing"));
-        assert_eq!(next_column(&columns, "done"), None, "done is the last");
-        assert_eq!(next_column(&columns, crate::vault::NO_STATUS), Some("todo"), "out of no status: the first");
     }
 
     #[test]

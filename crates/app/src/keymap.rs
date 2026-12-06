@@ -99,7 +99,7 @@ pub enum Command {
     ShowDiff,
     SendSelection,
     SendOutput,
-    MoveOn,
+    RetryMove,
     GoTo,
     ShowCommands,
     SearchVault,
@@ -295,7 +295,7 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::ShowDiff, "cmd-shift-g", Scope::Space),
     bind(Command::ShowTaskFile, "cmd-shift-e", Scope::Space),
     bind(Command::TogglePreview, "cmd-e", Scope::TaskFile),
-    bind(Command::MoveOn, "cmd-enter", Scope::Space),
+    bind(Command::RetryMove, "cmd-enter", Scope::Space),
     bind(Command::SendSelection, "cmd-l", Scope::Diff),
     bind(Command::SendOutput, "cmd-l", Scope::Check),
     // Go to and commands, and their keys while open.
@@ -407,7 +407,7 @@ pub const ROWS: &[Row] = {
         row(Tasks, "New board", &[NewBoard]),
         row(Tasks, "Move task left", &[MoveTaskLeft]),
         row(Tasks, "Move task right", &[MoveTaskRight]),
-        row(Tasks, "Move to next status", &[MoveOn]),
+        row(Tasks, "Retry a move a hook stopped", &[RetryMove]),
         row(Tasks, "Diff", &[ShowDiff]),
         row(Tasks, "Send selection to agent", &[SendSelection]),
         row(Tasks, "Send a hook\u{2019}s output to agent", &[SendOutput]),
@@ -625,7 +625,7 @@ impl Command {
             TogglePreview => "Edit or preview",
             SendSelection => "Send selection to agent",
             SendOutput => "Send output to agent",
-            MoveOn => "Move to next status",
+            RetryMove => "Retry a move a hook stopped",
             _ => return None,
         })
     }
@@ -969,7 +969,7 @@ mod tests {
             (TogglePreview, "cmd-e", Scope::TaskFile),
             (SendSelection, "cmd-l", Scope::Diff),
             (SendOutput, "cmd-l", Scope::Check),
-            (MoveOn, "cmd-enter", Scope::Space),
+            (RetryMove, "cmd-enter", Scope::Space),
             // Go to and commands (§6), and the palette's own keys.
             (GoTo, "cmd-p", Scope::App),
             (Vault1, "ctrl-cmd-1", Scope::App),
