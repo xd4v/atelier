@@ -148,12 +148,6 @@ pub fn columns(
 /// (`Checks::card_words`).
 pub type CheckWords<'a> = dyn Fn(&TaskId, &str) -> Option<(String, bool)> + 'a;
 
-/// Whether a task in `column` waits for your review: an agent that finished it there says so away
-/// from the window (§7).
-pub fn in_review(column: &str) -> bool {
-    column == "review"
-}
-
 /// A task's dot, wherever it shows (its row, go to): its agents' while any shows; else coral while
 /// a check failed in its column; else quiet, done in the last column.
 pub fn state(lit: Option<Lit>, check_failed: bool, in_last_column: bool) -> RowState {
@@ -257,7 +251,6 @@ mod tests {
         assert_eq!(untitled.title, "untitled", "no heading: the id");
         assert_eq!(untitled.state, RowState::Idle, "in review, its dot is its agents', as any task's");
         assert_eq!(untitled.meta, "untitled \u{b7} 2d ago");
-        assert!(in_review("review") && !in_review("todo"));
         assert_eq!(row(3).state, RowState::Done, "the last column");
         assert_eq!(row(3).meta, "shipped \u{b7} done 3d ago", "done, and when (`atelier-board`)");
     }

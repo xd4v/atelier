@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::agents::{Agents, Harness, Report};
-use crate::board_view;
 use crate::space::PaneId;
 use crate::task::TaskId;
 use crate::vault::Vault;
@@ -21,8 +20,6 @@ pub enum Kind {
     Permission,
     /// An agent asks you something.
     Question,
-    /// An agent finished the task and put it in review.
-    Review,
     /// An agent's turn is over elsewhere: yours to look (David, 4 December 2026).
     Finished,
 }
@@ -32,7 +29,6 @@ pub enum Kind {
 pub enum Action {
     OpenTask,
     Answer,
-    Review,
 }
 
 impl Action {
@@ -41,7 +37,6 @@ impl Action {
         match self {
             Action::OpenTask => "open-task",
             Action::Answer => "answer",
-            Action::Review => "review",
         }
     }
 
@@ -49,7 +44,6 @@ impl Action {
         match self {
             Action::OpenTask => "Open task",
             Action::Answer => "Answer",
-            Action::Review => "Review",
         }
     }
 }
@@ -75,14 +69,13 @@ impl Banner {
         match self.kind {
             Kind::Permission | Kind::Finished => Action::OpenTask,
             Kind::Question => Action::Answer,
-            Kind::Review => Action::Review,
         }
     }
 }
 
 /// What waits on you in `vault`, one banner per task, its most urgent: an agent asking
-/// permission, then a question, then a task an agent finished into review, then an
-/// agent's turn over elsewhere; of these last two, only what you have not seen yet. Working, seen
+/// permission, then a question, then an agent's turn over that you have not seen yet, in any
+/// column (David, 6 December 2026: "Ready for review" was only another flavour of it). Working, seen
 /// or idle never notify. `card` says a task's code (`+184 −22`).
 pub fn banners(vault: &Vault, agents: &Agents, card: impl Fn(&TaskId) -> Option<String>) -> Vec<Banner> {
     let mut banners: BTreeMap<TaskId, Banner> = BTreeMap::new();
@@ -93,12 +86,9 @@ pub fn banners(vault: &Vault, agents: &Agents, card: impl Fn(&TaskId) -> Option<
             banners.insert(banner.task.clone(), banner);
         }
     };
-    let found = |task: &TaskId| {
-        let (board, summary) = vault.find(task).ok()?;
-        Some((format!("{} \u{b7} {task}", board.name()), board.column_of(summary).to_string()))
-    };
+    let found = |task: &TaskId| vault.find(task).ok().map(|(board, _)| format!("{} \u{b7} {task}", board.name()));
     for (task, pane, agent) in agents.each() {
-        let Some((place, column)) = found(task) else { continue };
+        let Some(place) = found(task) else { continue };
         let who = who(agent.harness.as_deref());
         let (kind, title, body) = match agent.report {
             Report::NeedsYou if agent.asks_permission() => {
@@ -109,11 +99,6 @@ pub fn banners(vault: &Vault, agents: &Agents, card: impl Fn(&TaskId) -> Option<
             Report::NeedsYou => {
                 let body = agent.message.clone().unwrap_or_else(|| "it waits on you".into());
                 (Kind::Question, format!("{who} has a question"), body)
-            }
-            Report::Done if !agent.seen && board_view::in_review(&column) => {
-                let finished = format!("{who} finished");
-                let body = card(task).map_or(finished.clone(), |code| format!("{finished} \u{b7} {code}"));
-                (Kind::Review, "Ready for review".into(), body)
             }
             Report::Done if !agent.seen => {
                 let over = "its turn is over".to_string();
@@ -281,17 +266,17 @@ mod tests {
                 ),
                 (
                     "pane-layout",
-                    "Ready for review",
+                    "Claude Code finished",
                     "monom-core \u{b7} pane-layout",
-                    "Claude Code finished \u{b7} +184 \u{2212}22"
+                    "its turn is over \u{b7} +184 \u{2212}22"
                 ),
                 ("shortcuts", "Codex finished", "monom-core \u{b7} shortcuts", "its turn is over"),
                 ("task-store", "pi has a question", "monom-core \u{b7} task-store", "SQLite, or keep JSON files?"),
             ],
-            "finished into review, ready for it; finished and seen says nothing"
+            "a turn over is one, in review as anywhere; finished and seen says nothing"
         );
         let actions: Vec<_> = banners.iter().map(Banner::action).collect();
-        assert_eq!(actions, [Action::OpenTask, Action::Review, Action::OpenTask, Action::Answer]);
+        assert_eq!(actions, [Action::OpenTask, Action::OpenTask, Action::OpenTask, Action::Answer]);
         assert_eq!((banners[0].pane, banners[0].since), (Some(PaneId(1)), at(2)), "where it waits, since when");
     }
 

@@ -1521,7 +1521,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_card_draws_a_failed_check_in_coral_and_in_review_what_its_agent_did(cx: &mut TestAppContext) {
+    fn a_card_draws_a_failed_check_in_coral_never_what_its_agent_wrote(cx: &mut TestAppContext) {
         use atelier_core::checks::Checks;
         let vault = TempDir::vault(FILES);
         std::fs::write(
