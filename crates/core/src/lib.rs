@@ -48,6 +48,7 @@ pub mod state;
 pub mod sync;
 pub mod task;
 pub mod task_folder;
+pub mod template;
 pub mod vault;
 #[cfg(feature = "watch")]
 pub mod watch;

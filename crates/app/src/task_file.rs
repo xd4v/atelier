@@ -43,7 +43,7 @@ pub enum Tone {
 }
 
 /// The file's tones, line by line, as byte ranges covering all of it: the frontmatter and a line
-/// that is a comment alone (the template's `<!-- the agent rewrites this when it stops -->`) are
+/// that is a comment alone (a template's hint to the agent) are
 /// quiet, headings and body are text, as `atelier-space` draws them.
 pub fn tones(text: &str) -> Vec<(Range<usize>, Tone)> {
     let mut tones: Vec<(Range<usize>, Tone)> = Vec::new();

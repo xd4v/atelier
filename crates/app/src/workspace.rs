@@ -2051,6 +2051,28 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_new_task_starts_as_the_vault_s_template_its_spec_where_the_template_says(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        vault.write("template.md", "# {title}\n\n## Context\n{spec}\n\n## Summary\n<!-- before review -->\n");
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_input("Undo moves");
+        let said = (0..300).any(|_| {
+            settle(cx);
+            field_text(&workspace, cx, "spec-where") == " \u{b7} goes under ## Context in undo-moves.md"
+        });
+        assert!(said, "{}", field_text(&workspace, cx, "spec-where"));
+        cx.simulate_keystrokes("tab tab tab tab");
+        cx.simulate_input("Moves undo.");
+        cx.simulate_keystrokes("cmd-enter");
+        let written = written_task(&vault, "undo-moves", cx);
+        assert!(
+            written.ends_with("# Undo moves\n\n## Context\nMoves undo.\n\n## Summary\n<!-- before review -->\n"),
+            "{written}"
+        );
+    }
+
+    #[gpui::test]
     fn create_and_open_opens_its_space_on_a_shell_that_types_nothing(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);

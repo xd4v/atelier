@@ -70,9 +70,6 @@ impl fmt::Display for FileError {
 
 impl std::error::Error for FileError {}
 
-/// What a new task's `## Implementation` holds until its agent writes it.
-pub const IMPLEMENTATION_HINT: &str = "<!-- the agent rewrites this when it stops -->";
-
 /// Whether `line` is a comment alone (`<!-- … -->`, the template's hint): no text of the task, so
 /// drawn quiet and never found by search. One inside a line is the line's.
 pub fn lone_comment(line: &str) -> bool {
@@ -89,21 +86,24 @@ impl Task {
         Task { raw: raw.to_string(), frontmatter, body }
     }
 
-    /// The contents of a new task file: its status and creation date, its title, its spec, then
-    /// the sections its agent writes: `## Implementation`, rewritten each time it stops, and
-    /// `## Open questions`, for you (decisions.md §3).
-    pub fn template(title: &str, status: &str, created: &str, spec: &str) -> Result<String, EditError> {
+    /// The contents of a new task file: its status and creation date, then `template` with its
+    /// title and spec (`crate::template`, decisions.md §3).
+    pub fn template(template: &str, title: &str, status: &str, created: &str, spec: &str) -> Result<String, EditError> {
         let title = folded(title, "a title")?;
-        let status = Value::Text(one_line(status, "a status")?.to_string()).to_inline();
+        let status = one_line(status, "a status")?.to_string();
         if !is_date(created) {
             return Err(EditError::Invalid(format!("`{created}` is not a date: use YYYY-MM-DD")));
         }
-        let spec = spec.trim_end();
-        let spec = if spec.is_empty() { String::new() } else { format!("{spec}\n") };
-        Ok(format!(
-            "---\nstatus: {status}\ncreated: {created}\n---\n\n# {title}\n\n## Spec\n{spec}\n\
-             ## Implementation\n{IMPLEMENTATION_HINT}\n\n## Open questions\n"
-        ))
+        let body = crate::template::body(template, &title, spec);
+        let mut task = Task::from_raw(&body);
+        // Its own frontmatter (default tags, ...) kept, the status and date set in it; else theirs.
+        if task.frontmatter.closing.is_none() {
+            let status = Value::Text(status).to_inline();
+            return Ok(format!("---\nstatus: {status}\ncreated: {created}\n---\n\n{body}"));
+        }
+        task.set_field("status", Value::Text(status))?;
+        task.set_field("created", Value::Text(created.to_string()))?;
+        Ok(task.to_raw().to_string())
     }
 
     pub fn load(path: &Path) -> Result<Task, FileError> {
@@ -374,11 +374,19 @@ Requirements.
 
     #[test]
     fn a_template_reads_back_as_what_was_asked() {
-        let raw = Task::template("  Undo for\ntask moves ", "todo", "2026-12-02", "Moves can be undone.\n").unwrap();
+        let raw = Task::template(
+            crate::template::DEFAULT,
+            "  Undo for\ntask moves ",
+            "todo",
+            "2026-12-02",
+            "Moves can be undone.\n",
+        )
+        .unwrap();
         assert_eq!(
             raw,
             "---\nstatus: todo\ncreated: 2026-12-02\n---\n\n# Undo for task moves\n\n## Spec\nMoves can be undone.\n\n\
-             ## Implementation\n<!-- the agent rewrites this when it stops -->\n\n## Open questions\n"
+             ## Implementation\n<!-- the agent's summary of the work, rewritten when it moves the task to review -->\n\n\
+             ## Open questions\n"
         );
         let task = Task::from_raw(&raw);
         assert_eq!(
@@ -386,14 +394,17 @@ Requirements.
             (Some("Undo for task moves"), Some("todo"), Some("2026-12-02"))
         );
 
-        let bare = Task::template("T", "no", "2026-12-02", "").unwrap();
+        let bare = Task::template(crate::template::DEFAULT, "T", "no", "2026-12-02", "").unwrap();
         assert!(
             bare.starts_with("---\nstatus: \"no\"\ncreated: 2026-12-02\n---\n\n# T\n\n## Spec\n\n## Implementation\n"),
             "{bare}"
         );
         assert!(!bare.contains("## Decisions"), "Decisions is yours to add to your own template");
-        assert!(Task::template(" ", "todo", "2026-12-02", "").is_err());
-        assert!(Task::template("T", "todo", "02/12/2026", "").is_err());
+        assert!(Task::template(crate::template::DEFAULT, " ", "todo", "2026-12-02", "").is_err());
+        assert!(Task::template(crate::template::DEFAULT, "T", "todo", "02/12/2026", "").is_err());
+        // A template's own frontmatter is kept, its status and date set in it.
+        let tagged = Task::template("---\ntags: [ux]\n---\n\n# {title}\n", "T", "todo", "2026-12-02", "").unwrap();
+        assert_eq!(tagged, "---\ntags: [ux]\nstatus: todo\ncreated: 2026-12-02\n---\n\n# T\n");
     }
 
     #[test]
@@ -469,9 +480,9 @@ Requirements.
     #[test]
     fn a_task_is_created_on_a_real_calendar_day() {
         for date in ["2 Dec", "2026-13-01", "2026-12-32", "2026-00-10", "2026-02-29"] {
-            assert!(Task::template("T", "todo", date, "").is_err(), "{date}");
+            assert!(Task::template(crate::template::DEFAULT, "T", "todo", date, "").is_err(), "{date}");
         }
-        assert!(Task::template("T", "todo", "2028-02-29", "").is_ok(), "a leap day");
+        assert!(Task::template(crate::template::DEFAULT, "T", "todo", "2028-02-29", "").is_ok(), "a leap day");
     }
 
     #[test]

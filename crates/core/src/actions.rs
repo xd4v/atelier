@@ -109,7 +109,11 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
         Action::TaskList { board, status } => output::tasks(&vault, board.as_deref(), status.as_deref(), json)
             .ok_or_else(|| format!("no board `{}` in this vault", board.unwrap_or_default()))?,
         Action::TaskNew { title, board, status, id, spec } => {
+            let template = crate::template::load(root)
+                .map_err(|e| format!("{} could not be read: {e}", crate::template::FILE))?
+                .unwrap_or_else(|| crate::template::DEFAULT.to_string());
             let new = NewTask {
+                template: &template,
                 board: &board,
                 title: &title,
                 status: status.as_deref(),

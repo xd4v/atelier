@@ -66,15 +66,17 @@ created: 2026-12-01
 Requirements and acceptance criteria, written by you.
 
 ## Implementation
-Rewritten by the agent each time it stops: what the work is now, not a log of it (git keeps
-the earlier versions). It ends with a "Read in this order" list of files.
+The agent's summary of the work, rewritten when it moves the task to review: what the work is
+now, not a log of it (git keeps the earlier versions).
 
 ## Open questions
 From the agent to you; optional.
 ```
 
+- **A new task starts as the vault's template** (David, 6 December 2026): `template.md` beside `boards/`, shared with the vault, yours to refine; the default above when there is none. Its `{title}` and `{spec}` are filled in (one without them gets the title as its heading and the spec under it); a frontmatter of its own (default tags) is kept, its status and date set in it. The new task sheet's spec label names the section the spec goes under (`goes under ## Context in undo-moves.md`). What a template's comments ask of an agent (the default's: write the summary before moving to review) is all an agent is told: Atelier types nothing into it. The sheet reads the template off the UI thread as it opens, and one that cannot be read is said there, the default used; `atl task new` and the MCP's `create_task` say it and stop.
+
 - ~~**An agent Atelier starts gets the file**~~ (revamp item 2): removed (David, 6 December 2026). Atelier never starts an agent nor tells it anything: you type `pi`, `claude` or `codex` in a pane and choose its model there. What a workflow wants of an agent (its instructions, a flag from a tag) is your own agent instructions (CLAUDE.md, AGENTS.md) or a column's hook. Every pane has `TASK_ID`, and `atl task path` gives the task's file.
-- **The task file holds the work record** (David, 5 December 2026; `docs/plans/simplify-revamp.md`, item 1). A new task is made with these three headings, `## Implementation` holding `<!-- the agent rewrites this when it stops -->` until then (drawn quiet, `atelier-space`). Everything about a task lives in one file, versioned and readable outside Atelier. `## Decisions` is no longer in the template: add it to your own if you want it. Atelier writes nothing into a task's body: no work log, no decisions, no commands (revamp item 3); those sections in older tasks are their text like any other.
+- **The task file holds the work record** (David, 5 December 2026; `docs/plans/simplify-revamp.md`, item 1). A new task is made with these three headings, `## Implementation` holding `<!-- the agent's summary of the work, rewritten when it moves the task to review -->` until then (drawn quiet, `atelier-space`); since 6 December 2026, the vault's `template.md` when it has one (below). Everything about a task lives in one file, versioned and readable outside Atelier. `## Decisions` is no longer in the template: add it to your own if you want it. Atelier writes nothing into a task's body: no work log, no decisions, no commands (revamp item 3); those sections in older tasks are their text like any other.
 
 ### Identity and title
 - **The id is the filename, whatever it is** (`fix-auth`, `My notes`, `README`; David, 5 December 2026: every markdown file in a board is a task), and there is no `id:` key: one source of truth. It names everything outside the file: the branch `task/<id>` (its name cleaned up where git needs it, `My notes` on `task/my-notes`, said as `TASK_BRANCH`), the task folder, `TASK_ID`, the `Task-Id:` trailer, `atl` and MCP calls. The ids Atelier makes are slugs (below), so their branches are `task/<id>` exactly.

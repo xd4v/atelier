@@ -85,6 +85,16 @@ fn an_empty_atelier_vault_is_no_vault_said() {
 }
 
 #[test]
+fn a_task_made_by_atl_starts_as_the_vault_s_template() {
+    let vault = Vault::new();
+    vault.ok(&["board", "new", "core"]);
+    fs::write(vault.0.join("template.md"), "# {title}\n\n## Context\n{spec}\n\n## Summary\n").unwrap();
+    vault.ok(&["task", "new", "Undo", "--board", "core", "--spec", "Moves undo."]);
+    let shown = vault.ok(&["task", "show", "undo"]);
+    assert!(shown.ends_with("# Undo\n\n## Context\nMoves undo.\n\n## Summary\n"), "{shown}");
+}
+
+#[test]
 fn a_board_and_a_task_from_start_to_finish() {
     let vault = Vault::new();
     assert_eq!(
@@ -379,7 +389,7 @@ fn a_task_s_path_and_one_of_its_sections_for_its_agent_and_its_hooks() {
     vault.ok(&["task", "new", "Undo", "--board", "core", "--id", "undo", "--spec", "Moves can be undone."]);
     let path = vault.0.join("boards/core/undo.md");
     let written = fs::read_to_string(&path).unwrap().replace(
-        "<!-- the agent rewrites this when it stops -->",
+        "<!-- the agent's summary of the work, rewritten when it moves the task to review -->",
         "Moves undo with ⌘Z.\n\nRead in this order:\n1. `src/undo.rs`",
     );
     fs::write(&path, written).unwrap();

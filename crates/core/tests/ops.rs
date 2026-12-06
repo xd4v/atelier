@@ -10,7 +10,7 @@ use atelier_core::vault::Vault;
 use common::TempDir;
 
 fn new_task<'a>(board: &'a str, title: &'a str) -> NewTask<'a> {
-    NewTask { board, title, created: "2026-12-02", ..NewTask::default() }
+    NewTask { board, title, created: "2026-12-02", template: atelier_core::template::DEFAULT, ..NewTask::default() }
 }
 
 fn invalid(result: Result<impl std::fmt::Debug, OpError>) -> String {

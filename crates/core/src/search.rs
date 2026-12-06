@@ -283,9 +283,16 @@ mod tests {
 
     #[test]
     fn a_comment_alone_on_its_line_is_not_text() {
-        let raw = Task::template("Undo moves", "todo", "2026-12-05", "Moves undo. <!-- not alone -->").unwrap();
+        let raw = Task::template(
+            crate::template::DEFAULT,
+            "Undo moves",
+            "todo",
+            "2026-12-05",
+            "Moves undo. <!-- not alone -->",
+        )
+        .unwrap();
         let doc = Doc::new(card("undo", "b", "todo", 1), &raw);
-        assert!(search(std::slice::from_ref(&doc), "rewrites").found.is_empty(), "the template's hint");
+        assert!(search(std::slice::from_ref(&doc), "summary of the work").found.is_empty(), "the template's hint");
         assert_eq!(search(std::slice::from_ref(&doc), "not alone").found.len(), 1, "inside a line, it is the line's");
     }
 

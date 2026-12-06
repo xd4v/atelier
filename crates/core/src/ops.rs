@@ -45,6 +45,8 @@ pub struct NewTask<'a> {
     pub created: &'a str,
     /// The repos it works in (`repos:`), none if empty.
     pub repos: &'a [&'a str],
+    /// What it starts as: the vault's `template.md`, else `template::DEFAULT`.
+    pub template: &'a str,
 }
 
 /// One change to a task.
@@ -279,7 +281,7 @@ pub fn check_task(root: &Path, vault: &Vault, new: &NewTask<'_>) -> Result<Ready
         }
         None => suggest_id(root, vault, board.name(), new.title),
     };
-    let mut contents = Task::template(new.title, status, new.created, new.spec).map_err(edit_refused)?;
+    let mut contents = Task::template(new.template, new.title, status, new.created, new.spec).map_err(edit_refused)?;
     if !new.repos.is_empty() {
         let mut task = Task::from_raw(&contents);
         let repos = new.repos.iter().map(|repo| repo.to_string()).collect();

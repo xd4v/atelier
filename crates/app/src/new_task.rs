@@ -60,6 +60,9 @@ pub struct NewTaskSheet {
     spec: Entity<TextareaState>,
     /// Today, as the system's `date` says (asked off the UI thread when the sheet opens).
     today: Option<String>,
+    /// What the task starts as: the vault's `template.md`, read off the UI thread as the sheet
+    /// opens; the default until then, or if it has none.
+    template: String,
     error: Option<SharedString>,
     creating: bool,
     _subscriptions: Vec<Subscription>,
@@ -121,6 +124,24 @@ impl NewTaskSheet {
             let _ = this.update(cx, |sheet, _| sheet.today = Some(today));
         })
         .detach();
+        // The vault's template, if it has one; one that cannot be read is said, the default used.
+        let root = model.read(cx).root().to_path_buf();
+        let reading = cx.background_executor().spawn(async move { atelier_core::template::load(&root) });
+        cx.spawn(async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update(cx, |sheet, cx| {
+                match read {
+                    Ok(Some(template)) => sheet.template = template,
+                    Ok(None) => {}
+                    Err(why) => {
+                        let file = atelier_core::template::FILE;
+                        sheet.error = Some(format!("{file} could not be read ({why}): the default is used").into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         NewTaskSheet {
             model,
             board,
@@ -136,6 +157,7 @@ impl NewTaskSheet {
             followed: String::new(),
             spec,
             today: None,
+            template: atelier_core::template::DEFAULT.to_string(),
             error: None,
             creating: false,
             _subscriptions: subscriptions,
@@ -260,12 +282,17 @@ impl NewTaskSheet {
         cx.notify();
     }
 
-    /// Where the spec goes, after its label: ` · goes under ## Spec in undo-moves.md`.
+    /// Where the spec goes, after its label, as the template places it: ` · goes under ## Spec in
+    /// undo-moves.md`, or ` · goes in undo-moves.md` under no section.
     fn spec_where(&self, cx: &App) -> String {
         let branch = self.branch.read(cx).value();
-        match branch.trim().strip_prefix("task/").filter(|id| !id.is_empty()) {
-            Some(id) => format!(" \u{b7} goes under ## Spec in {id}.md"),
-            None => " \u{b7} goes under ## Spec".into(),
+        let id = branch.trim().strip_prefix("task/").filter(|id| !id.is_empty());
+        let under = atelier_core::template::spec_heading(&self.template).map(|heading| format!("under ## {heading}"));
+        match (under, id) {
+            (Some(under), Some(id)) => format!(" \u{b7} goes {under} in {id}.md"),
+            (Some(under), None) => format!(" \u{b7} goes {under}"),
+            (None, Some(id)) => format!(" \u{b7} goes in {id}.md"),
+            (None, None) => String::new(),
         }
     }
 
@@ -357,6 +384,7 @@ impl NewTaskSheet {
             spec: &spec,
             created: &created,
             repos: &repos,
+            template: &self.template,
         };
         let model = self.model.read(cx);
         ops::check_task(model.root(), model.vault(), &new)
