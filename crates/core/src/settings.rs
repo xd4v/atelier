@@ -30,6 +30,9 @@ pub struct Settings {
     pub current: Option<PathBuf>,
     /// Settings › Boards.
     pub boards: Boards,
+    /// Settings › Shortcuts: the keys you chose, each command (by its name) and its keys, in GPUI's
+    /// notation (`cmd-shift-d`); a command not here keeps its default.
+    pub keys: Vec<(String, String)>,
 }
 
 /// Settings › Boards (`atelier-settings-boards`): how a move and a task's agent go, on this Mac.
@@ -120,7 +123,15 @@ fn read(json: &Json, schema: i64) -> Settings {
         Some(KnownVault { name, path })
     });
     let boards = json.get("boards").map_or_else(Boards::default, Boards::read);
-    Settings { vaults: vaults.collect(), current: json.get("current").and_then(path), boards }
+    // Key by key: one that is not a string is left, the others kept.
+    let keys = match json.get("keys") {
+        Some(Json::Object(fields)) => fields
+            .iter()
+            .filter_map(|(command, keys)| keys.as_str().map(|keys| (command.clone(), keys.to_string())))
+            .collect(),
+        _ => Vec::new(),
+    };
+    Settings { vaults: vaults.collect(), current: json.get("current").and_then(path), boards, keys }
 }
 
 impl Boards {
@@ -213,6 +224,11 @@ pub fn set_boards(path: &Path, boards: Boards) -> Result<(), StateFileError> {
     change(path, |settings| settings.boards = boards)
 }
 
+/// Sets Settings › Shortcuts' keys in the settings at `path`; what else the file knew stays.
+pub fn set_keys(path: &Path, keys: &[(String, String)]) -> Result<(), StateFileError> {
+    change(path, |settings| settings.keys = keys.to_vec())
+}
+
 /// Renames `vault` in the settings at `path`: only its name changes.
 pub fn rename(path: &Path, vault: &Path, name: &str) -> Result<(), StateFileError> {
     change(path, |settings| {
@@ -233,6 +249,10 @@ fn to_json(settings: &Settings) -> Json {
         ("vaults", Json::Array(vaults.collect())),
         ("current", Json::opt_str(current.as_deref())),
         ("boards", settings.boards.to_json()),
+        (
+            "keys",
+            Json::Object(settings.keys.iter().map(|(command, keys)| (command.clone(), Json::str(keys))).collect()),
+        ),
     ])
 }
 
@@ -364,6 +384,25 @@ mod tests {
         let settings = load(&path).unwrap();
         assert_eq!(settings.vaults.len(), 19, "every vault remembered");
         assert!(!settings.boards.fold_tests, "and the boards set");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_keys_you_chose_are_kept_and_read_one_by_one() {
+        let dir = std::env::temp_dir().join(format!("atelier-keys-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let keys = vec![("SplitRight".to_string(), "cmd-shift-s".to_string()), ("Quit".into(), "cmd-q".into())];
+        remember(&path, Path::new("/a/personal"), None).unwrap();
+        set_keys(&path, &keys).unwrap();
+        remember(&path, Path::new("/b/oss"), None).unwrap();
+        assert_eq!(load(&path).unwrap().keys, keys, "kept, in order, by every write after");
+        let odd = Json::parse(r#"{"schema":2,"keys":{"SplitRight":"cmd-d","Quit":4}}"#).unwrap();
+        assert_eq!(
+            read(&odd, 2).keys,
+            [("SplitRight".to_string(), "cmd-d".to_string())],
+            "one that is no keys is left"
+        );
+        assert!(read(&Json::parse(r#"{"schema":2,"keys":[1]}"#).unwrap(), 2).keys.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

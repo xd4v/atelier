@@ -15,8 +15,11 @@ use gpui::{
 };
 
 use crate::chrome::Chrome;
+use crate::keymap::{Command, Group, ROWS, Refused};
 use crate::theme::{colour, layout, space, text};
 use atelier_core::paths::tilde;
+use gpui::{Entity, FocusHandle, Focusable, KeyDownEvent};
+use gpui_base::input::{Input, InputEvent, InputState};
 
 gpui::actions!(settings, [OpenSettings]);
 
@@ -53,8 +56,8 @@ pub fn open(cx: &mut App) {
         }),
         ..Default::default()
     };
-    let opened = cx.open_window(options, |_, cx| {
-        let view = cx.new(|cx| SettingsView::new(setup, cx));
+    let opened = cx.open_window(options, |window, cx| {
+        let view = cx.new(|cx| SettingsView::new(setup, window, cx));
         cx.new(|_| Chrome {
             main: Some(Box::new(move |_, _| view.clone().into_any_element())),
             bare: true,
@@ -101,6 +104,13 @@ pub struct SettingsView {
     _loading: Option<Task<()>>,
     page: Page,
     _prefs: gpui::Subscription,
+    /// Settings › Shortcuts: its search field, the row taking keys, why the last keys were not
+    /// taken, and the keyboard while a row takes keys.
+    search: Entity<InputState>,
+    recording: Option<Command>,
+    refused: Option<String>,
+    focus: FocusHandle,
+    _search: gpui::Subscription,
 }
 
 /// A tab of Settings, of those that work.
@@ -108,22 +118,31 @@ pub struct SettingsView {
 enum Page {
     Agents,
     Boards,
+    Shortcuts,
 }
 
 impl Page {
-    const ALL: [Page; 2] = [Page::Agents, Page::Boards];
+    const ALL: [Page; 3] = [Page::Agents, Page::Boards, Page::Shortcuts];
 
     fn title(self) -> &'static str {
         match self {
             Page::Agents => "Agents",
             Page::Boards => "Boards",
+            Page::Shortcuts => "Shortcuts",
         }
     }
 }
 
 impl SettingsView {
-    pub fn new(setup: Setup, cx: &mut Context<Self>) -> SettingsView {
+    pub fn new(setup: Setup, window: &mut Window, cx: &mut Context<Self>) -> SettingsView {
+        let search = cx.new(|cx| crate::form::input(InputState::new(window, cx).placeholder("Search shortcuts")));
+        let searched = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         let mut view = SettingsView {
+            search,
+            recording: None,
+            refused: None,
+            focus: cx.focus_handle(),
+            _search: searched,
             setup,
             found: None,
             rows: Vec::new(),
@@ -554,6 +573,216 @@ fn setting(id: &'static str, title: &'static str, note: Option<&'static str>, co
 }
 
 impl SettingsView {
+    /// Settings › Shortcuts (`atelier-settings-shortcuts`): every command run by name with its keys,
+    /// as §6 groups them, found by name; a click takes the next keys pressed.
+    fn shortcuts_page(&self, cx: &mut Context<Self>) -> Div {
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        let shown = |row: &&crate::keymap::Row| query.is_empty() || row.label.to_lowercase().contains(&query);
+        let mut groups: Vec<Option<Div>> = Vec::new();
+        for group in Group::ALL {
+            let rows: Vec<Stateful<Div>> =
+                ROWS.iter().filter(|row| row.group == group).filter(shown).map(|row| self.shortcut(row, cx)).collect();
+            groups.push((!rows.is_empty()).then(|| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(heading(group.title()))
+                    .child(div().pt(px(layout::SHORTCUT_ROWS_TOP)).flex().flex_col().children(rows))
+            }));
+        }
+        // Two by two, as the mockup's grid (navigate and tasks, then panes and window): a row of
+        // groups as tall as its taller.
+        let (gap_y, gap_x) = layout::SHORTCUTS_GAP;
+        let mut groups = groups.into_iter();
+        let pairs: Vec<Div> = std::iter::from_fn(|| Some((groups.next()?, groups.next()?)))
+            .filter_map(|(left, right)| {
+                (left.is_some() || right.is_some()).then(|| {
+                    let slot = |group: Option<Div>| group.unwrap_or_else(|| div().flex_1());
+                    div().flex().items_start().gap(px(gap_x)).child(slot(left)).child(slot(right))
+                })
+            })
+            .collect();
+        let nothing = pairs.is_empty().then(|| meta("nothing matches".into(), colour::TEXT_SECONDARY));
+        let (pad_y, pad_x) = layout::SHORTCUTS_FIELD_PAD;
+        let field = div()
+            .h(px(layout::SHORTCUTS_FIELD_HEIGHT))
+            .py(px(pad_y))
+            .px(px(pad_x))
+            .flex()
+            .items_center()
+            .gap(px(layout::SHORTCUTS_FIELD_GAP))
+            .border(px(layout::HAIRLINE))
+            .border_color(colour::BORDER)
+            .rounded(px(layout::RADIUS))
+            .child(div().text_color(colour::TEXT_SECONDARY).child("\u{203A}"))
+            .child(div().flex_1().child(Input::new(&self.search)));
+        let said = match &self.refused {
+            Some(why) => meta(why.clone(), colour::FAILED).debug_selector(|| "shortcuts-refused".into()),
+            None => div().child("Click a shortcut to change it."),
+        };
+        let reset = (!crate::keymap::chosen().is_empty()).then(|| {
+            div()
+                .id("shortcuts-reset")
+                .debug_selector(|| "shortcuts-reset".into())
+                .ml_auto()
+                .cursor_pointer()
+                .text_color(colour::YOU)
+                .hover(|style| style.text_color(colour::YOU_HOVER))
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.stop_recording(window, cx);
+                    crate::prefs::set_keys(Vec::new(), cx);
+                }))
+                .child("Reset all")
+        });
+        let footer = div()
+            .flex()
+            .gap(px(space::S16))
+            .text_size(px(text::META))
+            .text_color(colour::TEXT_SECONDARY)
+            .child(said)
+            .children(reset);
+        // The groups scroll between the field and the footer, which stay.
+        let list = div()
+            .id("shortcuts-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(gap_y))
+            .children(pairs)
+            .children(nothing);
+        div().flex_1().min_h_0().flex().flex_col().gap(px(gap_y)).child(field).child(list).child(footer)
+    }
+
+    /// A row: its name, and its keys as chips; while it takes keys, `press keys` and `cancel`. A
+    /// numbered family's keys stay as they are.
+    fn shortcut(&self, row: &crate::keymap::Row, cx: &mut Context<Self>) -> Stateful<Div> {
+        let command = row.command();
+        let recording = command.is_some() && command == self.recording;
+        let name = command.map_or_else(|| row.label.to_string(), |command| format!("{command:?}"));
+        let right = match recording {
+            true => div()
+                .flex()
+                .gap(px(space::S16))
+                .text_size(px(text::META))
+                .child(
+                    div().debug_selector(|| "shortcut-press-keys".into()).text_color(colour::YOU).child("press keys"),
+                )
+                .child(
+                    div()
+                        .id("shortcut-cancel")
+                        .cursor_pointer()
+                        .text_color(colour::TEXT_SECONDARY)
+                        .on_click(cx.listener(|view, _, window, cx| view.stop_recording(window, cx)))
+                        .child("cancel"),
+                ),
+            false => {
+                let selector = format!("shortcut-keys-{name}");
+                div().debug_selector(move || selector).flex().gap(px(layout::KEY_CHIP_GAP)).children(
+                    chips(row).into_iter().map(|chip| {
+                        crate::chrome::key_chip(chip, layout::KEY_CHIP_HEIGHT, layout::KEY_CHIP_PAD_X)
+                            .min_w(px(layout::KEY_CHIP_MIN))
+                    }),
+                )
+            }
+        };
+        let selector = format!("shortcut-{name}");
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector)
+            .flex()
+            .items_center()
+            .min_h(px(layout::SHORTCUT_ROW_HEIGHT))
+            .px(px(layout::SHORTCUT_ROW_PAD))
+            .mx(px(-layout::SHORTCUT_ROW_PAD))
+            .rounded(px(layout::RADIUS))
+            .when(recording, |row| row.bg(colour::SELECTED))
+            .when_some(command, |row, command| {
+                row.cursor_pointer().on_click(cx.listener(move |view, _, window, cx| view.record(command, window, cx)))
+            })
+            .child(row.label)
+            .child(div().ml_auto().child(right))
+    }
+
+    /// The row of `command` takes the next keys pressed: the keyboard is the page's until it has.
+    fn record(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        if self.recording == Some(command) {
+            return;
+        }
+        self.recording = Some(command);
+        self.refused = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// No row takes keys: the keyboard back to the search field.
+    fn stop_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.recording = None;
+        self.refused = None;
+        window.focus(&self.search.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Keys pressed while a row takes them: taken, said as refused, or Escape letting it be.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(command) = self.recording else { return };
+        cx.stop_propagation();
+        let keystroke = &event.keystroke;
+        if keystroke.key == "escape" && keystroke.modifiers.number_of_modifiers() == 0 {
+            return self.stop_recording(window, cx);
+        }
+        let table = crate::keymap::effective(crate::keymap::DEFAULTS, &crate::keymap::chosen());
+        match crate::keymap::take(&table, command, keystroke) {
+            Ok(keys) => {
+                let chosen = crate::keymap::chose(&crate::keymap::chosen(), command, &keys);
+                crate::prefs::set_keys(chosen, cx);
+                self.stop_recording(window, cx);
+            }
+            Err(why) => {
+                self.refused = Some(refused_words(why, keystroke));
+                cx.notify();
+            }
+        }
+    }
+}
+
+/// Why keys were not taken, as the page says it.
+fn refused_words(why: Refused, keystroke: &gpui::Keystroke) -> String {
+    match why {
+        Refused::Bare => "A shortcut needs \u{2318}, \u{2303} or \u{2325}: that key would be typed.".into(),
+        Refused::Taken(other) => {
+            let name = ROWS
+                .iter()
+                .find(|row| row.commands.contains(&other))
+                .map(|row| row.label.to_string())
+                .or_else(|| other.title().map(String::from))
+                .unwrap_or_else(|| format!("{other:?}"));
+            let keys = keystroke.unparse(gpui::OperatingSystem::Mac);
+            let shown = crate::keymap::shown_keys(&keys);
+            format!("{shown} is {name}\u{2019}s already.")
+        }
+    }
+}
+
+/// A row's keys as chips, a modifier each then the key (`⌘` `D`); a numbered family's key as its
+/// range (`⌘` `1–9`).
+fn chips(row: &crate::keymap::Row) -> Vec<String> {
+    let Some(first) = row.commands.first() else { return Vec::new() };
+    let shown = crate::keymap::shown(*first);
+    let modifiers: Vec<String> = shown
+        .chars()
+        .take_while(|glyph| "\u{2303}\u{2325}\u{21E7}\u{2318}".contains(*glyph))
+        .map(String::from)
+        .collect();
+    let key: String = shown.chars().skip(modifiers.len()).collect();
+    let key = if row.command().is_none() { format!("{key}\u{2013}9") } else { key };
+    modifiers.into_iter().chain([key]).collect()
+}
+
+impl SettingsView {
     /// Settings › Boards: each switch changes its setting at once, for the next move or agent.
     fn boards_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let boards = crate::prefs::boards(cx);
@@ -627,8 +856,14 @@ impl Render for SettingsView {
                 .when(selected, |tab| tab.bg(colour::SELECTED))
                 .text_color(if selected { colour::TEXT } else { colour::TEXT_SECONDARY })
                 .hover(|tab| tab.text_color(colour::TEXT))
-                .on_click(cx.listener(move |view, _, _, cx| {
+                .on_click(cx.listener(move |view, _, window, cx| {
                     view.page = page;
+                    view.recording = None;
+                    view.refused = None;
+                    // Shortcuts: its search field has the keyboard.
+                    if page == Page::Shortcuts {
+                        window.focus(&view.search.focus_handle(cx), cx);
+                    }
                     cx.notify();
                 }))
                 .child(page.title())
@@ -645,13 +880,15 @@ impl Render for SettingsView {
         let sections = match self.page {
             Page::Agents => vec![self.agents_page(cx)],
             Page::Boards => self.boards_page(cx),
+            Page::Shortcuts => vec![self.shortcuts_page(cx)],
         };
         let (pad_y, pad_x) = layout::SETTINGS_PAD;
+        // Shortcuts scrolls its own list, its field and footer staying.
         let main = div()
             .id("settings-main")
             .flex_1()
             .min_w_0()
-            .overflow_y_scroll()
+            .when(self.page != Page::Shortcuts, |main| main.overflow_y_scroll())
             .py(px(pad_y))
             .px(px(pad_x))
             .flex()
@@ -664,6 +901,9 @@ impl Render for SettingsView {
             .bg(colour::GROUND)
             .text_color(colour::TEXT)
             .text_size(px(text::BODY))
+            // While a shortcut's row takes keys, they come here before anything they would run.
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::key_down))
             .child(nav)
             .child(main)
     }
@@ -758,7 +998,7 @@ esac
         atelier_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
         cx.update(|cx| crate::prefs::know(Default::default(), Some(file.clone()), cx));
         let setup = setup(&home);
-        let (_view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        let (_view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
         click(cx, "settings-page-boards");
         click(cx, "setting-confirm-hooks");
         assert!(!cx.update(|_, cx| crate::prefs::boards(cx).confirm_hooks), "at once");
@@ -769,12 +1009,73 @@ esac
     }
 
     #[gpui::test]
+    fn a_shortcut_clicked_takes_the_keys_pressed_or_says_why_not(cx: &mut TestAppContext) {
+        use crate::keymap::{self, Command};
+        cx.executor().allow_parking();
+        let home = TempDir::new();
+        let file = home.0.join("support/settings.json");
+        atelier_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            keymap::choose(Vec::new());
+            keymap::remember_base(cx);
+            keymap::apply(crate::command_action, cx);
+            crate::prefs::know(Default::default(), Some(file.clone()), cx);
+        });
+        let setup = setup(&home);
+        let (view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
+        let kept = |cx: &mut VisualTestContext, wanted: &[(&str, &str)]| {
+            (0..300).any(|_| {
+                cx.run_until_parked();
+                let keys = atelier_core::settings::load(&file).map(|settings| settings.keys).unwrap_or_default();
+                let wanted: Vec<(String, String)> =
+                    wanted.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+                keys == wanted || {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    false
+                }
+            })
+        };
+        let refused =
+            |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.refused.clone()).unwrap_or_default();
+        click(cx, "settings-page-shortcuts");
+        assert!(cx.debug_bounds("shortcut-keys-SplitRight").is_some(), "its keys");
+        // Clicked, it takes the next keys: never one typed, never another's where both work.
+        click(cx, "shortcut-SplitRight");
+        assert!(cx.debug_bounds("shortcut-press-keys").is_some());
+        cx.simulate_keystrokes("s");
+        assert!(refused(cx).contains("\u{2318}, \u{2303} or \u{2325}"), "{}", refused(cx));
+        cx.simulate_keystrokes("cmd-k");
+        assert!(refused(cx).contains("Clear the pane"), "{}", refused(cx));
+        cx.simulate_keystrokes("cmd-p");
+        assert!(refused(cx).contains("Go to task or board"), "an app-wide key reaches the row first: {}", refused(cx));
+        cx.simulate_keystrokes("cmd-shift-s");
+        assert_eq!(keymap::shown(Command::SplitRight), "\u{21E7}\u{2318}S", "at once, wherever it is said");
+        assert!(cx.debug_bounds("shortcut-press-keys").is_none() && refused(cx).is_empty());
+        assert!(kept(cx, &[("SplitRight", "cmd-shift-s")]), "kept");
+        // Escape lets it be.
+        click(cx, "shortcut-Quit");
+        cx.simulate_keystrokes("escape");
+        assert!(cx.debug_bounds("shortcut-press-keys").is_none());
+        assert_eq!(keymap::shown(Command::Quit), "\u{2318}Q");
+        // Reset all: the defaults again.
+        click(cx, "shortcuts-reset");
+        assert_eq!(keymap::shown(Command::SplitRight), "\u{2318}D");
+        assert!(kept(cx, &[]), "nothing chosen");
+        assert!(cx.debug_bounds("shortcuts-reset").is_none(), "nothing to reset");
+        // Found by name.
+        cx.simulate_input("split");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("shortcut-SplitRight").is_some() && cx.debug_bounds("shortcut-Quit").is_none());
+    }
+
+    #[gpui::test]
     fn each_switch_changes_its_own_setting_and_only_it(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let home = TempDir::new();
         cx.update(|cx| crate::prefs::know(Default::default(), None, cx));
         let setup = setup(&home);
-        let (_view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        let (_view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
         click(cx, "settings-page-boards");
         let off = |change: fn(&mut Boards)| {
             let mut boards = Boards::default();
@@ -803,7 +1104,7 @@ esac
         home.write(".claude-personal/settings.json", YOURS);
         std::fs::create_dir_all(home.0.join(".pi/agent")).unwrap();
         let setup = setup(&home);
-        let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
         assert!(settle(&view, cx, |view| view.rows().len() == 3), "work and personal Claude, pi");
         let rows: Vec<(Harness, String)> = view.read_with(cx, |view, _| {
             view.rows()
@@ -857,7 +1158,7 @@ esac
         let mut setup = setup(&home);
         std::fs::remove_file(&setup.atl).unwrap();
         setup.atl = home.0.join("nowhere/atl");
-        let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
         assert!(settle(&view, cx, |view| !view.rows().is_empty()));
         assert!(cx.debug_bounds("agent-action-0").is_none(), "no connect to hooks that would run nothing");
         assert!(cx.debug_bounds("atl-missing").is_some());
@@ -871,7 +1172,7 @@ esac
         let mut setup = setup(&home);
         // Claude Code not found where your shell looks: no `claude` to give it its tools.
         setup.find = Arc::new(|| vec![Found { harness: Harness::Claude, program: None, version: None }]);
-        let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
         assert!(settle(&view, cx, |view| !view.rows().is_empty()));
         let connect = cx.debug_bounds("agent-action-0").expect("connect");
         cx.simulate_click(connect.center(), gpui::Modifiers::default());
@@ -888,7 +1189,7 @@ esac
         let home = TempDir::new();
         home.write(".claude/settings.json", "{ broken");
         let setup = setup(&home);
-        let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(setup, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
         assert!(settle(&view, cx, |view| !view.rows().is_empty()));
         let connect = cx.debug_bounds("agent-action-0").expect("connect");
         cx.simulate_click(connect.center(), gpui::Modifiers::default());

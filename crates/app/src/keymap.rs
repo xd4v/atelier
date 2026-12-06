@@ -296,6 +296,240 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::PaletteClose, "escape", Scope::Palette),
 ];
 
+/// A key a command has as the keymap stands: in GPUI's notation, and where it works.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub command: Command,
+    pub keys: String,
+    pub scope: Scope,
+}
+
+/// The keymap as it stands: the defaults, a command you chose keys for having those in place of
+/// its own, in each scope it works in.
+pub fn effective(defaults: &[Binding], chosen: &[(Command, String)]) -> Vec<Key> {
+    let mut table: Vec<Key> = Vec::with_capacity(defaults.len());
+    for binding in defaults {
+        let mine = chosen.iter().find(|(command, _)| *command == binding.command).map(|(_, keys)| keys);
+        let keys = mine.map_or(binding.keys, String::as_str);
+        // A command with several defaults in a scope (⌃⇥ and ⇧⌘]) has the one you chose, once.
+        let had = |key: &Key| key.command == binding.command && key.scope == binding.scope;
+        if mine.is_none() || !table.iter().any(had) {
+            table.push(Key { command: binding.command, keys: keys.to_string(), scope: binding.scope });
+        }
+    }
+    table
+}
+
+/// A group of Settings › Shortcuts, as §6 groups them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Navigate,
+    Tasks,
+    Panes,
+    Window,
+}
+
+impl Group {
+    pub const ALL: [Group; 4] = [Group::Navigate, Group::Tasks, Group::Panes, Group::Window];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::Navigate => "navigate",
+            Group::Tasks => "tasks",
+            Group::Panes => "panes",
+            Group::Window => "window",
+        }
+    }
+}
+
+/// A row of Settings › Shortcuts: one command, its keys changed by a click; or a numbered family
+/// (boards, tabs, vaults 1 to 9), whose keys stay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub group: Group,
+    pub label: &'static str,
+    pub commands: &'static [Command],
+}
+
+impl Row {
+    /// The one command a click rebinds; a family has none.
+    pub fn command(&self) -> Option<Command> {
+        match self.commands {
+            [command] => Some(*command),
+            _ => None,
+        }
+    }
+}
+
+const fn row(group: Group, label: &'static str, commands: &'static [Command]) -> Row {
+    Row { group, label, commands }
+}
+
+/// Settings › Shortcuts, in §6's order: every command run by name, and what opens the palettes.
+pub const ROWS: &[Row] = {
+    use Command::*;
+    use Group::*;
+    &[
+        row(Navigate, "Go to task or board", &[GoTo]),
+        row(Navigate, "Commands", &[ShowCommands]),
+        row(Navigate, "Search the vault", &[SearchVault]),
+        row(Navigate, "Back", &[GoBack]),
+        row(Navigate, "Forward", &[GoForward]),
+        row(Navigate, "Next task waiting on you", &[NextWaiting]),
+        row(Navigate, "Board 1 to 9", &[Board1, Board2, Board3, Board4, Board5, Board6, Board7, Board8, Board9]),
+        row(Navigate, "Switch vault", &[Vault1, Vault2, Vault3, Vault4, Vault5, Vault6, Vault7, Vault8, Vault9]),
+        row(Navigate, "Toggle sidebar", &[ToggleSidebar]),
+        row(Tasks, "New task", &[NewTask]),
+        row(Tasks, "Move task left", &[MoveTaskLeft]),
+        row(Tasks, "Move task right", &[MoveTaskRight]),
+        row(Tasks, "Move to next status", &[MoveOn]),
+        row(Tasks, "Diff", &[ShowDiff]),
+        row(Tasks, "Send selection to agent", &[SendSelection]),
+        row(Tasks, "Send a hook\u{2019}s output to agent", &[SendOutput]),
+        row(Panes, "New terminal", &[NewTab]),
+        row(Panes, "New Claude Code tab", &[NewAgentTab]),
+        row(Panes, "Open a file", &[OpenFile]),
+        row(Panes, "Split right", &[SplitRight]),
+        row(Panes, "Split down", &[SplitDown]),
+        row(Panes, "Close tab", &[CloseTab]),
+        row(Panes, "Reopen closed tab", &[ReopenTab]),
+        row(Panes, "Next tab", &[NextTab]),
+        row(Panes, "Previous tab", &[PreviousTab]),
+        row(Panes, "Tab 1 to 9", &[Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9]),
+        row(Panes, "Move tab left", &[MoveTabLeft]),
+        row(Panes, "Move tab right", &[MoveTabRight]),
+        row(Panes, "Move tab to the pane left", &[MoveTabToLeft]),
+        row(Panes, "Move tab to the pane right", &[MoveTabToRight]),
+        row(Panes, "Move tab to the pane above", &[MoveTabToUp]),
+        row(Panes, "Move tab to the pane below", &[MoveTabToDown]),
+        row(Panes, "Focus left", &[FocusLeft]),
+        row(Panes, "Focus right", &[FocusRight]),
+        row(Panes, "Focus up", &[FocusUp]),
+        row(Panes, "Focus down", &[FocusDown]),
+        row(Panes, "Resize pane left", &[ResizeLeft]),
+        row(Panes, "Resize pane down", &[ResizeDown]),
+        row(Panes, "Resize pane up", &[ResizeUp]),
+        row(Panes, "Resize pane right", &[ResizeRight]),
+        row(Panes, "Even out splits", &[EvenOut]),
+        row(Panes, "Rename tab", &[RenameTab]),
+        row(Panes, "Show or hide the task file", &[ShowTaskFile]),
+        row(Panes, "Edit or preview the task file", &[TogglePreview]),
+        row(Panes, "Save file", &[Save]),
+        row(Panes, "Clear the pane", &[ClearPane]),
+        row(Panes, "Clear screen", &[ClearScreen]),
+        row(Panes, "Terminal text bigger", &[TextBigger]),
+        row(Panes, "Terminal text smaller", &[TextSmaller]),
+        row(Panes, "Terminal text size reset", &[TextReset]),
+        row(Window, "Settings", &[Settings]),
+        row(Window, "Full screen", &[FullScreen]),
+        row(Window, "Quit", &[Quit]),
+    ]
+};
+
+/// The keys you chose, from their names in the settings file: a command not on the page, or keys
+/// that do not parse, left out.
+pub fn by_name(kept: &[(String, String)]) -> Vec<(Command, String)> {
+    let rebindable = || ROWS.iter().filter_map(Row::command);
+    kept.iter()
+        .filter_map(|(name, keys)| {
+            let command = rebindable().find(|command| format!("{command:?}") == *name)?;
+            let parsed = Keystroke::parse_with_os(keys, gpui::OperatingSystem::Mac).ok()?;
+            held_down(&parsed).then(|| (command, keys.clone()))
+        })
+        .collect()
+}
+
+/// Whether keys hold ⌘, ⌃ or ⌥: a shortcut, never a key typed.
+fn held_down(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    modifiers.platform || modifiers.control || modifiers.alt
+}
+
+/// The keys you chose, named for the settings file.
+pub fn names(chosen: &[(Command, String)]) -> Vec<(String, String)> {
+    chosen.iter().map(|(command, keys)| (format!("{command:?}"), keys.clone())).collect()
+}
+
+/// Makes `chosen` the keys you chose: from now, what every screen says and what resolves.
+pub fn choose(chosen: Vec<(Command, String)>) {
+    let table = Rc::new(effective(DEFAULTS, &chosen));
+    TABLE.with(|held| *held.borrow_mut() = (chosen, table));
+}
+
+/// The keys you chose, as they stand.
+pub fn chosen() -> Vec<(Command, String)> {
+    TABLE.with(|held| held.borrow().0.clone())
+}
+
+/// The keys you chose, each command once.
+type Chosen = Vec<(Command, String)>;
+
+/// The keymap as it stands.
+fn table() -> Rc<Vec<Key>> {
+    TABLE.with(|held| held.borrow().1.clone())
+}
+
+thread_local! {
+    /// The keys you chose, and the keymap they make, on the app's thread: made once a change, read
+    /// by every screen that says a key.
+    static TABLE: std::cell::RefCell<(Chosen, Rc<Vec<Key>>)> =
+        std::cell::RefCell::new((Vec::new(), Rc::new(effective(DEFAULTS, &[]))));
+}
+
+/// Why keys are not taken for a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Neither ⌘, ⌃ nor ⌥: it would be typed.
+    Bare,
+    /// Another command's, where both work.
+    Taken(Command),
+}
+
+/// Whether two scopes can both be where the keyboard is: the app's is everywhere, and a space
+/// holds its terminals, its diff, a hook's output and the task file.
+fn overlap(a: Scope, b: Scope) -> bool {
+    let in_space =
+        |scope| matches!(scope, Scope::Space | Scope::Terminal | Scope::Diff | Scope::Check | Scope::TaskFile);
+    a == b || a == Scope::App || b == Scope::App || (in_space(a) && in_space(b))
+}
+
+/// The keys `keystroke` gives `command` in `table`, in GPUI's notation; or why not.
+pub fn take(table: &[Key], command: Command, keystroke: &Keystroke) -> Result<String, Refused> {
+    if !held_down(keystroke) {
+        return Err(Refused::Bare);
+    }
+    let pressed = keystroke.unparse(gpui::OperatingSystem::Mac);
+    let same = |keys: &str| same_keys(keys, &pressed);
+    let scopes: Vec<Scope> = table.iter().filter(|key| key.command == command).map(|key| key.scope).collect();
+    let other = table
+        .iter()
+        .find(|key| key.command != command && same(&key.keys) && scopes.iter().any(|scope| overlap(*scope, key.scope)));
+    match other {
+        Some(other) => Err(Refused::Taken(other.command)),
+        None => Ok(pressed),
+    }
+}
+
+/// The keys you chose once `command` takes `keys`: its default dropped from the list, any other
+/// kept once.
+pub fn chose(chosen: &[(Command, String)], command: Command, keys: &str) -> Vec<(Command, String)> {
+    let mut chosen: Vec<(Command, String)> = chosen.iter().filter(|(had, _)| *had != command).cloned().collect();
+    let default = DEFAULTS.iter().find(|binding| binding.command == command).map(|binding| binding.keys);
+    if !default.is_some_and(|default| same_keys(default, keys)) {
+        chosen.push((command, keys.to_string()));
+    }
+    chosen
+}
+
+/// Whether two notations are the same keys, whatever order they write the modifiers in.
+fn same_keys(a: &str, b: &str) -> bool {
+    let parse = |keys| Keystroke::parse_with_os(keys, gpui::OperatingSystem::Mac).ok();
+    match (parse(a), parse(b)) {
+        (Some(a), Some(b)) => a.modifiers == b.modifiers && a.key == b.key,
+        _ => a == b,
+    }
+}
+
 /// The scopes whose commands work where the keyboard is, innermost first, from the key contexts on
 /// the way to it (outermost first, as GPUI gives them); the app's last, always.
 pub fn scopes_where(contexts: &[gpui::KeyContext]) -> Vec<Scope> {
@@ -383,19 +617,16 @@ pub fn named(scopes: &[Scope]) -> Vec<(Command, &'static str)> {
 }
 
 /// The command `keystroke` runs, given the scopes around the focus, innermost first.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Settings › Shortcuts (M5.5) asks what a key does; until then, the tests")
-)]
+#[cfg_attr(not(test), expect(dead_code, reason = "the tests ask what a key does where"))]
 pub fn resolve(keystroke: &Keystroke, scopes: &[Scope]) -> Option<Command> {
-    resolve_in(DEFAULTS, keystroke, scopes)
+    resolve_in(&table(), keystroke, scopes)
 }
 
 #[cfg_attr(not(test), expect(dead_code, reason = "see `resolve`"))]
-fn resolve_in(bindings: &[Binding], keystroke: &Keystroke, scopes: &[Scope]) -> Option<Command> {
+fn resolve_in(bindings: &[Key], keystroke: &Keystroke, scopes: &[Scope]) -> Option<Command> {
     // A pressed key also carries the character it types; a binding is its modifiers and key.
-    let matches = |binding: &Binding| {
-        Keystroke::parse(binding.keys)
+    let matches = |binding: &Key| {
+        Keystroke::parse_with_os(&binding.keys, gpui::OperatingSystem::Mac)
             .is_ok_and(|keys| keys.modifiers == keystroke.modifiers && keys.key == keystroke.key)
     };
     scopes.iter().find_map(|scope| bindings.iter().find(|b| b.scope == *scope && matches(b)).map(|b| b.command))
@@ -404,10 +635,16 @@ fn resolve_in(bindings: &[Binding], keystroke: &Keystroke, scopes: &[Scope]) -> 
 /// The keys of `command`, as a screen writes them (`⌘↵`, `esc`), from the table: a rebound key
 /// relabels every place that says it.
 pub fn shown(command: Command) -> String {
-    let Some(keys) = DEFAULTS.iter().find(|binding| binding.command == command).map(|binding| binding.keys) else {
+    let table = table();
+    let Some(keys) = table.iter().find(|key| key.command == command).map(|key| key.keys.as_str()) else {
         return String::new();
     };
-    let Ok(keystroke) = Keystroke::parse(keys) else { return keys.to_string() };
+    shown_keys(keys)
+}
+
+/// Keys in GPUI's notation (`cmd-shift-d`) as a screen writes them (`⇧⌘D`).
+pub fn shown_keys(keys: &str) -> String {
+    let Ok(keystroke) = Keystroke::parse_with_os(keys, gpui::OperatingSystem::Mac) else { return keys.to_string() };
     let modifiers = &keystroke.modifiers;
     // The system's order: Control, Option, Shift, Command.
     let mut text: String = [
@@ -433,17 +670,37 @@ pub fn shown(command: Command) -> String {
     text
 }
 
+/// The bindings made before ours (gpui-base's text fields), kept to be bound again with ours.
+struct Base(Vec<KeyBinding>);
+
+impl gpui::Global for Base {}
+
+/// Keeps the bindings made so far as the base ours go on top of: once, before ours are bound.
+pub fn remember_base(cx: &mut App) {
+    let base: Vec<KeyBinding> = cx.key_bindings().borrow().bindings().cloned().collect();
+    cx.set_global(Base(base));
+}
+
+/// Binds the table as it stands, on top of the base: what a rebinding does at once.
+pub fn apply(action: impl Fn(Command) -> Box<dyn Action>, cx: &mut App) {
+    let base = cx.try_global::<Base>().map(|base| base.0.clone()).unwrap_or_default();
+    let ours = key_bindings(action, cx);
+    cx.clear_key_bindings();
+    cx.bind_keys(base);
+    cx.bind_keys(ours);
+}
+
 /// GPUI's bindings for the table, each command turned into its action.
 pub fn key_bindings(action: impl Fn(Command) -> Box<dyn Action>, cx: &App) -> Vec<KeyBinding> {
-    DEFAULTS
+    table()
         .iter()
-        .map(|binding| {
+        .filter_map(|binding| {
             let context = binding
                 .scope
                 .context()
                 .map(|context| Rc::new(KeyBindingContextPredicate::parse(context).expect("a scope's context parses")));
-            KeyBinding::load(binding.keys, action(binding.command), context, false, None, cx)
-                .expect("every default parses")
+            // Every default parses; keys you chose were parsed when chosen.
+            KeyBinding::load(&binding.keys, action(binding.command), context, false, None, cx).ok()
         })
         .collect()
 }
@@ -459,6 +716,90 @@ mod tests {
     }
 
     const IN_TERMINAL: &[Scope] = &[Scope::Terminal, Scope::Space, Scope::App];
+
+    fn mac(text: &str) -> Keystroke {
+        Keystroke::parse_with_os(text, gpui::OperatingSystem::Mac).unwrap()
+    }
+
+    #[test]
+    fn keys_you_chose_stand_in_for_a_command_s_own_wherever_it_works() {
+        let table = effective(DEFAULTS, &[(NextTab, "alt-cmd-n".into()), (SplitRight, "cmd-shift-s".into())]);
+        let keys = |command: Command| -> Vec<&str> {
+            table.iter().filter(|key| key.command == command).map(|key| key.keys.as_str()).collect()
+        };
+        assert_eq!(keys(NextTab), ["alt-cmd-n"], "its two defaults, one key now");
+        assert_eq!(keys(SplitRight), ["cmd-shift-s"]);
+        assert_eq!(keys(SplitDown), ["cmd-shift-d"], "the others as they were");
+        assert_eq!(table.iter().find(|key| key.command == NextTab).map(|key| key.scope), Some(Scope::Space));
+        assert_eq!(effective(DEFAULTS, &[]).len(), DEFAULTS.len());
+    }
+
+    #[test]
+    fn a_key_is_taken_only_with_a_modifier_and_where_nothing_else_has_it() {
+        let table = effective(DEFAULTS, &[]);
+        assert_eq!(take(&table, SplitRight, &mac("cmd-shift-s")), Ok("cmd-shift-s".to_string()));
+        assert_eq!(take(&table, SplitRight, &mac("s")), Err(Refused::Bare), "it would be typed");
+        assert_eq!(take(&table, SplitRight, &mac("shift-s")), Err(Refused::Bare));
+        assert_eq!(take(&table, SplitRight, &mac("cmd-k")), Err(Refused::Taken(ClearPane)), "a terminal in a space");
+        assert_eq!(take(&table, SplitRight, &mac("cmd-p")), Err(Refused::Taken(GoTo)), "the app's is everywhere");
+        assert_eq!(take(&table, SplitRight, &mac("cmd-d")), Ok("cmd-d".to_string()), "its own");
+        assert_eq!(
+            take(&table, SplitRight, &mac("alt-left")),
+            Ok("alt-left".to_string()),
+            "a board's, never a space's"
+        );
+        assert_eq!(take(&table, GoTo, &mac("cmd-d")), Err(Refused::Taken(SplitRight)), "the app's reaches a space");
+    }
+
+    #[test]
+    fn keys_chosen_are_what_every_screen_says_and_kept_by_name() {
+        choose(vec![(SplitRight, "cmd-shift-s".into())]);
+        assert_eq!(shown(SplitRight), "\u{21E7}\u{2318}S");
+        assert_eq!(resolve(&key("cmd-shift-s"), IN_TERMINAL), Some(SplitRight));
+        assert_eq!(resolve(&key("cmd-d"), IN_TERMINAL), None, "its old key free");
+        let kept = names(&chosen());
+        assert_eq!(kept, [("SplitRight".to_string(), "cmd-shift-s".to_string())]);
+        let odd = [
+            ("SplitRight".to_string(), "cmd-shift-s".to_string()),
+            ("Gone".into(), "cmd-g".into()),
+            ("Quit".into(), "x".into()),
+            ("Copy".into(), "cmd-j".into()),
+        ];
+        assert_eq!(by_name(&odd), [(SplitRight, "cmd-shift-s".to_string())], "not on the page, or not keys: left");
+        choose(Vec::new());
+        assert_eq!(shown(SplitRight), "\u{2318}D");
+    }
+
+    #[test]
+    fn choosing_a_command_s_default_again_forgets_the_choice() {
+        let chosen = chose(&[], SplitRight, "cmd-shift-s");
+        assert_eq!(chosen, [(SplitRight, "cmd-shift-s".to_string())]);
+        let chosen = chose(&chosen, Quit, "ctrl-cmd-q");
+        let chosen = chose(&chosen, SplitRight, "alt-cmd-s");
+        assert_eq!(chosen, [(Quit, "ctrl-cmd-q".to_string()), (SplitRight, "alt-cmd-s".to_string())], "once each");
+        assert_eq!(chose(&chosen, SplitRight, "cmd-d"), [(Quit, "ctrl-cmd-q".to_string())], "its default: forgotten");
+        let even_out = mac("ctrl-shift-cmd-=").unparse(gpui::OperatingSystem::Mac);
+        assert!(chose(&[], EvenOut, &even_out).is_empty(), "its default however GPUI writes it: {even_out}");
+    }
+
+    #[test]
+    fn the_shortcuts_page_lists_every_command_run_by_name_once_each_with_a_key() {
+        let listed: Vec<Command> = ROWS.iter().flat_map(|row| row.commands.iter().copied()).collect();
+        for (command, scope) in DEFAULTS.iter().map(|binding| (binding.command, binding.scope)) {
+            if command.title().is_some() {
+                assert!(listed.contains(&command), "{command:?} is run by name: listed");
+            }
+            let _ = scope;
+        }
+        for command in [GoTo, ShowCommands, SearchVault, Board1, Tab9, Vault5] {
+            assert!(listed.contains(&command), "{command:?}");
+        }
+        for (at, command) in listed.iter().enumerate() {
+            assert!(!listed[at + 1..].contains(command), "{command:?} once");
+            assert!(DEFAULTS.iter().any(|binding| binding.command == *command), "{command:?} has a key");
+        }
+        assert!(Group::ALL.iter().all(|group| ROWS.iter().any(|row| row.group == *group)), "every group has rows");
+    }
 
     #[test]
     fn the_palette_offers_what_works_where_you_are_each_once_by_name() {
@@ -673,7 +1014,7 @@ mod tests {
     #[test]
     fn the_innermost_scope_wins() {
         // Not in the defaults, but the rule every later key relies on.
-        let inner = [bind(Copy, "cmd-k", Scope::Terminal), bind(Quit, "cmd-k", Scope::App)];
+        let inner = effective(&[bind(Copy, "cmd-k", Scope::Terminal), bind(Quit, "cmd-k", Scope::App)], &[]);
         assert_eq!(resolve_in(&inner, &key("cmd-k"), IN_TERMINAL), Some(Copy));
         assert_eq!(resolve_in(&inner, &key("cmd-k"), &[Scope::App]), Some(Quit));
     }

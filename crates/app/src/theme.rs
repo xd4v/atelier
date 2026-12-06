@@ -316,6 +316,21 @@ pub mod layout {
     pub const SWITCH: (f32, f32) = (28.0, S16);
     pub const SWITCH_KNOB: f32 = 12.0;
     pub const SWITCH_INSET: f32 = 2.0;
+    /// Settings › Shortcuts (`atelier-settings-shortcuts`): its search field (height, padding,
+    /// gap), the space between its groups (vertical, horizontal), a group's rows below its
+    /// heading, a row's least height and padding, and a key's chip (height, padding, least width,
+    /// the space between chips).
+    pub const SHORTCUTS_FIELD_HEIGHT: f32 = 36.0;
+    pub const SHORTCUTS_FIELD_PAD: (f32, f32) = (0.0, 12.0);
+    pub const SHORTCUTS_FIELD_GAP: f32 = 12.0;
+    pub const SHORTCUTS_GAP: (f32, f32) = (S24, 40.0);
+    pub const SHORTCUT_ROWS_TOP: f32 = S4;
+    pub const SHORTCUT_ROW_HEIGHT: f32 = S32;
+    pub const SHORTCUT_ROW_PAD: f32 = S8;
+    pub const KEY_CHIP_HEIGHT: f32 = 20.0;
+    pub const KEY_CHIP_PAD_X: f32 = 6.0;
+    pub const KEY_CHIP_MIN: f32 = 12.0;
+    pub const KEY_CHIP_GAP: f32 = S4;
     /// An agent's row: its padding, the space between its lines, its four columns' shares
     /// (`span 3 / 4 / 3 / 2` of twelve) and the space between them.
     pub const AGENT_ROW_PAD: f32 = 12.0;

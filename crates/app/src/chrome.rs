@@ -109,9 +109,14 @@ impl Render for Chrome {
 
 /// A key in a chip, beside what it does (`↵ send`, `atelier-review-comment`).
 pub fn key_hint(key: impl Into<SharedString>) -> Div {
+    key_chip(key, KEY_HINT_HEIGHT, KEY_HINT_PAD_X)
+}
+
+/// A key in a chip `height` tall, `pad` either side of it: a hint's, or a shortcut's in Settings.
+pub fn key_chip(key: impl Into<SharedString>, height: f32, pad: f32) -> Div {
     div()
-        .h(px(KEY_HINT_HEIGHT))
-        .px(px(KEY_HINT_PAD_X))
+        .h(px(height))
+        .px(px(pad))
         .flex()
         .items_center()
         .justify_center()

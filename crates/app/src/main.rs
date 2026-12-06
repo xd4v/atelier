@@ -175,8 +175,16 @@ fn main() {
         }
 
         cx.on_action(|_: &Quit, cx| cx.quit());
-        let bindings = keymap::key_bindings(command_action, cx);
-        cx.bind_keys(bindings);
+        // This Mac's settings, read once: the keys you chose bind with the defaults now, the rest
+        // waits for the window.
+        let home = std::env::home_dir();
+        let settings_file = home.as_deref().map(|home| settings::support_dir(home).join("settings.json"));
+        let loaded = settings_file.as_deref().map(settings::load);
+        if let Some(Ok(settings)) = &loaded {
+            keymap::choose(keymap::by_name(&settings.keys));
+        }
+        keymap::remember_base(cx);
+        keymap::apply(command_action, cx);
         cx.on_action(|_: &settings_view::OpenSettings, cx| settings_view::open(cx));
         cx.set_menus([Menu::new("atelier").items([
             MenuItem::action("Settings\u{2026}", settings_view::OpenSettings),
@@ -230,10 +238,8 @@ fn main() {
             }
             // The vault: ATELIER_VAULT, else the one this Mac remembers, else ~/Atelier. Atelier
             // never makes one behind your back: with none there, the first run asks.
-            let home = std::env::home_dir();
-            let settings_file = home.as_deref().map(|home| settings::support_dir(home).join("settings.json"));
             let mut notes: Vec<String> = shell_note.into_iter().chain(socket_note).collect();
-            let (remembered, known, boards) = match settings_file.as_deref().map(settings::load) {
+            let (remembered, known, boards) = match loaded {
                 Some(Ok(settings)) => {
                     (settings.current().map(std::path::PathBuf::from), settings.vaults, settings.boards)
                 }

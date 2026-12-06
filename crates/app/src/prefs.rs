@@ -10,6 +10,8 @@ use gpui::App;
 #[derive(Default)]
 struct Prefs {
     boards: Boards,
+    /// Settings › Shortcuts: the keys you chose, by name, as the file keeps them.
+    keys: Vec<(String, String)>,
     /// Where they are kept; `None`: not kept (no home folder).
     file: Option<PathBuf>,
     /// A write under way, and whether another was asked for meanwhile.
@@ -22,7 +24,8 @@ impl gpui::Global for Prefs {}
 
 /// What this Mac's settings say, at launch.
 pub fn know(boards: Boards, file: Option<PathBuf>, cx: &mut App) {
-    cx.set_global(Prefs { boards, file, ..Prefs::default() });
+    let keys = crate::keymap::names(&crate::keymap::chosen());
+    cx.set_global(Prefs { boards, keys, file, ..Prefs::default() });
 }
 
 /// Settings › Boards as they stand: the defaults before any are known.
@@ -40,31 +43,49 @@ pub fn observe<V: 'static>(cx: &mut gpui::Context<V>) -> gpui::Subscription {
     cx.observe_global::<Prefs>(|_, cx| cx.notify())
 }
 
-/// Sets Settings › Boards: here at once, then written off the UI thread. One write at a time: one
-/// asked for meanwhile writes what they are by then, so the last word is the one kept.
+/// Sets Settings › Boards: here at once, then written off the UI thread (`write`).
 pub fn set_boards(boards: Boards, cx: &mut App) {
+    cx.default_global::<Prefs>().boards = boards;
+    write(cx);
+}
+
+/// Sets Settings › Shortcuts' keys: bound at once, every screen saying them, then written.
+pub fn set_keys(chosen: Vec<(crate::keymap::Command, String)>, cx: &mut App) {
+    cx.default_global::<Prefs>().keys = crate::keymap::names(&chosen);
+    crate::keymap::choose(chosen);
+    crate::keymap::apply(crate::command_action, cx);
+    write(cx);
+}
+
+/// Writes them off the UI thread, one write at a time: one asked for meanwhile writes what they
+/// are by then, so the last word is the one kept.
+fn write(cx: &mut App) {
     let prefs = cx.default_global::<Prefs>();
-    prefs.boards = boards;
     if prefs.writing {
         prefs.again = true;
         return;
     }
     let Some(file) = prefs.file.clone() else { return };
     prefs.writing = true;
+    let mut mine = (prefs.boards, prefs.keys.clone());
     cx.spawn(async move |cx| {
-        let mut boards = boards;
         loop {
-            let file = file.clone();
-            let written =
-                cx.background_executor().spawn(async move { atelier_core::settings::set_boards(&file, boards) }).await;
+            let (file, (boards, keys)) = (file.clone(), mine.clone());
+            let written = cx
+                .background_executor()
+                .spawn(async move {
+                    atelier_core::settings::set_boards(&file, boards)?;
+                    atelier_core::settings::set_keys(&file, &keys)
+                })
+                .await;
             let next = cx.update(|cx| {
                 let prefs = cx.global_mut::<Prefs>();
                 prefs.trouble = written.err().map(|why| format!("Settings could not be saved: {why}"));
                 prefs.writing = std::mem::take(&mut prefs.again);
-                prefs.writing.then_some(prefs.boards)
+                prefs.writing.then(|| (prefs.boards, prefs.keys.clone()))
             });
             match next {
-                Some(newer) => boards = newer,
+                Some(newer) => mine = newer,
                 None => break,
             }
         }
