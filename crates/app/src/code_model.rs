@@ -20,6 +20,8 @@ pub struct CodeModel {
     wanted: PathBuf,
     clones: PathBuf,
     code: HashMap<TaskId, Vec<RepoCode>>,
+    /// Reads of each task after its files moved (`moved`).
+    moves: HashMap<TaskId, u64>,
     /// Each task's folder holding worktrees, as last found.
     folders: HashMap<TaskId, PathBuf>,
     /// What waits to be read: these tasks, or every task folder found again (`all`).
@@ -42,6 +44,7 @@ impl CodeModel {
             wanted: work,
             clones,
             code: HashMap::new(),
+            moves: HashMap::new(),
             folders: HashMap::new(),
             dirty: HashSet::new(),
             all: false,
@@ -185,6 +188,8 @@ impl CodeModel {
         }
         self.reading = true;
         let work = self.work.clone();
+        // Read because their files moved: they moved, whatever the counts say after.
+        let touched: HashSet<TaskId> = dirty.iter().map(|(task, _)| task.clone()).collect();
         let reading = cx.background_executor().spawn(async move {
             let folders = all.then(|| code_state::task_folders(&work));
             let read = folders.as_ref().map_or(dirty.as_slice(), Vec::as_slice);
@@ -199,10 +204,14 @@ impl CodeModel {
                 if let Some(folders) = folders {
                     model.folders = folders.into_iter().collect();
                     model.code.retain(|task, _| model.folders.contains_key(task));
+                    model.moves.retain(|task, _| model.folders.contains_key(task));
                 }
                 let mut changed = false;
                 for (task, read) in code {
-                    changed |= model.code.get(&task) != Some(&read);
+                    if touched.contains(&task) || model.code.get(&task) != Some(&read) {
+                        changed = true;
+                        *model.moves.entry(task.clone()).or_default() += 1;
+                    }
                     model.code.insert(task, read);
                 }
                 if changed {
@@ -220,6 +229,12 @@ impl CodeModel {
     /// Why tasks' code is not followed, for the status bar.
     pub fn trouble(&self) -> Option<SharedString> {
         self.trouble.clone()
+    }
+
+    /// How many times `task`'s code was read after its files moved: what follows its whole text
+    /// (a diff) reads again when this does, an edit keeping its counts too.
+    pub fn moved(&self, task: &TaskId) -> u64 {
+        self.moves.get(task).copied().unwrap_or(0)
     }
 
     /// A task's worktrees, by repo name.
@@ -295,6 +310,21 @@ mod tests {
         assert!(until(cx, |cx| model.read_with(cx, |model, _| model.trouble().is_some())));
         let said = model.read_with(cx, |model, _| model.trouble()).unwrap();
         assert!(said.contains("code is not followed"), "{said}");
+    }
+
+    #[gpui::test]
+    fn an_edit_keeping_the_counts_still_moves_the_task(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (dir, _clone, work, tree) = worktree();
+        let model = cx.new(|cx| CodeModel::new(work, dir.0.join("repos.json"), cx));
+        let task = TaskId::parse("drag-cards").unwrap();
+        let card = |cx: &mut TestAppContext| model.read_with(cx, |model, _| card_words(model.of(&task)));
+        std::fs::write(tree.join("a.rs"), "two\n").unwrap();
+        assert!(until(cx, |cx| card(cx).is_some()), "the first edit read");
+        let before = model.read_with(cx, |model, _| model.moved(&task));
+        std::fs::write(tree.join("a.rs"), "three\n").unwrap();
+        assert!(until(cx, |cx| model.read_with(cx, |model, _| model.moved(&task)) > before), "read again");
+        assert_eq!(card(cx).as_deref(), Some("+1 \u{2212}1"), "its counts as they were");
     }
 
     #[gpui::test]

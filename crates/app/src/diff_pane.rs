@@ -116,8 +116,9 @@ pub struct DiffPane {
     task: TaskId,
     /// What was read, shared with the rows drawing it: never copied per frame.
     loaded: Option<Rc<Loaded>>,
-    /// The task's code as the pane last read it: only a move of its own reads it again.
-    code_seen: Vec<atelier_core::code_state::RepoCode>,
+    /// How many times its task's code had moved when the pane last read it (`CodeModel::moved`):
+    /// only a move of its own reads it again.
+    code_seen: u64,
     compare: Compare,
     /// Files you opened or closed, by the path they are shown by: kept as the diff is read again.
     /// The rest are open, but for those viewed.
@@ -156,8 +157,9 @@ impl DiffPane {
         let checked = model.as_ref().map(|model| cx.subscribe(model, |_, _, _: &ChecksChanged, cx| cx.notify()));
         let follow = code.map(|code| {
             cx.observe(&code, |pane, code, cx| {
-                // The vault's code moved: read again if this task's did, not for another's.
-                let now = code.read(cx).of(&pane.task).to_vec();
+                // The vault's code moved: read again if this task's did, not for another's, an
+                // edit keeping its counts too.
+                let now = code.read(cx).moved(&pane.task);
                 if now != pane.code_seen {
                     pane.code_seen = now;
                     pane.read(cx);
@@ -169,7 +171,7 @@ impl DiffPane {
             vault,
             task,
             loaded: None,
-            code_seen: Vec::new(),
+            code_seen: 0,
             compare: match crate::prefs::boards(cx).since_you_looked {
                 true => Compare::SinceYouLooked,
                 false => Compare::WholeBranch,
