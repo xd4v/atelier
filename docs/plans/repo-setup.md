@@ -111,6 +111,8 @@ need nothing.
 5. **Trust** keyed by repo, in `hook_trust`.
 6. **App, the setup tab** (after `atelier-setup` is drawn): opened in front when copies were added,
    a terminal running the script; title state; failure foot with retry; **Run setup** command.
+   What `repos.yml` leaves out (`Repos::bad`: a key naming no repo, a command beside its repo
+   rather than under `setup:`) is said there, never only dropped.
 7. **App, "Link it?"** at the tab's foot.
 8. `decisions.md` §5 gets the rule; the execution plan gets the mockup.
 

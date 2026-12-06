@@ -41,7 +41,12 @@ impl Repos {
                         .ok_or_else(|| error(setup.line, "a repo's setup is a list of commands"))?,
                     None => Vec::new(),
                 },
-                _ => Vec::new(),
+                Node::Text(text) if text.is_empty() => Vec::new(),
+                _ => {
+                    let why = format!("`{}`: its commands go under `setup:`, one per line", entry.key);
+                    repos.bad.push((entry.line, why));
+                    Vec::new()
+                }
             };
             repos.repos.push((repo, setup));
         }
@@ -345,5 +350,10 @@ mod tests {
         let lines: Vec<_> = repos.bad.iter().map(|(line, _)| *line).collect();
         assert_eq!(lines, [1, 6], "{:?}", repos.bad);
         assert!(Repos::from_raw("github.com/me/b:\n  setup:\n    deep: x\n").is_err(), "setup is a list");
+        // A command beside the repo, not under `setup:`: said, never run as a setup.
+        let beside = Repos::from_raw("github.com/me/b: npm install\n").unwrap();
+        assert_eq!(beside.repos, [("github.com/me/b".to_string(), vec![])]);
+        assert_eq!(beside.bad.len(), 1, "{:?}", beside.bad);
+        assert!(beside.bad[0].1.contains("setup:"), "{:?}", beside.bad);
     }
 }
