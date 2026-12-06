@@ -137,6 +137,8 @@ fn status(args: &[String]) {
         match flag.as_str() {
             "--harness" => said.harness = value,
             "--session" => said.session = value,
+            // How to bring the session back, `{session}` for it: what Atelier types after a relaunch.
+            "--resume" => said.resume = value,
             "--message" => said.message = value,
             "--command" => said.command = value,
             // Said by a pi extension written before the command log went (revamp item 3): let be.
@@ -146,7 +148,7 @@ fn status(args: &[String]) {
             "--duration-ms" => said.duration_ms = number().and_then(|ms| u64::try_from(ms).ok()),
             other => {
                 eprintln!(
-                    "atl status: `{other}` is not one of --harness, --session, --message, --command, --cwd, --ended, --exit, --duration-ms"
+                    "atl status: `{other}` is not one of --harness, --session, --resume, --message, --command, --cwd, --ended, --exit, --duration-ms"
                 );
                 return;
             }
@@ -167,13 +169,12 @@ fn status(args: &[String]) {
     }
     let payload = payload.map(|payload| agents::from_payload(&payload)).unwrap_or_default();
     let harness = said.harness.or(payload.harness);
-    let profile = harness.as_deref().and_then(agents::Harness::parse).map(agents::Harness::profile_var).and_then(var);
     // A command is the one starting (`running`); after a tool runs, its payload still names it.
     let command = said.command.or(payload.command).filter(|_| running);
     let detail = Detail {
         harness,
         session: said.session.or(payload.session),
-        profile,
+        resume: said.resume,
         message: said.message.or(payload.message),
         command,
         ended: said.ended.or(payload.ended),

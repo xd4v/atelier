@@ -237,7 +237,7 @@ fn status_with_input(env: &[(&str, &str)], args: &[&str], stdin: Option<&str>) -
 }
 
 #[test]
-fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
+fn status_takes_what_an_agent_s_hook_says_from_its_payload_and_flags() {
     use atelier_core::agents::{Detail, Report};
     use atelier_core::protocol::{Reply, Request};
     use atelier_core::socket;
@@ -266,9 +266,12 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
         ("ATELIER_SOCKET", socket_path),
         ("ATELIER_VAULT", "/Users/me/vault"),
     ];
+    // Its profile in its environment says nothing to atl: the hook says how to resume it there.
     let claude = [env[0], env[1], env[2], env[3], ("CLAUDE_CONFIG_DIR", "/Users/me/.claude-personal")];
     let payload = r#"{"session_id":"5f1c","message":"Claude needs your permission to use Bash"}"#;
-    assert_eq!(status_with_input(&claude, &["waiting", "--harness", "claude"], Some(payload)).0, 0);
+    let resume = "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume {session}";
+    let waiting = ["waiting", "--harness", "claude", "--resume", resume];
+    assert_eq!(status_with_input(&claude, &waiting, Some(payload)).0, 0);
     // Claude's reminder a minute after a turn already done: nothing new waits, nothing is said.
     let idle = r#"{"session_id":"5f1c","hook_event_name":"Notification","notification_type":"idle_prompt"}"#;
     assert_eq!(status_with_input(&claude, &["waiting", "--harness", "claude"], Some(idle)).0, 0);
@@ -307,7 +310,7 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_flags_and_profile() {
             Detail {
                 harness: Some("claude".into()),
                 session: Some("5f1c".into()),
-                profile: Some("/Users/me/.claude-personal".into()),
+                resume: Some("CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume {session}".into()),
                 message: Some("Claude needs your permission to use Bash".into()),
                 ..Detail::default()
             }

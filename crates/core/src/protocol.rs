@@ -254,7 +254,7 @@ impl Request {
                 let detail = Detail {
                     harness: said("harness"),
                     session: said("session"),
-                    profile: said("profile"),
+                    resume: said("resume"),
                     message: said("message"),
                     command: said("command"),
                     ended: said("ended"),
@@ -277,7 +277,7 @@ fn detail_fields(detail: &Detail) -> [(&'static str, Option<&str>); 6] {
     [
         ("harness", detail.harness.as_deref()),
         ("session", detail.session.as_deref()),
-        ("profile", detail.profile.as_deref()),
+        ("resume", detail.resume.as_deref()),
         ("message", detail.message.as_deref()),
         ("command", detail.command.as_deref()),
         ("ended", detail.ended.as_deref()),
@@ -467,7 +467,7 @@ mod tests {
         let detail = Detail {
             harness: Some("claude".into()),
             session: Some("5f1c".into()),
-            profile: Some("/Users/me/.claude-personal".into()),
+            resume: Some("claude --resume {session}".into()),
             message: Some("Claude needs your permission to use Bash".into()),
             command: Some("cargo test".into()),
             exit: Some(101),

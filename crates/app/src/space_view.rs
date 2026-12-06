@@ -1241,14 +1241,13 @@ impl SpaceView {
             .map(|(pane, terminal)| (*pane, terminal.clone(), agents.of_pane(task, *pane).cloned()))
             .collect();
         for (pane, terminal, agent) in shown {
-            // A session to resume after a relaunch, saved with the space.
+            // A session to resume after a relaunch, as its hook said, saved with the space.
             if let Some(agent) = &agent
-                && let (Some(harness), Some(session)) = (&agent.harness, &agent.session)
+                && let Some(resume) = agent.resume_command()
             {
                 let session = AgentSession {
-                    harness: harness.clone(),
-                    session: session.clone(),
-                    profile: agent.profile.clone(),
+                    harness: agent.harness.clone(),
+                    resume,
                     // Its turn over and seen: it comes back quiet.
                     seen: agent.seen,
                 };
@@ -1296,17 +1295,13 @@ impl SpaceView {
     /// (so the shell's own setup applies, and it stays a shell when the agent exits), and the agent
     /// waiting on you, blue: its interrupted turn does not continue (decisions.md §6 Space).
     fn resume(&mut self, pane: PaneId, agent: &AgentSession, cx: &mut Context<Self>) {
-        let Some(command) = agent.resume_command() else { return };
+        let command = &agent.resume;
         if let Some(terminal) = self.panes.get(&pane) {
             terminal.update(cx, |terminal, _| terminal.type_into(&format!("{command}\r")));
         }
         if let (Some(task), Some(agents)) = (self.task.clone(), self.agents_model(cx)) {
-            let detail = Detail {
-                harness: Some(agent.harness.clone()),
-                session: Some(agent.session.clone()),
-                profile: agent.profile.clone(),
-                ..Detail::default()
-            };
+            // Kept as it was typed, for the next relaunch, until its hook says again.
+            let detail = Detail { harness: agent.harness.clone(), resume: Some(command.clone()), ..Detail::default() };
             agents.update(cx, |agents, cx| {
                 // The pane is open: noted.
                 let _ = agents.report_with(&task, pane, Report::Done, detail, std::time::SystemTime::now(), cx);
@@ -2929,12 +2924,13 @@ mod tests {
         settle_quick(cx);
         let right = header(cx);
         assert!(right.as_deref().is_some_and(|right| right.starts_with("running cargo test")), "{right:?}");
-        // Its session, said by a hook, is saved with the space, to resume it after a relaunch.
-        said(cx, Report::Done, Detail { session: Some("s9".into()), ..Detail::default() });
+        // Its session and how its hook says to resume it: saved with the space, for a relaunch.
+        let resume = Some("claude --resume {session}".into());
+        said(cx, Report::Done, Detail { session: Some("s9".into()), resume, ..Detail::default() });
         space.update(cx, |space, cx| space.save_now(cx));
         let saved = space_file::load(&vault.0, &task()).unwrap().unwrap();
         let agent = saved.panes[&PaneId(0)].agent.clone().expect("saved");
-        assert_eq!((agent.harness.as_str(), agent.session.as_str()), ("claude", "s9"));
+        assert_eq!((agent.harness.as_deref(), agent.resume.as_str()), (Some("claude"), "claude --resume s9"));
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
         cx.dispatch_action(CloseTab);
         settle(cx);
@@ -2993,12 +2989,20 @@ mod tests {
         let (space, cx) = cx.add_window_view(move |window, cx| {
             SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
         });
+        // A session its hook says not how to resume: nothing kept, its pane comes back a shell.
         agents.update(cx, |agents, cx| {
             let pi = Detail { harness: Some("pi".into()), session: Some("s1".into()), ..Detail::default() };
             agents.report_with(&task(), PaneId(0), Report::Done, pi, SystemTime::now(), cx).unwrap()
         });
         settle_quick(cx);
-        assert!(space.read_with(cx, |space, _| space.agents.contains_key(&PaneId(0))), "kept to resume");
+        assert!(space.read_with(cx, |space, _| !space.agents.contains_key(&PaneId(0))), "no way back said");
+        agents.update(cx, |agents, cx| {
+            let pi = Detail { resume: Some("pi --session {session}".into()), ..Detail::default() };
+            agents.report_with(&task(), PaneId(0), Report::Done, pi, SystemTime::now(), cx).unwrap()
+        });
+        settle_quick(cx);
+        let kept = space.read_with(cx, |space, _| space.agents.get(&PaneId(0)).map(|agent| agent.resume.clone()));
+        assert_eq!(kept.as_deref(), Some("pi --session s1"), "kept to resume, as its hook said");
         let before = panes(&space, cx).len();
         let gone = |cx: &mut VisualTestContext| {
             agents.read_with(cx, |agents, _| agents.agents().of_pane(&task(), PaneId(0)).is_none())
@@ -3024,7 +3028,8 @@ mod tests {
         let (agent, _) = resumed(cx, false);
         assert_eq!(agent.report, atelier_core::agents::Report::Done, "back unseen: your move");
         assert!(!agent.seen);
-        assert_eq!(agent.session.as_deref(), Some("abc123"));
+        let typed = "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume abc123";
+        assert_eq!(agent.resume_command().as_deref(), Some(typed), "kept for the next relaunch");
     }
 
     #[gpui::test]
@@ -3039,9 +3044,8 @@ mod tests {
     fn resumed(cx: &mut TestAppContext, seen: bool) -> (atelier_core::agents::Agent, Option<AgentSession>) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         let agent = AgentSession {
-            harness: "claude".into(),
-            session: "abc123".into(),
-            profile: Some("/Users/me/.claude-personal".into()),
+            harness: Some("claude".into()),
+            resume: "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume abc123".into(),
             seen,
         };
         let pane = SavedPane { agent: Some(agent), ..SavedPane::default() };

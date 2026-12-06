@@ -14,30 +14,15 @@ use crate::task::TaskId;
 /// The version this Atelier writes, and the newest it reads.
 pub const SCHEMA: i64 = 2;
 
-/// An agent's session in a pane, to resume it (M3.3).
+/// An agent's session in a pane, to resume it (M3.3): what its hook said to type to bring it
+/// back, filled with its session (`claude --resume 5f1c`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentSession {
-    /// `claude`, `pi`, ...
-    pub harness: String,
-    pub session: String,
-    /// Its config folder when not the default, to resume it there (`CLAUDE_CONFIG_DIR`, ...).
-    pub profile: Option<String>,
+    /// `claude`, `pi`, ..., when its hook says.
+    pub harness: Option<String>,
+    pub resume: String,
     /// Its last turn was over and seen: it comes back quiet, not waiting on you.
     pub seen: bool,
-}
-
-impl AgentSession {
-    /// What to type into the pane's shell to bring the session back: the harness's own resume
-    /// command, its profile in front when not the default. `None` for a harness Atelier does not
-    /// know how to resume.
-    pub fn resume_command(&self) -> Option<String> {
-        let harness = crate::agents::Harness::parse(&self.harness)?;
-        let resume = harness.resume(&self.session);
-        Some(match &self.profile {
-            Some(profile) => format!("{}={} {resume}", harness.profile_var(), crate::quote::shell_word(profile)),
-            None => resume,
-        })
-    }
 }
 
 /// What a pane keeps between launches; scrollback is never saved (size and secrets).
@@ -76,9 +61,9 @@ impl SavedSpace {
                 fields.push(("cwd".into(), Json::str(cwd.to_string_lossy())));
             }
             if let Some(agent) = &saved.agent {
-                let mut said = vec![("harness", Json::str(&agent.harness)), ("session", Json::str(&agent.session))];
-                if let Some(profile) = &agent.profile {
-                    said.push(("profile", Json::str(profile)));
+                let mut said = vec![("resume", Json::str(&agent.resume))];
+                if let Some(harness) = &agent.harness {
+                    said.push(("harness", Json::str(harness)));
                 }
                 if agent.seen {
                     said.push(("seen", Json::Bool(true)));
@@ -127,11 +112,12 @@ impl SavedSpace {
             if let Some(name) = entry.get("name").and_then(Json::as_str) {
                 names.insert(id, name.to_string());
             }
+            // One saved before its hook said how to resume it (a session, no command) resumes
+            // nothing: its pane comes back a shell.
             let agent = entry.get("agent").and_then(|agent| {
                 Some(AgentSession {
-                    harness: agent.get("harness")?.as_str()?.to_string(),
-                    session: agent.get("session")?.as_str()?.to_string(),
-                    profile: agent.get("profile").and_then(Json::as_str).map(String::from),
+                    harness: agent.get("harness").and_then(Json::as_str).map(String::from),
+                    resume: agent.get("resume")?.as_str()?.to_string(),
                     seen: agent.get("seen") == Some(&Json::Bool(true)),
                 })
             });
@@ -296,9 +282,8 @@ mod tests {
             SavedPane {
                 cwd: Some("/work/web".into()),
                 agent: Some(AgentSession {
-                    harness: "claude".into(),
-                    session: "abc123".into(),
-                    profile: Some("/Users/me/.claude-personal".into()),
+                    harness: Some("claude".into()),
+                    resume: "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume abc123".into(),
                     seen: true,
                 }),
                 task_file: false,
@@ -429,30 +414,15 @@ mod tests {
     }
 
     #[test]
-    fn a_session_resumes_by_its_harness_s_own_command_in_its_profile() {
-        let session = |harness: &str, profile: Option<&str>| AgentSession {
-            seen: false,
-            harness: harness.into(),
-            session: "5f1c-a2".into(),
-            profile: profile.map(String::from),
-        };
-        assert_eq!(session("claude", None).resume_command().as_deref(), Some("claude --resume 5f1c-a2"));
-        assert_eq!(session("pi", None).resume_command().as_deref(), Some("pi --session 5f1c-a2"));
-        assert_eq!(session("codex", None).resume_command().as_deref(), Some("codex resume 5f1c-a2"));
-        assert_eq!(
-            session("claude", Some("/Users/me/.claude-personal")).resume_command().as_deref(),
-            Some("CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume 5f1c-a2")
-        );
-        assert_eq!(
-            session("pi", Some("/Users/me/my agents")).resume_command().as_deref(),
-            Some("PI_CODING_AGENT_DIR='/Users/me/my agents' pi --session 5f1c-a2"),
-            "quoted for the shell"
-        );
-        let odd = AgentSession { harness: "claude".into(), session: "x; rm -rf ~".into(), profile: None, seen: false };
-        assert_eq!(odd.resume_command().as_deref(), Some("claude --resume 'x; rm -rf ~'"), "never run as code");
-        let quote = AgentSession { harness: "codex".into(), session: "it's".into(), profile: None, seen: false };
-        assert_eq!(quote.resume_command().as_deref(), Some("codex resume 'it'\\''s'"));
-        assert_eq!(session("aider", None).resume_command(), None);
+    fn a_session_comes_back_by_the_command_its_hook_said_one_saved_before_by_none() {
+        let back = SavedSpace::from_json(&Json::parse(&sample().to_json().to_string()).unwrap()).unwrap();
+        let agent = back.panes.values().find_map(|pane| pane.agent.clone()).expect("its agent");
+        assert_eq!(agent.resume, "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume abc123");
+        assert_eq!(agent.harness.as_deref(), Some("claude"));
+        let before = r#"{"schema":2,"focused":0,"root":{"pane":0},"panes":[{"id":0,"agent":{"harness":"claude","session":"abc"}}]}"#;
+        let before = SavedSpace::from_json(&Json::parse(before).unwrap()).unwrap();
+        let agent = before.panes.get(&PaneId(0)).and_then(|pane| pane.agent.clone());
+        assert_eq!(agent, None, "a session with no command: its pane a shell");
     }
 
     #[test]

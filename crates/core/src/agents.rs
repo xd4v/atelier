@@ -62,15 +62,19 @@ impl Harness {
             Harness::Codex => home.join(".codex"),
         }
     }
+}
 
-    /// The command that resumes one of its conversations, typed into a shell.
-    pub fn resume(self, session: &str) -> String {
-        let session = crate::quote::shell_word(session);
-        match self {
-            Harness::Claude => format!("claude --resume {session}"),
-            Harness::Pi => format!("pi --session {session}"),
-            Harness::Codex => format!("codex resume {session}"),
-        }
+/// `template` with its `{session}` as `session`, one shell word: what to type to bring an agent
+/// back. One naming a session it does not have yet resumes nothing.
+pub fn fill(template: &str, session: Option<&str>) -> Option<String> {
+    let template = template.trim();
+    if template.is_empty() {
+        return None;
+    }
+    match (template.contains("{session}"), session) {
+        (false, _) => Some(template.to_string()),
+        (true, Some(session)) => Some(template.replace("{session}", &crate::quote::shell_word(session))),
+        (true, None) => None,
     }
 }
 
@@ -115,9 +119,9 @@ pub struct Detail {
     /// `claude`, `pi`, `codex`.
     pub harness: Option<String>,
     pub session: Option<String>,
-    /// Its config folder, when not the default (`CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`,
-    /// `CODEX_HOME`).
-    pub profile: Option<String>,
+    /// How to bring its session back, as its hook says: a command, `{session}` standing for its
+    /// session (`claude --resume {session}`). Atelier knows no harness's own.
+    pub resume: Option<String>,
     pub message: Option<String>,
     pub command: Option<String>,
     /// How the command it ran ended, when it says (`PostToolUse`, `PostToolUseFailure`); with
@@ -231,10 +235,11 @@ pub enum Lit {
 pub struct Agent {
     pub report: Report,
     pub since: SystemTime,
-    /// Which agent, and its session and profile, to resume it: kept from whichever report said.
+    /// Which agent, its session, and how its hook says to bring it back: kept from whichever
+    /// report said.
     pub harness: Option<String>,
     pub session: Option<String>,
-    pub profile: Option<String>,
+    pub resume: Option<String>,
     /// What it said while it waits on you, for that wait only.
     pub message: Option<String>,
     /// The command it runs in its own shell, and since when, until its next report.
@@ -249,6 +254,11 @@ pub struct Agent {
 }
 
 impl Agent {
+    /// What to type in its pane to bring it back, as its hook said; `None` while it has not.
+    pub fn resume_command(&self) -> Option<String> {
+        fill(self.resume.as_deref()?, self.session.as_deref())
+    }
+
     /// How its pane header says what it is doing: `thinking`, `needs permission`, `needs you`,
     /// `done`.
     pub fn words(&self) -> &'static str {
@@ -424,7 +434,7 @@ impl Agents {
             since: at,
             harness: None,
             session: None,
-            profile: None,
+            resume: None,
             message: None,
             command: None,
             asked: None,
@@ -436,7 +446,7 @@ impl Agents {
         }
         agent.harness = detail.harness.clone().or(agent.harness);
         agent.session = detail.session.clone().or(agent.session);
-        agent.profile = detail.profile.clone().or(agent.profile);
+        agent.resume = detail.resume.clone().or(agent.resume);
         agent.message = detail.message.clone().filter(|_| report == Report::NeedsYou);
         // What ended: the command the end names, else (an end naming none, pi's) the latest.
         let named =
@@ -676,7 +686,7 @@ mod tests {
             since: at(0),
             harness: None,
             session: None,
-            profile: None,
+            resume: None,
             message: asked.message,
             command: None,
             asked: None,
@@ -841,12 +851,18 @@ mod tests {
         assert_eq!(Harness::Claude.default_folder(home), Path::new("/Users/me/.claude"));
         assert_eq!(Harness::Pi.default_folder(home), Path::new("/Users/me/.pi/agent"));
         assert_eq!(Harness::Codex.default_folder(home), Path::new("/Users/me/.codex"));
-        assert_eq!(Harness::Claude.resume("a b"), "claude --resume 'a b'");
-        assert_eq!(Harness::Pi.resume("s1"), "pi --session s1");
-        assert_eq!(Harness::Codex.resume("s1"), "codex resume s1");
         assert_eq!(Harness::Claude.profile_var(), "CLAUDE_CONFIG_DIR");
         assert_eq!(Harness::Pi.profile_var(), "PI_CODING_AGENT_DIR");
         assert_eq!(Harness::Codex.profile_var(), "CODEX_HOME");
+    }
+
+    #[test]
+    fn a_resume_template_takes_its_session_as_one_word() {
+        assert_eq!(fill("claude --resume {session}", Some("5f1c")).as_deref(), Some("claude --resume 5f1c"));
+        assert_eq!(fill("pi --session {session}", Some("a b; rm")).as_deref(), Some("pi --session 'a b; rm'"));
+        assert_eq!(fill("mytool --continue", None).as_deref(), Some("mytool --continue"), "a command as it is");
+        assert_eq!(fill("codex resume {session}", None), None, "no session yet, nothing to resume");
+        assert_eq!(fill("  ", Some("s")), None);
     }
 
     #[test]
@@ -856,7 +872,7 @@ mod tests {
         let who = Detail {
             harness: Some("claude".into()),
             session: Some("5f1c".into()),
-            profile: Some("/Users/me/.claude-personal".into()),
+            resume: Some("CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume {session}".into()),
             ..Detail::default()
         };
         assert!(agents.report_with(&t, pane, Report::Working, who, at(1)));
@@ -864,6 +880,11 @@ mod tests {
         assert!(agents.report_with(&t, pane, Report::Working, runs, at(2)), "a command starting is a change");
         let agent = agents.of_pane(&t, pane).unwrap();
         assert_eq!((agent.harness.as_deref(), agent.session.as_deref()), (Some("claude"), Some("5f1c")), "kept");
+        assert_eq!(
+            agent.resume_command().as_deref(),
+            Some("CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume 5f1c"),
+            "as its hook says to bring it back"
+        );
         assert_eq!(agent.since, at(1), "still working since it began");
         assert_eq!(agent.words(), "thinking");
         let running = Running { line: Some("cargo test".into()), started: at(2), quiet_since: None };

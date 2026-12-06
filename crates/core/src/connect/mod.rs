@@ -81,8 +81,9 @@ pub fn described(harness: Harness) -> Vec<(String, String)> {
 }
 
 /// The command a hook runs: Atelier's `atl`, by its full path (an agent's PATH may not have it).
-pub fn hook_command(atl: &Path, word: &str, harness: Harness) -> String {
-    format!("{} status {word} --harness {}", shell_word(&atl.to_string_lossy()), harness.name())
+pub fn hook_command(atl: &Path, word: &str, harness: Harness, resume: &str) -> String {
+    let atl = shell_word(&atl.to_string_lossy());
+    format!("{atl} status {word} --harness {} --resume {}", harness.name(), shell_word(resume))
 }
 
 /// The `atl` a hook handler of ours runs, if it is ours: `<path to atl> status ... --harness ...`.
@@ -202,7 +203,7 @@ fn written(fields: Vec<(String, Json)>) -> String {
 /// A config's text with Atelier's hooks for `harness`, added once: any of ours already there
 /// (an older `atl` path) are replaced, and everything else is kept as it was, in its order.
 /// Written as the agent writes it (two-space JSON, a final newline).
-pub fn add_hooks(text: Option<&str>, atl: &Path, harness: Harness) -> Result<String, String> {
+pub fn add_hooks(text: Option<&str>, atl: &Path, harness: Harness, resume: &str) -> Result<String, String> {
     let mut fields = fields(text)?;
     strip(&mut fields);
     if !fields.iter().any(|(key, _)| key == "hooks") {
@@ -218,8 +219,10 @@ pub fn add_hooks(text: Option<&str>, atl: &Path, harness: Harness) -> Result<Str
         let Some((_, Json::Array(groups))) = events.iter_mut().find(|(key, _)| key == event) else {
             return Err(format!("its `hooks.{event}` is not a JSON list"));
         };
-        let handler =
-            Json::object([("type", Json::str("command")), ("command", Json::str(hook_command(atl, word, harness)))]);
+        let handler = Json::object([
+            ("type", Json::str("command")),
+            ("command", Json::str(hook_command(atl, word, harness, resume))),
+        ]);
         let mut group = Vec::new();
         if let Some(matcher) = matcher {
             group.push(("matcher".to_string(), Json::str(*matcher)));
@@ -242,7 +245,9 @@ pub fn remove_hooks(text: &str) -> Result<String, String> {
 }
 
 /// Whether a config's text has Atelier's hooks for `harness`, for this `atl`.
-pub fn hooked(text: Option<&str>, atl: &Path, harness: Harness) -> Hooked {
+pub fn hooked(text: Option<&str>, atl: &Path, harness: Harness, resume: &str) -> Hooked {
+    // One of ours saying how to resume otherwise (or not at all, from before): connect again.
+    let says = format!("--resume {}", shell_word(resume));
     let Ok(fields) = fields(text) else { return Hooked::No };
     let tag = format!("--harness {}", harness.name());
     let mut found = Vec::new();
@@ -252,7 +257,7 @@ pub fn hooked(text: Option<&str>, atl: &Path, harness: Harness) -> Hooked {
                 for handler in group.get("hooks").and_then(Json::as_array).unwrap_or_default() {
                     let command = handler.get("command").and_then(Json::as_str).unwrap_or_default();
                     if let Some(program) = ours(handler).filter(|_| command.contains(&tag)) {
-                        found.push(program);
+                        found.push((program, command.contains(&says)));
                     }
                 }
             }
@@ -263,7 +268,10 @@ pub fn hooked(text: Option<&str>, atl: &Path, harness: Harness) -> Hooked {
     let trusted = harness != Harness::Claude || trusts(&fields);
     match () {
         _ if found.is_empty() && (harness != Harness::Claude || !trusted) => Hooked::No,
-        _ if found.len() == hooks(harness).len() && trusted && found.iter().all(|program| *program == here) => {
+        _ if found.len() == hooks(harness).len()
+            && trusted
+            && found.iter().all(|(program, current)| *program == here && *current) =>
+        {
             Hooked::Yes
         }
         // Some of ours missing, or for an `atl` elsewhere: connecting again makes it whole.
@@ -272,14 +280,17 @@ pub fn hooked(text: Option<&str>, atl: &Path, harness: Harness) -> Hooked {
 }
 
 /// pi's extension: reports to `atl` from pi's own events, inside an Atelier pane only.
-pub fn pi_extension(atl: &Path) -> String {
+pub fn pi_extension(atl: &Path, resume: &str) -> String {
     let atl = Json::str(atl.to_string_lossy()).to_string();
+    let resume = Json::str(resume).to_string();
     format!(
         r#"// Atelier: tells the Atelier pane this pi session runs in what it is doing. Written by
 // Atelier's Settings › Agents; disconnecting deletes this file.
 import {{ spawn }} from "node:child_process";
 
 const ATL = {atl};
+// How Atelier brings a session back after a relaunch: typed into its pane's shell.
+const RESUME = {resume};
 
 export default function (pi: any) {{
   // Outside an Atelier pane there is nothing to tell.
@@ -289,7 +300,7 @@ export default function (pi: any) {{
   let queue: Promise<void> = Promise.resolve();
   const status = (word: string, ctx: any, more: string[] = []) => {{
     const session = ctx?.sessionManager?.getSessionId?.();
-    const args = ["status", word, "--harness", "pi", ...(session ? ["--session", session] : []), ...more];
+    const args = ["status", word, "--harness", "pi", "--resume", RESUME, ...(session ? ["--session", session] : []), ...more];
     queue = queue.then(() => new Promise<void>((done) => {{
       // Its arguments as a list, never through a shell.
       const call = spawn(ATL, args, {{ stdio: "ignore" }});
@@ -421,6 +432,25 @@ impl Profile {
         name.strip_prefix(&default)?.strip_prefix('-').map(String::from)
     }
 
+    /// How its hooks say to bring one of its sessions back: the harness's own resume command,
+    /// `{session}` for the session, in this profile when it is not the default. The one place
+    /// Atelier knows it: what the hooks say is all the app reads.
+    pub fn resume_template(&self) -> String {
+        let command = match self.harness {
+            Harness::Claude => "claude --resume {session}",
+            Harness::Pi => "pi --session {session}",
+            Harness::Codex => "codex resume {session}",
+        };
+        let default = self.harness.default_folder(Path::new("/"));
+        match self.folder.file_name() == default.file_name() {
+            true => command.to_string(),
+            false => {
+                let folder = shell_word(&self.folder.to_string_lossy());
+                format!("{}={folder} {command}", self.harness.profile_var())
+            }
+        }
+    }
+
     /// The file its hooks are in.
     pub fn file(&self) -> PathBuf {
         self.file_of(Piece::Hooks)
@@ -470,10 +500,10 @@ impl Profile {
         let state = match (self.harness, piece) {
             (Harness::Pi, Piece::Hooks) => Ok(match text {
                 None => Hooked::No,
-                Some(text) if text == pi_extension(atl) => Hooked::Yes,
+                Some(text) if text == pi_extension(atl, &self.resume_template()) => Hooked::Yes,
                 Some(_) => Hooked::Stale,
             }),
-            (harness, Piece::Hooks) => Ok(hooked(text, atl, harness)),
+            (harness, Piece::Hooks) => Ok(hooked(text, atl, harness, &self.resume_template())),
             (Harness::Codex, Piece::Server) => server::toml_state(text, atl),
             (_, Piece::Server) => server::json_state(text, &server::pi_entry(atl)),
         };
@@ -483,8 +513,8 @@ impl Profile {
     /// A file's text with what connecting puts there.
     fn added(&self, piece: Piece, text: Option<&str>, atl: &Path) -> Result<String, String> {
         let added = match (self.harness, piece) {
-            (Harness::Pi, Piece::Hooks) => Ok(pi_extension(atl)),
-            (harness, Piece::Hooks) => add_hooks(text, atl, harness),
+            (Harness::Pi, Piece::Hooks) => Ok(pi_extension(atl, &self.resume_template())),
+            (harness, Piece::Hooks) => add_hooks(text, atl, harness, &self.resume_template()),
             (Harness::Codex, Piece::Server) => server::add_toml(text, atl),
             (_, Piece::Server) => server::add_json(text, server::pi_entry(atl)),
         };
@@ -1043,16 +1073,60 @@ mod tests {
         assert_eq!(profile(Harness::Codex, "/Users/me/.codex").label(), None);
     }
 
+    const CLAUDE: &str = "claude --resume {session}";
+    const CODEX: &str = "codex resume {session}";
+    const PI: &str = "pi --session {session}";
+
     #[test]
-    fn a_hook_runs_atelier_s_own_atl_by_its_full_path() {
-        assert_eq!(hook_command(atl(), "working", Harness::Claude), format!("{ATL} status working --harness claude"));
+    fn a_hook_runs_atelier_s_own_atl_by_its_full_path_saying_how_to_resume() {
+        assert_eq!(
+            hook_command(atl(), "working", Harness::Claude, CLAUDE),
+            format!("{ATL} status working --harness claude --resume 'claude --resume {{session}}'")
+        );
         let spaced = Path::new("/Users/me/my apps/atl");
-        assert_eq!(hook_command(spaced, "done", Harness::Codex), "'/Users/me/my apps/atl' status done --harness codex");
+        assert_eq!(
+            hook_command(spaced, "done", Harness::Codex, CODEX),
+            "'/Users/me/my apps/atl' status done --harness codex --resume 'codex resume {session}'"
+        );
+    }
+
+    #[test]
+    fn a_profile_s_hooks_say_how_to_resume_its_sessions_there() {
+        let template = |harness, folder: &str| Profile { harness, folder: PathBuf::from(folder) }.resume_template();
+        assert_eq!(template(Harness::Claude, "/Users/me/.claude"), CLAUDE);
+        assert_eq!(
+            template(Harness::Claude, "/Users/me/.claude-personal"),
+            "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume {session}"
+        );
+        assert_eq!(template(Harness::Pi, "/Users/me/.pi/agent"), PI);
+        assert_eq!(
+            template(Harness::Pi, "/Users/me/.pi/agent-my work"),
+            "PI_CODING_AGENT_DIR='/Users/me/.pi/agent-my work' pi --session {session}",
+            "quoted for the shell"
+        );
+        assert_eq!(template(Harness::Codex, "/Users/me/.codex"), CODEX);
+        let personal = template(Harness::Claude, "/Users/me/.claude-personal");
+        assert_eq!(
+            crate::agents::fill(&personal, Some("x; rm -rf ~")).as_deref(),
+            Some("CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume 'x; rm -rf ~'"),
+            "a session is never run as code"
+        );
+        let before = add_hooks(None, atl(), Harness::Claude, CLAUDE)
+            .unwrap()
+            .replace(" --resume 'claude --resume {session}'", "");
+        assert_eq!(
+            hooked(Some(&before), atl(), Harness::Claude, CLAUDE),
+            Hooked::Stale,
+            "hooks from before: connect again"
+        );
+        let extension = pi_extension(atl(), PI);
+        assert!(extension.contains(r#"const RESUME = "pi --session {session}";"#), "{extension}");
+        assert!(extension.contains(r#""--resume", RESUME"#), "{extension}");
     }
 
     #[test]
     fn hooks_go_into_an_empty_or_missing_config_as_the_agent_would_write_it() {
-        let added = add_hooks(None, atl(), Harness::Claude).unwrap();
+        let added = add_hooks(None, atl(), Harness::Claude, CLAUDE).unwrap();
         assert!(added.starts_with("{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n"), "{added}");
         assert!(added.ends_with("}\n"));
         let hooks = json(&added);
@@ -1061,12 +1135,16 @@ mod tests {
         assert_eq!(command.get("type").and_then(Json::as_str), Some("command"));
         assert_eq!(
             command.get("command").and_then(Json::as_str),
-            Some(hook_command(atl(), "done", Harness::Claude).as_str())
+            Some(hook_command(atl(), "done", Harness::Claude, CLAUDE).as_str())
         );
         let pre = &hooks.get("hooks").unwrap().get("PreToolUse").unwrap().as_array().unwrap()[0];
         assert_eq!(pre.get("matcher").and_then(Json::as_str), Some("Bash"));
-        assert_eq!(add_hooks(Some(""), atl(), Harness::Claude).unwrap(), added, "an empty file is an empty config");
-        let codex = json(&add_hooks(None, atl(), Harness::Codex).unwrap());
+        assert_eq!(
+            add_hooks(Some(""), atl(), Harness::Claude, CLAUDE).unwrap(),
+            added,
+            "an empty file is an empty config"
+        );
+        let codex = json(&add_hooks(None, atl(), Harness::Codex, CODEX).unwrap());
         let codex_pre = &codex.get("hooks").unwrap().get("PreToolUse").unwrap().as_array().unwrap()[0];
         assert_eq!(codex_pre.get("matcher"), None, "every tool: atl reads the command from the payload");
         assert!(codex.get("hooks").unwrap().get("PermissionRequest").is_some());
@@ -1087,7 +1165,7 @@ mod tests {
   },
   "env": { "A": "1" }
 }"#;
-        let added = add_hooks(Some(yours), atl(), Harness::Claude).unwrap();
+        let added = add_hooks(Some(yours), atl(), Harness::Claude, CLAUDE).unwrap();
         let config = json(&added);
         let keys: Vec<&str> = match &config {
             Json::Object(fields) => fields.iter().map(|(key, _)| key.as_str()).collect(),
@@ -1097,12 +1175,12 @@ mod tests {
         let stop = config.get("hooks").unwrap().get("Stop").unwrap().as_array().unwrap();
         assert_eq!(stop.len(), 2, "yours first, then ours");
         assert_eq!(stop[0], json(r#"{ "hooks": [ { "type": "command", "command": "say done" } ] }"#));
-        assert_eq!(add_hooks(Some(&added), atl(), Harness::Claude).unwrap(), added, "twice is once");
+        assert_eq!(add_hooks(Some(&added), atl(), Harness::Claude, CLAUDE).unwrap(), added, "twice is once");
         assert_eq!(json(&remove_hooks(&added).unwrap()), json(yours), "out again, only ours");
         // A group of yours stays, even empty; an event list that only ours filled goes with them
         // (an empty `"Stop": []` of yours with it: it ran nothing). The exact undo is the backup.
         let empties = r#"{"hooks": {"Stop": [], "PreToolUse": [{"matcher": "Edit", "hooks": []}]}}"#;
-        let round = remove_hooks(&add_hooks(Some(empties), atl(), Harness::Claude).unwrap()).unwrap();
+        let round = remove_hooks(&add_hooks(Some(empties), atl(), Harness::Claude, CLAUDE).unwrap()).unwrap();
         assert_eq!(json(&round), json(r#"{"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": []}]}}"#));
     }
 
@@ -1123,16 +1201,16 @@ mod tests {
             hook("running"),
             hook("working")
         );
-        assert_eq!(hooked(Some(&older), atl(), Harness::Claude), Hooked::Stale, "offered again, not connected");
-        let now = add_hooks(Some(&older), atl(), Harness::Claude).unwrap();
-        assert_eq!(hooked(Some(&now), atl(), Harness::Claude), Hooked::Yes);
-        assert_eq!(json(&now), json(&add_hooks(Some(r#"{"model": "opus"}"#), atl(), Harness::Claude).unwrap()));
+        assert_eq!(hooked(Some(&older), atl(), Harness::Claude, CLAUDE), Hooked::Stale, "offered again, not connected");
+        let now = add_hooks(Some(&older), atl(), Harness::Claude, CLAUDE).unwrap();
+        assert_eq!(hooked(Some(&now), atl(), Harness::Claude, CLAUDE), Hooked::Yes);
+        assert_eq!(json(&now), json(&add_hooks(Some(r#"{"model": "opus"}"#), atl(), Harness::Claude, CLAUDE).unwrap()));
     }
 
     #[test]
     fn claude_trusts_atelier_s_tools_beside_yours_and_forgets_only_that() {
         let yours = r#"{"permissions": {"allow": ["Bash(git status)"], "defaultMode": "auto"}}"#;
-        let added = add_hooks(Some(yours), atl(), Harness::Claude).unwrap();
+        let added = add_hooks(Some(yours), atl(), Harness::Claude, CLAUDE).unwrap();
         let allow = json(&added).get("permissions").and_then(|p| p.get("allow")).cloned().unwrap();
         let rules: Vec<&str> = allow.as_array().unwrap().iter().filter_map(Json::as_str).collect();
         assert_eq!(rules[0], "Bash(git status)", "yours first");
@@ -1141,56 +1219,56 @@ mod tests {
         assert!(!rules.contains(&"mcp__atelier"), "never the whole server");
         // An older Atelier trusted the whole server: out of date, and replaced.
         let legacy = r#"{"permissions": {"allow": ["mcp__atelier"]}}"#;
-        let legacy = add_hooks(Some(legacy), atl(), Harness::Claude)
+        let legacy = add_hooks(Some(legacy), atl(), Harness::Claude, CLAUDE)
             .unwrap()
             .replace("mcp__atelier__list_boards", "mcp__atelier");
-        assert_eq!(hooked(Some(&legacy), atl(), Harness::Claude), Hooked::Stale);
-        let mended = add_hooks(Some(&legacy), atl(), Harness::Claude).unwrap();
+        assert_eq!(hooked(Some(&legacy), atl(), Harness::Claude, CLAUDE), Hooked::Stale);
+        let mended = add_hooks(Some(&legacy), atl(), Harness::Claude, CLAUDE).unwrap();
         assert!(!mended.contains("\"mcp__atelier\""), "{mended}");
-        assert_eq!(hooked(Some(&mended), atl(), Harness::Claude), Hooked::Yes);
+        assert_eq!(hooked(Some(&mended), atl(), Harness::Claude, CLAUDE), Hooked::Yes);
         // A tool Atelier no longer has (the work log's, revamp item 3): out of date, its rule
         // taken out by connecting again and by disconnecting, never left behind.
         let retired =
             added.replace("mcp__atelier__list_boards", "mcp__atelier__append_log\", \"mcp__atelier__list_boards");
         assert!(retired.contains("mcp__atelier__append_log"), "{retired}");
-        assert_eq!(hooked(Some(&retired), atl(), Harness::Claude), Hooked::Stale);
-        assert!(!add_hooks(Some(&retired), atl(), Harness::Claude).unwrap().contains("append_log"));
+        assert_eq!(hooked(Some(&retired), atl(), Harness::Claude, CLAUDE), Hooked::Stale);
+        assert!(!add_hooks(Some(&retired), atl(), Harness::Claude, CLAUDE).unwrap().contains("append_log"));
         assert_eq!(json(&remove_hooks(&retired).unwrap()), json(yours), "ours out, the retired one too");
-        assert_eq!(add_hooks(Some(&added), atl(), Harness::Claude).unwrap(), added, "once");
+        assert_eq!(add_hooks(Some(&added), atl(), Harness::Claude, CLAUDE).unwrap(), added, "once");
         assert_eq!(json(&remove_hooks(&added).unwrap()), json(yours), "yours kept, ours out");
         // Hooked, but not trusting the tools: an older Atelier's, to connect again.
         let mut fields = super::fields(Some(&added)).unwrap();
         fields.retain(|(key, _)| key != "permissions");
-        assert_eq!(hooked(Some(&written(fields)), atl(), Harness::Claude), Hooked::Stale);
+        assert_eq!(hooked(Some(&written(fields)), atl(), Harness::Claude, CLAUDE), Hooked::Stale);
         // Codex trusts them in its own config.toml table: none here.
-        let codex = add_hooks(None, atl(), Harness::Codex).unwrap();
+        let codex = add_hooks(None, atl(), Harness::Codex, CODEX).unwrap();
         assert!(json(&codex).get("permissions").is_none());
-        assert_eq!(hooked(Some(&codex), atl(), Harness::Codex), Hooked::Yes);
+        assert_eq!(hooked(Some(&codex), atl(), Harness::Codex, CODEX), Hooked::Yes);
     }
 
     #[test]
     fn a_moved_atl_is_seen_and_reconnecting_replaces_it() {
-        let old = add_hooks(None, Path::new("/old/place/atl"), Harness::Claude).unwrap();
-        assert_eq!(hooked(Some(&old), atl(), Harness::Claude), Hooked::Stale);
-        let again = add_hooks(Some(&old), atl(), Harness::Claude).unwrap();
-        assert_eq!(again, add_hooks(None, atl(), Harness::Claude).unwrap(), "replaced, not added beside");
-        assert_eq!(hooked(Some(&again), atl(), Harness::Claude), Hooked::Yes);
-        assert_eq!(hooked(None, atl(), Harness::Claude), Hooked::No);
-        assert_eq!(hooked(Some("{\"model\":\"opus\"}"), atl(), Harness::Claude), Hooked::No);
+        let old = add_hooks(None, Path::new("/old/place/atl"), Harness::Claude, CLAUDE).unwrap();
+        assert_eq!(hooked(Some(&old), atl(), Harness::Claude, CLAUDE), Hooked::Stale);
+        let again = add_hooks(Some(&old), atl(), Harness::Claude, CLAUDE).unwrap();
+        assert_eq!(again, add_hooks(None, atl(), Harness::Claude, CLAUDE).unwrap(), "replaced, not added beside");
+        assert_eq!(hooked(Some(&again), atl(), Harness::Claude, CLAUDE), Hooked::Yes);
+        assert_eq!(hooked(None, atl(), Harness::Claude, CLAUDE), Hooked::No);
+        assert_eq!(hooked(Some("{\"model\":\"opus\"}"), atl(), Harness::Claude, CLAUDE), Hooked::No);
         assert_eq!(remove_hooks(&again).unwrap(), "{}\n", "nothing but ours: nothing left");
     }
 
     #[test]
     fn a_config_that_is_not_json_or_not_an_object_is_refused() {
-        assert!(add_hooks(Some("{ broken"), atl(), Harness::Claude).unwrap_err().contains("not valid JSON"));
-        assert!(add_hooks(Some("[]"), atl(), Harness::Claude).unwrap_err().contains("not a JSON object"));
+        assert!(add_hooks(Some("{ broken"), atl(), Harness::Claude, CLAUDE).unwrap_err().contains("not valid JSON"));
+        assert!(add_hooks(Some("[]"), atl(), Harness::Claude, CLAUDE).unwrap_err().contains("not a JSON object"));
         let hooks_not_an_object = r#"{"hooks": []}"#;
-        assert!(add_hooks(Some(hooks_not_an_object), atl(), Harness::Claude).is_err());
+        assert!(add_hooks(Some(hooks_not_an_object), atl(), Harness::Claude, CLAUDE).is_err());
     }
 
     #[test]
     fn pi_s_extension_reports_from_pi_s_own_events_only_inside_atelier() {
-        let extension = pi_extension(Path::new("/Users/me/my apps/atl"));
+        let extension = pi_extension(Path::new("/Users/me/my apps/atl"), PI);
         for event in ["agent_start", "agent_settled", "tool_execution_start", "tool_execution_end"] {
             assert!(extension.contains(&format!("\"{event}\"")), "{event}");
         }
