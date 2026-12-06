@@ -81,6 +81,8 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         OpenSelected => Box::new(board::OpenSelected),
         DeleteSelected => Box::new(board::DeleteSelected),
         Deselect => Box::new(board::Deselect),
+        PreviousBoard => Box::new(workspace::PreviousBoard),
+        NextBoard => Box::new(workspace::NextBoard),
         Board1 => Box::new(workspace::OpenBoard1),
         Board2 => Box::new(workspace::OpenBoard2),
         Board3 => Box::new(workspace::OpenBoard3),

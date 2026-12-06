@@ -250,6 +250,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Back / forward | ⌘[ / ⌘] (and a mouse's back and forward buttons, anywhere in the window; not ⌘← / ⌘→, which move to the start and end of a line in text and in the terminal) |
   | Next task waiting on you | ⇧⌘U |
   | Board 1 to 9 (current vault) | ⌘1 to ⌘9 |
+  | Board above / below, on a board (in a space these keys focus panes; none past the first or last) | ⌥⌘↑ / ⌥⌘↓ |
   | Vault 1 to 9 | ⌃⌘1 to ⌃⌘9 |
   | Toggle sidebar | ⌘B |
   | **tasks** | |

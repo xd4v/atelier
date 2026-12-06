@@ -57,6 +57,8 @@ actions!(
         NewBoard,
         NextWaiting,
         MoveOn,
+        PreviousBoard,
+        NextBoard,
         OpenBoard1,
         OpenBoard2,
         OpenBoard3,
@@ -1235,6 +1237,16 @@ impl Workspace {
     }
 
     /// The board at `index` in sidebar order (⌘1 to ⌘9), if there is one.
+    /// ⌥⌘↑ and ⌥⌘↓ on a board: the board above or below it in the sidebar.
+    fn open_beside(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Location::Board(current) = self.current().clone() else { return };
+        let vault = self.model.read(cx).vault();
+        let boards: Vec<&str> = vault.boards().map(|board| board.name()).collect();
+        if let Some(at) = board_beside(&boards, &current, down) {
+            self.open_nth(at, window, cx);
+        }
+    }
+
     fn open_nth(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let board = self.model.read(cx).vault().boards().nth(index).map(|board| board.name().to_string());
         if let Some(board) = board {
@@ -1848,6 +1860,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &NewBoard, window, cx| w.new_board(window, cx)))
             .on_action(cx.listener(|w, _: &NextWaiting, window, cx| w.next_waiting(window, cx)))
             .on_action(cx.listener(|w, _: &MoveOn, window, cx| w.move_on(window, cx)))
+            .on_action(cx.listener(|w, _: &PreviousBoard, window, cx| w.open_beside(false, window, cx)))
+            .on_action(cx.listener(|w, _: &NextBoard, window, cx| w.open_beside(true, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard1, window, cx| w.open_nth(0, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard2, window, cx| w.open_nth(1, window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard3, window, cx| w.open_nth(2, window, cx)))
@@ -1888,6 +1902,13 @@ impl Render for Workspace {
                 deferred(corner.child(palette.clone())).with_priority(1)
             }))
     }
+}
+
+/// The board above (`down` false) or below a board in the sidebar's order: none past the ends, or
+/// when `current` is not one of them.
+fn board_beside(boards: &[&str], current: &str, down: bool) -> Option<usize> {
+    let at = boards.iter().position(|board| *board == current)?;
+    if down { (at + 1 < boards.len()).then_some(at + 1) } else { at.checked_sub(1) }
 }
 
 #[cfg(test)]
@@ -2135,6 +2156,40 @@ mod tests {
             cx.debug_bounds("board-empty").is_none()
         });
         assert!(filled, "a task in it: nothing more to say");
+    }
+
+    #[gpui::test]
+    fn option_command_arrows_go_to_the_board_above_or_below_and_stop_at_the_ends(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/alpha/a.md", "---\nstatus: todo\n---\n# A\n"),
+            ("boards/beta/b.md", "---\nstatus: todo\n---\n# B\n"),
+            ("boards/gamma/c.md", "---\nstatus: todo\n---\n# C\n"),
+        ]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-2");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("beta".into()));
+        for (keys, board) in [
+            ("alt-cmd-down", "gamma"),
+            ("alt-cmd-down", "gamma"),
+            ("alt-cmd-up", "beta"),
+            ("alt-cmd-up", "alpha"),
+            ("alt-cmd-up", "alpha"),
+        ] {
+            cx.simulate_keystrokes(keys);
+            settle(cx);
+            assert_eq!(here(&workspace, cx), Location::Board(board.into()), "{keys}");
+        }
+    }
+
+    #[test]
+    fn the_board_beside_is_the_sidebar_s_next_or_previous_and_none_past_the_ends() {
+        let boards = ["alpha", "beta", "gamma"];
+        assert_eq!(board_beside(&boards, "beta", true), Some(2));
+        assert_eq!(board_beside(&boards, "beta", false), Some(0));
+        assert_eq!(board_beside(&boards, "gamma", true), None);
+        assert_eq!(board_beside(&boards, "alpha", false), None);
+        assert_eq!(board_beside(&boards, "gone", true), None, "not on a board in the list");
     }
 
     #[gpui::test]
