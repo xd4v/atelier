@@ -229,6 +229,8 @@ impl Render for ConfirmHook {
             .id("hook-confirm")
             .debug_selector(|| "hook-confirm".into())
             .key_context(Scope::Dialog.context().unwrap_or_default())
+            // Asked without your keys (an agent's move): a click in it gives them, as it tracks
+            // its focus.
             .track_focus(&self.focus)
             .absolute()
             .top(px(layout::HOOK_CONFIRM_TOP))

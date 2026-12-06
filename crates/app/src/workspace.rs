@@ -885,6 +885,9 @@ impl Workspace {
     fn ask(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(moving) = self.moves.get_mut(task) else { return };
         moving.waiting = false;
+        // A move made here is expecting the question; one an agent or a file made never takes
+        // your keys mid-word (an Enter meant for a terminal): a click in it gives them.
+        let yours = moving.from.is_some();
         let view = cx.new(|cx| ConfirmHook::new(moving, cx));
         let asked = task.clone();
         let subscription = cx.subscribe_in(&view, window, move |workspace, _, choice: &HookChoice, window, cx| {
@@ -897,7 +900,9 @@ impl Workspace {
             workspace.ask_waiting(window, cx);
             cx.notify();
         });
-        window.focus(&view.focus_handle(cx), cx);
+        if yours {
+            window.focus(&view.focus_handle(cx), cx);
+        }
         self.confirming = Some((task.clone(), view, subscription));
         cx.notify();
     }
@@ -2645,6 +2650,40 @@ mod tests {
         assert!(until(cx, &|cx| vault.0.join("ran-done").exists() || asked(&workspace, cx).is_some()));
         assert_eq!(asked(&workspace, cx), None, "never asked");
         assert!(vault.0.join("ran-done").exists(), "it just ran");
+    }
+
+    #[gpui::test]
+    fn a_confirmation_an_agent_caused_never_takes_your_keys_and_a_click_gives_them(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                "columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"touch $ATELIER_VAULT/ran-done\"]\n",
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
+        let confirm_has_keys = |cx: &mut VisualTestContext| {
+            let confirm = workspace.read_with(cx, |w, _| w.confirming().cloned()).expect("asked");
+            cx.update(|window, cx| confirm.read(cx).focus_handle(cx).is_focused(window))
+        };
+        // An agent moves it: asked, your keys stay where they were.
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
+        assert!(!confirm_has_keys(cx), "an agent's move");
+        click_on(cx, "hook-confirm");
+        assert!(confirm_has_keys(cx), "a click in it gives it the keys");
+        click_on(cx, "hook-confirm-cancel");
+        settle(cx);
+        // You move it: you are expecting the question, so it takes them.
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, cx| {
+            w.model.read(cx).vault().find(&task("fix-auth")).is_ok_and(|(_, t)| t.status.as_deref() == Some("todo"))
+                && !w.is_moving(&task("fix-auth"))
+        })));
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
+        assert!(confirm_has_keys(cx), "your move");
     }
 
     #[gpui::test]
