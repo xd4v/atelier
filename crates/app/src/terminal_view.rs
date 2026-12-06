@@ -2376,6 +2376,25 @@ mod tests {
         assert!(found_again, "the place shown kept, the new one counted: {:?}", said(&view, cx));
     }
 
+    #[gpui::test]
+    fn a_resize_finds_again_where_the_lines_rewrapped(cx: &mut TestAppContext) {
+        let script = "printf '%060d needle\\n' 0; echo ready; sleep 5";
+        let (view, cx) = bound_pane(script, "ready", cx);
+        let places = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.find.as_ref().map(|bar| bar.found.clone()).unwrap_or_default())
+        };
+        cx.simulate_keystrokes("cmd-f");
+        cx.simulate_input("needle");
+        assert!(wait_for(&view, cx, |view, cx| places(view, cx).len() == 1));
+        let before = places(&view, cx);
+        cx.simulate_resize(gpui::size(px(300.), px(400.)));
+        let moved = wait_for(&view, cx, |view, cx| {
+            cx.executor().advance_clock(crate::theme::motion::REFIND);
+            places(view, cx).first().is_some_and(|after| Some(after) != before.first())
+        });
+        assert!(moved, "{before:?} then {:?}", places(&view, cx));
+    }
+
     #[test]
     fn find_says_which_of_how_many_and_when_it_stopped_counting() {
         assert_eq!(find_words("", 0, None), "", "nothing typed: nothing said");
