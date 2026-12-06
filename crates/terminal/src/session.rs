@@ -362,6 +362,30 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
     state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Whether variable `key` says which terminal a program runs in, and that terminal is another
+/// one: Atelier launched from Ghostty, cmux, kitty or tmux inherits theirs, and a pane passing it
+/// on tells a program it can draw what Atelier cannot (pi reserved rows for Ghostty's images).
+/// Atelier drops them at launch; a pane says `TERM_PROGRAM=Atelier`.
+pub fn another_terminal_s(key: &str) -> bool {
+    const NAMED: [&str; 12] = [
+        "TERM_PROGRAM",
+        "TERM_PROGRAM_VERSION",
+        "TERM_SESSION_ID",
+        "TERMINAL_EMULATOR",
+        "LC_TERMINAL",
+        "LC_TERMINAL_VERSION",
+        "VTE_VERSION",
+        "WT_SESSION",
+        "WINDOWID",
+        "TMUX",
+        "TMUX_PANE",
+        "STY",
+    ];
+    const FAMILIES: [&str; 9] =
+        ["GHOSTTY_", "KITTY_", "WEZTERM_", "ITERM_", "WARP_", "KONSOLE_", "ALACRITTY_", "CMUX_", "VSCODE_"];
+    NAMED.contains(&key) || FAMILIES.iter().any(|family| key.starts_with(family))
+}
+
 /// The folder process `pid` is working in, as the kernel knows it: a shell's `cd` included, with
 /// no help from the shell. A few microseconds; `None` once the process is gone.
 #[cfg(target_os = "macos")]
@@ -648,5 +672,38 @@ impl Drop for Session {
         // The reader thread may have stopped already, with the program.
         let _ = self.sender.send(Msg::Shutdown);
         self.wakeup.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_terminal_s_variables_are_told_from_the_user_s() {
+        for key in [
+            "GHOSTTY_RESOURCES_DIR",
+            "GHOSTTY_BIN_DIR",
+            "TERM_PROGRAM_VERSION",
+            "KITTY_WINDOW_ID",
+            "WEZTERM_PANE",
+            "ITERM_SESSION_ID",
+            "LC_TERMINAL",
+            "WARP_SESSION_ID",
+            "CMUX_SOCKET_PATH",
+            "TMUX",
+            "TMUX_PANE",
+            "STY",
+            "VTE_VERSION",
+            "WT_SESSION",
+            "TERM_SESSION_ID",
+            "ALACRITTY_SOCKET",
+        ] {
+            assert!(another_terminal_s(key), "{key}");
+        }
+        for key in ["PATH", "HOME", "LANG", "SHELL", "TERM", "EDITOR", "KITTY", "TMUXINATOR_CONFIG", "MY_GHOSTTY_NOTES"]
+        {
+            assert!(!another_terminal_s(key), "{key}: the user's");
+        }
     }
 }

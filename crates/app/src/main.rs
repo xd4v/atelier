@@ -173,6 +173,14 @@ pub fn set_menus(cx: &mut App) {
 }
 
 fn main() {
+    // Launched from another terminal, Atelier is not it: its variables go before a pane, a hook
+    // or an agent inherits them (pi drew Ghostty's images into nothing).
+    for (key, _) in std::env::vars_os() {
+        if key.to_str().is_some_and(atelier_terminal::session::another_terminal_s) {
+            // SAFETY: first thing in main, before any thread exists to read the environment.
+            unsafe { std::env::remove_var(&key) };
+        }
+    }
     gpui_platform::application().with_assets(Assets).run(|cx: &mut App| {
         gpui_base::init(cx);
         *gpui_base::Theme::global_mut(cx) = theme::base_theme();
