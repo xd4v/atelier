@@ -54,6 +54,7 @@ pub fn set_keys(chosen: Vec<(crate::keymap::Command, String)>, cx: &mut App) {
     cx.default_global::<Prefs>().keys = crate::keymap::names(&chosen);
     crate::keymap::choose(chosen);
     crate::keymap::apply(crate::command_action, cx);
+    crate::set_menus(cx);
     write(cx);
 }
 

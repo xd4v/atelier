@@ -465,7 +465,7 @@ pub fn chosen() -> Vec<(Command, String)> {
 type Chosen = Vec<(Command, String)>;
 
 /// The keymap as it stands.
-fn table() -> Rc<Vec<Key>> {
+pub fn table() -> Rc<Vec<Key>> {
     TABLE.with(|held| held.borrow().1.clone())
 }
 

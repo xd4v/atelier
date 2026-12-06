@@ -734,8 +734,7 @@ impl SettingsView {
         if keystroke.key == "escape" && keystroke.modifiers.number_of_modifiers() == 0 {
             return self.stop_recording(window, cx);
         }
-        let table = crate::keymap::effective(crate::keymap::DEFAULTS, &crate::keymap::chosen());
-        match crate::keymap::take(&table, command, keystroke) {
+        match crate::keymap::take(&crate::keymap::table(), command, keystroke) {
             Ok(keys) => {
                 let chosen = crate::keymap::chose(&crate::keymap::chosen(), command, &keys);
                 crate::prefs::set_keys(chosen, cx);

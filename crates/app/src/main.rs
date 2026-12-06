@@ -164,6 +164,13 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
     }
 }
 
+/// The app's menu. macOS writes each item's keys as the keymap has them when it is set: set again
+/// when your keys change, or ⌘Q would still quit from a menu that says so.
+pub fn set_menus(cx: &mut App) {
+    cx.set_menus([Menu::new("atelier")
+        .items([MenuItem::action("Settings\u{2026}", settings_view::OpenSettings), MenuItem::action("Quit", Quit)])]);
+}
+
 fn main() {
     gpui_platform::application().with_assets(Assets).run(|cx: &mut App| {
         gpui_base::init(cx);
@@ -186,10 +193,7 @@ fn main() {
         keymap::remember_base(cx);
         keymap::apply(command_action, cx);
         cx.on_action(|_: &settings_view::OpenSettings, cx| settings_view::open(cx));
-        cx.set_menus([Menu::new("atelier").items([
-            MenuItem::action("Settings\u{2026}", settings_view::OpenSettings),
-            MenuItem::action("Quit", Quit),
-        ])]);
+        set_menus(cx);
 
         // Before the first pane starts a shell.
         let (shell_start, shell_note) = shell::prepare();
