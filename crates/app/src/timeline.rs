@@ -369,7 +369,7 @@ impl TimelineView {
 /// The id column's width: the longest id shown, at least the mockup's 12 characters.
 fn id_column<'a>(ids: impl IntoIterator<Item = &'a TaskId>) -> f32 {
     let longest = ids.into_iter().map(|id| id.as_str().chars().count()).max().unwrap_or(0);
-    (longest as f32 * 0.6 * text::META).max(layout::TIMELINE_ID_COLUMN)
+    (longest as f32 * text::ADVANCE * text::META).max(layout::TIMELINE_ID_COLUMN)
 }
 
 /// An instant as seconds since 1970.
@@ -587,7 +587,7 @@ mod tests {
     #[test]
     fn the_id_column_is_as_wide_as_the_longest_id_shown_and_never_narrower_than_twelve() {
         let id = |id: &str| TaskId::parse(id).unwrap();
-        let char = 0.6 * text::META;
+        let char = text::ADVANCE * text::META;
         assert_eq!(id_column(&[id("m1-7"), id("m4-2")]), layout::TIMELINE_ID_COLUMN);
         assert_eq!(id_column(&[id("m1-7"), id("clicking-task-name")]), 18.0 * char);
         assert_eq!(id_column(&[]), layout::TIMELINE_ID_COLUMN);

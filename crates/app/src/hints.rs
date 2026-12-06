@@ -5,12 +5,11 @@
 
 use std::time::{Duration, Instant};
 
-/// How long the pointer rests on a control before its hint shows (David: 1 s; the drawing's 3,
-/// then 2, were slow).
-pub const DELAY: Duration = Duration::from_secs(1);
+/// How long the pointer rests on a control before its hint shows: the theme's dial.
+pub const DELAY: Duration = crate::theme::motion::HINT_REST;
 
 /// How long after leaving a control with its hint shown the next one shows its at once.
-pub const WARM: Duration = Duration::from_secs(1);
+pub const WARM: Duration = crate::theme::motion::HINT_WARM;
 
 /// Where the pointer is among hinted controls, and which hint shows.
 #[derive(Debug, Default)]
@@ -104,7 +103,9 @@ impl Hints {
 #[derive(Default)]
 struct State {
     hints: Hints,
-    places: std::collections::HashMap<String, (gpui::Bounds<gpui::Pixels>, crate::keymap::Command)>,
+    /// By control, a fixed name each (one for every tab's close, which shows one at a time), so it
+    /// holds no more than there are kinds of hinted control.
+    places: std::collections::HashMap<&'static str, (gpui::Bounds<gpui::Pixels>, crate::keymap::Command)>,
     _due: Option<gpui::Task<()>>,
 }
 
@@ -130,16 +131,14 @@ fn showing(cx: &gpui::App) -> Option<(gpui::Bounds<gpui::Pixels>, (&'static str,
 /// kept for the hint, as it is drawn.
 pub fn hinted(
     control: gpui::Stateful<gpui::Div>,
-    key: impl Into<String>,
+    key: &'static str,
     command: crate::keymap::Command,
 ) -> gpui::Stateful<gpui::Div> {
     use gpui::prelude::*;
-    let key: String = key.into();
-    let placed = key.clone();
-    control.on_hover(move |hovered, _, cx| hover(&key, *hovered, cx)).child(
+    control.on_hover(move |hovered, _, cx| hover(key, *hovered, cx)).child(
         gpui::canvas(
             move |bounds, _, cx| {
-                cx.default_global::<State>().places.insert(placed, (bounds, command));
+                cx.default_global::<State>().places.insert(key, (bounds, command));
             },
             |_, _, _, _| {},
         )
@@ -212,7 +211,8 @@ pub fn overlay(window: &gpui::Window, cx: &gpui::App) -> gpui::AnyElement {
     let Some((bounds, (title, keys))) = showing(cx) else { return scrolls.into_any_element() };
     // Monospaced: its width is its characters', plus its padding, gap and border.
     let characters = (title.chars().count() + keys.chars().count()) as f32;
-    let width = characters * 0.6 * text::META + layout::HINT_GAP + 2.0 * (layout::HINT_PAD + layout::HAIRLINE);
+    let width =
+        characters * text::ADVANCE * text::META + layout::HINT_GAP + 2.0 * (layout::HINT_PAD + layout::HAIRLINE);
     let viewport = window.viewport_size();
     let edges = |bounds: gpui::Bounds<gpui::Pixels>| {
         (f32::from(bounds.left()), f32::from(bounds.top()), f32::from(bounds.right()), f32::from(bounds.bottom()))

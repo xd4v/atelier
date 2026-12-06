@@ -97,6 +97,9 @@ pub mod text {
     pub const SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
     /// Line height as a multiple of the size.
     pub const LINE_HEIGHT: f32 = 1.5;
+    /// A character's width as a multiple of the size: the family is monospaced, its advance 0.6
+    /// em. What a measure in characters, or a text's width before it is laid out, is made of.
+    pub const ADVANCE: f32 = 0.6;
 }
 
 /// The spacing scale: 4 · 8 · 16 · 24 · 32 · 48. The whole scale is the spec, used or not yet.
@@ -192,13 +195,13 @@ pub mod layout {
     /// the space between a link and its key.
     pub const EMPTY_PAD_TOP: f32 = S16;
     pub const EMPTY_TEXT_GAP: (f32, f32) = (6.0, S16);
-    pub const EMPTY_MEASURE: f32 = 36.0 * 0.6 * super::text::META;
+    pub const EMPTY_MEASURE: f32 = 36.0 * super::text::ADVANCE * super::text::META;
     pub const EMPTY_KEY_GAP: f32 = 12.0;
     /// A vault with no board (`atelier-empty-vault`): from the top of the main area, the space
     /// below its sentence, and the sentence's measure.
     pub const VAULT_EMPTY_TOP: f32 = S16;
     pub const VAULT_EMPTY_BELOW: f32 = S24;
-    pub const VAULT_EMPTY_MEASURE: f32 = 64.0 * 0.6 * super::text::META;
+    pub const VAULT_EMPTY_MEASURE: f32 = 64.0 * super::text::ADVANCE * super::text::META;
     /// The title bar's `+` menu (`atelier-new-menu`): its width, the space down to it from the
     /// button, and how far left of the button it starts.
     pub const NEW_MENU_WIDTH: f32 = 200.0;
@@ -223,9 +226,9 @@ pub mod layout {
     pub const TIMELINE_DAY_BELOW: f32 = S8;
     pub const TIMELINE_ROW_PAD: (f32, f32) = (S8, 12.0);
     pub const TIMELINE_GAP: f32 = S16;
-    pub const TIMELINE_TIME_COLUMN: f32 = 7.0 * 0.6 * super::text::META;
+    pub const TIMELINE_TIME_COLUMN: f32 = 7.0 * super::text::ADVANCE * super::text::META;
     pub const TIMELINE_DOT_COLUMN: f32 = 14.0;
-    pub const TIMELINE_ID_COLUMN: f32 = 12.0 * 0.6 * super::text::META;
+    pub const TIMELINE_ID_COLUMN: f32 = 12.0 * super::text::ADVANCE * super::text::META;
     /// Its range menu (`atelier-done-range`): its width, under the breadcrumb, its custom range's
     /// padding (top and bottom, sides) and gap, a field's height, padding, gap and label (4
     /// characters).
@@ -236,7 +239,7 @@ pub mod layout {
     pub const TIMELINE_FIELD_HEIGHT: f32 = S32;
     pub const TIMELINE_FIELD_PAD: f32 = 10.0;
     pub const TIMELINE_FIELD_GAP: f32 = 12.0;
-    pub const TIMELINE_FIELD_LABEL: f32 = 4.0 * 0.6 * super::text::META;
+    pub const TIMELINE_FIELD_LABEL: f32 = 4.0 * super::text::ADVANCE * super::text::META;
     /// Find's bar (`atelier-find`): from the pane body's top right, the gap between its parts,
     /// its padding (top and right, left), its corners, its field's width and its icons.
     pub const FIND_TOP: f32 = S8;
@@ -284,7 +287,7 @@ pub mod layout {
     /// advance is 0.6 em).
     pub const PREVIEW_PAD: (f32, f32) = (20.0, S24);
     pub const PREVIEW_LINE_HEIGHT: f32 = 1.6;
-    pub const PREVIEW_MEASURE: f32 = 62.0 * 0.6 * super::text::BODY;
+    pub const PREVIEW_MEASURE: f32 = 62.0 * super::text::ADVANCE * super::text::BODY;
     /// Under the fields' line, and between two fields.
     pub const PREVIEW_FIELDS_AFTER: f32 = S16;
     pub const PREVIEW_FIELDS_GAP: f32 = S16;
@@ -370,7 +373,7 @@ pub mod layout {
     pub const SETTING_LINE: f32 = 28.0;
     pub const SETTING_LINE_GAP: f32 = S16;
     pub const SETTING_NOTE_GAP: f32 = 2.0;
-    pub const SETTING_NOTE_MEASURE: f32 = 56.0 * 0.6 * super::text::META;
+    pub const SETTING_NOTE_MEASURE: f32 = 56.0 * super::text::ADVANCE * super::text::META;
     /// A switch: its track (width, height), its knob, and the knob's inset from the track's edge.
     pub const SWITCH: (f32, f32) = (28.0, S16);
     pub const SWITCH_KNOB: f32 = 12.0;
@@ -407,7 +410,7 @@ pub mod layout {
     pub const AGENTS_NONE_OTHER_TOP: f32 = 12.0;
     /// A hook's event column (`28ch` at the meta size, so `tool_execution_start · bash` fits), and
     /// the space between its lines.
-    pub const HOOK_EVENT_WIDTH: f32 = 28.0 * 0.6 * 12.0;
+    pub const HOOK_EVENT_WIDTH: f32 = 28.0 * super::text::ADVANCE * super::text::META;
     pub const HOOK_LINE_GAP: f32 = S4;
     /// Above a connected row's hooks, once shown (`padding-top: 6px`).
     pub const HOOKS_SHOWN_PAD: f32 = 6.0;
@@ -475,7 +478,7 @@ pub mod layout {
     pub const HOOK_CONFIRM_LABEL_PAD: f32 = S8;
     pub const HOOK_CONFIRM_ROW_PAD: f32 = S4;
     pub const HOOK_CONFIRM_NUMBER_GAP: f32 = S16;
-    pub const HOOK_CONFIRM_NUMBER_WIDTH: f32 = 2.0 * 0.6 * 12.0;
+    pub const HOOK_CONFIRM_NUMBER_WIDTH: f32 = 2.0 * super::text::ADVANCE * super::text::META;
     pub const HOOK_CONFIRM_FOOT_PAD: (f32, f32) = (12.0, 20.0);
     pub const HOOK_CONFIRM_BUTTON_GAP: f32 = S8;
     pub const CHECKBOX: f32 = 12.0;
@@ -490,7 +493,7 @@ pub mod layout {
     pub const DIALOG_TOP: f32 = 200.0;
     pub const DIALOG_PAD: (f32, f32) = (20.0, S24);
     pub const DIALOG_LINES_PAD: f32 = 12.0;
-    pub const DIALOG_LABEL_WIDTH: f32 = 14.0 * 0.6 * 12.0;
+    pub const DIALOG_LABEL_WIDTH: f32 = 14.0 * super::text::ADVANCE * super::text::META;
     /// The sheet's shadow (`0 24px 64px rgba(0, 0, 0, 0.5)`): offset down, blur, strength.
     pub const SHEET_SHADOW: (f32, f32, f32) = (S24, 64.0, 0.5);
 
@@ -554,7 +557,7 @@ pub mod layout {
     pub const FIRST_RUN_MAX_WIDTH: f32 = 760.0;
     pub const FIRST_RUN_GAP: f32 = S48;
     /// The intro's widest (`max-width: 60ch`: sixty cells of the meta size).
-    pub const FIRST_RUN_INTRO_WIDTH: f32 = 60.0 * 0.6 * 12.0;
+    pub const FIRST_RUN_INTRO_WIDTH: f32 = 60.0 * super::text::ADVANCE * super::text::META;
     /// Between a section's button and what is said beside it.
     pub const FIRST_RUN_BUTTON_GAP: f32 = S16;
     /// Within a section; the space above its button.
@@ -619,6 +622,12 @@ pub mod terminal {
 /// Motion. Feel dials: change one per round, by name.
 pub mod motion {
     use std::time::Duration;
+
+    /// How long the pointer rests on a control before its shortcut hint shows (`hints`; David: 1 s,
+    /// the drawing's 3 then 2 were slow). A feel dial.
+    pub const HINT_REST: Duration = Duration::from_secs(1);
+    /// After a hint, how long the pointer can be off controls with the next one showing its at once.
+    pub const HINT_WARM: Duration = Duration::from_secs(1);
 
     /// How long the `+` menu stays once the pointer has left it and its button: long enough to
     /// cross the gap between them. A feel dial.

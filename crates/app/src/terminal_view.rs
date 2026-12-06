@@ -1325,7 +1325,7 @@ impl TerminalView {
             window
                 .text_system()
                 .advance(font_id, size, 'm')
-                .map_or(self.text_size * 0.6, |advance| f32::from(advance.width))
+                .map_or(self.text_size * crate::theme::text::ADVANCE, |advance| f32::from(advance.width))
         })
     }
 }
@@ -1527,7 +1527,7 @@ impl Grid {
         // Painting text needs the app mutably, so the rows leave the view while they are painted,
         // and go back after: no copy.
         let (rows, selection, cursor, cell_width, blink_shown, exit_code, marked) = self.view.update(cx, |view, _| {
-            let cell_width = view.cell_width.unwrap_or(view.text_size * 0.6);
+            let cell_width = view.cell_width.unwrap_or(view.text_size * crate::theme::text::ADVANCE);
             let (rows, selection) = (std::mem::take(&mut view.rows), std::mem::take(&mut view.selection));
             (rows, selection, view.cursor, cell_width, view.blink_shown, view.exit_code, view.marked.clone())
         });

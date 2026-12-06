@@ -1886,7 +1886,7 @@ impl SpaceView {
         let inset = (layout::TAB_CLOSE_TARGET - layout::TAB_CLOSE_ICON) / 2.0;
         let close = hovered.then(|| {
             let control = div().id(("tab-close", tab.0));
-            crate::hints::hinted(control, format!("tab-close-{}", tab.0), crate::keymap::Command::CloseTab)
+            crate::hints::hinted(control, "tab-close", crate::keymap::Command::CloseTab)
                 .debug_selector(move || format!("tab-close-{}", tab.0))
                 .flex_none()
                 .size(px(layout::TAB_CLOSE_TARGET))
