@@ -140,7 +140,7 @@ fn arrived_behind(model: &Entity<VaultModel>, entered: &Entered, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let start = reading.await;
-        let _ = handle.update(cx, |_, window, cx| {
+        let made = handle.update(cx, |_, window, cx| {
             let workspace = cx.new(|cx| Workspace::behind(model, machine, start, window, cx));
             let vaults = cx.global_mut::<Vaults>();
             let Some(open) = vaults.find(&root).and_then(|at| vaults.get_mut(at)) else { return };
@@ -152,6 +152,16 @@ fn arrived_behind(model: &Entity<VaultModel>, entered: &Entered, cx: &mut App) {
                 }
             });
         });
+        // The window gone meanwhile: what waited goes with it, and the next landing tries again
+        // rather than waiting behind it for good.
+        if made.is_err() {
+            cx.update(|cx| {
+                let vaults = cx.global_mut::<Vaults>();
+                if let Some(open) = vaults.find(&root).and_then(|at| vaults.get_mut(at)) {
+                    open.arriving = None;
+                }
+            });
+        }
     })
     .detach();
 }
