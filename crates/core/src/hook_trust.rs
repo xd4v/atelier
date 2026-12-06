@@ -19,6 +19,14 @@ pub struct Trusted {
     pub cmd: String,
 }
 
+impl Trusted {
+    /// A setup command you trust (`docs/plans/repo-setup.md`): where it comes from, `repos.yml`,
+    /// in place of a board, and its repo in place of a column; one file of trust for both.
+    pub fn setup(repo: &str, cmd: &str) -> Trusted {
+        Trusted { board: crate::repos_file::FILE.into(), column: repo.into(), cmd: cmd.into() }
+    }
+}
+
 /// Every hook trusted in a vault.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Trust(Vec<Trusted>);
@@ -27,6 +35,11 @@ impl Trust {
     /// Whether the hook running `cmd` when a task lands in `column` of `board` is trusted.
     pub fn trusts(&self, board: &str, column: &str, cmd: &str) -> bool {
         self.0.iter().any(|hook| hook.board == board && hook.column == column && hook.cmd == cmd)
+    }
+
+    /// Whether `repo`'s setup command `cmd` is trusted.
+    pub fn trusts_setup(&self, repo: &str, cmd: &str) -> bool {
+        self.trusts(crate::repos_file::FILE, repo, cmd)
     }
 
     /// Trusts it, once.
@@ -92,6 +105,19 @@ pub fn trust(vault: &Path, hook: &Trusted) -> Result<(), StateFileError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setup_command_is_trusted_for_its_repo_as_it_is_written() {
+        let mut trust = Trust::default();
+        let link = "ln -sf \"$MAIN_CHECKOUT/.env\" .env";
+        let setup = Trusted::setup("github.com/me/b", link);
+        trust.add(&setup.board, &setup.column, &setup.cmd);
+        assert!(trust.trusts_setup("github.com/me/b", link));
+        assert!(!trust.trusts_setup("github.com/me/a", link), "another repo");
+        assert!(!trust.trusts_setup("github.com/me/b", "npm install"), "another command");
+        assert!(!trust.trusts("b", "done", link), "not a board's hook");
+        assert_eq!(Trust::from_json(&trust.to_json()).unwrap(), trust, "kept as hooks are");
+    }
 
     #[test]
     fn a_hook_is_trusted_where_it_runs_as_it_is_written() {
