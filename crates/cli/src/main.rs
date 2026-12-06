@@ -107,6 +107,13 @@ fn task_copies(root: &Path) -> Result<(Machine, Vec<Copy>, Vec<String>), String>
     Ok((machine, copies, trouble))
 }
 
+/// The colours `atl` writes its lines in: a terminal's where one shows them, none for an agent or
+/// a script reading the output.
+fn ink() -> Ink {
+    use std::io::IsTerminal;
+    if std::io::stdout().is_terminal() { Ink::terminal() } else { Ink::plain() }
+}
+
 /// Runs a setup command in its copy through your login shell, as hooks run, in this terminal:
 /// what it prints shows as it prints it, and it can ask you things.
 fn exec(machine: &Machine, copy: &Copy, hook: &Hook) -> Ended {
@@ -136,7 +143,7 @@ fn setup(vault: Option<&str>) -> Result<ExitCode, String> {
         trouble.push(format!("the commands you trusted cannot be read ({e}): each is asked about"));
         Default::default()
     });
-    let ink = Ink::terminal();
+    let ink = ink();
     let bar = format!("{}\u{258d}{}", ink.automation, ink.reset);
     let terminal = std::io::stdin().is_terminal();
     let ask = |copy: &Copy, hook: &Hook, out: &mut dyn Write| {
@@ -195,7 +202,13 @@ fn link(vault: Option<&str>, file: &str) -> Result<ExitCode, String> {
     };
     // Named from where you are in the copy, as the shell would.
     let below = cwd.strip_prefix(real(&copy.dir)).unwrap_or(Path::new(""));
-    let file = below.join(file).to_string_lossy().into_owned();
+    let named = below.join(file);
+    let inside =
+        named.components().all(|part| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir));
+    if !inside {
+        return Err(format!("{file}: name a file inside the repo, like .env or config/keys.json"));
+    }
+    let file = named.to_string_lossy().into_owned();
     if !copy.main_checkout.join(&file).exists() {
         return Err(format!("no {file} in {}", copy.main_said));
     }
@@ -204,7 +217,7 @@ fn link(vault: Option<&str>, file: &str) -> Result<ExitCode, String> {
     let trusted = atelier_core::hook_trust::Trusted::setup(&copy.repo, &line);
     atelier_core::hook_trust::trust(&root, &trusted).map_err(|e| format!("cannot keep it as trusted: {e}"))?;
     let linking = Copy { setup: vec![Hook { name: None, cmd: line }], ..copy.clone() };
-    let ink = Ink::terminal();
+    let ink = ink();
     let mut out = std::io::stdout().lock();
     let done = setup::run(
         &[linking],

@@ -514,6 +514,7 @@ fn setup_runs_each_trusted_command_in_the_copy_and_says_what_it_lacks() {
     assert!(out.contains("\u{2713}"), "{out}");
     assert!(out.contains("has files git ignores that this copy lacks:") && out.contains("   .env\n"), "{out}");
     assert!(out.contains("atl link .env"), "{out}");
+    assert!(!out.contains('\x1b'), "read by an agent, not a terminal: words only\n{out:?}");
 }
 
 #[test]
@@ -550,4 +551,12 @@ fn link_links_a_file_of_your_checkout_into_this_copy_and_every_task_s() {
     let (code, _, err) = world.atl(&world.copy(), &["link", "nope"]);
     assert_eq!(code, 1);
     assert!(err.contains("nope") && err.contains("code/api"), "{err}");
+    // A file inside the repo, never a way out of it.
+    fs::write(world.root.join("code/outside"), "x").unwrap();
+    for out in ["../outside", "/etc/hosts"] {
+        let (code, _, err) = world.atl(&world.copy(), &["link", out]);
+        assert_eq!(code, 1, "{out}");
+        assert!(err.contains("inside the repo"), "{out}: {err}");
+    }
+    assert!(!world.vault().join("work/b/fix/outside").exists());
 }
