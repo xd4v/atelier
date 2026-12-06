@@ -592,6 +592,9 @@ pub mod motion {
     /// How long the `+` menu stays once the pointer has left it and its button: long enough to
     /// cross the gap between them. A feel dial.
     pub const NEW_MENU_GRACE: Duration = Duration::from_millis(250);
+    /// With find open, how often output finds again at most: a flood is searched a few times a
+    /// second, not once per batch, and the pane's reader is not kept waiting for its grid.
+    pub const REFIND: Duration = Duration::from_millis(150);
 
     /// How often a run's header draws its time again while it runs (whole seconds).
     pub const RUN_TICK: Duration = Duration::from_secs(1);

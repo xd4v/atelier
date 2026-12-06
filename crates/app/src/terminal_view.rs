@@ -145,8 +145,10 @@ pub struct TerminalView {
     /// How many sizes reached the program: for tests, and the frame log.
     resizes: usize,
     log_frames: bool,
-    /// Find in the pane, while its bar is open (⌘F, `atelier-find`).
+    /// Find in the pane, while its bar is open (⌘F, `atelier-find`); and its next look after
+    /// output, while one waits.
     find: Option<FindBar>,
+    refinding: Option<Task<()>>,
     /// The places find found on screen, but the one shown (the selection): washed.
     found_shown: Vec<(usize, Range<usize>)>,
     /// The images on screen, as the last frame found them; and those decoded, bounded.
@@ -277,7 +279,7 @@ impl TerminalView {
                         // And what runs now, for its task: a tab out of view is never painted.
                         view.check_running(cx);
                         // Output came: what find found may have moved, or there is more of it.
-                        view.search(cx);
+                        view.refind_after_output(cx);
                         cx.notify();
                     });
                     if woken.is_err() {
@@ -361,6 +363,7 @@ impl TerminalView {
             resizes: 0,
             log_frames: std::env::var_os("ATELIER_FRAME_LOG").is_some(),
             find: None,
+            refinding: None,
             found_shown: Vec::new(),
             images_shown: Vec::new(),
             images: Cache::default(),
@@ -1063,6 +1066,21 @@ impl TerminalView {
         self.found_shown.clear();
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Output came with find open: it finds again once `REFIND` has passed, however much output
+    /// came meanwhile.
+    fn refind_after_output(&mut self, cx: &mut Context<Self>) {
+        if self.find.is_none() || self.refinding.is_some() {
+            return;
+        }
+        self.refinding = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(crate::theme::motion::REFIND).await;
+            let _ = view.update(cx, |view, cx| {
+                view.refinding = None;
+                view.search(cx);
+            });
+        }));
     }
 
     /// Finds the phrase off the UI thread: one search at a time, and one more after it for
@@ -2340,6 +2358,22 @@ mod tests {
         cx.simulate_keystrokes("escape");
         assert!(wait_for(&view, cx, |view, cx| said(view, cx).is_none()), "Escape closes it");
         assert!(cx.update(|window, cx| view.focus_handle(cx).is_focused(window)), "the keyboard back to the pane");
+    }
+
+    #[gpui::test]
+    fn output_that_comes_while_find_is_open_is_found_too(cx: &mut TestAppContext) {
+        let script = "echo needle one; echo ready; sleep 0.5; echo needle two; sleep 5";
+        let (view, cx) = bound_pane(script, "ready", cx);
+        let said =
+            |view: &Entity<TerminalView>, cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.find_said());
+        cx.simulate_keystrokes("cmd-f");
+        cx.simulate_input("needle");
+        assert!(wait_for(&view, cx, |view, cx| said(view, cx).as_deref() == Some("1 of 1")), "{:?}", said(&view, cx));
+        let found_again = wait_for(&view, cx, |view, cx| {
+            cx.executor().advance_clock(crate::theme::motion::REFIND);
+            said(view, cx).as_deref() == Some("1 of 2")
+        });
+        assert!(found_again, "the place shown kept, the new one counted: {:?}", said(&view, cx));
     }
 
     #[test]
