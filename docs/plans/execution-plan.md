@@ -535,7 +535,8 @@ Each matches its mockup by screenshot.
 - [x] ~~**M5.2 Views and the filter query**~~: removed before it was built (revamp item 11).
 - [x] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`. *Built:*
   as decisions.md §6 says under "As built": a phrase, letters in any case, not fuzzy; unfinished
-  tasks first; your log's commands as `log`.
+  tasks first; titles and task files only, since the command log went (revamp items 3 and 11).
+  What a terminal shows is found in its pane, with ⌘F (`atelier-find`).
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu` · *Part built:* the menu, Rename,
   Edit board.yml… (for When a task lands here) and Delete column. Sort by and Hide left out
   (David, 6 December 2026); Collapse waits on a drawing: [plan](column-menu.md).
