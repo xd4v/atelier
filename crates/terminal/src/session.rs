@@ -21,6 +21,8 @@ use alacritty_terminal::tty::{self, ChildEvent, EventedPty, EventedReadWrite, Sh
 use alacritty_terminal::vte::ansi::Rgb;
 use polling::{Event as PollEvent, PollMode, Poller};
 
+use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+
 use crate::graphics::{self, Pane, Seen};
 use crate::keys;
 use crate::marks::{CLEAR_KEY, ClearWatch, Command, Mark, Scanner, Tracker};
@@ -42,6 +44,9 @@ pub struct Options {
     pub cell_height: u16,
     /// Lines kept above the screen.
     pub scrollback: usize,
+    /// What the pane showed before, read before its program starts (`screen::history`): its old
+    /// output above, the program's first prompt below. Never run, only shown.
+    pub restore: Vec<u8>,
     pub palette: Palette,
 }
 
@@ -522,7 +527,11 @@ impl Session {
         }));
         let clearing = Arc::new(Clearing::default());
         let listener = Listener { wakeup: wakeup.clone(), state: state.clone(), clearing: clearing.clone() };
-        let term = screen::new_term(options.size.columns, options.size.lines, options.scrollback, listener.clone());
+        let mut term = screen::new_term(options.size.columns, options.size.lines, options.scrollback, listener.clone());
+        // What it showed before, read before the program starts: nothing of it reaches the program.
+        if !options.restore.is_empty() {
+            Processor::<StdSyncHandler>::new().advance(&mut term, &options.restore);
+        }
         let term = Arc::new(FairMutex::new(term));
         let images = Arc::new(Mutex::new(graphics::Store::default()));
         let pty = Tapped {
@@ -756,10 +765,10 @@ impl Session {
         }
     }
 
-    /// What finds a phrase in this pane, on any thread: a search of a long history is not the UI
-    /// thread's to wait for.
-    pub fn finder(&self) -> Finder {
-        Finder(self.term.clone())
+    /// What reads this pane's screen and history on any thread: a search of a long history, or
+    /// all of it to keep, is not the UI thread's to wait for.
+    pub fn reader(&self) -> Reader {
+        Reader(self.term.clone())
     }
 
     /// Selects a place found and brings it into view when it is out of it.
@@ -777,12 +786,18 @@ impl Session {
     }
 }
 
-/// Finds a phrase in a pane's screen and history (`screen::find`), from any thread.
-pub struct Finder(Arc<FairMutex<Term<Listener>>>);
+/// Reads a pane's screen and history from any thread.
+pub struct Reader(Arc<FairMutex<Term<Listener>>>);
 
-impl Finder {
+impl Reader {
+    /// Where a phrase is (`screen::find`).
     pub fn find(&self, phrase: &str) -> Vec<screen::Found> {
         screen::find(&self.0.lock(), phrase)
+    }
+
+    /// All of it as bytes to read back (`screen::history`).
+    pub fn history(&self) -> Vec<u8> {
+        screen::history(&self.0.lock())
     }
 }
 

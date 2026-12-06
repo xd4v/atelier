@@ -28,6 +28,7 @@ fn options(program: &str, args: &[&str]) -> Options {
         cell_width: 7,
         cell_height: 20,
         scrollback: 100,
+        restore: Vec::new(),
         palette: PALETTE,
     }
 }
@@ -265,12 +266,35 @@ fn a_phrase_is_found_off_the_ui_thread_then_selected_and_shown() {
     let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
     let mut screen = Screen::default();
     assert!(wait_for(&session, &mut screen, |s| s.text().contains("after 20")), "{}", screen.text());
-    let finder = session.finder();
+    let finder = session.reader();
     let found = std::thread::spawn(move || finder.find("needle")).join().unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     session.show_found(&found[0]);
     assert_eq!(session.selected_text().as_deref(), Some("Needle"));
     assert!(wait_for(&session, &mut screen, |s| s.text().contains("Needle here")), "scrolled to it: {}", screen.text());
+}
+
+#[test]
+fn a_pane_starts_with_what_it_showed_before_its_program_s_output_below() {
+    let shown =
+        Session::spawn(options("/bin/sh", &["-c", "printf 'old \\033[31mred\\033[0m line\\n'; sleep 5"])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&shown, &mut screen, |s| s.text().contains("old red line")), "{}", screen.text());
+    let kept = std::thread::spawn({
+        let reader = shown.reader();
+        move || reader.history()
+    })
+    .join()
+    .unwrap();
+    assert!(String::from_utf8_lossy(&kept).contains("\x1b[0;31mred"), "its colour kept");
+    let mut again = options("/bin/sh", &["-c", "echo new; sleep 5"]);
+    again.restore = kept;
+    let session = Session::spawn(again).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("new")), "{}", screen.text());
+    let text = screen.text();
+    let (old, new) = (text.find("old red line"), text.find("new"));
+    assert!(old.is_some() && old < new, "the old above the new: {text}");
 }
 
 #[test]

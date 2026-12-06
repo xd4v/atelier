@@ -64,6 +64,7 @@ fn start(shell: &str, home: &Home) -> Session {
         cell_width: 7,
         cell_height: 20,
         scrollback: 200,
+        restore: Vec::new(),
         palette: Palette { ansi: [0; 16], foreground: 0, background: 0, dim_foreground: 0 },
     })
     .unwrap()

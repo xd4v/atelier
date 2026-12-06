@@ -31,6 +31,7 @@ fn session(program: &str, args: &[&str]) -> Session {
         cell_width: 7,
         cell_height: 20,
         scrollback: 10_000,
+        restore: Vec::new(),
         palette: PALETTE,
     })
     .unwrap()

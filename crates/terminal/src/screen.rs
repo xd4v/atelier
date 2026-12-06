@@ -562,6 +562,128 @@ impl TextLine {
     }
 }
 
+/// The most bytes a pane's history is kept as: far past 10,000 lines of colourful output.
+pub const MAX_HISTORY: usize = 16 * 1024 * 1024;
+
+/// What a pane shows and its history, as bytes an emulator reads back: its text, colours and
+/// styles, a line wrapped onto the next written as one so it wraps again at any width, blank rows
+/// at the end left out. Nothing from a full-screen program (its own screen is no history), nor
+/// past `MAX_HISTORY`. An image's place is a blank. What a shell pane comes back with.
+pub fn history<L: EventListener>(term: &Term<L>) -> Vec<u8> {
+    let mut out = Vec::new();
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return out;
+    }
+    let grid = term.grid();
+    let last = Column(grid.columns() - 1);
+    let blank = |cell: &Cell| cell.c == ' ' && cell.bg == Color::Named(NamedColor::Background);
+    let empty = |line: Line| grid[line][..].iter().all(|cell| blank(cell) && !cell.flags.contains(Flags::WRAPLINE));
+    let mut bottom = grid.bottommost_line();
+    while bottom > grid.topmost_line() && empty(bottom) {
+        bottom = Line(bottom.0 - 1);
+    }
+    let mut line = grid.topmost_line();
+    while line <= bottom {
+        let row = &grid[line];
+        let wraps = row[last].flags.contains(Flags::WRAPLINE);
+        // A wrapped row keeps its blanks, which are its line's; another ends at its last text.
+        let end =
+            if wraps { grid.columns() } else { row[..].iter().rposition(|cell| !blank(cell)).map_or(0, |at| at + 1) };
+        // Each row starts in the default style, so the bytes can be cut between any two rows.
+        let mut style = Pen::plain();
+        for cell in &row[..Column(end)] {
+            if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let (c, wanted) = match cell.c {
+                PLACEHOLDER => (' ', Pen::plain()),
+                c => (c, Pen::from_cell(cell)),
+            };
+            if wanted != style {
+                wanted.write_sgr(&mut out);
+                style = wanted;
+            }
+            let mut utf8 = [0; 4];
+            out.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
+            for c in cell.zerowidth().into_iter().flatten() {
+                out.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
+            }
+        }
+        if style != Pen::plain() {
+            out.extend_from_slice(b"\x1b[0m");
+        }
+        if !wraps && line < bottom {
+            out.extend_from_slice(b"\r\n");
+        }
+        line = Line(line.0 + 1);
+    }
+    // Past its bound, the oldest lines go, at a line's end.
+    if out.len() > MAX_HISTORY {
+        let from = out.len() - MAX_HISTORY;
+        let cut = out[from..].windows(2).position(|pair| pair == b"\r\n").map_or(out.len(), |at| from + at + 2);
+        out.drain(..cut);
+    }
+    out
+}
+
+/// A cell's look as SGR sets it: colours and the styles a line of history keeps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Pen {
+    fg: Color,
+    bg: Color,
+    flags: Flags,
+}
+
+impl Pen {
+    const FLAGS: [(Flags, &'static str); 7] = [
+        (Flags::BOLD, "1"),
+        (Flags::DIM, "2"),
+        (Flags::ITALIC, "3"),
+        (Flags::ALL_UNDERLINES, "4"),
+        (Flags::INVERSE, "7"),
+        (Flags::HIDDEN, "8"),
+        (Flags::STRIKEOUT, "9"),
+    ];
+
+    fn plain() -> Pen {
+        Pen {
+            fg: Color::Named(NamedColor::Foreground),
+            bg: Color::Named(NamedColor::Background),
+            flags: Flags::empty(),
+        }
+    }
+
+    fn from_cell(cell: &Cell) -> Pen {
+        let kept = Pen::FLAGS.iter().fold(Flags::empty(), |kept, (flag, _)| kept | (cell.flags & *flag));
+        Pen { fg: cell.fg, bg: cell.bg, flags: kept }
+    }
+
+    /// `ESC [ 0 ; … m`: from the default, to this.
+    fn write_sgr(self, out: &mut Vec<u8>) {
+        let mut sgr = String::from("\x1b[0");
+        for (flag, code) in Pen::FLAGS {
+            if self.flags.intersects(flag) {
+                sgr.push(';');
+                sgr.push_str(code);
+            }
+        }
+        for (colour, base) in [(self.fg, 30), (self.bg, 40)] {
+            match colour {
+                Color::Named(name) if (name as usize) < 8 => sgr.push_str(&format!(";{}", base + name as usize)),
+                Color::Named(name) if (name as usize) < 16 => {
+                    sgr.push_str(&format!(";{}", base + 60 + name as usize - 8))
+                }
+                // The default, and the colours only the emulator names (dim, cursor).
+                Color::Named(_) => {}
+                Color::Indexed(index) => sgr.push_str(&format!(";{};5;{index}", base + 8)),
+                Color::Spec(Rgb { r, g, b }) => sgr.push_str(&format!(";{};2;{r};{g};{b}", base + 8)),
+            }
+        }
+        sgr.push('m');
+        out.extend_from_slice(sgr.as_bytes());
+    }
+}
+
 /// The last `lines` lines of what a pane printed, scrollback included, as text: a line wrapped
 /// onto the next is one line, and blank lines at the end are not counted (what `read_pane` reads).
 pub fn tail_text<L: EventListener>(term: &Term<L>, lines: usize) -> String {
@@ -873,6 +995,57 @@ pub(crate) mod tests {
             "the live screen: which place, its line, its columns"
         );
         assert_eq!(found_on_screen(&found, 2, 4, 20), [(0, 0, 0..5), (1, 3, 16..20)], "two lines into history");
+    }
+
+    /// An emulator `columns` wide that has read `bytes`.
+    fn read_back(bytes: &[u8], columns: usize) -> Term<VoidListener> {
+        let mut term = new_term(columns, 4, 100, VoidListener);
+        Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new().advance(&mut term, bytes);
+        term
+    }
+
+    #[test]
+    fn a_pane_s_history_reads_back_the_same_its_styles_kept() {
+        let shown = term(concat!(
+            "plain\r\n",
+            "\x1b[1;31mbold red\x1b[0m \x1b[3;4mit-under\x1b[0m \x1b[2mdim\x1b[0m\r\n",
+            "\x1b[38;5;208mi208\x1b[0m \x1b[38;2;1;2;3mrgb\x1b[0m \x1b[44;97mon blue\x1b[0m\r\n",
+            "\r\n",
+            "\x1b[7minv\x1b[0m \x1b[9mstruck\x1b[0m e\u{301}t\u{e9} \u{6f22}\r\n",
+            "last",
+        ));
+        let back = read_back(&history(&shown), 20);
+        assert_eq!(tail_text(&back, 100), tail_text(&shown, 100), "the same text, history included");
+        let cell = |term: &Term<VoidListener>, text: &str| {
+            let at = find(term, text)[0].start;
+            let cell = &term.grid()[Line(at.0)][Column(at.1)];
+            (cell.fg, cell.bg, cell.flags - Flags::WRAPLINE)
+        };
+        for text in ["bold red", "it-under", "dim", "i208", "rgb", "on blue", "inv", "struck"] {
+            assert_eq!(cell(&back, text), cell(&shown, text), "{text}");
+        }
+        assert_eq!(cursor_of(&back).0 - back.grid().display_offset() as i32, cursor_of(&shown).0, "on the last line");
+    }
+
+    #[test]
+    fn a_wrapped_line_comes_back_one_line_at_any_width_and_blank_rows_at_the_end_do_not() {
+        let shown = term(&format!("{}\r\nend", "w".repeat(30)));
+        let bytes = history(&shown);
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            format!("{}\r\nend", "w".repeat(30)),
+            "one line, not cut at the wrap"
+        );
+        let narrow = read_back(&bytes, 12);
+        assert_eq!(tail_text(&narrow, 10), format!("{}\nend", "w".repeat(30)), "wrapped again, at 12");
+        assert!(!String::from_utf8_lossy(&bytes).ends_with("\r\n"), "the empty rows below left out");
+    }
+
+    #[test]
+    fn a_full_screen_program_and_an_image_leave_no_history() {
+        assert!(history(&term("before\x1b[?1049hfull screen")).is_empty(), "its screen is not history");
+        let placed = term(&format!("ab{}cd", image(9, 2, 1, false, true)));
+        assert_eq!(tail_text(&read_back(&history(&placed), 20), 4), "ab  cd", "an image's place, blank");
     }
 
     #[test]

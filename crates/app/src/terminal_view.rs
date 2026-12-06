@@ -259,6 +259,7 @@ impl TerminalView {
             cell_width: 7,
             cell_height: terminal::ROW_HEIGHT as u16,
             scrollback: terminal::SCROLLBACK,
+            restore: Vec::new(),
             palette: terminal::PALETTE,
         })
         .map_err(|e| format!("could not start your shell: {e}"));
@@ -1093,7 +1094,7 @@ impl TerminalView {
         }
         bar.searching = true;
         let phrase = bar.input.read(cx).value().to_string();
-        let finder = session.finder();
+        let finder = session.reader();
         let finding = cx.background_executor().spawn({
             let phrase = phrase.clone();
             async move { finder.find(&phrase) }
