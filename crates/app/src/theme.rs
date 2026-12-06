@@ -457,7 +457,8 @@ pub mod layout {
     pub const SEARCH_WIDTH: f32 = 720.0;
     /// Between rows, and between a row's name and its lines.
     pub const SEARCH_ROW_SPACING: f32 = S4;
-    /// A line's inset, past the row's dot, and its label's column (`body :8`: 10ch of 12px mono).
+    /// A line's inset, past the row's dot, and its label's column (`spec :8`: 10ch of 12px mono), at
+    /// least: a longer section's name takes more.
     pub const SEARCH_LINE_INSET: f32 = 18.0;
     pub const SEARCH_LABEL_WIDTH: f32 = 72.0;
     /// The footer: its padding, vertical and side, and the gap between its two sides.

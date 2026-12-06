@@ -1,11 +1,13 @@
 //! Search the vault (⇧⌘F; decisions.md §6, `mockups/atelier-search.html`): the phrase you type,
-//! found in every task's title and body, each line it is on said with where it is (`body :8`).
+//! found in every task's title and task file, each line it is on said with where it is: its
+//! section and line (`spec :8`, `impl :3`).
 //! Go to (⌘P) finds a task by its name; this finds it by what is written.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::task::{Task, TaskId};
@@ -30,20 +32,33 @@ pub struct Card {
     pub modified: Option<SystemTime>,
 }
 
-/// Where in a task a line is: its title, or a line of its file (counted from 1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where in a task a line is: its title, or a line of its file (counted from 1), before any
+/// section or in one, named by its heading's first word (`spec`; `impl` for Implementation).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum At {
     Title,
     Body(usize),
+    Section(Arc<str>, usize),
 }
 
 impl At {
-    /// As a result says it: `title`, `body :8`.
-    pub fn label(self) -> String {
+    /// As a result says it: `title`, `body :8`, `spec :8`.
+    pub fn label(&self) -> String {
         match self {
             At::Title => "title".into(),
             At::Body(line) => format!("body :{line}"),
+            At::Section(name, line) => format!("{name} :{line}"),
         }
+    }
+}
+
+/// A section as a line says it: its heading's first word, lowercase; Implementation as `impl`.
+fn section_word(heading: &str) -> Arc<str> {
+    let word = plain(heading).split_whitespace().next().unwrap_or("").to_lowercase();
+    match word.as_str() {
+        "implementation" => "impl".into(),
+        "" => "section".into(),
+        _ => word.into(),
     }
 }
 
@@ -62,19 +77,24 @@ impl Doc {
         let title = task.title().map(String::from);
         let parts = task.parts();
         let mut lines = Vec::new();
-        let mut start = 0;
+        let (mut start, mut section): (usize, Option<Arc<str>>) = (0, None);
         for (number, line) in text.split_inclusive('\n').enumerate() {
             let at = start;
             start += line.len();
             let number = number + 1;
             let line = line.trim_end_matches(['\n', '\r']);
-            if at < parts.body_start || parts.headings.iter().any(|heading| heading.start == at) {
+            if at < parts.body_start {
+                continue;
+            }
+            if parts.headings.iter().any(|heading| heading.start == at) {
+                section = Some(section_word(line));
                 continue;
             }
             if parts.title.as_ref().is_some_and(|title| title.start == at) {
                 lines.extend(title.clone().map(|title| (At::Title, title)));
             } else if !plain(line).is_empty() && !crate::task::lone_comment(line) {
-                lines.push((At::Body(number), plain(line).to_string()));
+                let at = section.clone().map_or(At::Body(number), |name| At::Section(name, number));
+                lines.push((at, plain(line).to_string()));
             }
         }
         Doc { card, title, lines }
@@ -197,7 +217,7 @@ pub fn search(docs: &[Doc], query: &str) -> Results {
                 .iter()
                 .filter(|(_, text)| has(text, &needle))
                 .take(MAX_LINES)
-                .map(|(at, text)| Line { at: *at, ..snippet(text, marks(text, &needle)) })
+                .map(|(at, text)| Line { at: at.clone(), ..snippet(text, marks(text, &needle)) })
                 .collect(),
         })
         .collect();
@@ -279,8 +299,8 @@ mod tests {
         assert_eq!(
             shown(found),
             [
-                ("body :9".to_string(), "Each pane starts in the task's Worktree, not the repo root."),
-                ("body :13".to_string(), "`git worktree add ../wt/pane-layout task/pane-layout` \u{b7} ran"),
+                ("spec :9".to_string(), "Each pane starts in the task's Worktree, not the repo root."),
+                ("commands :13".to_string(), "`git worktree add ../wt/pane-layout task/pane-layout` \u{b7} ran"),
             ],
             "its frontmatter is not its text; a list item without its marker; a `## Commands` an old \
              task kept, its text as any section's"
@@ -313,12 +333,21 @@ mod tests {
         let names: Vec<&str> = results.found.iter().map(|found| found.name.as_str()).collect();
         assert_eq!(names, ["New", "Old", "Signed"]);
         assert_eq!(results.found[0].lines.len(), MAX_LINES, "the first lines, in the file's order");
-        assert_eq!(results.found[0].lines[0].at, At::Body(8));
+        assert_eq!(results.found[0].lines[0].at.label(), "spec :8");
         assert_eq!((results.matches, results.tasks, results.boards), (7, 3, 2));
         assert_eq!(counted(&results), "7 matches in 3 tasks \u{b7} 2 boards");
         let one = Results { matches: 1, tasks: 1, boards: 1, ..Results::default() };
         assert_eq!(counted(&one), "1 match in 1 task \u{b7} 1 board");
         assert_eq!(counted(&Results::default()), "no matches");
+    }
+
+    #[test]
+    fn a_line_says_its_section_by_its_first_word_implementation_as_impl() {
+        let raw = "---\nstatus: review\n---\n# Panes\n\nworktree before any section\n\n## Implementation\n\nThe worktree reopens.\n\n## Open questions\n\n- A worktree gone?\n";
+        let doc = Doc::new(card("panes", "b", "review", 1), raw);
+        let labels: Vec<String> =
+            search(std::slice::from_ref(&doc), "worktree").found[0].lines.iter().map(|line| line.at.label()).collect();
+        assert_eq!(labels, ["body :6", "impl :10", "open :14"]);
     }
 
     #[test]

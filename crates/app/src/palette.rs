@@ -268,7 +268,7 @@ impl Palette {
 
 impl Palette {
     /// A row of search: its task's dot, name and place, then the lines it was found on, each with
-    /// where it is (`body :8`) and the phrase in the primary tone.
+    /// where it is (`spec :8`) and the phrase in the primary tone.
     fn search_row(
         &self,
         item: &Item,
@@ -308,7 +308,7 @@ impl Palette {
                     div()
                         .debug_selector(move || selector)
                         .flex_none()
-                        .w(px(layout::SEARCH_LABEL_WIDTH))
+                        .min_w(px(layout::SEARCH_LABEL_WIDTH))
                         .child(line.at.label()),
                 )
                 .child(div().min_w_0().truncate().child(StyledText::new(line.text.clone()).with_highlights(marks)))
@@ -350,7 +350,7 @@ impl Palette {
             .text_size(px(text::META))
             .text_color(colour::TEXT_SECONDARY)
             .child(counted)
-            .child(div().ml_auto().child("titles \u{b7} bodies \u{b7} commands"))
+            .child(div().ml_auto().child("titles \u{b7} task files"))
     }
 }
 

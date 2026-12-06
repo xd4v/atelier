@@ -2,7 +2,7 @@
 
 mod common;
 
-use atelier_core::search::{At, cards, read, search};
+use atelier_core::search::{cards, read, search};
 use atelier_core::vault::Vault;
 use common::TempDir;
 
@@ -20,6 +20,7 @@ fn a_vault_is_read_with_its_columns() {
     let found: Vec<(&str, &str, bool)> =
         results.found.iter().map(|f| (f.card.board.as_str(), f.card.column.as_str(), f.card.done)).collect();
     assert_eq!(found, [("web", "todo", false), ("infra", "done", true)], "done, last of its board's columns, last");
-    let landing: Vec<(At, &str)> = results.found[0].lines.iter().map(|line| (line.at, line.text.as_str())).collect();
-    assert_eq!(landing, [(At::Body(8), "No worktree needed.")]);
+    let landing: Vec<(String, &str)> =
+        results.found[0].lines.iter().map(|line| (line.at.label(), line.text.as_str())).collect();
+    assert_eq!(landing, [("spec :8".to_string(), "No worktree needed.")]);
 }
