@@ -1,7 +1,10 @@
 # Images in a pane
 
-Status: planned (David, 6 December 2026: "I want them to display"; pi must not need changing).
-Not started.
+Status: built (6 December 2026), steps 1 to 7 as below. One change from the plan: a placeholder
+holds only the first cell of each of the image's rows, not every cell, so placing an image adds
+about 50 bytes a row and a read never leaves much behind for the next (alacritty stops reading
+after 64 KB a turn); the image is drawn from those cells over its whole width, like kitty's own
+layer. An image taller than the screen is held from its top on screen.
 
 An agent that reads a screenshot should show it where it works. pi draws images with the Kitty
 graphics protocol when the terminal says it can; Atelier's terminal cannot yet, so pi falls back
