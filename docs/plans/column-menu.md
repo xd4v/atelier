@@ -25,13 +25,14 @@
 
 ## Waiting on a call
 
-1. **Sort by (updated ▸).** Rows are newest change first today, the order that shows what is
-   moving. Recommendation: **leave it out**; views, where an order could have lived, are removed
+1. ~~**Sort by (updated ▸).**~~ Decided (David, 6 December 2026): left out. Rows are newest
+   change first, the order that shows what is moving. The recommendation was: views, where an order could have lived, are removed
    (revamp item 11). Otherwise: which orders (updated, created, title), and whether it is shared (`board.yml`) or
    yours (`.atelier/`).
-2. **Collapse.** Recommendation: yours, per machine (`.atelier/`), a collapsed column a narrow
-   strip with its name, count and its tasks' dots, so a waiting task still shows. Needs a drawing.
-3. **Hide.** Recommendation: **leave it out.** It was to fold into views, whose `all ▾` would
+2. **Collapse.** Recommendation (David agrees, 6 December 2026): yours, per machine
+   (`.atelier/`), a collapsed column a narrow strip with its name, count and its tasks' dots, so a
+   waiting task still shows. Waits on a drawing.
+3. ~~**Hide.**~~ Decided (David, 6 December 2026): left out. It was to fold into views, whose `all ▾` would
    bring a hidden column back; views are removed (revamp item 11), and a column hidden with no way
    back is a trap.
 4. ~~**When a task lands here (2 hooks).**~~ Decided (David, 4 December 2026): no submenu. The item

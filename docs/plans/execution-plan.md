@@ -531,12 +531,12 @@ Each matches its mockup by screenshot.
   as decisions.md §6 says under "As built": a phrase, letters in any case, not fuzzy; unfinished
   tasks first; your log's commands as `log`.
 - [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu` · *Part built:* the menu, Rename,
-  Edit board.yml… (for When a task lands here) and Delete column. Sort by, Collapse and Hide wait
-  on David's calls, Collapse and Hide on a drawing: [plan](column-menu.md).
-- [ ] **M5.5 Settings: shortcuts and theme** (*shortcuts built*, M5.5a; theme waits, [plan](settings-theme.md)), opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows 21 of the defaults (redrawn in revamp item 12d), and the page lists all of §6's; rebinding edits the M1.4 keymap
+  Edit board.yml… (for When a task lands here) and Delete column. Sort by and Hide left out
+  (David, 6 December 2026); Collapse waits on a drawing: [plan](column-menu.md).
+- [ ] **M5.5 Settings: shortcuts and theme** (*shortcuts built*, M5.5a; dark only, no light theme for now, so the Theme tab waits for what is left in it, [plan](settings-theme.md)), opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows 21 of the defaults (redrawn in revamp item 12d), and the page lists all of §6's; rebinding edits the M1.4 keymap
 - [x] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · needs an app bundle: the development one (`cargo xtask bundle`, [plan](dev-bundle.md)), once it
   is checked to get banners; else M6.1's signing: `docs/plans/notifications.md`
-- [ ] **M5.7 Board settings, new board, empty states, full log, General, light theme** · DESIGN FIRST (§18)
+- [ ] **M5.7 New board, empty states, General** · DESIGN FIRST (§18) · board settings are `board.yml` (Edit board.yml…), the full log went with the work log, and the light theme is not for now (David, 6 December 2026)
 - [x] **M5.8 The diff** · built, with the calm board and the new sign-off · drawn (`atelier-diff-all`, `-file`, `-split`, `-palette`, with `atelier-board-calm` and the new `atelier-sign-off`): [plan](calm-board-sign-off-diff.md), its calls first · §9, §12 Code · out of M5.7 (David,
   4 December 2026): it makes the sign-off trustworthy, so it does not wait on light theme. A view
   of its own, read only, side by side against where the task's branch left the default branch,

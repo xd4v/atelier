@@ -157,7 +157,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ### Board
 - Columns come from `board.yml` (`todo`, `in-progress`, `review`, `done`). Each column header: name, count, `···` menu, `+` to add a task there.
-- **Column menu:** Rename, Sort by (updated ▸), Collapse, Hide, **When a task lands here** (its hooks, e.g. "2 hooks"), **Layout for tasks here** (`agent + task ▸`, revamp item 4), Delete column.
+- **Column menu:** Rename, ~~Sort by (updated ▸)~~, Collapse, ~~Hide~~ (both left out, David, 6 December 2026: rows stay newest change first, and a hidden column with no way back is a trap), **When a task lands here** (its hooks, e.g. "2 hooks"), **Layout for tasks here** (`agent + task ▸`, revamp item 4), Delete column.
 - As built (M5.4, `docs/plans/column-menu.md`): the `···` opens it under itself, its right edge on the column's. **Rename** makes the name a field in the header, as for a tab or a vault (Return or clicking away keeps it, Escape leaves it); the new name shows at once, and is written off the UI thread where the name is: the `status:` line of each task in the column, then `board.yml`'s `columns:` and its key under `hooks.on_status`, each one line, surgically (a board on the defaults gets its `columns:` written). A task file that cannot be written stops it and the ones done are put back exactly, so a column is never half renamed; the name comes back and the status bar says why. A name the board has, or none, is refused. **Delete column** is for an empty column (one with tasks says how many, dimmed) and never the last, where tasks are done; its hooks go with it (git keeps them). The status bar says what was done (`renamed in-progress to doing, with its 2 tasks`, `deleted column qa and its hook`). Where the mockup has **When a task lands here** (`2 hooks`), the menu says **Edit board.yml…** with the column's hook count, and the window shows the board's file in Atelier's own editor (the file reader), as opening a task shows its space (David, 4 December 2026): `board / board.yml` in the breadcrumb, ⌘S saves, ⌘W or ⌘[ goes back (⌘W asks first with changes not saved, as in a space), ⌘] opens it again, and a window left there opens there. A board on the defaults gets its columns written first. The board follows the file as it is saved. Hooks are the file's, edited by hand (§11). Sort by, Collapse and Hide are not shown yet: they wait on calls, Collapse and Hide on a drawing (the plan).
 - **A task row:** state dot, title, assignee avatar on the right, then one grey meta line: `<id> · <latest activity> · <age>`. Examples: `shortcuts · by pi · 2m ago`, `drag-cards · 2 agents, 1 needs permission · 12m`, `task-store · cargo test · 4m`, `pane-layout · +184 −22 · done 6m ago`, `pty-resize · signed 2d ago`.
 - ~~A task in review shows a blue "review and sign off ↵" link~~: gone with the sign-off (§9, revamp item 3); ↵ on any task opens its space.
@@ -282,7 +282,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Settings | ⌘, |
   | Quit | ⌘Q |
 
-- **Theme:** appearance Dark / Light / Match system; font (JetBrains Mono) and size pair (12/14, 13/15, 14/16); terminal font (same as app); the three colours (agent, you, failed) editable; breathing dot (off when macOS reduces motion); terminal uses Atelier colours; cursor block / bar / underline.
+- **Theme:** dark only for now (David, 6 December 2026: no light theme, so no Appearance choice; `docs/plans/settings-theme.md`). Drawn: appearance Dark / Light / Match system; font (JetBrains Mono) and size pair (12/14, 13/15, 14/16); terminal font (same as app); the three colours (agent, you, failed) editable; breathing dot (off when macOS reduces motion); terminal uses Atelier colours; cursor block / bar / underline.
 
 ### First run
 - "Your atelier". **Start fresh:** choose where the vault lives (movable later), Create (⌘↵). **Or join a team:** paste the git remote of an existing vault, Clone. It says what a vault is first (revamp item 10): "A vault is a folder of boards, and every task is a markdown file in it, versioned with git. Start with one; add more from the sidebar later, one per client or side of your life." The folder it suggests stays `~/Atelier`, not the handover's `~/Atelier/work`: `atl` outside Atelier finds a vault there.
@@ -540,7 +540,7 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (done dot), `#2
 - The word `atelier`, lowercase, JetBrains Mono. No mark in the UI; the app icon is in §2.
 
 ### Open
-- [ ] The light theme's palette (Settings offers Light; no light mockup yet). A candidate: paper `#F2F1EC`, ink `#1D1D1B`, grey `#8C8B86`, rule `#DDDBD4`, agent `#7FA800`, you `#3A5BD9` (from `~/mockups/atelier-brand/quiet.html`).
+- [ ] ~~The light theme's palette~~: not for now (David, 6 December 2026: dark only). Kept for when it comes: A candidate: paper `#F2F1EC`, ink `#1D1D1B`, grey `#8C8B86`, rule `#DDDBD4`, agent `#7FA800`, you `#3A5BD9` (from `~/mockups/atelier-brand/quiet.html`).
 
 ---
 
@@ -593,7 +593,7 @@ Still to draw:
 6. **Empty board**, and **no agents connected**.
 7. ~~**Away from the window:** the macOS notification and Dock badge when an agent starts waiting.~~ Drawn: `atelier-notifications` (§7).
 8. **Settings → General.**
-9. **Light theme.**
+9. ~~**Light theme.**~~ Not for now (David, 6 December 2026): dark only.
 10. **Settings → Shortcuts, the full list.** The mockup draws 21 of the defaults (revamp item 12d); §6 has more, in the same four groups.
 11. **Find in a terminal pane** (§6 Open).
 12. **The file reader** (§6 Space, ⌘-click). Drawn and built (M2.6): `atelier-file-reader`; editable since tabs (M1.8, `atelier-tabs`). Quitting never loses an edit not saved (David, 4 December 2026): it is kept as a draft per Mac (`drafts/` in Atelier's folder: your text and what the file held under it) and comes back, unsaved, the next time the file opens, as a space's tabs do at launch; a file changed meanwhile is said as an agent's change under your edit is. ⌘W twice still lets it go. The brief as it was: read-only (agents edit, you read), a pane beside the clicked one that ⌘W closes, line numbers, opens at a given line, follows the file live as an agent changes it. Markdown rendered, with ⇧⌘V for its source. Opening is instant whatever the size: only visible lines are laid out. A binary or unreadable file says so and offers Finder. Open: syntax highlighting for scripts (it costs a highlighter and its grammars).

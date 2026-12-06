@@ -13,7 +13,7 @@
 ## Progress
 
 1. [x] Task template: `## Spec`, `## Implementation`, `## Open questions`.
-2. [x] The file's path and the instruction when an agent starts; `atl task path`, `atl task section`.
+2. [x] The file's path and the instruction when an agent starts (the instruction since removed); `atl task path`, `atl task section`.
    - [x] 2a. `atl task path [<task>]`, `atl task section <name> [<task>]`.
    - [x] 2b. Starting an agent from the new task sheet, with the path and the instruction.
 3. [x] The sign-off view, Send back, the work log and the command log removed.
@@ -22,20 +22,36 @@
    - [x] 3b. The work log, decisions, the command log, `## Commands` and their tools; the agents'
      hooks' test counts and the command they ran in a folder; Claude's trust rules for the two
      retired tools still read as Atelier's, so disconnecting takes them out.
-4. [x] A column's layout, opened when a task arrives.
-5. [x] The diff pane as `atelier-review` draws it.
+4. [x] A column's layout, opened when a task arrives (none by default since 6 December 2026).
+5. [x] The diff pane as `atelier-review` draws it (5c's reading order since removed, below).
    - [x] 5a. The diff as a pane of the space (⇧⌘G), a section per file, saved with the layout.
    - [x] 5b. Since you looked, and viewed (a git snapshot per file, David: purely git, simple).
-   - [x] 5c. Auto-fold, and the reading order from `## Implementation`.
+   - [x] 5c. Auto-fold, and the reading order from `## Implementation` (the order removed, 6 December 2026).
    - [x] 5d. Selecting lines, and the ⌘L composer typing into the agent's pane.
    The checks line comes with item 7, which keeps the results it shows.
 6. [x] Moving to the next status, its confirmation, failures (per-hook trust, David).
-7. [x] Check results in app state, on cards and in the diff pane; a review card's summary.
+7. [x] Check results in app state, on cards and in the diff pane; a review card's summary (removed, 6 December 2026).
 8. [x] `done` replaces `signed`; `failed` added.
 9. [x] The task file's preview (⌘E in it), ⇧⌘E for the task file, the `+` gone. Kept as built (David): the boxed strip, a plain header for one tab, ⌘O for a file, no split button. Dropped for now: the commands palette's "new pane" and "arrange" groups.
 10. [x] Multiple vaults as drawn: the menu, Open a folder and Clone a vault, Go to's other vaults, first run's words. Kept: ⌃⌘1–9 (⌃1–9 picks a tab), the switcher's dot.
 11. [x] Views removed: never built, so the spec, plans and two mockups.
 12. [x] Settings › Boards, and the shortcut changes; no esc printed. Left out: Template (one template) and Hide whitespace-only changes (the diff cannot); Compare against and Fold are switches.
+
+## After the revamp: what the agent audit took back (David, 6 December 2026)
+
+Atelier is a terminal and a board that shows what harnesses report; a workflow is hooks and your
+own agent instructions, never Atelier's (decisions.md §3, §11). The audit undid what pushed one:
+
+- **Item 1:** the template is the vault's `template.md` when it has one (`core::template`), the
+  default kept with its agent's summary section; `{title}` and `{spec}` filled in.
+- **Item 2:** the prompt Atelier typed into an agent, the sheet's agent picker and ⌥⌘T: removed.
+- **Item 4:** no column is laid out unless `board.yml` says so (none by default).
+- **Item 5c:** the reading order from `## Implementation` (`1 of 3`): removed; the diff lists files
+  by path. Auto-fold stays.
+- **Item 7:** a review card's summary sentence: removed. Checks on cards and in the diff stay.
+- **Notifications:** no `Ready for review`; a turn over is one banner in any column.
+- **Agents' resume** is the command their own hook says (`--resume`), not Atelier's knowledge.
+- **The MCP server's instructions** say what its tools do, never how to work.
 
 ## How each item lands
 
