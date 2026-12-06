@@ -15,14 +15,13 @@ use atelier_core::json::Json;
 /// does not know. Tools work alike in each.
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-/// What the agent is told of the server when it starts.
-const INSTRUCTIONS: &str = "Atelier keeps tasks as markdown files on boards (columns such as todo, \
-doing, review, done). Use these tools to read and change them; in an Atelier pane, `task` defaults \
-to the pane's own task. Each time you stop, rewrite the task file's ## Implementation section (get_task \
-gives its path): what the work does now, ending with a Read in this order list of files. When the task \
-is finished, call update_task with status review. For anything that may \
-take more than a few seconds (builds, tests, servers), use run: it runs in a pane the person can \
-see, and wait_for_exit tells you how it ended.";
+/// What the agent is told of the server when it starts: what its tools do, never a way to work
+/// (David, 6 December 2026). What to write and when is the task file's to say (its template).
+const INSTRUCTIONS: &str = "Atelier keeps tasks as markdown files on boards, one column each. Use \
+these tools to read and change them (get_task gives a task's file, update_task its fields and \
+column); in an Atelier pane, `task` defaults to the pane's own task. For anything that may take \
+more than a few seconds (builds, tests, servers), use run: it runs in a pane the person can see, \
+and wait_for_exit tells you how it ended.";
 
 /// JSON-RPC's error codes.
 const PARSE_ERROR: i64 = -32700;

@@ -176,7 +176,8 @@ pub fn problems(vault: &Vault) -> Option<String> {
 }
 
 fn task_json(board: &str, id: &TaskId, path: &Path, task: &Task) -> Json {
-    let section = |name| Json::opt_str(task.section_named(name));
+    // Every section by its own heading, in the file's order: a template's, whatever it names.
+    let sections = Json::Object(task.sections().map(|(name, text)| (name.to_string(), Json::str(text))).collect());
     Json::object([
         ("id", Json::str(id.as_str())),
         ("board", Json::str(board)),
@@ -188,9 +189,7 @@ fn task_json(board: &str, id: &TaskId, path: &Path, task: &Task) -> Json {
         ("repos", Json::strs(task.repos())),
         ("branch", Json::opt_str(task.branch())),
         ("created", Json::opt_str(task.created())),
-        ("spec", section("Spec")),
-        ("implementation", section("Implementation")),
-        ("open_questions", section("Open questions")),
+        ("sections", sections),
     ])
 }
 
@@ -252,7 +251,7 @@ mod tests {
 
     #[test]
     fn a_task_shows_as_its_file_or_as_json() {
-        let raw = "---\nstatus: todo\n---\n\n# T\n\n## Spec\nDo it.\n\n## Implementation\nDone.\n";
+        let raw = "---\nstatus: todo\n---\n\n# T\n\n## Spec\nDo it.\n\n## Context\nDone.\n";
         let task = Task::from_raw(raw);
         let id = TaskId::parse("t").unwrap();
         assert_eq!(task_out(&task, &id, false), raw);
@@ -262,8 +261,8 @@ mod tests {
             "{json}"
         );
         assert!(
-            json.ends_with("\"spec\":\"Do it.\\n\\n\",\"implementation\":\"Done.\\n\",\"open_questions\":null}\n"),
-            "the file's sections: {json}"
+            json.ends_with("\"sections\":{\"Spec\":\"Do it.\\n\\n\",\"Context\":\"Done.\\n\"}}\n"),
+            "every section, by its own name, in the file's order: {json}"
         );
     }
 

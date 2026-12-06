@@ -61,8 +61,11 @@ fn it_introduces_itself_in_the_version_the_agent_speaks() {
     assert!(result.get("capabilities").and_then(|c| c.get("tools")).is_some(), "it has tools");
     assert_eq!(result.get("serverInfo").and_then(|i| i.get("name")).and_then(Json::as_str), Some("atelier"));
     let instructions = result.get("instructions").and_then(Json::as_str).unwrap_or_default();
-    assert!(instructions.contains("update_task"), "{instructions}");
-    assert!(instructions.contains("## Implementation") && !instructions.contains("work log"), "{instructions}");
+    assert!(instructions.contains("update_task") && instructions.contains("run"), "{instructions}");
+    // What its tools do, never a way to work: what to write and when is the task file's to say.
+    for workflow in ["## Implementation", "Read in this order", "review", "work log"] {
+        assert!(!instructions.contains(workflow), "{workflow}: {instructions}");
+    }
     // A version it does not know: it answers with its own latest, the agent decides.
     let unknown = hello.replace("2025-06-18", "1999-01-01");
     let answer = ask(&mut server, &unknown);
@@ -151,7 +154,8 @@ fn it_reads_the_boards_and_their_tasks() {
     assert!(tasks.contains("fix-auth"), "{tasks}");
     let (_, task) = call(&mut server, "get_task", r#"{"task":"fix-auth"}"#);
     let task = Json::parse(&task).unwrap();
-    assert_eq!(task.get("spec").and_then(Json::as_str).map(str::trim), Some("Refresh."));
+    let spec = task.get("sections").and_then(|sections| sections.get("Spec")).and_then(Json::as_str);
+    assert_eq!(spec.map(str::trim), Some("Refresh."));
     // In a task's pane, `task` is that one.
     let mut here = vault.server(Some("fix-auth"));
     let (_, task) = call(&mut here, "get_task", "{}");
@@ -193,7 +197,7 @@ fn it_updates_a_task_and_moves_it_to_review_as_any_column() {
             && file.contains("assignee: claude"),
         "{file}"
     );
-    // To review, as any move: what it did is in its file's `## Implementation`, which it writes.
+    // To review, as any move.
     let (failed, why) = call(&mut server, "update_task", r#"{"status":"review"}"#);
     assert!(!failed, "{why}");
     let file = vault.read("boards/core/fix-auth.md");

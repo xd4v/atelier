@@ -38,7 +38,7 @@ const TOOLS: [Tool; 6] = [
     },
     Tool {
         name: "get_task",
-        description: "A task: its file's path, its fields, spec, implementation and open questions.",
+        description: "A task: its file's path, its fields, and each section of its file by its heading.",
         takes: &[TASK],
     },
     Tool {
@@ -57,7 +57,7 @@ const TOOLS: [Tool; 6] = [
         description: "Changes a task in one write: its title, fields, status.",
         takes: &[
             TASK,
-            ("status", "string", "Its new column (`review` when you are done).", false),
+            ("status", "string", "Its new column.", false),
             ("title", "string", "Its new title.", false),
             ("fields", "object", "Front matter fields to set: a string, or a list of strings.", false),
         ],
