@@ -237,16 +237,20 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> TerminalView {
-        TerminalView::restored(program, cwd, extra_env, Vec::new(), window, cx)
+        TerminalView::restored(program, cwd, extra_env, Vec::new(), None, window, cx)
     }
 
     /// As `new`, the pane starting with what it showed before (`core::histories`), its program's
     /// output below: shown, never run.
+    ///
+    /// `first`: a line run before the program, in its session, the program taking over after it
+    /// (a new task's setup before your shell, `shell::Setup`).
     pub fn restored(
         program: Option<(String, Vec<String>)>,
         cwd: Option<PathBuf>,
         extra_env: HashMap<String, String>,
         restore: Vec<u8>,
+        first: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> TerminalView {
@@ -258,6 +262,10 @@ impl TerminalView {
             #[cfg(test)]
             (None, None) => (Some(("/bin/sh".to_string(), Vec::new())), HashMap::new()),
             (program, _) => (program, HashMap::new()),
+        };
+        let program = match (program, first) {
+            (Some(program), Some(line)) => Some(atelier_terminal::integration::before(&program, &line)),
+            (program, _) => program,
         };
         // The task's own (`TASK_ID`, `TASK_DIR`, ...), for every program in its panes.
         env.extend(extra_env);

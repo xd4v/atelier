@@ -226,6 +226,11 @@ fn main() {
         if let Some(start) = shell_start {
             cx.set_global(start);
         }
+        // A new task's first pane sets its copies up before your shell: the `atl` beside this app.
+        cx.set_global(shell::Setup(format!(
+            "{} setup",
+            atelier_core::quote::shell_word(&shell::atl().to_string_lossy())
+        )));
         // Before the first pane too: each pane is told where its app listens. Binding takes well
         // under a millisecond; only another app at the same path that does not answer makes it
         // wait, half a second at most.

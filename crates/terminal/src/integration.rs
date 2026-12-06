@@ -92,6 +92,23 @@ pub fn path_with(bin: &Path, inherited: Option<&str>) -> String {
     }
 }
 
+/// `program`, a pane's shell start, with `line` run first, in the same session, before the shell
+/// takes over (a new task's setup, before your prompt). A start that ends in a shell line
+/// (`login ... zsh -fc <line>`) runs it before that line; any other is run after it by `sh`.
+pub fn before(program: &(String, Vec<String>), line: &str) -> (String, Vec<String>) {
+    let (name, args) = program;
+    if let [.., flag, shell_line] = args.as_slice()
+        && flag.starts_with('-')
+        && flag.ends_with('c')
+    {
+        let mut args = args.clone();
+        *args.last_mut().expect("it has a last") = format!("{line}; {shell_line}");
+        return (name.clone(), args);
+    }
+    let started: Vec<String> = std::iter::once(name).chain(args).map(|word| quote(word)).collect();
+    ("/bin/sh".to_string(), vec!["-c".to_string(), format!("{line}; exec {}", started.join(" "))])
+}
+
 /// `launch` started the way macOS terminals start a shell: through `login`, so it is a tty session
 /// (and says "Last login"); `-q` when your home has a `.hushlogin`.
 pub fn login_command(launch: &Launch, user: &str, hushlogin: bool) -> (String, Vec<String>) {
@@ -105,6 +122,20 @@ pub fn login_command(launch: &Launch, user: &str, hushlogin: bool) -> (String, V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_runs_before_the_shell_in_the_same_session() {
+        let login = login_command(&plan("/bin/zsh", None, None, |_| None), "me", false);
+        let (program, args) = before(&login, "'/A/atl' setup");
+        assert_eq!(program, "/usr/bin/login");
+        assert_eq!(args[..4], login.1[..4], "the same login");
+        assert_eq!(args[4], "'/A/atl' setup; exec -a -zsh '/bin/zsh'", "then your shell takes over");
+        let plain = ("/bin/sh".to_string(), Vec::new());
+        assert_eq!(
+            before(&plain, "atl setup"),
+            ("/bin/sh".to_string(), vec!["-c".into(), "atl setup; exec '/bin/sh'".into()])
+        );
+    }
 
     #[test]
     fn a_pane_s_path_has_atelier_s_atl_first() {

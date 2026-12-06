@@ -213,6 +213,9 @@ pub struct Opened {
     pub diff: Option<DiffSource>,
     /// What its shell panes showed when Atelier last quit, each with its `restored` line.
     pub histories: HashMap<PaneId, Vec<u8>>,
+    /// Its folder just made copies of its repos: its first shell pane sets them up before your
+    /// shell (`shell::Setup`).
+    pub setup: bool,
 }
 
 /// Where this Mac keeps panes' histories (`core::histories`): Atelier's folder, set at launch. None
@@ -237,7 +240,7 @@ impl Opened {
     /// A saved layout alone: no environment, no diff.
     #[cfg(test)]
     pub fn bare(loaded: Result<SavedSpace, StateFileError>) -> Opened {
-        Opened { loaded, env: HashMap::new(), diff: None, histories: HashMap::new() }
+        Opened { loaded, env: HashMap::new(), diff: None, histories: HashMap::new(), setup: false }
     }
 }
 
@@ -323,7 +326,9 @@ impl SpaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> SpaceView {
-        let Opened { loaded, env, diff, histories } = opened;
+        let Opened { loaded, env, diff, histories, setup } = opened;
+        // What its first shell pane runs before your shell, when its copies were just made.
+        let mut setup = setup.then(|| cx.try_global::<crate::shell::Setup>().map(|line| line.0.clone())).flatten();
         let task = store.task.clone();
         let mut space = SpaceView::empty(program, cx);
         space.diff_source = diff;
@@ -358,7 +363,9 @@ impl SpaceView {
                         if saved.agent.is_some() {
                             space.restoring.remove(&pane);
                         }
-                        space.open(pane, saved.cwd, window, cx);
+                        // Not in an agent's pane: what resumes it would be read as an answer.
+                        let first = if saved.agent.is_none() { setup.take() } else { None };
+                        space.open_first(pane, saved.cwd, first, window, cx);
                         if let Some(agent) = saved.agent {
                             space.resume(pane, &agent, cx);
                             space.agents.insert(pane, agent);
@@ -403,7 +410,7 @@ impl SpaceView {
             Err(e) => {
                 // Left as it is, to be repaired or kept: this space is not saved over it.
                 space.trouble = Some(format!("layout not restored: {e}").into());
-                space.open(space.layout.focused(), None, window, cx);
+                space.open_first(space.layout.focused(), None, setup.take(), window, cx);
             }
         }
         space
@@ -1227,6 +1234,18 @@ impl SpaceView {
     /// Starts a terminal in a pane of the tree, in `cwd` or where the app runs, and follows its
     /// focus and its exit.
     fn open(&mut self, pane: PaneId, cwd: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_first(pane, cwd, None, window, cx);
+    }
+
+    /// As `open`, `first` run in the pane before its shell (`TerminalView::restored`).
+    fn open_first(
+        &mut self,
+        pane: PaneId,
+        cwd: Option<PathBuf>,
+        first: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let program = self.program.clone();
         let mut env = self.env.clone();
         // Which pane it is: `atl status` from its agent's hooks names it.
@@ -1241,7 +1260,7 @@ impl SpaceView {
         }
         let restore = self.restoring.remove(&pane).unwrap_or_default();
         let terminal = cx.new(|cx| {
-            let mut terminal = TerminalView::restored(program, cwd, env, restore, window, cx);
+            let mut terminal = TerminalView::restored(program, cwd, env, restore, first, window, cx);
             terminal.set_text_size(text_size, cx);
             terminal.set_name(name, cx);
             terminal
@@ -2914,7 +2933,7 @@ mod tests {
         });
         let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source), histories: HashMap::new() };
+            let opened = Opened { diff: Some(source), ..Opened::bare(loaded) };
             SpaceView::reopen(program, store, model, opened, window, cx)
         });
         settle(cx);
@@ -2951,7 +2970,7 @@ mod tests {
         });
         let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source), histories: HashMap::new() };
+            let opened = Opened { diff: Some(source), ..Opened::bare(loaded) };
             SpaceView::reopen(program, store, model, opened, window, cx)
         });
         settle(cx);
@@ -2995,7 +3014,7 @@ mod tests {
         let model = model(cx, &vault.0);
         let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source), histories: HashMap::new() };
+            let opened = Opened { diff: Some(source), ..Opened::bare(loaded) };
             SpaceView::reopen(program, store, model, opened, window, cx)
         });
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("a shell");

@@ -17,6 +17,19 @@ pub struct ShellStart {
 
 impl Global for ShellStart {}
 
+/// The line a new task's first pane runs before your shell (`atl setup`, the `atl` beside this
+/// app): set at launch. None, nothing runs first.
+pub struct Setup(pub String);
+
+impl Global for Setup {}
+
+/// The `atl` beside this app: what panes find first on their `PATH`, connected hooks run, and a
+/// new task's first pane runs.
+pub fn atl() -> std::path::PathBuf {
+    let here = std::env::current_exe().ok().and_then(|app| app.parent().map(Path::to_path_buf));
+    here.unwrap_or_default().join("atl")
+}
+
 /// Writes the scripts into `folder`, each only if it differs, so a shell starting meanwhile never
 /// reads half of one.
 pub fn install(folder: &Path) -> io::Result<()> {

@@ -1797,11 +1797,12 @@ impl Workspace {
             let ((loaded, env, folder), histories) = load.await;
             let _ = this.update_in(cx, |workspace, window, cx| {
                 workspace.starting.remove(&task);
+                let setup = !folder.added.is_empty();
                 workspace.folders.insert(task.clone(), folder);
                 let diff = workspace.diff_source(&task, cx);
                 let store = Store { vault: root, task: task.clone() };
                 let model = workspace.model.clone();
-                let opened = crate::space_view::Opened { loaded, env, diff, histories };
+                let opened = crate::space_view::Opened { loaded, env, diff, histories, setup };
                 let space = cx.new(|cx| SpaceView::reopen(None, store, model, opened, window, cx));
                 // The status bar reads the space, and the agents what it shows: both follow it.
                 workspace._subscriptions.push(cx.observe_in(&space, window, |workspace, _, window, cx| {
@@ -2823,7 +2824,33 @@ mod tests {
         assert_eq!(PathBuf::from(&env["TASK_DIR"]), root_work(&vault).join("b/api-task"));
         assert_eq!(PathBuf::from(&env["TASK_FILE"]), vault.0.join("boards/b/api-task.md"));
         assert_eq!(PathBuf::from(&env["ATELIER_VAULT"]), vault.0, "atl mcp acts on the pane's own vault");
-        assert_eq!(workspace.read_with(cx, |w, _| w.folder(&task("api-task")).cloned()), Some(Folder::default()));
+        let made = Folder { added: vec![root_work(&vault).join("b/api-task/api")], ..Folder::default() };
+        assert_eq!(workspace.read_with(cx, |w, _| w.folder(&task("api-task")).cloned()), Some(made));
+    }
+
+    #[gpui::test]
+    fn a_new_task_s_first_pane_sets_its_copies_up_before_the_shell(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[("boards/b/api-task.md", "---\nstatus: todo\nrepos: [github.com/org/api]\n---\n# Api\n")]);
+        known_clone(&vault, "api");
+        let (workspace, cx) = workspace(cx, &vault, None);
+        // What `atl setup` would do, here a mark in the folder the pane starts in.
+        cx.update(|_, cx| cx.set_global(crate::shell::Setup("touch set-up-here".into())));
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("api-task"), window, cx));
+        let space = until_started(&workspace, cx, "api-task");
+        let mark = root_work(&vault).join("b/api-task/api/set-up-here");
+        let ran = (0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            mark.exists()
+        });
+        assert!(ran, "run in the first pane, in the copy");
+        let shell = space.read_with(cx, |space, _| space.terminal(PaneId(0)).cloned()).expect("the pane");
+        for _ in 0..30 {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!shell.read_with(cx, |terminal, _| terminal.exited()), "then your shell, not the end of the pane");
     }
 
     /// `api-task`'s worktree of `github.com/org/api`, made by hand, with a committed change to a

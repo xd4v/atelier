@@ -39,7 +39,7 @@ pub fn open(cx: &mut App) {
     let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
     let shell = std::env::var_os("SHELL").map_or_else(|| PathBuf::from("/bin/zsh"), PathBuf::from);
     let setup = Setup {
-        atl: atl(),
+        atl: crate::shell::atl(),
         backups: atelier_core::settings::support_dir(&home).join("backups"),
         find: Arc::new(move || connect::find_agents(&shell)),
         home,
@@ -93,19 +93,13 @@ pub fn know_connected(connected: bool, cx: &mut App) {
 /// and the `atl` beside this app.
 pub fn check_connected(cx: &mut App) {
     let Some(home) = std::env::home_dir() else { return };
-    let atl = atl();
+    let atl = crate::shell::atl();
     let checking = cx.background_executor().spawn(async move { connect::any_connected(&home, &atl) });
     cx.spawn(async move |cx| {
         let connected = checking.await;
         cx.update(|cx| know_connected(connected, cx));
     })
     .detach();
-}
-
-/// The `atl` beside this app: what connected hooks run.
-fn atl() -> PathBuf {
-    let here = std::env::current_exe().ok().and_then(|app| app.parent().map(std::path::Path::to_path_buf));
-    here.unwrap_or_default().join("atl")
 }
 
 /// Where connecting reads and writes: your home folder (its agents' config folders), Atelier's
