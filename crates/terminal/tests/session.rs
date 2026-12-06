@@ -226,6 +226,38 @@ fn the_environment_and_working_directory_are_passed() {
     assert!(wait_for(&session, &mut screen, |s| s.text().contains(&expected)), "{}", screen.text());
 }
 
+/// A 1 x 1 PNG, as base64.
+const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+#[test]
+fn an_image_a_program_prints_is_kept_and_placed_where_it_printed_it() {
+    let script = format!("printf 'ab\\033_Ga=T,f=100,c=3,r=2,i=4,q=2;{DOT}\\033\\\\cd'; sleep 5");
+    let session = Session::spawn(options("/bin/sh", &["-c", &script])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("cd")), "{}", screen.text());
+    assert_eq!(screen.text().trim_end(), "ab\n     cd", "the image's cells blank, the text after it past them");
+    let placed = session.placed(1).expect("kept, as placement 1");
+    assert_eq!((placed.columns, placed.rows, placed.image.width), (3, 2, 1));
+}
+
+#[test]
+fn a_program_asking_a_cell_s_size_or_about_images_is_answered() {
+    let script = format!("printf '\\033[16t'; sleep 0.2; printf '\\033_Ga=q,i=31,f=100;{DOT}\\033\\\\'; sleep 5");
+    let session = Session::spawn(options("/bin/sh", &["-c", &script])).unwrap();
+    let mut screen = Screen::default();
+    // The answers come back as input, which the PTY echoes.
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("[6;20;7t")), "{}", screen.text());
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("_Gi=31;OK")), "{}", screen.text());
+    assert!(session.placed(1).is_none(), "a question keeps nothing");
+}
+
+#[test]
+fn pi_is_told_a_pane_draws_kitty_images() {
+    let session = Session::spawn(options("/bin/sh", &["-c", "printf '<%s>' \"$PI_IMAGE_PROTOCOL\"; sleep 5"])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("<kitty>")), "{}", screen.text());
+}
+
 #[test]
 fn the_exit_code_is_reported() {
     let session = Session::spawn(options("/bin/sh", &["-c", "exit 3"])).unwrap();

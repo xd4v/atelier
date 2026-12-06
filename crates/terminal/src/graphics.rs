@@ -465,7 +465,15 @@ impl Filter {
                     }
                 }
                 State::Csi => {
-                    let byte = input[at];
+                    // Its parameters and intermediates, as one slice: colourful output is mostly these.
+                    let rest = &input[at..];
+                    let end = rest.iter().position(|byte| !(0x20..=0x3f).contains(byte)).unwrap_or(rest.len());
+                    out.extend_from_slice(&rest[..end]);
+                    let room = MAX_CSI - self.csi.len();
+                    self.csi_long |= end > room;
+                    self.csi.extend_from_slice(&rest[..end.min(room)]);
+                    at += end;
+                    let Some(&byte) = input.get(at) else { return };
                     at += 1;
                     match byte {
                         0x40..=0x7e => {
@@ -481,13 +489,8 @@ impl Filter {
                             out.push(byte);
                             self.state = State::Ground;
                         }
-                        _ => {
-                            out.push(byte);
-                            match self.csi.len() < MAX_CSI {
-                                true => self.csi.push(byte),
-                                false => self.csi_long = true,
-                            }
-                        }
+                        // A control inside a CSI is carried out, not one of its parameters.
+                        _ => out.push(byte),
                     }
                 }
                 State::Graphics => {

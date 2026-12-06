@@ -21,6 +21,7 @@ use alacritty_terminal::tty::{self, ChildEvent, EventedPty, EventedReadWrite, Sh
 use alacritty_terminal::vte::ansi::Rgb;
 use polling::{Event as PollEvent, PollMode, Poller};
 
+use crate::graphics::{self, Pane, Seen};
 use crate::keys;
 use crate::marks::{CLEAR_KEY, ClearWatch, Command, Mark, Scanner, Tracker};
 use crate::screen::{self, CellPoint, Frame, Palette, SelectionKind};
@@ -61,6 +62,8 @@ pub struct Session {
     /// Our own handle on the PTY's controlling side, to ask which program is in the foreground.
     /// A duplicate, so it stays valid however the event loop's copy ends.
     controller: std::fs::File,
+    /// The images its program placed, shared with the reader thread.
+    images: Arc<Mutex<graphics::Store>>,
 }
 
 /// What the reader thread reports, read by the view between frames.
@@ -97,7 +100,8 @@ pub struct Running {
 const MAX_COMMANDS: usize = 256;
 
 /// The PTY as alacritty's event loop drives it, every byte read passing the mark scanner on its
-/// way to the emulator, unchanged. Marks are a few per prompt: the state is locked only for one.
+/// way to the emulator. Marks are a few per prompt: the state is locked only for one. Images are
+/// taken out on the way (`graphics::Filter`), each placed one replaced by its placeholders.
 struct Tapped {
     pty: tty::Pty,
     scanner: Scanner,
@@ -105,6 +109,14 @@ struct Tapped {
     state: Arc<Mutex<State>>,
     clearing: Arc<Clearing>,
     watch: ClearWatch,
+    filter: graphics::Filter,
+    images: Arc<Mutex<graphics::Store>>,
+    /// Whether the program has autowrap on: an image's placeholders turn it off, then back.
+    autowrap: bool,
+    /// What the emulator reads next, from what was read; `sent` of it given already. Placing an
+    /// image adds bytes, so a read may leave some for the next.
+    queue: Vec<u8>,
+    sent: usize,
 }
 
 /// How long the PTY's processes are given to end once hung up, before they are killed; and how
@@ -202,7 +214,55 @@ fn children(pid: libc::pid_t) -> Vec<libc::pid_t> {
 
 impl io::Read for Tapped {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = self.pty.reader().read(buf)?;
+        // A read that was all image comes to nothing: the PTY is read again, until it has
+        // something for the emulator or would block.
+        while self.sent == self.queue.len() {
+            let read = self.read_pty(buf)?;
+            if read == 0 {
+                return Ok(0);
+            }
+            self.queue.clear();
+            self.sent = 0;
+            self.take_images(&buf[..read]);
+        }
+        let given = (self.queue.len() - self.sent).min(buf.len());
+        buf[..given].copy_from_slice(&self.queue[self.sent..self.sent + given]);
+        self.sent += given;
+        Ok(given)
+    }
+}
+
+impl Tapped {
+    /// `bytes` on their way to the emulator, its images taken out and placed, what they ask
+    /// answered.
+    fn take_images(&mut self, bytes: &[u8]) {
+        let Tapped { filter, images, state, autowrap, queue, .. } = self;
+        filter.feed(bytes, queue, &mut |seen, out| match seen {
+            Seen::Graphics(command) => {
+                let window = lock(state).window;
+                let pane = Pane {
+                    lines: u32::from(window.num_lines),
+                    cell_width: u32::from(window.cell_width),
+                    cell_height: u32::from(window.cell_height),
+                };
+                let (placed, reply) = graphics::respond(&mut lock(images), command, pane, *autowrap);
+                out.extend_from_slice(&placed);
+                if let Some(reply) = reply {
+                    answer(&lock(state), reply);
+                }
+            }
+            Seen::CellSizeAsked => {
+                let state = lock(state);
+                let window = state.window;
+                answer(&state, format!("\x1b[6;{};{}t", window.cell_height, window.cell_width).into_bytes());
+            }
+            Seen::Autowrap(on) => *autowrap = on,
+        });
+    }
+
+    /// Reads the PTY, every byte passing the mark scanner and the clear watch.
+    fn read_pty(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = io::Read::read(self.pty.reader(), buf)?;
         if self.clearing.asked.load(Ordering::Relaxed) {
             let answered = self.watch.sees_clear(&buf[..read]);
             let late = lock(&self.state).clear_asked_at.is_none_or(|at| at.elapsed() > CLEAR_ANSWER);
@@ -313,12 +373,7 @@ impl EventListener for Listener {
             return;
         }
         let mut state = lock(&self.state);
-        let reply = |state: &State, text: String| {
-            if let Some(sender) = &state.sender {
-                // The program may already be gone; there is no one left to answer.
-                let _ = sender.send(Msg::Input(Cow::Owned(text.into_bytes())));
-            }
-        };
+        let reply = |state: &State, text: String| answer(state, text.into_bytes());
         match event {
             Event::Title(title) => state.title = Some(title),
             Event::ResetTitle => state.title = None,
@@ -358,8 +413,16 @@ fn colour_at(palette: &Palette, index: usize) -> Rgb {
     Rgb { r: (packed >> 16) as u8, g: (packed >> 8) as u8, b: packed as u8 }
 }
 
-fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+fn lock<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
     state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Answers the program on its input: a question it asked (cursor, colours, sizes, images).
+fn answer(state: &State, bytes: Vec<u8>) {
+    if let Some(sender) = &state.sender {
+        // The program may already be gone; there is no one left to answer.
+        let _ = sender.send(Msg::Input(Cow::Owned(bytes)));
+    }
 }
 
 /// Whether variable `key` says which terminal a program runs in, and that terminal is another
@@ -425,6 +488,8 @@ impl Session {
         env.insert("TERM".into(), "xterm-256color".into());
         env.insert("COLORTERM".into(), "truecolor".into());
         env.insert("TERM_PROGRAM".into(), "Atelier".into());
+        // pi learns what a terminal draws from its environment only; a pane draws its images.
+        env.insert("PI_IMAGE_PROTOCOL".into(), "kitty".into());
         let tty_options = tty::Options {
             shell: options.program.map(|(program, args)| Shell::new(program, args)),
             working_directory: options.working_directory,
@@ -454,6 +519,7 @@ impl Session {
         let listener = Listener { wakeup: wakeup.clone(), state: state.clone(), clearing: clearing.clone() };
         let term = screen::new_term(options.size.columns, options.size.lines, options.scrollback, listener.clone());
         let term = Arc::new(FairMutex::new(term));
+        let images = Arc::new(Mutex::new(graphics::Store::default()));
         let pty = Tapped {
             pty,
             scanner: Scanner::default(),
@@ -461,6 +527,11 @@ impl Session {
             state: state.clone(),
             clearing: clearing.clone(),
             watch: ClearWatch::default(),
+            filter: graphics::Filter::default(),
+            images: images.clone(),
+            autowrap: true,
+            queue: Vec::new(),
+            sent: 0,
         };
         let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let sender = event_loop.channel();
@@ -478,6 +549,7 @@ impl Session {
             clearing,
             redraw_all: AtomicBool::new(false),
             controller,
+            images,
         })
     }
 
@@ -512,6 +584,11 @@ impl Session {
         };
         // A program that already exited has no size to learn.
         let _ = self.sender.send(Msg::Resize(window));
+    }
+
+    /// An image's placement, by the number its placeholder cells carry, while it is kept.
+    pub fn placed(&self, placement: u32) -> Option<graphics::Placed> {
+        lock(&self.images).placed(placement)
     }
 
     /// What changed since the last frame.
