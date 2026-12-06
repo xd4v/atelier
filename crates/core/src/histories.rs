@@ -24,9 +24,9 @@ pub fn dir(support: &Path, vault: &Path, task: &TaskId) -> PathBuf {
 
 /// Keeps `panes` (their numbers and histories) as the task's, and only them: a pane closed since,
 /// or that kept nothing, leaves no file. Each written aside then moved into place.
-pub fn keep(dir: &Path, panes: &[(u32, Vec<u8>)]) -> io::Result<()> {
+pub fn keep(dir: &Path, panes: &[(u64, Vec<u8>)]) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-    let kept: Vec<&(u32, Vec<u8>)> = panes.iter().filter(|(_, history)| !history.is_empty()).collect();
+    let kept: Vec<&(u64, Vec<u8>)> = panes.iter().filter(|(_, history)| !history.is_empty()).collect();
     if kept.is_empty() {
         return forget(dir);
     }
@@ -48,10 +48,10 @@ pub fn keep(dir: &Path, panes: &[(u32, Vec<u8>)]) -> io::Result<()> {
 }
 
 /// The task's kept histories by pane, with when each was kept; none when nothing is kept.
-pub fn load(dir: &Path) -> HashMap<u32, (Vec<u8>, SystemTime)> {
+pub fn load(dir: &Path) -> HashMap<u64, (Vec<u8>, SystemTime)> {
     let mut found = HashMap::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let Some(pane) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else { continue };
+        let Some(pane) = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok()) else { continue };
         let Ok(metadata) = entry.metadata() else { continue };
         if metadata.len() > MAX_BYTES {
             continue;

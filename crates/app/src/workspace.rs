@@ -1372,10 +1372,17 @@ impl Workspace {
                 // Gone: off the board in this frame, and its space with its programs.
                 workspace.model.update(cx, |model, cx| model.removed(relative, cx));
                 let rest = plan.rest().to_vec();
-                Some(cx.background_executor().spawn(async move { (delete::run(&rest, |path| trash(path)), plan) }))
+                // What its shell panes showed goes for good, not to the Trash: it may hold secrets.
+                let histories = cx.try_global::<crate::space_view::Histories>().map(|histories| {
+                    atelier_core::histories::dir(&histories.0, workspace.model.read(cx).root(), &task)
+                });
+                Some(cx.background_executor().spawn(async move {
+                    let forgot = histories.map_or(Ok(()), |dir| atelier_core::histories::forget(&dir));
+                    (delete::run(&rest, |path| trash(path)), forgot, plan)
+                }))
             });
             let Ok(Some(rest)) = rest else { return };
-            let (sent, plan) = rest.await;
+            let (sent, forgot, plan) = rest.await;
             let _ = this.update(cx, |workspace, cx| {
                 let said = plan.done(std::env::home_dir().as_deref());
                 let failed = sent.err().map(|failed| {
@@ -1383,6 +1390,7 @@ impl Workspace {
                         failed.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
                     format!("{name} stayed in .atelier: {}", delete::why(&failed.error))
                 });
+                let failed = failed.or_else(|| forgot.err().map(|e| format!("its pane history stayed: {e}")));
                 workspace.note = Some(Note::Done { said, failed });
                 cx.notify();
             });
@@ -1631,21 +1639,28 @@ impl Workspace {
         let board = vault.board_of(&task).unwrap_or_default().to_string();
         let repos = vault.find(&task).map(|(_, summary)| summary.repos.clone()).unwrap_or_default();
         let machine = self.machine.clone();
+        let kept = cx.try_global::<crate::space_view::Histories>().map(|histories| histories.0.clone());
         // Git and the disk, off the UI thread: the task folder first, so the space's shells open
-        // where they work.
+        // where they work; then what its shell panes showed when Atelier last quit.
         let load = cx.background_executor().spawn({
             let (root, task) = (root.clone(), task.clone());
-            async move { task_folder::open(&root, &machine, &board, &task, &repos) }
+            async move {
+                let opened = task_folder::open(&root, &machine, &board, &task, &repos);
+                let histories = kept
+                    .map(|kept| crate::space_view::load_histories(&kept, &root, &task, std::time::SystemTime::now()))
+                    .unwrap_or_default();
+                (opened, histories)
+            }
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (loaded, env, folder) = load.await;
+            let ((loaded, env, folder), histories) = load.await;
             let _ = this.update_in(cx, |workspace, window, cx| {
                 workspace.starting.remove(&task);
                 workspace.folders.insert(task.clone(), folder);
                 let diff = workspace.diff_source(&task, cx);
                 let store = Store { vault: root, task: task.clone() };
                 let model = workspace.model.clone();
-                let opened = crate::space_view::Opened { loaded, env, diff };
+                let opened = crate::space_view::Opened { loaded, env, diff, histories };
                 let space = cx.new(|cx| SpaceView::reopen(None, store, model, opened, window, cx));
                 // The status bar reads the space, and the agents what it shows: both follow it.
                 workspace._subscriptions.push(cx.observe_in(&space, window, |workspace, _, window, cx| {
@@ -3787,6 +3802,28 @@ mod tests {
 
     fn note(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Note> {
         workspace.read_with(cx, |w, _| w.note.clone())
+    }
+
+    #[gpui::test]
+    fn a_deleted_task_s_pane_histories_go_for_good(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let support = TempDir::new();
+        let dir = atelier_core::histories::dir(&support.0, &vault.0, &task("export-md"));
+        atelier_core::histories::keep(&dir, &[(0, b"secret output".to_vec())]).unwrap();
+        let kept_other = atelier_core::histories::dir(&support.0, &vault.0, &task("drag-cards"));
+        atelier_core::histories::keep(&kept_other, &[(0, b"other".to_vec())]).unwrap();
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.update(|_, cx| cx.set_global(crate::space_view::Histories(support.0.clone())));
+        let sent = fake_trash(cx, vault.0.join("../trash-of-the-histories-test"), Default::default());
+        workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
+        let forgot = (0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            !dir.exists()
+        });
+        assert!(forgot, "gone from Atelier's folder");
+        assert!(sent.lock().unwrap().iter().all(|path| !path.starts_with(&support.0)), "not to the Trash");
+        assert!(kept_other.exists(), "another task's kept");
     }
 
     #[gpui::test]

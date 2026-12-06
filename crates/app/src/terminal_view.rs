@@ -229,10 +229,24 @@ struct ShownImage {
 
 impl TerminalView {
     /// A pane running `program`, or your login shell when `None`.
+    #[cfg(test)]
     pub fn new(
         program: Option<(String, Vec<String>)>,
         cwd: Option<PathBuf>,
         extra_env: HashMap<String, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> TerminalView {
+        TerminalView::restored(program, cwd, extra_env, Vec::new(), window, cx)
+    }
+
+    /// As `new`, the pane starting with what it showed before (`core::histories`), its program's
+    /// output below: shown, never run.
+    pub fn restored(
+        program: Option<(String, Vec<String>)>,
+        cwd: Option<PathBuf>,
+        extra_env: HashMap<String, String>,
+        restore: Vec<u8>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> TerminalView {
@@ -259,7 +273,7 @@ impl TerminalView {
             cell_width: 7,
             cell_height: terminal::ROW_HEIGHT as u16,
             scrollback: terminal::SCROLLBACK,
-            restore: Vec::new(),
+            restore,
             palette: terminal::PALETTE,
         })
         .map_err(|e| format!("could not start your shell: {e}"));
@@ -693,6 +707,12 @@ impl TerminalView {
     }
 
     /// Its last `lines` lines, scrollback included, as text (MCP `read_pane`).
+    /// What it shows and its history, as bytes it can start with again (`screen::history`).
+    /// Reads the whole history: done as Atelier quits.
+    pub fn history(&self) -> Vec<u8> {
+        self.session.as_ref().map(|session| session.reader().history()).unwrap_or_default()
+    }
+
     pub fn tail_text(&self, lines: usize) -> String {
         self.session.as_ref().map(|session| session.tail_text(lines)).unwrap_or_default()
     }

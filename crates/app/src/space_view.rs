@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use atelier_core::runs::{self, Run};
 use atelier_core::space::{self as layout_tree, Axis, Closed, Direction, Layout, Node, PaneId, SplitId, Tabs};
@@ -136,6 +136,8 @@ pub struct SpaceView {
     focus: FocusHandle,
     /// Each pane's folder when it opened, for when its program has exited.
     opened_in: HashMap<PaneId, PathBuf>,
+    /// What shell panes showed when Atelier last quit, each taken as its pane opens.
+    restoring: HashMap<PaneId, Vec<u8>>,
     /// Agent sessions carried from the saved space until agents run in panes (M3.3).
     agents: BTreeMap<PaneId, AgentSession>,
     /// Where the space is saved, when it is.
@@ -209,13 +211,33 @@ pub struct Opened {
     pub loaded: Result<SavedSpace, StateFileError>,
     pub env: HashMap<String, String>,
     pub diff: Option<DiffSource>,
+    /// What its shell panes showed when Atelier last quit, each with its `restored` line.
+    pub histories: HashMap<PaneId, Vec<u8>>,
+}
+
+/// Where this Mac keeps panes' histories (`core::histories`): Atelier's folder, set at launch. None
+/// in a test that does not set it, so tests never touch it.
+pub struct Histories(pub PathBuf);
+
+impl gpui::Global for Histories {}
+
+/// A task's kept histories as its panes start with them, read off the UI thread: each with the
+/// line saying it was restored and how long ago.
+pub fn load_histories(root: &Path, vault: &Path, task: &TaskId, now: SystemTime) -> HashMap<PaneId, Vec<u8>> {
+    let kept = atelier_core::histories::load(&atelier_core::histories::dir(root, vault, task));
+    kept.into_iter()
+        .map(|(pane, (history, at))| {
+            let age = now.duration_since(at).unwrap_or_default();
+            (PaneId(pane), atelier_core::histories::restored(&history, age))
+        })
+        .collect()
 }
 
 impl Opened {
     /// A saved layout alone: no environment, no diff.
     #[cfg(test)]
     pub fn bare(loaded: Result<SavedSpace, StateFileError>) -> Opened {
-        Opened { loaded, env: HashMap::new(), diff: None }
+        Opened { loaded, env: HashMap::new(), diff: None, histories: HashMap::new() }
     }
 }
 
@@ -301,7 +323,7 @@ impl SpaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> SpaceView {
-        let Opened { loaded, env, diff } = opened;
+        let Opened { loaded, env, diff, histories } = opened;
         let task = store.task.clone();
         let mut space = SpaceView::empty(program, cx);
         space.diff_source = diff;
@@ -312,6 +334,7 @@ impl SpaceView {
         space.model = Some(model);
         space.env = env;
         space.task = Some(task);
+        space.restoring = histories;
         match loaded {
             Ok(saved) => {
                 space.layout = saved.layout;
@@ -331,6 +354,10 @@ impl SpaceView {
                     } else if let Some(file) = saved.file {
                         space.open_reader(pane, file, None, None, None, window, cx);
                     } else {
+                        // An agent's pane comes back by its agent's resume, which redraws it.
+                        if saved.agent.is_some() {
+                            space.restoring.remove(&pane);
+                        }
                         space.open(pane, saved.cwd, window, cx);
                         if let Some(agent) = saved.agent {
                             space.resume(pane, &agent, cx);
@@ -355,11 +382,18 @@ impl SpaceView {
                 }
                 // Quitting saves where each shell is now, `cd`s since the last change included.
                 // Quitting waits for it, off the UI thread.
+                // Its shell panes' histories too: read here, which is sure to finish (a full pane
+                // reads in about 15 ms), and written off the UI thread.
                 space._on_quit = Some(cx.on_app_quit(|space, cx| {
                     let job = space.save_job(cx);
+                    let histories = space.histories_job(cx);
                     cx.background_executor().spawn(async move {
                         if let Some(job) = job {
                             let _ = job();
+                        }
+                        // Quitting, nowhere is left to say a failure.
+                        if let Some(histories) = histories {
+                            let _ = histories();
                         }
                     })
                 }));
@@ -723,6 +757,7 @@ impl SpaceView {
             text_size: crate::theme::terminal::TEXT_SIZE,
             focus: cx.focus_handle(),
             opened_in: HashMap::new(),
+            restoring: HashMap::new(),
             agents: BTreeMap::new(),
             saving: None,
             trouble: None,
@@ -842,6 +877,30 @@ impl SpaceView {
             *written = number;
             Ok(())
         })
+    }
+
+    /// Its shell panes' histories, read now, and the write that keeps them as the task's: none
+    /// for a space with no task, or where nothing sets where they are kept. Agent panes keep none.
+    fn histories_job(&self, cx: &App) -> Option<impl FnOnce() -> std::io::Result<()> + Send + 'static> {
+        let root = cx.try_global::<Histories>()?.0.clone();
+        let store = &self.saving.as_ref()?.store;
+        let dir = atelier_core::histories::dir(&root, &store.vault, &store.task);
+        let panes: Vec<(u64, Vec<u8>)> = self
+            .layout
+            .tabs()
+            .into_iter()
+            .filter(|pane| !self.agents.contains_key(pane))
+            .filter_map(|pane| Some((pane.0, self.panes.get(&pane)?.read(cx).history())))
+            .collect();
+        Some(move || atelier_core::histories::keep(&dir, &panes))
+    }
+
+    /// Keeps its shell panes' histories now, on this thread: what quitting does, in tests.
+    #[cfg(test)]
+    fn keep_histories_now(&mut self, cx: &App) {
+        if let Some(job) = self.histories_job(cx) {
+            job().unwrap();
+        }
     }
 
     /// Saves the space now, on this thread: what quitting does, in tests.
@@ -1178,8 +1237,9 @@ impl SpaceView {
         if let Some(cwd) = &cwd {
             self.opened_in.insert(pane, cwd.clone());
         }
+        let restore = self.restoring.remove(&pane).unwrap_or_default();
         let terminal = cx.new(|cx| {
-            let mut terminal = TerminalView::new(program, cwd, env, window, cx);
+            let mut terminal = TerminalView::restored(program, cwd, env, restore, window, cx);
             terminal.set_text_size(text_size, cx);
             terminal.set_name(name, cx);
             terminal
@@ -2172,6 +2232,69 @@ mod tests {
         assert!(!screen.contains("22nvm"), "typed into the field, not the pane");
     }
 
+    #[gpui::test]
+    fn a_shell_pane_comes_back_with_what_it_showed_and_an_agent_pane_without(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let support = TempDir::new();
+        cx.update(|cx| cx.set_global(Histories(support.0.clone())));
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let (pane, terminal) = space.read_with(cx, |space, _| {
+            let pane = space.layout.focused();
+            (pane, space.panes.get(&pane).cloned().unwrap())
+        });
+        cx.simulate_input("kept-line");
+        let shown = (0..300).any(|_| {
+            settle(cx);
+            terminal.read_with(cx, |terminal, _| terminal.tail_text(5).contains("kept-line"))
+        });
+        assert!(shown);
+        space.update(cx, |space, cx| space.keep_histories_now(cx));
+        let dir = atelier_core::histories::dir(&support.0, &vault.0, &task());
+        assert!(dir.join(pane.0.to_string()).is_file(), "kept under Atelier's folder, not the vault");
+        assert!(!vault.0.join(".atelier").join("histories").exists());
+        // It comes back with the space: above the pane's new output, said restored.
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let histories = load_histories(&support.0, &vault.0, &task(), SystemTime::now());
+        assert!(histories.contains_key(&pane));
+        let opened = Opened { histories, ..Opened::bare(loaded) };
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let model = model_in(cx, &vault.0);
+        let again =
+            cx.update(|window, cx| cx.new(|cx| SpaceView::reopen(with_cat(), store, model, opened, window, cx)));
+        let back = again.read_with(cx, |space, _| space.panes.get(&pane).cloned().unwrap());
+        let text = back.read_with(cx, |terminal, _| terminal.tail_text(10));
+        assert!(text.contains("kept-line") && text.contains("restored \u{b7} just now"), "{text}");
+        // An agent's pane comes back by its agent's own resume: nothing kept of it.
+        again.update(cx, |space, cx| {
+            let agent = AgentSession { harness: Some("pi".into()), resume: "pi --session x".into(), seen: true };
+            space.agents.insert(pane, agent);
+            space.keep_histories_now(cx);
+        });
+        assert!(!dir.join(pane.0.to_string()).exists(), "an agent pane keeps no history");
+    }
+
+    #[gpui::test]
+    fn an_agent_pane_reopens_by_its_resume_without_the_history_kept(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let program = with_keymap(cx);
+        let agent = AgentSession { harness: Some("pi".into()), resume: "pi --session x".into(), seen: true };
+        let saved = SavedSpace {
+            layout: Layout::default(),
+            panes: BTreeMap::from([(PaneId(0), SavedPane { agent: Some(agent), ..SavedPane::default() })]),
+            arrange: None,
+        };
+        let histories = HashMap::from([(PaneId(0), b"old agent screen\r\n".to_vec())]);
+        let opened = Opened { histories, ..Opened::bare(Ok(saved)) };
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let model = model(cx, &vault.0);
+        let (space, cx) =
+            cx.add_window_view(move |window, cx| SpaceView::reopen(program, store, model, opened, window, cx));
+        let terminal = space.read_with(cx, |space, _| space.panes.get(&PaneId(0)).cloned().unwrap());
+        settle(cx);
+        let text = terminal.read_with(cx, |terminal, _| terminal.tail_text(10));
+        assert!(!text.contains("old agent screen"), "its agent redraws it: {text}");
+    }
+
     /// Lets sizes settle and every pane redraw: the app's timers on the test's clock, moved on;
     /// a moment of real time for what runs on its own threads (a shell's output) to arrive.
     fn settle(cx: &mut VisualTestContext) {
@@ -2736,7 +2859,7 @@ mod tests {
         });
         let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source) };
+            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source), histories: HashMap::new() };
             SpaceView::reopen(program, store, model, opened, window, cx)
         });
         settle(cx);
@@ -2773,7 +2896,7 @@ mod tests {
         });
         let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source) };
+            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source), histories: HashMap::new() };
             SpaceView::reopen(program, store, model, opened, window, cx)
         });
         settle(cx);
@@ -2817,7 +2940,7 @@ mod tests {
         let model = model(cx, &vault.0);
         let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
-            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source) };
+            let opened = Opened { loaded, env: HashMap::new(), diff: Some(source), histories: HashMap::new() };
             SpaceView::reopen(program, store, model, opened, window, cx)
         });
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("a shell");
@@ -2862,6 +2985,18 @@ mod tests {
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
         settle(cx);
         (space, cx)
+    }
+
+    /// The vault at `vault` as the app holds it, from a window's context.
+    fn model_in(cx: &mut VisualTestContext, vault: &Path) -> Entity<VaultModel> {
+        let loaded = atelier_core::vault::Vault::load(vault).unwrap_or_default();
+        let root = vault.to_path_buf();
+        cx.update(|_, cx| cx.new(|cx| VaultModel::new(root, loaded, cx)))
+    }
+
+    /// `/bin/cat` in a pane: what is typed shows.
+    fn with_cat() -> Program {
+        Some(("/bin/cat".to_string(), Vec::new()))
     }
 
     /// The vault at `vault` as the app holds it; an empty one if it cannot be read.
