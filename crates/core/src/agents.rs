@@ -63,11 +63,6 @@ impl Harness {
         }
     }
 
-    /// The command that starts it on `prompt`, typed into a shell.
-    pub fn start(self, prompt: &str) -> String {
-        format!("{} {prompt}", self.name())
-    }
-
     /// The command that resumes one of its conversations, typed into a shell.
     pub fn resume(self, session: &str) -> String {
         let session = crate::quote::shell_word(session);
@@ -76,20 +71,6 @@ impl Harness {
             Harness::Pi => format!("pi --session {session}"),
             Harness::Codex => format!("codex resume {session}"),
         }
-    }
-}
-
-/// What an agent Atelier starts is told, as one double-quoted shell word: its task file's path
-/// (`atl task path`, run in the pane), and, if `ask`, to rewrite the file's `## Implementation`
-/// when it stops (decisions.md §3).
-pub fn start_prompt(ask: bool) -> String {
-    const PATH: &str = "$(atl task path)";
-    match ask {
-        true => format!(
-            "\"Your task is in {PATH}. When you stop, rewrite its ## Implementation section: what the work \
-             does now, ending with a Read in this order list of files.\""
-        ),
-        false => format!("\"{PATH}\""),
     }
 }
 
@@ -845,23 +826,6 @@ mod tests {
         let edit = read(r#"{"tool_name":"Edit","tool_input":{"file_path":"/a.rs"}}"#);
         assert_eq!(edit.command, None, "not a shell");
         assert_eq!(read("{}"), Detail::default());
-    }
-
-    #[test]
-    fn an_agent_starts_on_its_task_s_file_asked_to_write_its_implementation() {
-        let asked = start_prompt(true);
-        assert_eq!(
-            Harness::Claude.start(&asked),
-            "claude \"Your task is in $(atl task path). When you stop, rewrite its ## Implementation section: \
-             what the work does now, ending with a Read in this order list of files.\""
-        );
-        assert_eq!(Harness::Pi.start(&start_prompt(false)), "pi \"$(atl task path)\"", "as atelier-space draws it");
-        assert_eq!(Harness::Codex.start(&start_prompt(false)), "codex \"$(atl task path)\"");
-        // One double-quoted word the shell takes as typed: only the path is substituted.
-        let inside = &asked[1..asked.len() - 1];
-        assert!(asked.starts_with('"') && asked.ends_with('"'));
-        assert!(!inside.contains(['"', '`', '\\', '!']), "{inside}");
-        assert_eq!(inside.matches('$').count(), 1, "{inside}");
     }
 
     #[test]

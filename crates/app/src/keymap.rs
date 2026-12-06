@@ -51,7 +51,6 @@ pub enum Command {
     EvenOut,
     RenameTab,
     NewTab,
-    NewAgentTab,
     OpenFile,
     ReopenTab,
     NextTab,
@@ -227,7 +226,6 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::RenameTab, "cmd-r", Scope::Space),
     // tabs: ⇧⌘] and ⌥⇧⌘] reach GPUI as `cmd-}` and `alt-cmd-}`, the character Shift makes
     bind(Command::NewTab, "cmd-t", Scope::Space),
-    bind(Command::NewAgentTab, "alt-cmd-t", Scope::Space),
     bind(Command::OpenFile, "cmd-o", Scope::Space),
     bind(Command::ReopenTab, "cmd-shift-t", Scope::Space),
     bind(Command::NextTab, "ctrl-tab", Scope::Space),
@@ -387,7 +385,6 @@ pub const ROWS: &[Row] = {
         row(Tasks, "Send selection to agent", &[SendSelection]),
         row(Tasks, "Send a hook\u{2019}s output to agent", &[SendOutput]),
         row(Panes, "New terminal", &[NewTab]),
-        row(Panes, "New Claude Code tab", &[NewAgentTab]),
         row(Panes, "Open a file", &[OpenFile]),
         row(Panes, "Split right", &[SplitRight]),
         row(Panes, "Split down", &[SplitDown]),
@@ -568,7 +565,6 @@ impl Command {
             EvenOut => "Even out splits",
             RenameTab => "Rename tab",
             NewTab => "New tab",
-            NewAgentTab => "New agent tab",
             OpenFile => "Open file",
             ReopenTab => "Reopen closed tab",
             NextTab => "Next tab",
@@ -889,7 +885,6 @@ mod tests {
             (RenameTab, "cmd-r", Scope::Space),
             // tabs (`atelier-tabs`, §6): ⇧⌘] and ⌥⇧⌘] are `cmd-}` and `alt-cmd-}` as macOS reports them
             (NewTab, "cmd-t", Scope::Space),
-            (NewAgentTab, "alt-cmd-t", Scope::Space),
             (OpenFile, "cmd-o", Scope::Space),
             (ReopenTab, "cmd-shift-t", Scope::Space),
             (NextTab, "ctrl-tab", Scope::Space),
@@ -987,7 +982,6 @@ mod tests {
         assert_eq!(shown(MoveTaskLeft), "\u{2325}\u{2190}");
         assert_eq!(shown(Board1), "\u{2318}1");
         assert_eq!(shown(EvenOut), "\u{2303}\u{21E7}\u{2318}=");
-        assert_eq!(shown(NewAgentTab), "\u{2325}\u{2318}T");
         assert_eq!(
             (shown(OpenSelected), shown(DeleteSelected)),
             ("\u{21B5}".into(), "\u{2318}\u{232B}".into()),

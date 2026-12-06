@@ -107,8 +107,6 @@ pub struct Workspace {
     sheet: Option<(Entity<NewTaskSheet>, Subscription)>,
     /// A pane to give the keyboard to once its space has started (⇧⌘U to a space not yet open).
     focus_on_start: Option<(TaskId, PaneId)>,
-    /// The agent a new task's sheet chose, started in its space's shell once the space is.
-    agent_on_start: Option<(TaskId, atelier_core::agents::Harness)>,
     trouble: Option<SharedString>,
     /// What the last delete came to, for the status bar.
     note: Option<Note>,
@@ -222,7 +220,6 @@ impl Workspace {
             history: History::new(place, behind),
             sheet: None,
             focus_on_start: None,
-            agent_on_start: None,
             trouble: None,
             note: None,
             delete_sheet: None,
@@ -598,10 +595,7 @@ impl Workspace {
         let sheet = cx.new(|cx| NewTaskSheet::new(model, board, column, &[], clones_file, window, cx));
         let subscription = cx.subscribe_in(&sheet, window, |workspace, _, event: &SheetEvent, window, cx| {
             workspace.close_sheet(window, cx);
-            if let SheetEvent::Created { task, open: true, agent } = event {
-                if let Some(agent) = agent {
-                    workspace.agent_on_start = Some((task.clone(), *agent));
-                }
+            if let SheetEvent::Created { task, open: true } = event {
                 workspace.open_task(task, window, cx);
             }
         });
@@ -1623,14 +1617,6 @@ impl Workspace {
                         None => focus_space(&space, window, cx),
                     }
                 }
-                if let Some((_, agent)) = workspace.agent_on_start.take_if(|(waiting, _)| *waiting == task) {
-                    let started = space.update(cx, |space, cx| space.start_agent_in_a_shell(agent, cx));
-                    if !started {
-                        let said = format!("{} not started", agent.title());
-                        let why = "the space has no shell to start it in".to_string();
-                        workspace.note = Some(Note::Done { said, failed: Some(why) });
-                    }
-                }
                 // An agent asked for it: it hears its panes.
                 let described = space.read(cx).describe(cx);
                 for answer in workspace.opening.remove(&task).unwrap_or_default() {
@@ -2082,37 +2068,33 @@ mod tests {
     }
 
     #[gpui::test]
-    fn create_and_open_starts_the_agent_chosen_on_the_task_s_file(cx: &mut TestAppContext) {
-        use atelier_core::agents::Harness;
+    fn create_and_open_opens_its_space_on_a_shell_that_types_nothing(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
-        // Claude Code not on this Mac: the first agent that is.
-        let found = Harness::ALL.map(|harness| (harness, harness != Harness::Claude)).to_vec();
-        cx.update(|_, cx| cx.set_global(crate::installed::Installed(Some(found))));
         cx.simulate_keystrokes("cmd-n");
         cx.simulate_input("Undo moves");
         settle(cx);
-        assert_eq!(field_text(&workspace, cx, "agent"), "pi");
+        assert!(cx.debug_bounds("select-agent").is_none(), "you start what you want in its shell");
+        assert!(cx.debug_bounds("new-task-agent-said").is_none());
         assert_eq!(field_text(&workspace, cx, "spec-where"), " \u{b7} goes under ## Spec in undo-moves.md");
-        assert!(cx.debug_bounds("new-task-agent-said").is_some(), "what the agent gets, said");
-        click_on(cx, "select-agent");
-        click_on(cx, "select-agent-0");
-        assert_eq!(field_text(&workspace, cx, "agent"), "no agent");
-        assert!(cx.debug_bounds("new-task-agent-said").is_none(), "no agent, nothing to say");
-        click_on(cx, "select-agent");
-        click_on(cx, "select-agent-2");
-        assert_eq!(field_text(&workspace, cx, "agent"), "Codex");
         cx.simulate_keystrokes("cmd-enter");
-        let typed = (0..300).any(|_| {
+        let shell = (0..300).any(|_| {
             settle(cx);
             let space = workspace.read_with(cx, |w, _| w.space(&task("undo-moves")).cloned());
             let screen = space.and_then(|space| {
                 space.read_with(cx, |space, cx| space.focused_terminal().map(|t| t.read(cx).screen_text()))
             });
-            let screen: String = screen.unwrap_or_default().lines().map(str::trim_end).collect();
-            screen.contains("codex \"Your task is in $(atl task path). When you stop")
+            screen.is_some_and(|screen| !screen.trim().is_empty())
         });
-        assert!(typed, "typed into the space's shell");
+        assert!(shell, "its space, a shell in it");
+        for _ in 0..20 {
+            settle(cx);
+        }
+        let screen = workspace.read_with(cx, |w, cx| {
+            let space = w.space(&task("undo-moves")).unwrap().read(cx);
+            space.focused_terminal().map(|t| t.read(cx).screen_text()).unwrap_or_default()
+        });
+        assert!(!screen.contains("atl task path"), "nothing typed for you: {screen}");
     }
 
     #[gpui::test]

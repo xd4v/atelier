@@ -14,7 +14,6 @@ mod dot;
 mod first_run;
 mod form;
 mod gallery;
-mod installed;
 mod keymap;
 mod menu;
 mod move_flow;
@@ -105,7 +104,6 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         TextSmaller => Box::new(space_view::TextSmaller),
         TextReset => Box::new(space_view::TextReset),
         NewTab => Box::new(space_view::NewTab),
-        NewAgentTab => Box::new(space_view::NewAgentTab),
         OpenFile => Box::new(space_view::ChooseFile),
         ReopenTab => Box::new(space_view::ReopenTab),
         NextTab => Box::new(space_view::NextTab),

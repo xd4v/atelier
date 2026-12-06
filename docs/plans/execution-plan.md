@@ -330,7 +330,7 @@ regression is a number, not a feeling.
   `docs/plans/task-folders.md`.
 
 ### M2.5 New task and first run · GO · `atelier-new-task`, `atelier-first-run`
-- ⌘N sheet (title, column, repo, branch, start an agent, spec), Create and Create and open. A
+- ⌘N sheet (title, column, repo, branch, spec; its agent picker removed, 6 December 2026), Create and Create and open. A
   column's `+` opens it with that column chosen (moved from M2.2).
 - First run: start fresh (choose the vault) or join a team (clone a remote).
 - **Done when:** both match their mockups; Create and open lands in a ready space.

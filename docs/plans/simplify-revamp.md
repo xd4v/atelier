@@ -45,11 +45,9 @@ the item that builds them; each item amends `decisions.md` in its own commit.
 1. **Template** (built). `Task::template`; the task file draws a lone comment quiet.
 2. **Agents get the file** (built). 2a: `Action::TaskPath`, `Action::TaskSection`,
    `Task::section_named`, resolved to the pane's task like `task show`. 2b:
-   `agents::start_prompt` and `Harness::start`; every agent Atelier types into a task's shell
-   (⌥⌘T, the tab menu, the new task sheet) gets the prompt. The sheet's "start an agent" offers
-   what `tab_menu::offered` finds, "no agent" first; Create and open hands it to the space
-   (`Workspace::agent_on_start`, `SpaceView::start_agent_in_a_shell`). Not yet: the model in
-   the picker, the agent last chosen remembered.
+   the prompt Atelier typed into an agent, the sheet's "start an agent" and ⌥⌘T, all removed
+   (David, 6 December 2026): Atelier never starts or instructs an agent; hooks and your own
+   agent instructions do.
 3. **Removals.** `app/sign_off.rs`, `core/signoff.rs`, `distil.rs`, `command_log.rs`,
    `redact.rs`; `Location::SignOff` (`Location::Changes` stays, reached from a space by ⇧⌘G,
    until the diff becomes a pane in 5); the last column's hooks run on arrival, as any column's;

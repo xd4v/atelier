@@ -42,8 +42,6 @@ pub struct Boards {
     pub confirm_hooks: bool,
     /// A task arriving in a column with a layout is laid out so (revamp item 4).
     pub open_layout: bool,
-    /// An agent started on a task is asked to rewrite its `## Implementation` when it stops.
-    pub ask_implementation: bool,
     /// The diff opens on what changed since you looked; off, on the whole branch.
     pub since_you_looked: bool,
     /// The diff folds tests, and generated files and lockfiles, at first.
@@ -56,7 +54,6 @@ impl Default for Boards {
         Boards {
             confirm_hooks: true,
             open_layout: true,
-            ask_implementation: true,
             since_you_looked: true,
             fold_tests: true,
             fold_generated: true,
@@ -142,7 +139,6 @@ impl Boards {
         Boards {
             confirm_hooks: flag("confirm_hooks", defaults.confirm_hooks),
             open_layout: flag("open_layout", defaults.open_layout),
-            ask_implementation: flag("ask_implementation", defaults.ask_implementation),
             since_you_looked: flag("since_you_looked", defaults.since_you_looked),
             fold_tests: flag("fold_tests", defaults.fold_tests),
             fold_generated: flag("fold_generated", defaults.fold_generated),
@@ -161,7 +157,6 @@ impl Boards {
         Json::object([
             ("confirm_hooks", Json::Bool(self.confirm_hooks)),
             ("open_layout", Json::Bool(self.open_layout)),
-            ("ask_implementation", Json::Bool(self.ask_implementation)),
             ("since_you_looked", Json::Bool(self.since_you_looked)),
             ("fold_tests", Json::Bool(self.fold_tests)),
             ("fold_generated", Json::Bool(self.fold_generated)),
@@ -346,7 +341,6 @@ mod tests {
         let off = Boards {
             confirm_hooks: false,
             open_layout: false,
-            ask_implementation: false,
             since_you_looked: false,
             fold_tests: false,
             fold_generated: false,

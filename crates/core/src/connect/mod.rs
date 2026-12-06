@@ -357,16 +357,6 @@ pub fn login_path(shell: &Path) -> String {
     path.unwrap_or_default()
 }
 
-/// Which agents your terminal would find, without asking each its version: for a menu that
-/// starts them. Runs your shell: off the UI thread.
-pub fn installed(shell: &Path) -> Vec<(Harness, bool)> {
-    let path = login_path(shell);
-    Harness::ALL
-        .into_iter()
-        .map(|harness| (harness, find_in_path(&path, harness.name(), Path::is_file).is_some()))
-        .collect()
-}
-
 /// An agent as found on this Mac: where, and its version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {

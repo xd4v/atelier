@@ -446,7 +446,7 @@ struct Switch {
 }
 
 /// Settings › Boards, section by section (`atelier-settings-boards`).
-const BOARDS: [(&str, &[Switch]); 3] = [
+const BOARDS: [(&str, &[Switch]); 2] = [
     (
         "status changes",
         &[
@@ -470,19 +470,6 @@ const BOARDS: [(&str, &[Switch]); 3] = [
                 flip: |boards| boards.open_layout = !boards.open_layout,
             },
         ],
-    ),
-    (
-        "task file",
-        &[Switch {
-            id: "ask-implementation",
-            title: "Ask the agent to write ## Implementation",
-            note: Some(
-                "Atelier passes the task file\u{2019}s path when it starts an agent, with one line: rewrite ## \
-                 Implementation when you stop.",
-            ),
-            on: |boards| boards.ask_implementation,
-            flip: |boards| boards.ask_implementation = !boards.ask_implementation,
-        }],
     ),
     (
         "diff",
@@ -1084,7 +1071,6 @@ esac
         for (selector, after) in [
             ("setting-confirm-hooks", off(|boards| boards.confirm_hooks = false)),
             ("setting-open-layout", off(|boards| boards.open_layout = false)),
-            ("setting-ask-implementation", off(|boards| boards.ask_implementation = false)),
             ("setting-since-you-looked", off(|boards| boards.since_you_looked = false)),
             ("setting-fold-tests", off(|boards| boards.fold_tests = false)),
             ("setting-fold-generated", off(|boards| boards.fold_generated = false)),

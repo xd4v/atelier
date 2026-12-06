@@ -32,7 +32,6 @@ use crate::terminal_view::{
 };
 use crate::theme::{colour, layout, motion, text};
 use crate::vault_model::VaultModel;
-use atelier_core::agents::Harness;
 use atelier_core::agents::{Detail, Report};
 use atelier_core::protocol::{Refusal, Reply, Response};
 
@@ -58,7 +57,6 @@ actions!(
         TextSmaller,
         TextReset,
         NewTab,
-        NewAgentTab,
         ChooseFile,
         ReopenTab,
         NextTab,
@@ -1430,41 +1428,6 @@ impl SpaceView {
         cx.notify();
     }
 
-    /// An agent's tab at the end of the focused pane's strip: your shell in the focused tab's
-    /// folder with the agent's command typed, as resuming one is (⌥⌘T).
-    fn agent_tab(&mut self, harness: Harness, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = self.folder_of(self.layout.focused(), cx);
-        let tab = self.layout.new_tab();
-        self.open(tab, folder, window, cx);
-        self.start_agent(tab, harness, cx);
-        self.focus_pane(window, cx);
-        cx.notify();
-    }
-
-    /// Types `harness`'s command into `pane`'s shell: in a task's space, started on the task's file
-    /// and asked to rewrite its `## Implementation` when it stops, unless Settings › Boards says not
-    /// to (decisions.md §3).
-    fn start_agent(&self, pane: PaneId, harness: Harness, cx: &mut Context<Self>) {
-        let ask = crate::prefs::boards(cx).ask_implementation;
-        let command = match self.task {
-            Some(_) => harness.start(&atelier_core::agents::start_prompt(ask)),
-            None => harness.name().to_string(),
-        };
-        if let Some(terminal) = self.panes.get(&pane) {
-            terminal.update(cx, |terminal, _| terminal.type_into(&format!("{command}\r")));
-        }
-    }
-
-    /// Starts `harness` in the focused pane if it is a shell, else in the first shell: a new task's
-    /// agent, chosen in its sheet. False if the space has no shell.
-    pub fn start_agent_in_a_shell(&self, harness: Harness, cx: &mut Context<Self>) -> bool {
-        let focused = Some(self.layout.focused()).filter(|pane| self.panes.contains_key(pane));
-        let shell = focused.or_else(|| self.layout.tabs().into_iter().find(|pane| self.panes.contains_key(pane)));
-        let Some(shell) = shell else { return false };
-        self.start_agent(shell, harness, cx);
-        true
-    }
-
     /// Asks for a file (⌘O, the system's panel) and opens it in a tab of the focused pane.
     fn choose_file(&mut self, _: &ChooseFile, window: &mut Window, cx: &mut Context<Self>) {
         let options = gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None };
@@ -2025,7 +1988,6 @@ impl Render for SpaceView {
             .on_action(cx.listener(Self::reopen_tab))
             .on_action(cx.listener(Self::choose_file))
             .on_action(cx.listener(Self::save))
-            .on_action(cx.listener(|space, _: &NewAgentTab, window, cx| space.agent_tab(Harness::Claude, window, cx)))
             .on_action(cx.listener(|space, _: &NextTab, window, cx| space.change_tabs(|l| l.step(true), window, cx)))
             .on_action(
                 cx.listener(|space, _: &PreviousTab, window, cx| space.change_tabs(|l| l.step(false), window, cx)),
@@ -2531,70 +2493,6 @@ mod tests {
         let (a, b) = (found(cx, format!("tab-{first}")).unwrap(), found(cx, format!("tab-{second}")).unwrap());
         assert_eq!((a.origin.x, a.size.height), (strip.origin.x, px(34.)));
         assert_eq!(b.origin.x, a.origin.x + a.size.width, "side by side, each with its hairline");
-    }
-
-    /// Every agent found, so none is asked of a shell.
-    fn all_installed(cx: &mut VisualTestContext) {
-        let found = atelier_core::agents::Harness::ALL.map(|harness| (harness, true)).to_vec();
-        cx.update(|_, cx| cx.set_global(crate::installed::Installed(Some(found))));
-    }
-
-    #[gpui::test]
-    fn an_agent_s_tab_is_a_shell_with_the_agent_typed(cx: &mut TestAppContext) {
-        let (space, cx) = space(cx);
-        all_installed(cx);
-        cx.simulate_keystrokes("alt-cmd-t");
-        settle(cx);
-        let tab = focused(&space, cx);
-        assert_eq!(strips(&space, cx)[0].len(), 2);
-        let terminal = space.read_with(cx, |space, _| space.panes[&PaneId(tab)].clone());
-        for _ in 0..100 {
-            if screen_of(&terminal, cx).contains("claude") {
-                break;
-            }
-            settle(cx);
-        }
-        assert!(screen_of(&terminal, cx).contains("claude"), "typed, as a resume is");
-    }
-
-    #[gpui::test]
-    fn an_agent_in_a_task_s_space_starts_on_its_file(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
-        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
-        all_installed(cx);
-        cx.simulate_keystrokes("alt-cmd-t");
-        settle(cx);
-        let tab = focused(&space, cx);
-        let terminal = space.read_with(cx, |space, _| space.panes[&PaneId(tab)].clone());
-        for _ in 0..100 {
-            if screen_of(&terminal, cx).contains("files.") {
-                break;
-            }
-            settle(cx);
-        }
-        let screen: String = screen_of(&terminal, cx).lines().map(str::trim_end).collect();
-        assert!(screen.contains("claude \"Your task is in $(atl task path). When you stop"), "{screen}");
-    }
-
-    #[gpui::test]
-    fn with_asking_off_in_settings_an_agent_starts_on_its_file_alone(cx: &mut TestAppContext) {
-        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
-        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
-        all_installed(cx);
-        let boards = atelier_core::settings::Boards { ask_implementation: false, ..Default::default() };
-        cx.update(|_, cx| crate::prefs::know(boards, None, cx));
-        cx.simulate_keystrokes("alt-cmd-t");
-        settle(cx);
-        let tab = focused(&space, cx);
-        let terminal = space.read_with(cx, |space, _| space.panes[&PaneId(tab)].clone());
-        for _ in 0..100 {
-            if screen_of(&terminal, cx).contains("path)\"") {
-                break;
-            }
-            settle(cx);
-        }
-        let screen: String = screen_of(&terminal, cx).lines().map(str::trim_end).collect();
-        assert!(screen.contains("claude \"$(atl task path)\""), "{screen}");
     }
 
     /// Presses on a tab, drags it to `to` in a few moves, and lets go there (or not, if `escape`
