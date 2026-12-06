@@ -99,6 +99,10 @@ fn run_check(all: bool) -> Result<(), String> {
         .args(["status", "--porcelain", "-z", "--untracked-files=all"])
         .output()
         .map_err(|e| format!("git status: {e}"))?;
+    // Never read a failed status as nothing changed: that would pass untested.
+    if !status.status.success() {
+        return Err(format!("git status failed: {}", String::from_utf8_lossy(&status.stderr).trim()));
+    }
     let changed = check::changed(&String::from_utf8_lossy(&status.stdout));
     let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
     let runs = check::plan(&changed, &packages(&root));
