@@ -148,6 +148,45 @@ pub fn columns(
 /// (`Checks::card_words`).
 pub type CheckWords<'a> = dyn Fn(&TaskId, &str) -> Option<(String, bool)> + 'a;
 
+/// What a board with no task says, in its first column: the vault's first (`atelier-empty-first-run`)
+/// says what a task is, with New task as its main action; another empty board, how to fill it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Empty {
+    /// No task anywhere in the vault yet.
+    Vault,
+    /// This board has none; others do.
+    Board(String),
+}
+
+impl Empty {
+    pub fn title(&self) -> String {
+        match self {
+            Empty::Vault => "no tasks yet".into(),
+            Empty::Board(board) => format!("{board} is empty"),
+        }
+    }
+
+    /// One sentence: what a task is, or how this board fills (every markdown file in its folder
+    /// is a task).
+    pub fn text(&self) -> String {
+        match self {
+            Empty::Vault => {
+                "A task is a markdown file. Each one opens in its own space, where an agent works on it.".into()
+            }
+            Empty::Board(board) => format!("Add a task, or put a markdown file in boards/{board}."),
+        }
+    }
+}
+
+/// Whether `board` says it is empty, and how: a board with a task says nothing.
+pub fn empty(board: &crate::vault::Board, vault: &crate::vault::Vault) -> Option<Empty> {
+    if board.tasks().next().is_some() {
+        return None;
+    }
+    let anywhere = vault.boards().any(|board| board.tasks().next().is_some());
+    Some(if anywhere { Empty::Board(board.name().to_string()) } else { Empty::Vault })
+}
+
 /// A task's dot, wherever it shows (its row, go to): its agents' while any shows; else coral while
 /// a check failed in its column; else quiet, done in the last column.
 pub fn state(lit: Option<Lit>, check_failed: bool, in_last_column: bool) -> RowState {
@@ -350,6 +389,29 @@ mod tests {
             (failed.meta.as_str(), failed.failed_check.as_deref()),
             ("failed \u{b7} done 2m ago", Some("\u{d7} cargo test failed"))
         );
+    }
+
+    #[test]
+    fn an_empty_board_says_what_a_task_is_first_then_how_to_fill_it() {
+        let first = Vault::from_raw([("boards/tasks/board.yml", "columns: [todo, done]\n")]);
+        let said = empty(first.board("tasks").unwrap(), &first);
+        assert_eq!(said, Some(Empty::Vault), "nothing anywhere yet");
+        let said = said.unwrap();
+        assert_eq!(said.title(), "no tasks yet");
+        assert_eq!(
+            said.text(),
+            "A task is a markdown file. Each one opens in its own space, where an agent works on it."
+        );
+        let more = Vault::from_raw([
+            ("boards/ideas/board.yml", "columns: [todo, done]\n"),
+            ("boards/core/x.md", "---\nstatus: todo\n---\n# X\n"),
+        ]);
+        let ideas = empty(more.board("ideas").unwrap(), &more).unwrap();
+        assert_eq!(
+            (ideas.title(), ideas.text()),
+            ("ideas is empty".to_string(), "Add a task, or put a markdown file in boards/ideas.".to_string())
+        );
+        assert_eq!(empty(more.board("core").unwrap(), &more), None, "a board with a task says nothing");
     }
 
     #[test]

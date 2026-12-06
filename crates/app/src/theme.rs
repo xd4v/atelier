@@ -187,6 +187,13 @@ pub mod layout {
     /// A column's menu (`atelier-board-column-menu`): its width, and its top below the column's,
     /// its right edge on the column's.
     pub const COLUMN_MENU_WIDTH: f32 = 240.0;
+    /// An empty board's words in its first column (`atelier-empty-board`): below the header, the
+    /// space above and below its sentence, the sentence's measure (36 characters at 12 px), and
+    /// the space between a link and its key.
+    pub const EMPTY_PAD_TOP: f32 = S16;
+    pub const EMPTY_TEXT_GAP: (f32, f32) = (6.0, S16);
+    pub const EMPTY_MEASURE: f32 = 36.0 * 0.6 * super::text::META;
+    pub const EMPTY_KEY_GAP: f32 = 12.0;
     /// The title bar's `+` menu (`atelier-new-menu`): its width, the space down to it from the
     /// button, and how far left of the button it starts.
     pub const NEW_MENU_WIDTH: f32 = 200.0;

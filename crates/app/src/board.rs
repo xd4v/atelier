@@ -82,6 +82,8 @@ pub struct BoardView {
     heights: Rc<RefCell<HashMap<TaskId, f32>>>,
     /// Tasks whose pane rang while their space was out of view.
     rang: BTreeSet<TaskId>,
+    /// What the board says in its first column while it has no task (`board_view::empty`).
+    empty: Option<board_view::Empty>,
     /// The task being dragged, while it is.
     dragging: Option<DraggedTask>,
     /// Each column's place as last painted: a dragged row's copy keeps its width, its menu sits
@@ -145,6 +147,7 @@ impl BoardView {
             heights: Rc::default(),
             dragging: None,
             rang: BTreeSet::new(),
+            empty: None,
             placed: Rc::default(),
             pointer: None,
             _changed: changed,
@@ -532,6 +535,7 @@ impl BoardView {
         let code_words = |task: &TaskId| code.and_then(|code| code_state::card_words(code.of(task)));
         let model = self.model.read(cx);
         let check_words = |task: &TaskId, column: &str| model.checks(task).and_then(|checks| checks.card_words(column));
+        self.empty = shown.and_then(|board| board_view::empty(board, vault));
         let columns: Vec<ColumnView> = shown.map_or(Vec::new(), |board| {
             board_view::columns(board, SystemTime::now(), &self.rang, agents, &code_words, &check_words)
         });
@@ -579,6 +583,48 @@ impl BoardView {
         self.columns = columns.into_iter().map(Rc::new).collect();
         cx.notify();
     }
+}
+
+/// What an empty board says under its first column's header (`atelier-empty-first-run`,
+/// `atelier-empty-board`): a title, one sentence, and New task: the vault's first board's main
+/// action, solid; another's, a link.
+fn empty_block(empty: &board_view::Empty) -> gpui::Div {
+    let new_task = div()
+        .id("board-empty-new")
+        .debug_selector(|| "board-empty-new".into())
+        .cursor_pointer()
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NewTask), cx));
+    let key = crate::keymap::shown(crate::keymap::Command::NewTask);
+    let action = match empty {
+        board_view::Empty::Vault => crate::form::solid_button("board-empty-new", "New task", Some(key))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NewTask), cx))
+            .into_any_element(),
+        board_view::Empty::Board(_) => new_task
+            .flex()
+            .gap(px(layout::EMPTY_KEY_GAP))
+            .text_size(px(text::META))
+            .text_color(colour::YOU)
+            .child("New task")
+            .child(div().text_color(colour::TEXT_SECONDARY).child(key))
+            .into_any_element(),
+    };
+    div()
+        .debug_selector(|| "board-empty".into())
+        .pt(px(layout::EMPTY_PAD_TOP))
+        .flex()
+        .flex_col()
+        .items_start()
+        .text_size(px(text::META))
+        .child(div().font_weight(text::SEMIBOLD).child(empty.title()))
+        .child(
+            div()
+                .mt(px(layout::EMPTY_TEXT_GAP.0))
+                .mb(px(layout::EMPTY_TEXT_GAP.1))
+                .max_w(px(layout::EMPTY_MEASURE))
+                .text_color(colour::TEXT_SECONDARY)
+                .child(empty.text()),
+        )
+        .child(action)
 }
 
 impl BoardView {
@@ -666,6 +712,7 @@ impl Render for BoardView {
                     (lands && from.is_some() && from != Some(index)).then_some(group),
                     this.clone(),
                 ))
+                .children((index == 0).then(|| self.empty.as_ref().map(empty_block)).flatten())
                 .child(
                     list(state.clone(), move |ix, _, cx| {
                         let (shown, more) = quiet_shown(rows.rows.len(), quiet, whole_last);

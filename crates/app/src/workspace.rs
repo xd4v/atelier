@@ -2100,6 +2100,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_empty_board_says_so_in_its_first_column_and_its_new_task_opens_the_sheet(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/tasks/board.yml", "columns: [todo, done]\n")]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let empty = cx.debug_bounds("board-empty").expect("said");
+        let first = cx.debug_bounds("column-0").expect("its first column");
+        assert!(first.contains(&empty.center()), "in its first column");
+        click_on(cx, "board-empty-new");
+        settle(cx);
+        assert!(sheet_is_open(&workspace, cx), "New task: its sheet");
+        cx.simulate_input("First");
+        cx.simulate_keystrokes("cmd-enter");
+        let filled = (0..300).any(|_| {
+            settle(cx);
+            cx.debug_bounds("board-empty").is_none()
+        });
+        assert!(filled, "a task in it: nothing more to say");
+    }
+
+    #[gpui::test]
     fn shift_command_b_makes_a_board_and_shows_it_one_taken_said(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
