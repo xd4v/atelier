@@ -113,7 +113,7 @@ pub struct Workspace {
     board_sheet: Option<(Entity<NewBoardSheet>, Subscription)>,
     /// A pane to give the keyboard to once its space has started (⇧⌘U to a space not yet open).
     focus_on_start: Option<(TaskId, PaneId)>,
-    /// What search found in a pane of a space still starting: its find, once it has.
+    /// What search found in a pane of a space still starting: shown there, once it has.
     find_on_start: Option<(TaskId, PaneId, String, usize)>,
     trouble: Option<SharedString>,
     /// What the last delete came to, for the status bar.
@@ -1241,8 +1241,8 @@ impl Workspace {
         }
     }
 
-    /// Opens a task's space on what search found in a pane: the pane focused, its find on the
-    /// phrase at that place; now, or once the space has started.
+    /// Opens a task's space on what search found in a pane: the pane focused, the place shown
+    /// there; now, or once the space has started.
     fn open_task_found(
         &mut self,
         task: TaskId,
@@ -1254,7 +1254,7 @@ impl Workspace {
     ) {
         self.open_task(&task, window, cx);
         match self.spaces.get(&task).cloned() {
-            Some(space) => space.update(cx, |space, cx| space.find_in(pane, &phrase, nth, window, cx)),
+            Some(space) => space.update(cx, |space, cx| space.show_found_in(pane, &phrase, nth, window, cx)),
             None => self.find_on_start = Some((task, pane, phrase, nth)),
         }
     }
@@ -1708,7 +1708,7 @@ impl Workspace {
                     let found = workspace.find_on_start.take_if(|(waiting, ..)| *waiting == task);
                     match (workspace.focus_on_start.take_if(|(waiting, _)| *waiting == task), found) {
                         (_, Some((_, pane, phrase, nth))) => {
-                            space.update(cx, |space, cx| space.find_in(pane, &phrase, nth, window, cx))
+                            space.update(cx, |space, cx| space.show_found_in(pane, &phrase, nth, window, cx))
                         }
                         (Some((_, pane)), None) => space.update(cx, |space, cx| space.focus_pane_at(pane, window, cx)),
                         (None, None) => focus_space(&space, window, cx),
@@ -3698,7 +3698,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn search_finds_what_a_task_s_terminal_shows_and_opens_its_find_there(cx: &mut TestAppContext) {
+    fn search_finds_what_a_task_s_terminal_shows_and_focuses_that_pane(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
         workspace.update_in(cx, |w, window, cx| w.open_task(&task("export-md"), window, cx));
@@ -3730,12 +3730,15 @@ mod tests {
         });
         assert_eq!(counted.as_deref(), Some("2 matches in 1 task \u{b7} 1 board"), "the line typed and its output");
         cx.simulate_keystrokes("enter");
+        let selected = |cx: &mut VisualTestContext| pane.read_with(cx, |t, _| t.selected_text());
         let shown = (0..300).any(|_| {
             settle(cx);
-            pane.read_with(cx, |t, _| t.find_said()).as_deref() == Some("1 of 2")
+            selected(cx).as_deref() == Some("nvm")
         });
         assert_eq!(here(&workspace, cx), Location::Space(task("export-md")));
-        assert!(shown, "its find, on the first place found: {:?}", pane.read_with(cx, |t, _| t.find_said()));
+        assert!(shown, "the first place found, selected: {:?}", selected(cx));
+        assert!(cx.update(|window, cx| pane.focus_handle(cx).is_focused(window)), "that pane has the keyboard");
+        assert!(pane.read_with(cx, |t, _| t.find_said()).is_none(), "no find bar");
     }
 
     #[gpui::test]

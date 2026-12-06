@@ -1398,11 +1398,18 @@ impl SpaceView {
             .collect()
     }
 
-    /// Search found `phrase` in `pane`: it is focused, its find opened at the `nth` place.
-    pub fn find_in(&mut self, pane: PaneId, phrase: &str, nth: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Search found `phrase` in `pane`: it is focused, the `nth` place shown there (no find bar).
+    pub fn show_found_in(
+        &mut self,
+        pane: PaneId,
+        phrase: &str,
+        nth: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.focus_pane_at(pane, window, cx);
         if let Some(terminal) = self.panes.get(&pane).cloned() {
-            terminal.update(cx, |terminal, cx| terminal.find_at(phrase, nth, window, cx));
+            terminal.update(cx, |terminal, cx| terminal.show_at(phrase, nth, cx));
         }
     }
 

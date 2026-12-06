@@ -193,8 +193,6 @@ struct FindBar {
     /// A search running, and whether another is due once it is done (typed, or output came).
     searching: bool,
     again: bool,
-    /// The place to show of a new phrase, when search asked for one; else its newest.
-    wanted: Option<usize>,
     _events: Subscription,
 }
 
@@ -709,6 +707,12 @@ impl TerminalView {
     }
 
     /// Its last `lines` lines, scrollback included, as text (MCP `read_pane`).
+    /// What is selected in it, as a copy takes it.
+    #[cfg(test)]
+    pub fn selected_text(&self) -> Option<String> {
+        self.session.as_ref().ok().and_then(Session::selected_text)
+    }
+
     /// What reads its text off the UI thread, while it runs.
     pub fn reader(&self) -> Option<atelier_terminal::session::Reader> {
         self.session.as_ref().ok().map(Session::reader)
@@ -1077,7 +1081,6 @@ impl TerminalView {
                 phrase: String::new(),
                 searching: false,
                 again: false,
-                wanted: None,
                 _events: events,
             });
         }
@@ -1089,16 +1092,22 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Find opened on `phrase` at its `nth` place (oldest first), as search found it there.
-    pub fn find_at(&mut self, phrase: &str, nth: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_find(&Find, window, cx);
-        let Some(bar) = &mut self.find else { return };
-        bar.wanted = Some(nth);
-        // A phrase set, not typed, says nothing of itself: searched here.
-        bar.phrase.clear();
+    /// Shows `phrase`'s `nth` place (oldest first), as search found it there: selected, and
+    /// brought into view when it is out of it; no find bar. Found off the UI thread.
+    pub fn show_at(&mut self, phrase: &str, nth: usize, cx: &mut Context<Self>) {
+        let Some(reader) = self.reader() else { return };
         let phrase = phrase.to_string();
-        bar.input.update(cx, |input, cx| input.set_value(phrase, window, cx));
-        self.search(cx);
+        let finding = cx.background_executor().spawn(async move { reader.find(&phrase) });
+        cx.spawn(async move |view, cx| {
+            let found = finding.await;
+            let _ = view.update(cx, |view, cx| {
+                // Output since search read it may have moved it on: the nearest there is.
+                let (Ok(session), Some(last)) = (&view.session, found.len().checked_sub(1)) else { return };
+                session.show_found(&found[nth.min(last)]);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Escape or its ×: find closes, the place shown kept selected, the keyboard back to the pane.
@@ -1152,11 +1161,10 @@ impl TerminalView {
         let (Some(bar), Ok(session)) = (&mut self.find, &self.session) else { return };
         bar.searching = false;
         let new_phrase = phrase != bar.phrase;
-        let wanted = if new_phrase { bar.wanted.take() } else { None };
         bar.current = match bar.current {
             _ if found.is_empty() => None,
             Some(at) if !new_phrase => Some(at.min(found.len() - 1)),
-            _ => Some(wanted.map_or(found.len() - 1, |nth| nth.min(found.len() - 1))),
+            _ => Some(found.len() - 1),
         };
         (bar.found, bar.phrase) = (found, phrase);
         if new_phrase {
@@ -2488,19 +2496,21 @@ mod tests {
     }
 
     #[gpui::test]
-    fn search_opens_a_pane_s_find_at_the_place_it_found(cx: &mut TestAppContext) {
+    fn search_shows_the_place_it_found_in_a_pane_without_its_find_bar(cx: &mut TestAppContext) {
         let script = "echo Needle one; echo x; echo needle two; echo NEEDLE three; echo ready; sleep 5";
         let (view, cx) = bound_pane(script, "ready", cx);
         let lines = view.read_with(cx, |view, _| view.session.as_ref().unwrap().reader().lines());
         assert!(lines.iter().any(|line| line == "needle two"), "{lines:?}");
-        view.update_in(cx, |view, window, cx| view.find_at("needle", 1, window, cx));
-        let said =
-            |view: &Entity<TerminalView>, cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.find_said());
-        assert!(wait_for(&view, cx, |view, cx| said(view, cx).as_deref() == Some("2 of 3")), "{:?}", said(&view, cx));
-        let selected = view.read_with(cx, |view, _| view.session.as_ref().ok().and_then(Session::selected_text));
-        assert_eq!(selected.as_deref(), Some("needle"), "the second, as search found it");
-        let field = view.read_with(cx, |view, cx| view.find.as_ref().unwrap().input.read(cx).value().to_string());
-        assert_eq!(field, "needle", "its phrase in the field");
+        view.update_in(cx, |view, _, cx| view.show_at("needle", 1, cx));
+        let selected = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.session.as_ref().ok().and_then(Session::selected_text))
+        };
+        assert!(
+            wait_for(&view, cx, |view, cx| selected(view, cx).as_deref() == Some("needle")),
+            "the second, as search found it: {:?}",
+            selected(&view, cx)
+        );
+        assert!(view.read_with(cx, |view, _| view.find.is_none()), "no find bar");
     }
 
     #[gpui::test]

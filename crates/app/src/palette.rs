@@ -44,7 +44,7 @@ pub enum Mode {
 pub enum Choice {
     Go(Place),
     Run(Command),
-    /// A task found in a terminal: its space, that pane's find on the phrase at that place.
+    /// A task found in a terminal: its space, that pane focused, the place shown there.
     Find {
         task: TaskId,
         pane: atelier_core::space::PaneId,
@@ -187,7 +187,7 @@ impl Palette {
                     board_view::state(agents.of_task(&found.card.id).lit(), failed(&found), found.card.done).into(),
                 ),
                 detail: format!("{} \u{b7} {}", found.card.board, found.card.column),
-                // Found in a terminal: opened on its first place there.
+                // Found in a terminal: opened on that pane, its first place there shown.
                 choice: match found.lines.iter().find_map(|line| match &line.at {
                     search::At::Terminal { pane, nth, .. } => Some((*pane, *nth)),
                     _ => None,
