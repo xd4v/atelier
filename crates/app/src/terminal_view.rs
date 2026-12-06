@@ -149,8 +149,8 @@ pub struct TerminalView {
     /// output, while one waits.
     find: Option<FindBar>,
     refinding: Option<Task<()>>,
-    /// The places find found on screen, but the one shown (the selection): washed.
-    found_shown: Vec<(usize, Range<usize>)>,
+    /// The places find found on screen, each line's columns, and whether it is the one shown.
+    found_lit: Vec<(usize, Range<usize>, bool)>,
     /// The images on screen, as the last frame found them; and those decoded, bounded.
     images_shown: Vec<ShownImage>,
     images: Cache<Arc<RenderImage>>,
@@ -364,7 +364,7 @@ impl TerminalView {
             log_frames: std::env::var_os("ATELIER_FRAME_LOG").is_some(),
             find: None,
             refinding: None,
-            found_shown: Vec::new(),
+            found_lit: Vec::new(),
             images_shown: Vec::new(),
             images: Cache::default(),
             cell_told: None,
@@ -1063,7 +1063,7 @@ impl TerminalView {
     /// Escape or its ×: find closes, the place shown kept selected, the keyboard back to the pane.
     fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find = None;
-        self.found_shown.clear();
+        self.found_lit.clear();
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -1238,13 +1238,18 @@ impl TerminalView {
         }
     }
 
-    /// The places find found that show on screen now, but the one shown.
+    /// The places find found that show on screen now, the one shown marked: lit from find's own
+    /// state, so a line the program redraws (a shell's line editor clears it, and the emulator's
+    /// selection with it) stays lit.
     fn show_found(&mut self) {
-        self.found_shown.clear();
+        self.found_lit.clear();
         let Some(bar) = &self.find else { return };
-        let others: Vec<Found> =
-            bar.found.iter().enumerate().filter(|(at, _)| Some(*at) != bar.current).map(|(_, place)| *place).collect();
-        self.found_shown = screen::found_on_screen(&others, self.scrolled, self.rows.len(), self.grid.columns);
+        let (lines, columns) = (self.rows.len(), self.grid.columns);
+        for (at, place) in bar.found.iter().enumerate() {
+            let current = Some(at) == bar.current;
+            let spans = screen::found_on_screen(std::slice::from_ref(place), self.scrolled, lines, columns);
+            self.found_lit.extend(spans.into_iter().map(|(line, span)| (line, span, current)));
+        }
     }
 
     /// Tells the session a cell's size in device pixels when it changes: what a program asking
@@ -1488,10 +1493,11 @@ impl Grid {
                 }
             }
         }
-        // What find found, but the place shown, which is the selection.
-        let found = self.view.read(cx).found_shown.clone();
-        for (line, columns) in &found {
-            window.paint_quad(fill(cell(*line, columns.start, columns.len()), terminal::FOUND));
+        // What find found: the place shown in the selection's wash, the others quieter.
+        let found = self.view.read(cx).found_lit.clone();
+        for (line, columns, current) in &found {
+            let wash = if *current { terminal::SELECTION } else { terminal::FOUND };
+            window.paint_quad(fill(cell(*line, columns.start, columns.len()), wash));
         }
         // Images over their cells' backgrounds, under the selection and text, as kitty draws them.
         let images = self.view.read(cx).images_shown.clone();
@@ -2338,8 +2344,9 @@ mod tests {
         cx.simulate_input("needle");
         assert!(wait_for(&view, cx, |view, cx| said(view, cx).as_deref() == Some("3 of 3")), "{:?}", said(&view, cx));
         assert_eq!(selected(&view, cx).as_deref(), Some("NEEDLE"), "the newest first, selected");
-        let others = view.read_with(cx, |view, _| view.found_shown.clone());
-        assert_eq!(others.len(), 2, "the others washed: {others:?}");
+        let lit = view.read_with(cx, |view, _| view.found_lit.clone());
+        let others: Vec<_> = lit.iter().filter(|(_, _, current)| !current).collect();
+        assert_eq!(others.len(), 2, "the others washed: {lit:?}");
         for (keys, words, text) in [
             ("cmd-g", "1 of 3", "Needle"),
             ("alt-cmd-g", "3 of 3", "NEEDLE"),
@@ -2358,6 +2365,44 @@ mod tests {
         cx.simulate_keystrokes("escape");
         assert!(wait_for(&view, cx, |view, cx| said(view, cx).is_none()), "Escape closes it");
         assert!(cx.update(|window, cx| view.focus_handle(cx).is_focused(window)), "the keyboard back to the pane");
+    }
+
+    #[gpui::test]
+    fn a_line_typed_at_the_prompt_is_found(cx: &mut TestAppContext) {
+        let (view, cx) = bound_pane("echo ready; PS1='%% ' exec /bin/zsh -f -i", "ready", cx);
+        cx.simulate_input("nvm use 22");
+        assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains("nvm use 22")), "{}", screen(&view, cx));
+        let said =
+            |view: &Entity<TerminalView>, cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.find_said());
+        cx.simulate_keystrokes("cmd-f");
+        cx.simulate_input("nvm");
+        assert!(wait_for(&view, cx, |view, cx| said(view, cx).as_deref() == Some("1 of 1")), "{:?}", said(&view, cx));
+    }
+
+    #[gpui::test]
+    fn the_place_shown_stays_lit_when_its_line_is_redrawn(cx: &mut TestAppContext) {
+        // As a shell's line editor does: the line cleared (`CSI K`) and written again, which takes
+        // the emulator's selection with it.
+        let script = "printf 'ready\\n%% nvm use 22'; sleep 0.6; printf '\\r\\033[K%% nvm use 22'; sleep 5";
+        let (view, cx) = bound_pane(script, "ready", cx);
+        let said =
+            |view: &Entity<TerminalView>, cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.find_said());
+        cx.simulate_keystrokes("cmd-f");
+        cx.simulate_input("nvm");
+        assert!(wait_for(&view, cx, |view, cx| said(view, cx).as_deref() == Some("1 of 1")), "{:?}", said(&view, cx));
+        let lit = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| {
+                view.found_lit.iter().any(|(line, columns, current)| *line == 1 && *current && columns.start == 2)
+            })
+        };
+        assert!(lit(&view, cx), "lit where it is");
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let redrawn = wait_for(&view, cx, |view, cx| {
+            cx.executor().advance_clock(crate::theme::motion::REFIND);
+            view.read_with(cx, |view, _| view.session.as_ref().ok().and_then(Session::selected_text)).is_none()
+        });
+        assert!(redrawn, "the redraw took the selection");
+        assert!(wait_for(&view, cx, lit), "still lit: {:?}", view.read_with(cx, |view, _| view.found_lit.clone()));
     }
 
     #[gpui::test]
