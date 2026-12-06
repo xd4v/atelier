@@ -1631,6 +1631,9 @@ mod tests {
             cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[index].model.read(cx).agents().clone())
         };
         let (here, there) = (agents_of(0, cx), agents_of(index, cx));
+        // Its opening (git, code) done first: a test runs that work on this thread, and the
+        // socket would wait on it past `UI_WAIT` under a full suite's load. Routing is what's asked.
+        cx.run_until_parked();
         let two = TaskId::parse("two").unwrap();
         there.update(cx, |agents, _| agents.opened(&two, PaneId(0)));
         let status =
