@@ -366,6 +366,12 @@ impl TimelineView {
     }
 }
 
+/// The id column's width: the longest id shown, at least the mockup's 12 characters.
+fn id_column<'a>(ids: impl IntoIterator<Item = &'a TaskId>) -> f32 {
+    let longest = ids.into_iter().map(|id| id.as_str().chars().count()).max().unwrap_or(0);
+    (longest as f32 * 0.6 * text::META).max(layout::TIMELINE_ID_COLUMN)
+}
+
 /// An instant as seconds since 1970.
 fn unix(at: SystemTime) -> i64 {
     at.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64)
@@ -396,6 +402,7 @@ impl Render for TimelineView {
         let selected = self.tasks.get(self.selected).cloned();
         let this = cx.entity().downgrade();
         let reduce_motion = cx.reduce_motion();
+        let id_width = id_column(&self.tasks);
         let body = if lines.is_empty() {
             div()
                 .debug_selector(|| "timeline-empty".into())
@@ -406,11 +413,15 @@ impl Render for TimelineView {
                 .into_any_element()
         } else {
             list(self.list.clone(), move |at, _, cx| match &lines[at] {
-                Line::Day { title, count } => day_line(title, *count),
+                Line::Day { title, count } => {
+                    let nth = lines[..at].iter().filter(|line| matches!(line, Line::Day { .. })).count();
+                    day_line(title, *count, nth)
+                }
                 Line::Task { id, title, time, code, assignee } => {
                     let avatar = crate::avatars::avatar(assignee.as_deref(), cx);
                     let on = selected.as_ref() == Some(id);
-                    task_line(id, title, time, code.as_deref(), avatar, on, reduce_motion, this.clone())
+                    let shown = Shown { on, reduce_motion, id_width };
+                    task_line(id, title, time, code.as_deref(), avatar, shown, this.clone())
                 }
             })
             .size_full()
@@ -439,38 +450,59 @@ impl Render for TimelineView {
             .text_color(colour::TEXT)
             .pt(px(layout::TIMELINE_PAD.0))
             .px(px(layout::TIMELINE_PAD.1))
-            .child(div().size_full().max_w(px(layout::TIMELINE_MAX_WIDTH)).child(body))
+            // Rows reach past the measure by their padding (the mockup's `margin: 0 -12px`): the
+            // list is that much wider, headings padded back in.
+            .child(
+                div()
+                    .size_full()
+                    .ml(px(-layout::TIMELINE_ROW_PAD.1))
+                    .max_w(px(layout::TIMELINE_MAX_WIDTH + 2.0 * layout::TIMELINE_ROW_PAD.1))
+                    .child(body),
+            )
     }
 }
 
 /// A day's heading: its name in the primary tone, how many at its right, a hairline under it.
-fn day_line(title: &str, count: usize) -> AnyElement {
-    div()
+fn day_line(title: &str, count: usize, nth: usize) -> AnyElement {
+    let heading = div()
+        .debug_selector(move || format!("timeline-day-{nth}"))
+        .w_full()
         .pt(px(layout::TIMELINE_DAY_TOP))
         .pb(px(layout::TIMELINE_DAY_BELOW))
-        .mb(px(layout::TIMELINE_DAY_BELOW))
         .flex()
         .border_b(px(layout::HAIRLINE))
         .border_color(colour::HAIRLINE)
         .text_color(colour::TEXT_SECONDARY)
         .child(div().text_color(colour::TEXT).child(SharedString::from(title.to_string())))
-        .child(div().ml_auto().child(count.to_string()))
+        .child(div().debug_selector(move || format!("timeline-day-count-{nth}")).ml_auto().child(count.to_string()));
+    div()
+        .w_full()
+        .px(px(layout::TIMELINE_ROW_PAD.1))
+        .pb(px(layout::TIMELINE_DAY_BELOW))
+        .child(heading)
         .into_any_element()
+}
+
+/// How a task's line is drawn beyond its task.
+#[derive(Clone, Copy)]
+struct Shown {
+    on: bool,
+    reduce_motion: bool,
+    id_width: f32,
 }
 
 /// A task done: when, its quiet dot on the day's rail, its title, id, what its code changed, its
 /// assignee; selected on the selected grey. A click opens it.
-#[allow(clippy::too_many_arguments)]
 fn task_line(
     id: &TaskId,
     title: &str,
     time: &str,
     code: Option<&str>,
     avatar: Option<crate::avatars::Avatar>,
-    on: bool,
-    reduce_motion: bool,
+    shown: Shown,
     view: gpui::WeakEntity<TimelineView>,
 ) -> AnyElement {
+    let Shown { on, reduce_motion, id_width } = shown;
     let selector = format!("timeline-row-{id}");
     let task = id.clone();
     let rail = div()
@@ -490,8 +522,9 @@ fn task_line(
                 .bg(colour::HAIRLINE),
         )
         .child(dot(DotState::Done, SharedString::from(format!("timeline-dot-{id}")), reduce_motion));
+    // At least as wide as the mockup's columns; a longer id widens its own.
     let quiet = |child: String, width: f32| {
-        div().flex_none().w(px(width)).text_color(colour::TEXT_SECONDARY).whitespace_nowrap().child(child)
+        div().flex_none().min_w(px(width)).text_color(colour::TEXT_SECONDARY).whitespace_nowrap().child(child)
     };
     div()
         .id(SharedString::from(selector.clone()))
@@ -499,9 +532,9 @@ fn task_line(
         .flex()
         .items_center()
         .gap(px(layout::TIMELINE_GAP))
+        .w_full()
         .py(px(layout::TIMELINE_ROW_PAD.0))
         .px(px(layout::TIMELINE_ROW_PAD.1))
-        .mx(px(-layout::TIMELINE_ROW_PAD.1))
         .rounded(px(layout::RADIUS))
         .cursor_pointer()
         .when(on, |row| row.bg(colour::SELECTED))
@@ -524,7 +557,10 @@ fn task_line(
                 .font_weight(text::SEMIBOLD)
                 .child(SharedString::from(title.to_string())),
         )
-        .child(quiet(id.to_string(), layout::TIMELINE_ID_COLUMN))
+        .child({
+            let selector = format!("timeline-id-{id}");
+            quiet(id.to_string(), id_width).debug_selector(move || selector)
+        })
         .child(quiet(code.unwrap_or_default().to_string(), layout::TIMELINE_ID_COLUMN).flex().justify_end())
         .child(
             div()
@@ -541,5 +577,19 @@ pub mod tests_support {
     pub fn date_days_ago(days: i64) -> String {
         let now = super::unix(std::time::SystemTime::now()) - days * 86_400;
         atelier_core::timeline::date_words(atelier_core::timeline::date_of(now, super::local_offset(now)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_id_column_is_as_wide_as_the_longest_id_shown_and_never_narrower_than_twelve() {
+        let id = |id: &str| TaskId::parse(id).unwrap();
+        let char = 0.6 * text::META;
+        assert_eq!(id_column(&[id("m1-7"), id("m4-2")]), layout::TIMELINE_ID_COLUMN);
+        assert_eq!(id_column(&[id("m1-7"), id("clicking-task-name")]), 18.0 * char);
+        assert_eq!(id_column(&[]), layout::TIMELINE_ID_COLUMN);
     }
 }

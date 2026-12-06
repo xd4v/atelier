@@ -2324,7 +2324,23 @@ mod tests {
         assert_eq!(here(&workspace, cx), Location::Done("b".into()));
         assert!(listed, "{:?}", rows(cx));
         assert_eq!(rows(cx), [(task("newer"), true), (task("older"), false)], "newest first, the first selected");
-        assert!(cx.debug_bounds("timeline-row-newer").is_some());
+        // As drawn: rows and headings across the measure, the count at its right, the columns in
+        // line from row to row.
+        let (row, other, day) = (
+            cx.debug_bounds("timeline-row-newer").unwrap(),
+            cx.debug_bounds("timeline-row-older").unwrap(),
+            cx.debug_bounds("timeline-day-0").unwrap(),
+        );
+        let pad = gpui::px(layout::TIMELINE_ROW_PAD.1);
+        assert_eq!((row.left() + pad, row.right() - pad), (day.left(), day.right()), "a row spans its day");
+        assert!(day.size.width > gpui::px(600.), "across the measure: {day:?}");
+        let count = cx.debug_bounds("timeline-day-count-0").unwrap();
+        assert_eq!(count.right(), day.right(), "the count at the right");
+        let id_left = |task: &str, cx: &mut VisualTestContext| {
+            cx.debug_bounds(Box::leak(format!("timeline-id-{task}").into_boxed_str())).unwrap().left()
+        };
+        assert_eq!(id_left("newer", cx), id_left("older", cx), "ids in a column");
+        assert_eq!(other.right(), row.right());
         cx.simulate_keystrokes("down");
         assert_eq!(rows(cx), [(task("newer"), false), (task("older"), true)]);
         cx.simulate_keystrokes("down");
