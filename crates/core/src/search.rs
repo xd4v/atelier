@@ -310,13 +310,48 @@ pub fn read_with_terminals(
     kept: Option<&Path>,
     live: &std::collections::HashMap<TaskId, Vec<Pane>>,
 ) -> Vec<Doc> {
+    read_within(root, cards, kept, live, MAX_KEPT)
+}
+
+/// The most kept history search reads as it opens: the most lately kept first.
+pub const MAX_KEPT: u64 = 64 * 1024 * 1024;
+
+fn read_within(
+    root: &Path,
+    cards: &[Card],
+    kept: Option<&Path>,
+    live: &std::collections::HashMap<TaskId, Vec<Pane>>,
+    budget: u64,
+) -> Vec<Doc> {
+    // Which kept histories fit: only their sizes looked at, the latest kept first.
+    let mut listed: Vec<(SystemTime, u64, &TaskId, u64)> = cards
+        .iter()
+        .filter(|card| !live.contains_key(&card.id))
+        .flat_map(|card| {
+            let listed = kept.map(|kept| crate::histories::listed(&crate::histories::dir(kept, root, &card.id)));
+            listed.unwrap_or_default().into_iter().map(move |(pane, size, at)| (at, size, &card.id, pane))
+        })
+        .collect();
+    listed.sort_by_key(|(at, ..)| Reverse(*at));
+    let mut room = budget;
+    let fits: HashSet<(&TaskId, u64)> = listed
+        .into_iter()
+        .take_while(|(_, size, ..)| {
+            let fits = *size <= room;
+            room = room.saturating_sub(*size);
+            fits
+        })
+        .map(|(_, _, task, pane)| (task, pane))
+        .collect();
     vault::in_parallel(cards, |card| {
         let path = root.join(vault::task_path(&card.board, &card.id));
         // A file gone since the vault was read is found by nothing.
         let text = std::fs::read_to_string(path).unwrap_or_default();
         let terminals = match live.get(&card.id) {
             Some(panes) => panes.clone(),
-            None => kept.map(|kept| kept_terminals(kept, root, &card.id)).unwrap_or_default(),
+            None => kept
+                .map(|kept| kept_terminals_where(kept, root, &card.id, |pane| fits.contains(&(&card.id, pane))))
+                .unwrap_or_default(),
         };
         Doc::new(card.clone(), &text).with_terminals(terminals)
     })
@@ -324,7 +359,11 @@ pub fn read_with_terminals(
 
 /// A closed task's panes as they were kept (`histories`), each named from its saved layout.
 pub fn kept_terminals(kept: &Path, vault: &Path, task: &TaskId) -> Vec<Pane> {
-    let histories = crate::histories::load(&crate::histories::dir(kept, vault, task));
+    kept_terminals_where(kept, vault, task, |_| true)
+}
+
+fn kept_terminals_where(kept: &Path, vault: &Path, task: &TaskId, wanted: impl Fn(u64) -> bool) -> Vec<Pane> {
+    let histories = crate::histories::load_where(&crate::histories::dir(kept, vault, task), wanted);
     if histories.is_empty() {
         return Vec::new();
     }
@@ -446,6 +485,38 @@ mod tests {
         let docs = read_with_terminals(&vault, &cards, Some(&kept), &live);
         let results = search(&docs, "nvm");
         assert_eq!(results.tasks, 2, "the closed one by what it kept, the open one by what it shows");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_reads_kept_histories_within_a_bound_the_latest_kept_first() {
+        let dir = std::env::temp_dir().join(format!("atelier-search-budget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (vault, kept) = (dir.join("vault"), dir.join("support"));
+        let mut cards = Vec::new();
+        for (minute, task) in ["old", "new"].into_iter().enumerate() {
+            let path = vault.join("boards/b").join(format!("{task}.md"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "# T\n").unwrap();
+            let id = TaskId::parse(task).unwrap();
+            let history = format!("needle {}", "x".repeat(100));
+            crate::histories::keep(&crate::histories::dir(&kept, &vault, &id), &[(0, history.into_bytes())]).unwrap();
+            // Kept a minute apart: `new` the latest.
+            let file = crate::histories::dir(&kept, &vault, &id).join("0");
+            let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 + minute as u64 * 60);
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(at).unwrap();
+            cards.push(card(task, "b", "todo", 1));
+        }
+        let none = std::collections::HashMap::new();
+        let found = |budget| {
+            let docs = read_within(&vault, &cards, Some(&kept), &none, budget);
+            let mut ids: Vec<String> =
+                search(&docs, "needle").found.iter().map(|found| found.card.id.to_string()).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(found(MAX_KEPT), ["new", "old"]);
+        assert_eq!(found(150), ["new"], "room for one: the latest kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

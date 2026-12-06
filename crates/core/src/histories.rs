@@ -49,9 +49,31 @@ pub fn keep(dir: &Path, panes: &[(u64, Vec<u8>)]) -> io::Result<()> {
 
 /// The task's kept histories by pane, with when each was kept; none when nothing is kept.
 pub fn load(dir: &Path) -> HashMap<u64, (Vec<u8>, SystemTime)> {
+    load_where(dir, |_| true)
+}
+
+/// Each pane's kept history, unread: its pane, size and when it was kept.
+pub fn listed(dir: &Path) -> Vec<(u64, u64, SystemTime)> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Some(pane) = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok()) else { continue };
+        if let Ok(metadata) = entry.metadata()
+            && let Ok(kept) = metadata.modified()
+        {
+            found.push((pane, metadata.len(), kept));
+        }
+    }
+    found
+}
+
+/// As `load`, only the panes `wanted` says.
+pub fn load_where(dir: &Path, wanted: impl Fn(u64) -> bool) -> HashMap<u64, (Vec<u8>, SystemTime)> {
     let mut found = HashMap::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Some(pane) = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok()) else { continue };
+        if !wanted(pane) {
+            continue;
+        }
         let Ok(metadata) = entry.metadata() else { continue };
         if metadata.len() > MAX_BYTES {
             continue;
