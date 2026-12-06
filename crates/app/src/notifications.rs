@@ -62,7 +62,7 @@ pub fn refresh(cx: &mut App) {
     let code = crate::vaults::code(&root, cx);
     let card = |task: &TaskId| code.as_ref().and_then(|code| code_state::card_words(code.read(cx).of(task)));
     let wanted = atelier_core::notify::banners(model.read(cx).vault(), agents, card);
-    let badge = agents.counts().1;
+    let badge = atelier_core::notify::badge(agents);
     // What you look at: the task on screen, the window in front.
     let looking = workspace.and_then(|(handle, workspace)| {
         let active = handle.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false);
@@ -175,7 +175,7 @@ fn ask_once(cx: &mut App) {
     let _ = asked;
 }
 
-/// What the Dock's badge counts now: what waits on you in the vault shown.
+/// What the Dock's badge counts now: what needs your eye in the vault shown (`notify::badge`).
 #[cfg(test)]
 pub fn badge(cx: &App) -> usize {
     cx.try_global::<Notified>().map_or(0, |notified| notified.badge)

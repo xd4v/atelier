@@ -112,6 +112,14 @@ pub fn banners(vault: &Vault, agents: &Agents, card: impl Fn(&TaskId) -> Option<
     banners.into_values().collect()
 }
 
+/// What the Dock's badge counts: every agent that needs your eye, stuck on you or with its turn
+/// over and not yet seen (David, 6 December 2026: "whenever there's something done or needs an
+/// eye, I want to know").
+pub fn badge(agents: &Agents) -> usize {
+    let finished = agents.each().filter(|(_, _, agent)| agent.report == Report::Done && !agent.seen).count();
+    agents.counts().1 + finished
+}
+
 /// A change to the banners shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
@@ -291,6 +299,15 @@ mod tests {
         );
         assert_eq!((shortcuts.kind, shortcuts.action()), (Kind::Finished, Action::OpenTask));
         assert!(banners.iter().all(|banner| banner.task.as_str() != "exit-codes"), "seen: nothing");
+    }
+
+    #[test]
+    fn the_badge_counts_what_is_stuck_on_you_and_what_finished_unseen() {
+        let agents = agents();
+        let stuck = agents.counts().1;
+        let finished = agents.each().filter(|(_, _, agent)| agent.report == Report::Done && !agent.seen).count();
+        assert!(stuck > 0 && finished > 0, "the fixture has both");
+        assert_eq!(badge(&agents), stuck + finished);
     }
 
     #[test]
