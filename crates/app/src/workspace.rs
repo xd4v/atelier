@@ -794,6 +794,7 @@ impl Workspace {
         if let Some(space) = self.spaces.get(task).cloned() {
             space.update(cx, |space, cx| space.close_checks(window, cx));
         }
+        cx.refresh_windows();
         Some(stopped)
     }
 
@@ -823,6 +824,11 @@ impl Workspace {
     /// Whether a task's move is under way: its hooks prepared, asked about or running.
     pub fn is_moving(&self, task: &TaskId) -> bool {
         self.moves.contains_key(task)
+    }
+
+    /// Every move a hook stopped, while it is.
+    pub fn all_stopped(&self) -> impl Iterator<Item = (&TaskId, &Stopped)> {
+        self.stopped.iter()
     }
 
     /// A move a hook stopped, while it is.
@@ -1119,6 +1125,8 @@ impl Workspace {
         self.stopped.insert(task.clone(), Stopped { moving, ran });
         self.show_check(task, window, cx);
         self.next_move(task, window, cx);
+        // Behind another vault, it is said in that vault's window: drawn again now.
+        cx.refresh_windows();
         cx.notify();
     }
 

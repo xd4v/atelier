@@ -217,7 +217,8 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .gap(px(layout::STATUS_BAR_GAP))
                     .text_color(colour::FAILED)
                     .children(said)
-                    .children(notes.clone()),
+                    .children(notes.clone())
+                    .children(stopped_elsewhere_elements(cx)),
             )
             // At its right, together: the space's code, the sync, what was just done.
             .child(
@@ -437,6 +438,58 @@ pub fn agents_said(agents: &Entity<AgentsModel>, cx: &App) -> (Option<String>, O
         n => Some(format!("{n} agents working")),
     };
     (working, (waiting > 0).then(|| format!("{waiting} waiting on you")))
+}
+
+/// Moves a hook stopped in the vaults not shown: each vault's name, the task, and what failed.
+#[cfg(test)]
+pub fn stopped_elsewhere_words(cx: &App) -> Vec<(String, atelier_core::task::TaskId, String)> {
+    stopped_elsewhere(cx).into_iter().map(|(name, _, task, failed)| (name, task, failed)).collect()
+}
+
+/// As `stopped_elsewhere_words`, with each vault's folder, to go there.
+fn stopped_elsewhere(cx: &App) -> Vec<(String, std::path::PathBuf, atelier_core::task::TaskId, String)> {
+    let Some(vaults) = cx.try_global::<crate::vaults::Vaults>() else { return Vec::new() };
+    let shown = vaults.shown().map(|open| open.root.clone());
+    let mut said = Vec::new();
+    for open in vaults.all().iter().filter(|open| Some(&open.root) != shown.as_ref()) {
+        let Some((_, workspace)) = &open.workspace else { continue };
+        let name = crate::vaults::display_name(&open.root, cx);
+        for (task, stopped) in workspace.read(cx).all_stopped() {
+            let title = stopped.moving.hook().map(|hook| hook.title().to_string()).unwrap_or_default();
+            let failed = atelier_core::moving::failed_words(&title, &stopped.ran);
+            said.push((name.clone(), open.root.clone(), task.clone(), failed));
+        }
+    }
+    said.sort_by(|a, b| (&a.0, &a.2).cmp(&(&b.0, &b.2)));
+    said
+}
+
+/// In the vault shown, in coral, each move a hook stopped in another vault: its vault and task,
+/// what failed; a click goes there (no failure is said only where you are not looking).
+fn stopped_elsewhere_elements(cx: &App) -> Vec<gpui::AnyElement> {
+    stopped_elsewhere(cx)
+        .into_iter()
+        .map(|(name, root, task, failed)| {
+            let selector = format!("stopped-elsewhere-{task}");
+            let words = format!("{name} \u{b7} {task}: {failed}");
+            div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector)
+                .cursor_pointer()
+                .on_click(move |_, window, cx| {
+                    crate::vaults::switch(&root, window, cx);
+                    let open = cx.try_global::<crate::vaults::Vaults>().and_then(|vaults| {
+                        let at = vaults.find(&root)?;
+                        vaults.get(at)?.workspace.clone()
+                    });
+                    if let Some((_, workspace)) = open {
+                        workspace.update(cx, |workspace, cx| workspace.open_task(&task, window, cx));
+                    }
+                })
+                .child(words)
+                .into_any_element()
+        })
+        .collect()
 }
 
 /// The status bar's line: "● 3 agents working · ● 1 waiting on you", the blue part the way to what
@@ -1609,6 +1662,59 @@ mod tests {
         cx.simulate_keystrokes("ctrl-cmd-2");
         assert!(until(cx, &|cx| behind(cx).unwrap().read_with(cx, |w, _| w.confirming().is_some())), "asked");
         assert_eq!(behind(cx).unwrap().read_with(cx, |w, _| w.current().clone()), Location::Space(x));
+    }
+
+    #[gpui::test]
+    fn a_hook_failing_in_a_vault_not_shown_is_said_in_the_one_shown_and_leads_there(cx: &mut TestAppContext) {
+        use atelier_core::settings::KnownVault;
+        use atelier_core::windows::Location;
+        let personal = TempDir::vault(FILES);
+        let work = TempDir::vault(&[
+            (
+                "boards/team/board.yml",
+                "columns: [todo, done]\nhooks:\n  on_status:\n    done:\n      - name: tests\n        cmd: exit 3\n",
+            ),
+            ("boards/team/x.md", "---\nstatus: todo\n---\n# X\n"),
+        ]);
+        let x = TaskId::parse("x").unwrap();
+        let trusted =
+            atelier_core::hook_trust::Trusted { board: "team".into(), column: "done".into(), cmd: "exit 3".into() };
+        atelier_core::hook_trust::trust(&work.0, &trusted).unwrap();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+            let known = [("personal", &personal), ("work", &work)]
+                .map(|(name, vault)| KnownVault { name: name.into(), path: vault.0.clone() });
+            crate::vaults::know(known.to_vec(), None, cx);
+        });
+        let cx = open(cx, &personal);
+        cx.update(|_, cx| crate::vaults::open_others(cx));
+        let until = |cx: &mut VisualTestContext, done: &dyn Fn(&mut VisualTestContext) -> bool| {
+            (0..400).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                redraw(cx);
+                done(cx)
+            })
+        };
+        assert!(until(cx, &|cx| cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2));
+        assert!(bounds(cx, "stopped-elsewhere-x").is_none());
+        // An agent moves the task in the vault not shown: its trusted hook fails there.
+        std::fs::write(work.0.join("boards/team/x.md"), "---\nstatus: done\n---\n# X\n").unwrap();
+        assert!(until(cx, &|cx| bounds(cx, "stopped-elsewhere-x").is_some()), "said in the vault shown");
+        let said = cx.update(|_, cx| crate::window::stopped_elsewhere_words(cx));
+        assert_eq!(said, [("work".to_string(), x.clone(), "tests failed".to_string())]);
+        let at = bounds(cx, "stopped-elsewhere-x").unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+        let behind = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[1].workspace.clone().map(|(_, w)| w))
+        };
+        assert!(
+            until(cx, &|cx| behind(cx)
+                .is_some_and(|w| w.read_with(cx, |w, _| w.current() == &Location::Space(x.clone())))),
+            "there: its vault, its task"
+        );
+        assert!(bounds(cx, "stopped-elsewhere-x").is_none(), "said there as any stopped move is");
     }
 
     #[gpui::test]
