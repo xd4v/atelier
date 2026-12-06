@@ -21,7 +21,7 @@ use atelier_core::paths::tilde;
 use gpui::{Entity, FocusHandle, Focusable, KeyDownEvent};
 use gpui_base::input::{Input, InputEvent, InputState};
 
-gpui::actions!(settings, [OpenSettings]);
+gpui::actions!(settings, [OpenSettings, LookAgain]);
 
 /// The Settings window, while it is open: ⌘, brings it forward rather than opening another.
 struct Open(gpui::WindowHandle<Chrome>);
@@ -137,6 +137,7 @@ pub struct SettingsView {
     _loading: Option<Task<()>>,
     page: Page,
     _prefs: gpui::Subscription,
+    _activation: gpui::Subscription,
     /// Settings › Shortcuts: its search field, the row taking keys, why the last keys were not
     /// taken, and the keyboard while a row takes keys.
     search: Entity<InputState>,
@@ -183,6 +184,12 @@ impl SettingsView {
             _loading: None,
             page: Page::Agents,
             _prefs: crate::prefs::observe(cx),
+            // Back to the front with no agent found: looked for again (one installed meanwhile).
+            _activation: cx.observe_window_activation(window, |view, window, cx| {
+                if window.is_window_active() && view.none_found() {
+                    view.load(cx);
+                }
+            }),
         };
         view.load(cx);
         view
@@ -415,6 +422,85 @@ impl SettingsView {
 
 fn meta(words: String, colour: gpui::Rgba) -> Div {
     div().text_size(px(text::META)).text_color(colour).child(SharedString::from(words))
+}
+
+impl SettingsView {
+    /// Whether looking found no agent on this Mac and no profile of one (`atelier-agents-none`).
+    fn none_found(&self) -> bool {
+        let none = |found: &Vec<Found>| found.iter().all(|agent| agent.program.is_none());
+        self.found.as_ref().is_some_and(none) && self.rows.is_empty()
+    }
+
+    /// No agent found: where to read how to install each, never a command to paste; Look again;
+    /// and any CLI agent's way in.
+    fn none_found_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let docs = Harness::ALL.map(|harness| {
+            let url = harness.docs();
+            let selector = format!("agent-docs-{}", harness.name());
+            columns_two(
+                div().child(harness.title()).into_any_element(),
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector)
+                    .cursor_pointer()
+                    .text_size(px(text::META))
+                    .text_color(colour::YOU)
+                    .hover(|style| style.text_color(colour::YOU_HOVER))
+                    .on_click(move |_, _, cx| cx.open_url(url))
+                    .child(url.trim_start_matches("https://"))
+                    .into_any_element(),
+            )
+        });
+        let look = div()
+            .mt(px(layout::AGENTS_NONE_ACTIONS_TOP))
+            .flex()
+            .items_center()
+            .gap(px(layout::AGENTS_NONE_ACTIONS_GAP))
+            .child(
+                crate::form::solid_button(
+                    "agents-look-again",
+                    "Look again",
+                    Some(crate::keymap::shown(crate::keymap::Command::LookAgain)),
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.load(cx))),
+            )
+            .child(meta("Atelier also looks each time this window comes back.".into(), colour::TEXT_SECONDARY));
+        let found = div()
+            .debug_selector(|| "agents-none-found".into())
+            .flex()
+            .flex_col()
+            .child(heading("agents"))
+            .child(div().pt(px(layout::AGENTS_NONE_PAD_TOP)).child("No agent found on this Mac"))
+            .child(
+                div()
+                    .mt(px(layout::AGENTS_NONE_TEXT_GAP.0))
+                    .mb(px(layout::AGENTS_NONE_TEXT_GAP.1))
+                    .text_size(px(text::META))
+                    .text_color(colour::TEXT_SECONDARY)
+                    .child("Atelier looked for claude, pi and codex on your PATH. Install one as its docs say, then look again."),
+            )
+            .children(docs)
+            .child(look);
+        let other = div().flex().flex_col().child(heading("another agent")).child(
+            meta(
+                "Any CLI agent works. Call atl status working, waiting or done from its hooks.".into(),
+                colour::TEXT_SECONDARY,
+            )
+            .mt(px(layout::AGENTS_NONE_OTHER_TOP)),
+        );
+        vec![found, other]
+    }
+}
+
+/// A row of two columns, as the mockup's grid shares them (`span 3 / span 9`).
+fn columns_two(name: gpui::AnyElement, value: gpui::AnyElement) -> Div {
+    div()
+        .py(px(layout::AGENTS_NONE_ROW_PAD))
+        .flex()
+        .items_center()
+        .gap(px(layout::AGENT_COLUMN_GAP))
+        .child(div().flex_basis(gpui::relative(3.0 / 12.0)).flex_shrink_0().child(name))
+        .child(div().flex_1().min_w_0().child(value))
 }
 
 fn agent_row() -> Div {
@@ -900,6 +986,7 @@ impl Render for SettingsView {
             .flex_col()
             .children(tabs);
         let sections = match self.page {
+            Page::Agents if self.none_found() => self.none_found_page(cx),
             Page::Agents => vec![self.agents_page(cx)],
             Page::Boards => self.boards_page(cx),
             Page::Shortcuts => vec![self.shortcuts_page(cx)],
@@ -925,6 +1012,8 @@ impl Render for SettingsView {
             .text_size(px(text::BODY))
             // While a shortcut's row takes keys, they come here before anything they would run.
             .track_focus(&self.focus)
+            .key_context(crate::keymap::Scope::Settings.context().unwrap_or_default())
+            .on_action(cx.listener(|view, _: &LookAgain, _, cx| view.load(cx)))
             .capture_key_down(cx.listener(Self::key_down))
             .child(nav)
             .child(main)
@@ -1089,6 +1178,42 @@ esac
         cx.simulate_input("split");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("shortcut-SplitRight").is_some() && cx.debug_bounds("shortcut-Quit").is_none());
+    }
+
+    #[gpui::test]
+    fn with_no_agent_found_it_says_where_to_read_and_looks_again(cx: &mut TestAppContext) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let home = TempDir::new();
+        let looked = Arc::new(AtomicUsize::new(0));
+        let counted = looked.clone();
+        let setup = Setup {
+            find: Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Harness::ALL.iter().map(|harness| Found { harness: *harness, program: None, version: None }).collect()
+            }),
+            ..setup(&home)
+        };
+        let (view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
+        assert!(settle(&view, cx, |view| view.found.is_some()));
+        assert!(cx.debug_bounds("agents-none-found").is_some(), "said");
+        for harness in ["claude", "pi", "codex"] {
+            let docs = format!("agent-docs-{harness}");
+            assert!(cx.debug_bounds(Box::leak(docs.into_boxed_str())).is_some(), "{harness}: where to read");
+        }
+        let seen = looked.load(Ordering::SeqCst);
+        click(cx, "agents-look-again");
+        assert!(settle(&view, cx, |_| looked.load(Ordering::SeqCst) == seen + 1), "looked again");
+        cx.simulate_keystrokes("cmd-r");
+        assert!(settle(&view, cx, |_| looked.load(Ordering::SeqCst) == seen + 2), "⌘R too");
+        cx.deactivate_window();
+        cx.update(|window, _| window.activate_window());
+        assert!(settle(&view, cx, |_| looked.load(Ordering::SeqCst) == seen + 3), "and the window back");
     }
 
     #[gpui::test]

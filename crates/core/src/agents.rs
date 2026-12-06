@@ -44,6 +44,16 @@ impl Harness {
         }
     }
 
+    /// Where to read how to install it, as its own files name it: Settings › Agents links it
+    /// when no agent is found (never an install command Atelier could not vouch for).
+    pub fn docs(self) -> &'static str {
+        match self {
+            Harness::Claude => "https://code.claude.com/docs/en/overview",
+            Harness::Pi => "https://github.com/earendil-works/pi",
+            Harness::Codex => "https://github.com/openai/codex",
+        }
+    }
+
     /// The variable that names its profile, its config folder.
     pub fn profile_var(self) -> &'static str {
         match self {

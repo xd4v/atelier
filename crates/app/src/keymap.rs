@@ -80,6 +80,8 @@ pub enum Command {
     ClearScreen,
     NewTask,
     NewBoard,
+    /// Settings › Agents looks for agents again.
+    LookAgain,
     NextWaiting,
     Settings,
     Confirm,
@@ -133,10 +135,12 @@ pub enum Scope {
     Check,
     /// The task file's pane, editing or previewing it.
     TaskFile,
+    /// The Settings window.
+    Settings,
 }
 
 impl Scope {
-    pub const ALL: [Scope; 10] = [
+    pub const ALL: [Scope; 11] = [
         Scope::App,
         Scope::Board,
         Scope::Space,
@@ -147,6 +151,7 @@ impl Scope {
         Scope::Diff,
         Scope::Check,
         Scope::TaskFile,
+        Scope::Settings,
     ];
 
     /// The GPUI key context of a scope; the app scope works everywhere.
@@ -162,6 +167,7 @@ impl Scope {
             Scope::Diff => Some("Diff"),
             Scope::Check => Some("Check"),
             Scope::TaskFile => Some("TaskFile"),
+            Scope::Settings => Some("Settings"),
         }
     }
 }
@@ -262,6 +268,7 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::NewTask, "cmd-n", Scope::App),
     // ⇧⌘N waits for New window (several windows, §6).
     bind(Command::NewBoard, "cmd-shift-b", Scope::App),
+    bind(Command::LookAgain, "cmd-r", Scope::Settings),
     bind(Command::NextWaiting, "cmd-shift-u", Scope::App),
     // window
     bind(Command::Settings, "cmd-,", Scope::App),
@@ -919,6 +926,7 @@ mod tests {
             (ClearScreen, "cmd-shift-k", Scope::Terminal),
             (NewTask, "cmd-n", Scope::App),
             (NewBoard, "cmd-shift-b", Scope::App),
+            (LookAgain, "cmd-r", Scope::Settings),
             (Settings, "cmd-,", Scope::App),
             (NextWaiting, "cmd-shift-u", Scope::App),
             // A form's own keys, written on its face (`esc`, `⌘↵`), not in the Settings list.

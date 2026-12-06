@@ -354,6 +354,15 @@ pub mod layout {
     pub const AGENT_ROW_GAP: f32 = 10.0;
     pub const AGENT_COLUMNS: [f32; 4] = [3.0, 4.0, 3.0, 2.0];
     pub const AGENT_COLUMN_GAP: f32 = S16;
+    /// No agent found (`atelier-agents-none`): its title below the heading, the space above and
+    /// below its sentence, a docs row's padding, the Look again line above its rows and between
+    /// its parts, and another agent's line below its heading.
+    pub const AGENTS_NONE_PAD_TOP: f32 = S16;
+    pub const AGENTS_NONE_TEXT_GAP: (f32, f32) = (S4, S16);
+    pub const AGENTS_NONE_ROW_PAD: f32 = S8;
+    pub const AGENTS_NONE_ACTIONS_TOP: f32 = 20.0;
+    pub const AGENTS_NONE_ACTIONS_GAP: f32 = S16;
+    pub const AGENTS_NONE_OTHER_TOP: f32 = 12.0;
     /// A hook's event column (`28ch` at the meta size, so `tool_execution_start · bash` fits), and
     /// the space between its lines.
     pub const HOOK_EVENT_WIDTH: f32 = 28.0 * 0.6 * 12.0;

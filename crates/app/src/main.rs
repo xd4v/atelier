@@ -131,6 +131,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         ClearScreen => Box::new(terminal_view::ClearScreen),
         NewTask => Box::new(workspace::NewTask),
         NewBoard => Box::new(workspace::NewBoard),
+        LookAgain => Box::new(settings_view::LookAgain),
         NextWaiting => Box::new(workspace::NextWaiting),
         Settings => Box::new(settings_view::OpenSettings),
         Confirm => Box::new(form::Confirm),
