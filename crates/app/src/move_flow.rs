@@ -66,6 +66,14 @@ pub struct Stopped {
     pub ran: Ran,
 }
 
+impl Stopped {
+    /// What failed, as the status bar says it: `tests failed`.
+    pub fn failed(&self) -> String {
+        let title = self.moving.hook().map(|hook| hook.title().to_string()).unwrap_or_default();
+        atelier_core::moving::failed_words(&title, &self.ran)
+    }
+}
+
 /// What you said of the hook asked about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookChoice {

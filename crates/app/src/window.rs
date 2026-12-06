@@ -284,8 +284,7 @@ fn stopped_elements(
 ) -> Option<(gpui::AnyElement, gpui::AnyElement)> {
     let stopped = workspace.read(cx).stopped(task)?;
     let moving = &stopped.moving;
-    let title = moving.hook().map(|hook| hook.title().to_string()).unwrap_or_default();
-    let failed = atelier_core::moving::failed_words(&title, &stopped.ran);
+    let failed = stopped.failed();
     let left = atelier_core::moving::left_words(moving.from.as_deref(), moving.at);
     let heading = match moving.from {
         Some(_) => format!("Not moved to {}:", moving.to),
@@ -471,9 +470,7 @@ fn stopped_elsewhere(cx: &App) -> Vec<(String, std::path::PathBuf, atelier_core:
         let Some((_, workspace)) = &open.workspace else { continue };
         let name = crate::vaults::display_name(&open.root, cx);
         for (task, stopped) in workspace.read(cx).all_stopped() {
-            let title = stopped.moving.hook().map(|hook| hook.title().to_string()).unwrap_or_default();
-            let failed = atelier_core::moving::failed_words(&title, &stopped.ran);
-            said.push((name.clone(), open.root.clone(), task.clone(), failed));
+            said.push((name.clone(), open.root.clone(), task.clone(), stopped.failed()));
         }
     }
     said.sort_by(|a, b| (&a.0, &a.2).cmp(&(&b.0, &b.2)));
