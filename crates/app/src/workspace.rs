@@ -42,6 +42,7 @@ actions!(
         GoTo,
         ShowCommands,
         SearchVault,
+        DoneTimeline,
         SwitchVault1,
         SwitchVault2,
         SwitchVault3,
@@ -131,6 +132,8 @@ pub struct Workspace {
     /// Boards' `board.yml`, each in Atelier's editor once opened (Edit board.yml…): kept while you
     /// are elsewhere, with what you have not saved.
     board_files: HashMap<String, Entity<ReaderView>>,
+    /// The done timeline, once shown (`atelier-done-timeline`): one, following the board.
+    timeline: Option<(Entity<crate::timeline::TimelineView>, Subscription)>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -170,10 +173,13 @@ impl Workspace {
             Some(Location::BoardFile(board)) if vault.board(&board).is_some() => {
                 (Location::BoardFile(board.clone()), Some(board))
             }
+            Some(Location::Done(board)) if vault.board(&board).is_some() => {
+                (Location::Done(board.clone()), Some(board))
+            }
             _ => (first(), None),
         };
         let shown = match &place {
-            Location::Board(board) | Location::BoardFile(board) => Some(board.clone()),
+            Location::Board(board) | Location::BoardFile(board) | Location::Done(board) => Some(board.clone()),
             Location::Space(_) => behind.clone(),
         };
         let board = cx.new(|cx| {
@@ -238,6 +244,7 @@ impl Workspace {
             remove_vault: None,
             recent: Vec::new(),
             board_files: HashMap::new(),
+            timeline: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -378,7 +385,7 @@ impl Workspace {
                 let here = match self.current() {
                     Location::Board(_) => Some(Scope::Board),
                     Location::Space(_) => Some(Scope::Space),
-                    Location::BoardFile(_) => None,
+                    Location::BoardFile(_) | Location::Done(_) => None,
                 };
                 if let Some(here) = here.filter(|here| !scopes.contains(here)) {
                     scopes.insert(scopes.len() - 1, here);
@@ -1267,6 +1274,22 @@ impl Workspace {
         }
     }
 
+    /// The done timeline, when it has been shown.
+    pub fn timeline(&self) -> Option<&Entity<crate::timeline::TimelineView>> {
+        self.timeline.as_ref().map(|(timeline, _)| timeline)
+    }
+
+    /// The command Done timeline: the done timeline of the board shown, or of the task's.
+    fn open_timeline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let board = match self.current() {
+            Location::Board(board) | Location::BoardFile(board) | Location::Done(board) => Some(board.clone()),
+            Location::Space(task) => self.model.read(cx).vault().board_of(task).map(String::from),
+        };
+        if let Some(board) = board {
+            self.go(Location::Done(board), window, cx);
+        }
+    }
+
     /// Opens a board.
     pub fn open_board(&mut self, board: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.read(cx).vault().board(board).is_some() {
@@ -1309,7 +1332,7 @@ impl Workspace {
         }
         let vault = self.model.read(cx).vault();
         let exists = |place: &Location| match place {
-            Location::Board(board) | Location::BoardFile(board) => vault.board(board).is_some(),
+            Location::Board(board) | Location::BoardFile(board) | Location::Done(board) => vault.board(board).is_some(),
             Location::Space(task) => vault.find(task).is_ok(),
         };
         let moved = if forward { self.history.forward(exists).is_some() } else { self.history.back(exists).is_some() };
@@ -1617,6 +1640,25 @@ impl Workspace {
                 self.board.update(cx, |view, cx| view.open(&board, cx));
                 window.focus(&self.board.focus_handle(cx), cx);
             }
+            Location::Done(board) => {
+                self.board.update(cx, |view, cx| view.open(&board, cx));
+                let timeline = match &self.timeline {
+                    Some((timeline, _)) => timeline.clone(),
+                    None => {
+                        let model = self.model.clone();
+                        let timeline =
+                            cx.new(|cx| crate::timeline::TimelineView::new(model, board.clone(), window, cx));
+                        let opening = cx.subscribe_in(&timeline, window, |workspace, _, event, window, cx| {
+                            let crate::timeline::TimelineEvent::Open(task) = event;
+                            workspace.open_task(task, window, cx);
+                        });
+                        self.timeline = Some((timeline.clone(), opening));
+                        timeline
+                    }
+                };
+                timeline.update(cx, |timeline, cx| timeline.show_board(&board, cx));
+                window.focus(&timeline.focus_handle(cx), cx);
+            }
             Location::BoardFile(board) => {
                 self.board.update(cx, |view, cx| view.open(&board, cx));
                 let path = self.model.read(cx).root().join(atelier_core::vault::config_path(&board));
@@ -1859,6 +1901,7 @@ impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen = match self.current() {
             Location::Space(task) => self.spaces.get(task).cloned().map(|space| space.into_any_element()),
+            Location::Done(_) => self.timeline().cloned().map(|timeline| timeline.into_any_element()),
             // In the window as a space's one pane: its ⌘S and ⌘W, a space's keys.
             Location::BoardFile(board) => self.board_files.get(board).map(|reader| {
                 let (saving, closing) = (reader.clone(), reader.clone());
@@ -1911,6 +1954,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|w, _: &ShowCommands, window, cx| w.open_palette(Mode::Commands, window, cx)))
             .on_action(cx.listener(|w, _: &SearchVault, window, cx| w.open_palette(Mode::Search, window, cx)))
+            .on_action(cx.listener(|w, _: &DoneTimeline, window, cx| w.open_timeline(window, cx)))
             .on_action(cx.listener(|w, _: &GoBack, window, cx| w.step(false, window, cx)))
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
             .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
@@ -2247,6 +2291,92 @@ mod tests {
         assert_eq!(board_beside(&boards, "gamma", true), None);
         assert_eq!(board_beside(&boards, "alpha", false), None);
         assert_eq!(board_beside(&boards, "gone", true), None, "not on a board in the list");
+    }
+
+    #[gpui::test]
+    fn the_done_timeline_lists_done_tasks_newest_first_and_the_arrows_and_return_go_through_it(
+        cx: &mut TestAppContext,
+    ) {
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", "columns: [todo, done]\n"),
+            ("boards/b/older.md", "---\nstatus: done\n---\n# Older\n"),
+            ("boards/b/newer.md", "---\nstatus: done\n---\n# Newer\n"),
+            ("boards/b/open.md", "---\nstatus: todo\n---\n# Open\n"),
+        ]);
+        // No history in this vault: when each got there is its file's time.
+        let hours_ago = |hours: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+        for (file, at) in [("older", hours_ago(3)), ("newer", hours_ago(1))] {
+            let path = vault.0.join(format!("boards/b/{file}.md"));
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+        }
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.simulate_input("done timeline");
+        settle(cx);
+        cx.simulate_keystrokes("enter");
+        let rows = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.timeline().map(|t| t.read(cx).rows_shown()).unwrap_or_default())
+        };
+        let listed = (0..300).any(|_| {
+            settle(cx);
+            rows(cx).len() == 2
+        });
+        assert_eq!(here(&workspace, cx), Location::Done("b".into()));
+        assert!(listed, "{:?}", rows(cx));
+        assert_eq!(rows(cx), [(task("newer"), true), (task("older"), false)], "newest first, the first selected");
+        assert!(cx.debug_bounds("timeline-row-newer").is_some());
+        cx.simulate_keystrokes("down");
+        assert_eq!(rows(cx), [(task("newer"), false), (task("older"), true)]);
+        cx.simulate_keystrokes("down");
+        assert_eq!(rows(cx)[1], (task("older"), true), "the last stays");
+        cx.simulate_keystrokes("up");
+        assert_eq!(rows(cx)[0], (task("newer"), true));
+        cx.simulate_keystrokes("down enter");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("older")), "return opens the task");
+        cx.simulate_keystrokes("cmd-[");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Done("b".into()), "and back");
+    }
+
+    #[gpui::test]
+    fn the_done_timeline_says_when_a_task_got_there_as_the_vault_s_history_does(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", "columns: [todo, done]\n"),
+            ("boards/b/moved.md", "---\nstatus: done\n---\n# Moved\n"),
+        ]);
+        let three_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
+        let at = three_days_ago.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let git = |args: &[&str]| {
+            let ran = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&vault.0)
+                .env("GIT_COMMITTER_DATE", format!("@{at} +0000"))
+                .env("GIT_AUTHOR_DATE", format!("@{at} +0000"))
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "moved: todo \u{2192} done"]);
+        // Its file touched since: the history, not the file, says when it got there.
+        std::fs::File::options()
+            .write(true)
+            .open(vault.0.join("boards/b/moved.md"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now())
+            .unwrap();
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Done("b".into())));
+        let day = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.timeline().and_then(|t| t.read(cx).first_day()))
+        };
+        let read = (0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            day(cx).is_some_and(|day| !day.starts_with("today"))
+        });
+        assert!(read, "three days ago, not today: {:?}", day(cx));
     }
 
     #[gpui::test]

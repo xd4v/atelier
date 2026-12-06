@@ -1201,7 +1201,7 @@ fn row(
 /// What a row shows: its dot, title and assignee, then the meta line, over a hairline.
 /// With `reduce_motion` (macOS's setting), a working task's dot holds still.
 /// An assignee's circle at a card's top right: their picture, or their initial in the quiet tone.
-fn avatar_circle(avatar: Avatar, id: &str) -> AnyElement {
+pub(crate) fn avatar_circle(avatar: Avatar, id: &str) -> AnyElement {
     let circle = div().flex_none().self_start().size(px(layout::AVATAR)).rounded_full().bg(colour::HAIRLINE);
     match avatar {
         Avatar::Picture(image) => {

@@ -206,6 +206,30 @@ pub mod layout {
     pub const NEW_MENU_LEFT: f32 = -S4;
     /// An assignee's circle at a card's top right (`atelier-board-calm`).
     pub const AVATAR: f32 = 18.0;
+    /// The done timeline (`atelier-done-timeline`): the main area's padding (top, sides) and
+    /// measure; a day's heading's space above and below; a row's padding (top, sides) and the gap
+    /// between its columns; the time's column (7 characters), the dot's, the id's and the code's
+    /// (12 characters).
+    pub const TIMELINE_PAD: (f32, f32) = (S8, S48);
+    pub const TIMELINE_MAX_WIDTH: f32 = 1040.0;
+    pub const TIMELINE_DAY_TOP: f32 = S24;
+    pub const TIMELINE_DAY_BELOW: f32 = S8;
+    pub const TIMELINE_ROW_PAD: (f32, f32) = (S8, 12.0);
+    pub const TIMELINE_GAP: f32 = S16;
+    pub const TIMELINE_TIME_COLUMN: f32 = 7.0 * 0.6 * super::text::META;
+    pub const TIMELINE_DOT_COLUMN: f32 = 14.0;
+    pub const TIMELINE_ID_COLUMN: f32 = 12.0 * 0.6 * super::text::META;
+    /// Its range menu (`atelier-done-range`): its width, under the breadcrumb, its custom range's
+    /// padding (top and bottom, sides) and gap, a field's height, padding, gap and label (4
+    /// characters).
+    pub const TIMELINE_MENU_WIDTH: f32 = 260.0;
+    pub const TIMELINE_MENU_BELOW: f32 = 10.0;
+    pub const TIMELINE_CUSTOM_PAD: (f32, f32) = (6.0, 10.0);
+    pub const TIMELINE_CUSTOM_GAP: f32 = S8;
+    pub const TIMELINE_FIELD_HEIGHT: f32 = S32;
+    pub const TIMELINE_FIELD_PAD: f32 = 10.0;
+    pub const TIMELINE_FIELD_GAP: f32 = 12.0;
+    pub const TIMELINE_FIELD_LABEL: f32 = 4.0 * 0.6 * super::text::META;
     /// Find's bar (`atelier-find`): from the pane body's top right, the gap between its parts,
     /// its padding (top and right, left), its corners, its field's width and its icons.
     pub const FIND_TOP: f32 = S8;

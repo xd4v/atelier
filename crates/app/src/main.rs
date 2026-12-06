@@ -41,6 +41,7 @@ mod terminal_view;
 #[cfg(test)]
 mod test_support;
 mod theme;
+mod timeline;
 mod trash;
 mod vault_git;
 mod vault_model;
@@ -164,6 +165,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         ShowCommands => Box::new(workspace::ShowCommands),
         SearchVault => Box::new(workspace::SearchVault),
         SyncNow => Box::new(vault_git::SyncNow),
+        DoneTimeline => Box::new(workspace::DoneTimeline),
         ShowTaskFile => Box::new(space_view::ShowTaskFile),
         TogglePreview => Box::new(task_file::TogglePreview),
         PaletteUp => Box::new(palette::Up),

@@ -161,7 +161,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     let status: Slot = Box::new(move |_, cx| {
         let space = match workspace.read(cx).current() {
             Location::Space(task) => workspace.read(cx).space(task).cloned(),
-            Location::Board(_) | Location::BoardFile(_) => None,
+            Location::Board(_) | Location::BoardFile(_) | Location::Done(_) => None,
         };
         let vault = model.read(cx);
         let here = workspace.read(cx).current().task().cloned();
@@ -639,6 +639,7 @@ fn breadcrumb(
                 )
                 .into_any_element()
         }
+        Location::Done(_) => timeline_crumb(workspace, &board, cx),
         Location::Space(_) | Location::BoardFile(_) => {
             // A task's title, or the board's file.
             let title = match here.task() {
@@ -666,6 +667,71 @@ fn breadcrumb(
                 .into_any_element()
         }
     }
+}
+
+/// The done timeline's breadcrumb (`atelier-done-timeline`): its board (back to it), its last
+/// column, the range (a click opens its menu, `atelier-done-range`), how many tasks.
+fn timeline_crumb(workspace: &Entity<Workspace>, board: &str, cx: &mut gpui::App) -> gpui::AnyElement {
+    let Some(timeline) = workspace.read(cx).timeline().cloned() else { return div().into_any_element() };
+    let (column, range, count) = {
+        let view = timeline.read(cx);
+        (view.column(cx), view.range().label(), view.count())
+    };
+    let menu = timeline.update(cx, |view, cx| view.menu_element(cx));
+    let (going, open) = (workspace.clone(), board.to_string());
+    let toggling = timeline.clone();
+    let slash = || div().text_color(colour::QUIET).child("/");
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(layout::BREADCRUMB_GAP))
+        .child(
+            div()
+                .id("crumb-board")
+                .debug_selector({
+                    let selector = format!("crumb-{board}");
+                    move || selector
+                })
+                .cursor_pointer()
+                .text_color(colour::TEXT_SECONDARY)
+                .on_click(move |_, window, cx| going.update(cx, |w, cx| w.open_board(&open, window, cx)))
+                .child(SharedString::from(board.to_string())),
+        )
+        .child(slash())
+        .child(SharedString::from(column))
+        .child(slash())
+        .child(
+            div()
+                .relative()
+                .child(
+                    div()
+                        .id("range-button")
+                        .debug_selector(|| "range-button".into())
+                        .cursor_pointer()
+                        // In the title bar, which drags the window: a press here is the button's.
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .flex()
+                        .gap(px(layout::STATUS_DOT_GAP))
+                        .on_click(move |_, window, cx| toggling.update(cx, |view, cx| view.toggle_menu(window, cx)))
+                        .child(SharedString::from(range))
+                        .child(div().text_color(colour::TEXT_SECONDARY).child("\u{25be}")),
+                )
+                .children(menu.map(|menu| {
+                    gpui::deferred(
+                        div().absolute().top(px(layout::TIMELINE_MENU_BELOW + text::BODY)).left(px(-10.0)).child(menu),
+                    )
+                    .with_priority(2)
+                })),
+        )
+        .child(
+            div()
+                .debug_selector(|| "timeline-count".into())
+                .text_color(colour::TEXT_SECONDARY)
+                .child(SharedString::from(atelier_core::words::count(count, "task"))),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -1751,6 +1817,64 @@ mod tests {
         assert!(bounds(cx, "crash-notice").is_none(), "said once");
         assert_eq!(atelier_core::crashes::unseen(&crashes.0), None, "not said at the next launch");
         assert!(report.exists(), "kept, to read");
+    }
+
+    #[gpui::test]
+    fn the_done_timeline_s_range_menu_widens_and_narrows_what_it_shows(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", "columns: [todo, done]\n"),
+            ("boards/b/recent.md", "---\nstatus: done\n---\n# Recent\n"),
+            ("boards/b/old.md", "---\nstatus: done\n---\n# Old\n"),
+        ]);
+        let days_ago = |days: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+        for (file, at) in [("recent", days_ago(1)), ("old", days_ago(40))] {
+            let path = vault.0.join(format!("boards/b/{file}.md"));
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+        }
+        atelier_core::windows::save(&vault.0, &[Location::Done("b".into())]).unwrap();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let cx = open(cx, &vault);
+        let workspace = shown_workspace(cx);
+        let shown = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| {
+                w.timeline().map(|t| t.read(cx).rows_shown().into_iter().map(|(task, _)| task).collect::<Vec<_>>())
+            })
+        };
+        assert!(
+            (0..300).any(|_| {
+                redraw(cx);
+                shown(cx) == Some(vec![TaskId::parse("recent").unwrap()])
+            }),
+            "the last 28 days: {:?}",
+            shown(cx)
+        );
+        let click = |cx: &mut VisualTestContext, selector: &'static str| {
+            let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector}")).center();
+            cx.simulate_click(at, gpui::Modifiers::default());
+            redraw(cx);
+        };
+        click(cx, "range-button");
+        assert!(cx.debug_bounds("range-menu").is_some());
+        click(cx, "range-4");
+        assert_eq!(shown(cx), Some(vec![TaskId::parse("recent").unwrap(), TaskId::parse("old").unwrap()]), "all time");
+        assert!(cx.debug_bounds("range-menu").is_none(), "chosen: closed");
+        // A custom range: typed, ↵.
+        click(cx, "range-button");
+        let field = workspace.read_with(cx, |w, _| w.timeline().cloned()).unwrap();
+        let to = (crate::timeline::tests_support::date_days_ago(30), crate::timeline::tests_support::date_days_ago(50));
+        field.update_in(cx, |view, window, cx| view.type_custom(&to.1, &to.0, window, cx));
+        cx.simulate_keystrokes("enter");
+        redraw(cx);
+        assert_eq!(shown(cx), Some(vec![TaskId::parse("old").unwrap()]), "from 50 days ago to 30");
+        click(cx, "range-button");
+        field.update_in(cx, |view, window, cx| view.type_custom("31 feb 2026", "1 mar 2026", window, cx));
+        cx.simulate_keystrokes("enter");
+        redraw(cx);
+        assert!(cx.debug_bounds("range-refused").is_some(), "a day that is not, said");
     }
 
     #[gpui::test]
