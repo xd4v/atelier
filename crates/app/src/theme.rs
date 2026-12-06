@@ -204,6 +204,8 @@ pub mod layout {
     pub const NEW_MENU_WIDTH: f32 = 200.0;
     pub const NEW_MENU_BELOW: f32 = 6.0;
     pub const NEW_MENU_LEFT: f32 = -S4;
+    /// An assignee's circle at a card's top right (`atelier-board-calm`).
+    pub const AVATAR: f32 = 18.0;
     /// Find's bar (`atelier-find`): from the pane body's top right, the gap between its parts,
     /// its padding (top and right, left), its corners, its field's width and its icons.
     pub const FIND_TOP: f32 = S8;

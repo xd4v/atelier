@@ -3,6 +3,7 @@
 mod add_vault;
 mod agents_model;
 mod assets;
+mod avatars;
 mod board;
 mod check_pane;
 mod chrome;

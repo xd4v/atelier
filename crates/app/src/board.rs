@@ -21,6 +21,7 @@ use gpui::{
 };
 use gpui_base::input::{Input, InputEvent, InputState};
 
+use crate::avatars::Avatar;
 use crate::dot::{DotState, dot};
 use crate::keymap::{self, Command};
 use crate::menu;
@@ -770,7 +771,8 @@ impl Render for BoardView {
                         let is_selected = selected.as_ref() == Some(&row_view.id);
                         let hovered = hovered.as_ref() == Some(&row_view.id);
                         let shown = Shown { veiled, selected: is_selected, hovered, quiet, width };
-                        row(row_view, index, shown, heights.clone(), this.clone(), cx.reduce_motion())
+                        let avatar = crate::avatars::avatar(row_view.assignee.as_deref(), cx);
+                        row(row_view, index, shown, avatar, heights.clone(), this.clone(), cx.reduce_motion())
                     })
                     // Wider than its column by the selected row's ring, which a list clips.
                     .mx(px(-(layout::ROW_SELECTED_OUTSET + layout::HAIRLINE)))
@@ -940,7 +942,12 @@ impl Render for DragPreview {
             .font_family(text::FAMILY)
             .text_size(px(text::META))
             .line_height(relative(text::LINE_HEIGHT))
-            .child(row_body(&self.row, Face { active: true, quiet: false }, cx.reduce_motion()))
+            .child(row_body(
+                &self.row,
+                Face { active: true, quiet: false },
+                crate::avatars::avatar(self.row.assignee.as_deref(), cx),
+                cx.reduce_motion(),
+            ))
     }
 }
 
@@ -1054,6 +1061,7 @@ fn row(
     row: &RowView,
     column: usize,
     shown: Shown,
+    avatar: Option<Avatar>,
     heights: Rc<RefCell<HashMap<TaskId, f32>>>,
     board: WeakEntity<BoardView>,
     reduce_motion: bool,
@@ -1159,6 +1167,7 @@ fn row(
         .child(div().mx(px(layout::ROW_SELECTED_OUTSET + layout::HAIRLINE)).child(row_body(
             row,
             Face { active: hovered || selected, quiet },
+            avatar,
             reduce_motion,
         )))
         .child(
@@ -1191,7 +1200,32 @@ fn row(
 
 /// What a row shows: its dot, title and assignee, then the meta line, over a hairline.
 /// With `reduce_motion` (macOS's setting), a working task's dot holds still.
-fn row_body(row: &RowView, face: Face, reduce_motion: bool) -> impl IntoElement {
+/// An assignee's circle at a card's top right: their picture, or their initial in the quiet tone.
+fn avatar_circle(avatar: Avatar, id: &str) -> AnyElement {
+    let circle = div().flex_none().self_start().size(px(layout::AVATAR)).rounded_full().bg(colour::HAIRLINE);
+    match avatar {
+        Avatar::Picture(image) => {
+            let selector = format!("row-avatar-picture-{id}");
+            circle
+                .debug_selector(move || selector)
+                .child(gpui::img(image).size_full().rounded_full())
+                .into_any_element()
+        }
+        Avatar::Initial(initial) => {
+            let selector = format!("row-avatar-initial-{id}");
+            circle
+                .debug_selector(move || selector)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(colour::TEXT_SECONDARY)
+                .child(SharedString::from(initial.to_string()))
+                .into_any_element()
+        }
+    }
+}
+
+fn row_body(row: &RowView, face: Face, avatar: Option<Avatar>, reduce_motion: bool) -> impl IntoElement {
     let id = row.id.to_string();
     let state = DotState::from(row.state);
     let quiet = face.quiet || row.state == RowState::Done;
@@ -1264,7 +1298,8 @@ fn row_body(row: &RowView, face: Face, reduce_motion: bool) -> impl IntoElement 
                         .font_weight(if face.quiet { text::REGULAR } else { text::SEMIBOLD })
                         .text_color(title_colour)
                         .child(SharedString::from(row.title.clone())),
-                ),
+                )
+                .children(avatar.map(|avatar| avatar_circle(avatar, &id))),
         )
         .children(meta)
 }
@@ -1343,6 +1378,46 @@ mod tests {
             let inside = drawn.origin.y >= shown.origin.y && drawn.bottom() <= shown.bottom();
             assert!(inside, "{button}: its hover whole, {drawn:?} in {shown:?}");
         }
+    }
+
+    #[gpui::test]
+    fn a_card_shows_its_assignee_s_picture_at_its_top_right_and_an_initial_without_one(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/b/mine.md", "---\nstatus: todo\nassignee: xd4v\n---\n# Mine\n"),
+            ("boards/b/hers.md", "---\nstatus: todo\nassignee: Marie Curie\n---\n# Hers\n"),
+            ("boards/b/nobody.md", "---\nstatus: todo\n---\n# Nobody\n"),
+        ]);
+        let support = TempDir::new();
+        // A 40 x 20 PNG, as GitHub would send one; no network in a test.
+        let png = atelier_terminal::graphics::base64(
+            b"iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAYAAAD/Rn+7AAAAM0lEQVR4nO3OMQ0AAAjAMOQgEYm4AhVkHDv6N7pyPgs6YNAgHTBokA4YNEgHDBqkAwavLRbbgkpofaoYAAAAAElFTkSuQmCC",
+        )
+        .unwrap();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heard = asked.clone();
+        let fetch: crate::avatars::Fetch = std::sync::Arc::new(move |url: &str, to: &std::path::Path| {
+            heard.lock().unwrap().push(url.to_string());
+            std::fs::write(to, &png).map_err(|e| e.to_string())
+        });
+        cx.update(|cx| crate::avatars::set_source(crate::avatars::Source { support: support.0.clone(), fetch }, cx));
+        let (_view, cx) = board(cx, &vault, 1000.);
+        assert!(cx.debug_bounds("row-avatar-initial-hers").is_some(), "not a username: her initial");
+        assert!(
+            cx.debug_bounds("row-avatar-initial-nobody").is_none()
+                && cx.debug_bounds("row-avatar-picture-nobody").is_none()
+        );
+        let shown = (0..300).any(|_| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.debug_bounds("row-avatar-picture-mine").is_some()
+        });
+        assert!(shown, "xd4v's picture, once loaded");
+        let (avatar, title) = (bounds(cx, "row-avatar-picture-mine"), bounds(cx, "row-title-mine"));
+        assert!(avatar.left() >= title.right(), "at the right of its title: {avatar:?} {title:?}");
+        assert!(avatar.top() <= title.top() + gpui::px(2.), "at its top: {avatar:?} {title:?}");
+        assert_eq!(avatar.size.width, gpui::px(layout::AVATAR));
+        assert_eq!(*asked.lock().unwrap(), ["https://github.com/xd4v.png?size=64"], "fetched once");
     }
 
     #[gpui::test]
