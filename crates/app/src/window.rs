@@ -445,7 +445,9 @@ fn agents_line(workspace: &Entity<Workspace>, cx: &App) -> Option<gpui::AnyEleme
     let agents = workspace.read(cx).model().read(cx).agents().clone();
     let (working, waiting) = agents_said(&agents, cx);
     if working.is_none() && waiting.is_none() {
-        return None;
+        // No agent connected, and none heard from: said, with the way to connect one.
+        let heard = agents.read(cx).agents().each().next().is_some();
+        return (crate::settings_view::connected(cx) == Some(false) && !heard).then(no_agents);
     }
     let reduce_motion = cx.reduce_motion();
     let part = |text: String, state: DotState, id: &'static str| {
@@ -474,6 +476,28 @@ fn agents_line(workspace: &Entity<Workspace>, cx: &App) -> Option<gpui::AnyEleme
         line = line.child(part);
     }
     Some(line.into_any_element())
+}
+
+/// `no agents connected · connect` (`atelier-empty-first-run`): connect opens Settings, on Agents.
+fn no_agents() -> gpui::AnyElement {
+    let connect = div()
+        .id("agents-connect")
+        .debug_selector(|| "agents-connect".into())
+        .cursor_pointer()
+        .text_color(colour::YOU)
+        .hover(|style| style.text_color(colour::YOU_HOVER))
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::settings_view::OpenSettings), cx))
+        .child("connect");
+    div()
+        .debug_selector(|| "agents-none".into())
+        .flex()
+        .items_center()
+        .gap(px(layout::STATUS_BAR_GAP))
+        .text_color(colour::TEXT_SECONDARY)
+        .child("no agents connected")
+        .child(div().text_color(colour::QUIET).child("\u{b7}"))
+        .child(connect)
+        .into_any_element()
 }
 
 /// A task's repos not on this Mac, each with what to do (link a folder, clone), and those being
@@ -1665,6 +1689,33 @@ mod tests {
         // Waited a second, and answered by the app at its deadline: the agent's turn comes back.
         let waited = ask(Request::WaitForExit { task: two(), pane, seconds: 1 });
         assert!(matches!(&waited, Ok(Reply::Said { text }) if text.starts_with("still running")), "{waited:?}");
+    }
+
+    #[gpui::test]
+    fn no_agent_connected_is_said_with_the_way_to_connect_until_one_is(cx: &mut TestAppContext) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let vault = TempDir::vault(FILES);
+        let opened = std::sync::Arc::new(AtomicBool::new(false));
+        let heard = opened.clone();
+        cx.update(|cx| {
+            cx.on_action(move |_: &crate::settings_view::OpenSettings, _| heard.store(true, Ordering::SeqCst));
+        });
+        let cx = open(cx, &vault);
+        assert!(bounds(cx, "agents-none").is_none(), "not known yet: nothing said");
+        cx.update(|_, cx| crate::settings_view::know_connected(false, cx));
+        redraw(cx);
+        assert!(bounds(cx, "agents-none").is_some(), "none connected: said");
+        let connect = bounds(cx, "agents-connect").expect("connect").center();
+        cx.simulate_click(connect, Modifiers::default());
+        redraw(cx);
+        assert!(opened.load(Ordering::SeqCst), "connect: Settings");
+        // An agent reporting is one connected: its counts instead.
+        let agents = vault_agents(cx);
+        report(&agents, cx, "one", 0, atelier_core::agents::Report::Working);
+        assert!(bounds(cx, "agents-none").is_none() && bounds(cx, "agents-working").is_some());
+        cx.update(|_, cx| crate::settings_view::know_connected(true, cx));
+        redraw(cx);
+        assert!(bounds(cx, "agents-none").is_none());
     }
 
     #[gpui::test]

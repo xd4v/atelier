@@ -71,6 +71,39 @@ pub fn open(cx: &mut App) {
     }
 }
 
+/// Whether any agent is connected on this Mac, once checked (`connect::any_connected`): the status
+/// bar says `no agents connected` while none is. Unknown until checked, which says nothing.
+struct Connected(bool);
+
+impl gpui::Global for Connected {}
+
+/// Whether any agent is connected, if known.
+pub fn connected(cx: &App) -> Option<bool> {
+    cx.try_global::<Connected>().map(|connected| connected.0)
+}
+
+/// What is known now of agents connected.
+pub fn know_connected(connected: bool, cx: &mut App) {
+    if self::connected(cx) != Some(connected) {
+        cx.set_global(Connected(connected));
+        cx.refresh_windows();
+    }
+}
+
+/// Finds out whether any agent is connected, off the UI thread: at launch, with your home folder
+/// and the `atl` beside this app.
+pub fn check_connected(cx: &mut App) {
+    let Some(home) = std::env::home_dir() else { return };
+    let here = std::env::current_exe().ok().and_then(|app| app.parent().map(std::path::Path::to_path_buf));
+    let atl = here.unwrap_or_default().join("atl");
+    let checking = cx.background_executor().spawn(async move { connect::any_connected(&home, &atl) });
+    cx.spawn(async move |cx| {
+        let connected = checking.await;
+        cx.update(|cx| know_connected(connected, cx));
+    })
+    .detach();
+}
+
 /// Where connecting reads and writes: your home folder (its agents' config folders), Atelier's
 /// `atl` (what the hooks run), and where backups are kept.
 #[derive(Clone)]
@@ -231,6 +264,9 @@ impl SettingsView {
                 if let Some(row) = view.rows.get_mut(index) {
                     (row.state, row.error, row.busy) = (state, error, false);
                 }
+                // Connected or not, the status bar says so from now.
+                let any = view.rows.iter().any(|row| matches!(row.state, Ok(Hooked::Yes | Hooked::Stale)));
+                know_connected(any, cx);
                 cx.notify();
             });
         })

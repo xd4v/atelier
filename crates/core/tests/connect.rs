@@ -36,6 +36,16 @@ fn backups(dir: &TempDir) -> PathBuf {
 }
 
 #[test]
+fn an_agent_is_connected_once_any_profile_has_its_hooks() {
+    let dir = TempDir::new();
+    assert!(!connect::any_connected(&dir.0, atl()), "no agent at all");
+    let profile = claude(&dir, Some("{}"));
+    assert!(!connect::any_connected(&dir.0, atl()), "an agent, not connected");
+    profile.connect(atl(), &backups(&dir)).unwrap();
+    assert!(connect::any_connected(&dir.0, atl()));
+}
+
+#[test]
 fn connecting_and_disconnecting_gives_back_the_very_bytes() {
     for name in ["claude-like-yours.json", "claude-with-hooks.json", "claude-odd.json"] {
         let dir = TempDir::new();

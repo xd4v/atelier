@@ -860,6 +860,12 @@ impl Record {
     }
 }
 
+/// Whether any agent's profile in `home` has Atelier's hooks (current or from before: either
+/// reports): what the status bar's `no agents connected` waits on. Reads their files.
+pub fn any_connected(home: &Path, atl: &Path) -> bool {
+    profiles(home).iter().any(|profile| matches!(profile.state(atl), Ok(Hooked::Yes | Hooked::Stale)))
+}
+
 /// The agents' config folders in a home folder: the default of each, then its other profiles
 /// (`~/.claude-personal`), folders only.
 pub fn profiles(home: &Path) -> Vec<Profile> {

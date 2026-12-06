@@ -268,6 +268,8 @@ fn main() {
                     let chrome = cx.new(|cx| window::board_window(vault, note, window, cx));
                     // The others behind it, read off the UI thread.
                     vaults::open_others(cx);
+                    // Whether any agent is connected: the status bar says so while none is.
+                    settings_view::check_connected(cx);
                     chrome
                 }
                 None => cx.new(|cx| {
