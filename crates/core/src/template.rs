@@ -7,9 +7,9 @@ use std::path::Path;
 /// Where a vault keeps its template: beside `boards/`, shared with the vault.
 pub const FILE: &str = "template.md";
 
-/// The template when a vault has none: the spec, then the agent's summary of the work, then what
-/// it asks you.
-pub const DEFAULT: &str = "# {title}\n\n## Spec\n{spec}\n\n## Implementation\n<!-- the agent's summary of the work, rewritten when it moves the task to review -->\n\n## Open questions\n";
+/// The template when a vault has none: the spec, then the agent's summary of the work (and, asked
+/// of it, the task to in-progress when it starts), then what it asks you.
+pub const DEFAULT: &str = "# {title}\n\n## Spec\n{spec}\n\n## Implementation\n<!-- the agent moves the task to in-progress when it starts the work; its summary of the work goes here, rewritten when it moves the task to review -->\n\n## Open questions\n";
 
 /// The body of a new task from `template`: `{title}` and `{spec}` as given. One without
 /// `{title}` gets the title as its heading first; one without `{spec}`, the spec under it.
@@ -63,7 +63,7 @@ mod tests {
     fn the_default_is_the_spec_then_the_agent_s_summary_then_its_questions() {
         assert_eq!(
             body(DEFAULT, "Undo moves", "Moves undo.\n\n"),
-            "# Undo moves\n\n## Spec\nMoves undo.\n\n## Implementation\n<!-- the agent's summary of the work, rewritten when it moves the task to review -->\n\n## Open questions\n"
+            "# Undo moves\n\n## Spec\nMoves undo.\n\n## Implementation\n<!-- the agent moves the task to in-progress when it starts the work; its summary of the work goes here, rewritten when it moves the task to review -->\n\n## Open questions\n"
         );
         assert!(body(DEFAULT, "Undo moves", "").contains("## Spec\n\n## Implementation"), "no spec, the section stays");
         assert_eq!(spec_heading(DEFAULT).as_deref(), Some("Spec"));

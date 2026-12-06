@@ -389,7 +389,7 @@ fn a_task_s_path_and_one_of_its_sections_for_its_agent_and_its_hooks() {
     vault.ok(&["task", "new", "Undo", "--board", "core", "--id", "undo", "--spec", "Moves can be undone."]);
     let path = vault.0.join("boards/core/undo.md");
     let written = fs::read_to_string(&path).unwrap().replace(
-        "<!-- the agent's summary of the work, rewritten when it moves the task to review -->",
+        "<!-- the agent moves the task to in-progress when it starts the work; its summary of the work goes here, rewritten when it moves the task to review -->",
         "Moves undo with ⌘Z.\n\nRead in this order:\n1. `src/undo.rs`",
     );
     fs::write(&path, written).unwrap();
