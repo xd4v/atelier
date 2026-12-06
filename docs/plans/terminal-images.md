@@ -43,27 +43,27 @@ positions in sync with alacritty's grid is where terminals usually go wrong, and
 even read the cursor: alacritty holds the grid's lock across its reads.
 
 So the command is replaced, in the stream alacritty parses, by bytes that write **placeholder
-cells**: an image `c` wide and `r` tall becomes `c x r` cells of one private-use character,
-each cell saying which placement it belongs to and which part of it it is:
+cells**: one private-use character at the start of each of the image's rows (as built; the plan
+first had one in every cell), each saying which placement it holds and which row it starts:
 
 - its foreground colour (24 bits): the placement's number in this pane;
-- its underline colour (24 bits, no underline drawn): its row and column in the image, 12 bits
-  each. alacritty keeps an underline colour on a cell whether or not it is underlined.
+- its underline colour (24 bits, no underline drawn): the image's row. alacritty keeps an
+  underline colour on a cell whether or not it is underlined.
 
-The bytes, made by a pure function from the command and the pane's size:
+The bytes, made by a pure function from the command and the pane's size
+(`graphics::placement_bytes`):
 
 1. `r - 1` line feeds, then `CSI r-1 A`: room below the cursor, the screen scrolling if it must,
-   as kitty does, and the cursor back on its line.
-2. `ESC 7` (save the cursor and the program's text style), autowrap off (`CSI ? 7 l`), so a wide
-   image is cut at the right edge rather than wrapping.
-3. Each row: per cell its two colours (`CSI 38;2;...m CSI 58;2;...m`) and the placeholder; then
-   back `c` columns and down one.
-4. Autowrap back as the program had it (the scanner follows its `CSI ? 7 h/l`), `ESC 8` (cursor
+   as kitty does, and the cursor back on its line. An image taller than the screen gets rows up
+   to the screen's height, so its top stays on screen.
+2. `ESC 7` (save the cursor and the program's text style), autowrap off (`CSI ? 7 l`).
+3. Each row: `ESC 8`, down to it, its two colours and the placeholder.
+4. Autowrap back as the program had it (the filter follows its `CSI ? 7 h/l`), `ESC 8` (cursor
    and style back), then, unless `C=1`, the cursor to the cell after the image's last column on
    its last row, as kitty leaves it.
 
-Since these are often far more bytes than the command, the reader keeps a queue it empties
-before reading the PTY again (bounded: `c` is capped at the pane's columns, `r` at 4 screens).
+About 50 bytes a row: a read rarely gives the emulator more than the PTY gave, and the reader's
+queue, which it empties before reading the PTY again, holds what does not fit.
 
 ### 3. Keep the images (`crates/terminal`)
 
@@ -74,9 +74,10 @@ placed going first. A placement whose image is gone draws nothing.
 
 ### 4. Draw them (`crates/terminal/src/screen.rs`, `crates/app/src/terminal_view.rs`)
 
-- `screen::row` leaves placeholder cells out of its text runs and reports them instead; the
-  frame gathers, per placement shown, where its top-left cell is (from the first of its cells
-  seen, less that cell's row and column), so an image scrolled half off the top still draws.
+- `screen::row_parts` draws placeholder cells as blanks and reports them as tiles, which a
+  frame carries per row; the view finds, per placement shown, where its top-left cell is (the
+  first of its cells seen, less that cell's row: `terminal_images::anchors`), so an image
+  scrolled half off the top still draws.
 - The app decodes each image once, off the UI thread (`gpui::Image::from_bytes(Png, ..)
   .to_image_data`), into a per-pane cache bounded by decoded size (64 MB), and paints it with
   `window.paint_image` over its `c x r` cells, clipped to the pane. Until it is decoded the cells
