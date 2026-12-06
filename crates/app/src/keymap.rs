@@ -115,6 +115,7 @@ pub enum Command {
     SyncNow,
     /// The board's done timeline (`atelier-done-timeline`), from the command palette.
     DoneTimeline,
+    EditReposFile,
     ShowTaskFile,
     TogglePreview,
     PaletteUp,
@@ -573,7 +574,8 @@ pub fn scopes_where(contexts: &[gpui::KeyContext]) -> Vec<Scope> {
 }
 
 /// Commands with no key yet, run by name (⇧⌘P), and where they are offered.
-pub const KEYLESS: &[(Command, Scope)] = &[(Command::SyncNow, Scope::App), (Command::DoneTimeline, Scope::App)];
+pub const KEYLESS: &[(Command, Scope)] =
+    &[(Command::SyncNow, Scope::App), (Command::DoneTimeline, Scope::App), (Command::EditReposFile, Scope::App)];
 
 impl Command {
     /// Its name in the command palette (⇧⌘P); `None` for what is not run by name: a form's or the
@@ -620,6 +622,7 @@ impl Command {
             Settings => "Settings",
             SyncNow => "Sync now",
             DoneTimeline => "Done timeline",
+            EditReposFile => "Edit repos.yml",
             ShowTaskFile => "Show task file",
             ShowDiff => "Diff",
             TogglePreview => "Edit or preview",

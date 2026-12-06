@@ -118,4 +118,6 @@ need nothing.
 
 - Copying instead of linking: a line you can write yourself (`cp`), never a default.
 - Cleaning up copies when a task is done: a column hook's job, as today.
-- A Settings page for `repos.yml`: it is a file, edited like `board.yml`.
+- A Settings page for `repos.yml`: it is a file, edited like `board.yml`. **Edit repos.yml** in the
+  command palette opens it in Atelier's own editor (David, 6 December 2026), made first when it is
+  not there, its comments saying how a setup is written.

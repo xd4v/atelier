@@ -43,6 +43,7 @@ actions!(
         ShowCommands,
         SearchVault,
         DoneTimeline,
+        EditReposFile,
         SwitchVault1,
         SwitchVault2,
         SwitchVault3,
@@ -132,6 +133,8 @@ pub struct Workspace {
     /// Boards' `board.yml`, each in Atelier's editor once opened (Edit board.yml…): kept while you
     /// are elsewhere, with what you have not saved.
     board_files: HashMap<String, Entity<ReaderView>>,
+    /// The vault's `repos.yml`, while it is open in the window (Edit repos.yml).
+    repos_file: Option<Entity<ReaderView>>,
     /// The done timeline, once shown (`atelier-done-timeline`): one, following the board.
     timeline: Option<(Entity<crate::timeline::TimelineView>, Subscription)>,
     focus: FocusHandle,
@@ -176,10 +179,16 @@ impl Workspace {
             Some(Location::Done(board)) if vault.board(&board).is_some() => {
                 (Location::Done(board.clone()), Some(board))
             }
+            Some(Location::ReposFile(board)) if vault.board(&board).is_some() => {
+                (Location::ReposFile(board.clone()), Some(board))
+            }
             _ => (first(), None),
         };
         let shown = match &place {
-            Location::Board(board) | Location::BoardFile(board) | Location::Done(board) => Some(board.clone()),
+            Location::Board(board)
+            | Location::BoardFile(board)
+            | Location::Done(board)
+            | Location::ReposFile(board) => Some(board.clone()),
             Location::Space(_) => behind.clone(),
         };
         let board = cx.new(|cx| {
@@ -244,6 +253,7 @@ impl Workspace {
             remove_vault: None,
             recent: Vec::new(),
             board_files: HashMap::new(),
+            repos_file: None,
             timeline: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -385,7 +395,7 @@ impl Workspace {
                 let here = match self.current() {
                     Location::Board(_) => Some(Scope::Board),
                     Location::Space(_) => Some(Scope::Space),
-                    Location::BoardFile(_) | Location::Done(_) => None,
+                    Location::BoardFile(_) | Location::Done(_) | Location::ReposFile(_) => None,
                 };
                 if let Some(here) = here.filter(|here| !scopes.contains(here)) {
                     scopes.insert(scopes.len() - 1, here);
@@ -1292,7 +1302,10 @@ impl Workspace {
     /// The command Done timeline: the done timeline of the board shown, or of the task's.
     fn open_timeline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let board = match self.current() {
-            Location::Board(board) | Location::BoardFile(board) | Location::Done(board) => Some(board.clone()),
+            Location::Board(board)
+            | Location::BoardFile(board)
+            | Location::Done(board)
+            | Location::ReposFile(board) => Some(board.clone()),
             Location::Space(task) => self.model.read(cx).vault().board_of(task).map(String::from),
         };
         if let Some(board) = board {
@@ -1342,7 +1355,10 @@ impl Workspace {
         }
         let vault = self.model.read(cx).vault();
         let exists = |place: &Location| match place {
-            Location::Board(board) | Location::BoardFile(board) | Location::Done(board) => vault.board(board).is_some(),
+            Location::Board(board)
+            | Location::BoardFile(board)
+            | Location::Done(board)
+            | Location::ReposFile(board) => vault.board(board).is_some(),
             Location::Space(task) => vault.find(task).is_ok(),
         };
         let moved = if forward { self.history.forward(exists).is_some() } else { self.history.back(exists).is_some() };
@@ -1584,6 +1600,36 @@ impl Workspace {
         .detach();
     }
 
+    /// Edit repos.yml, from the command palette: the vault's `repos.yml` in the window, in
+    /// Atelier's own editor, the board shown behind it; made first (off the UI thread) when it is
+    /// not there, saying how a setup is written. One that cannot be made is said.
+    fn edit_repos_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(board) = self.board.read(cx).board().map(String::from) else { return };
+        let root = self.model.read(cx).root().to_path_buf();
+        let making = cx.background_executor().spawn(async move { atelier_core::repos_file::file_to_edit(&root) });
+        cx.spawn_in(window, async move |this, cx| {
+            let made = making.await;
+            let _ = this.update_in(cx, |workspace, window, cx| match made {
+                Ok(_) => workspace.go(Location::ReposFile(board), window, cx),
+                Err(why) => {
+                    workspace.note = Some(Note::Done { said: "repos.yml not opened".into(), failed: Some(why) });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// ⌘W on the vault's `repos.yml`, saved or let go: closed, and back where you came from.
+    fn close_repos_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Location::ReposFile(board) = self.current().clone() else { return };
+        self.repos_file = None;
+        self.step(false, window, cx);
+        if self.current() == &Location::ReposFile(board.clone()) {
+            self.go(Location::Board(board), window, cx);
+        }
+    }
+
     /// ⌘W on a board's file, saved or let go: closed, and back where you came from, as ⌘[ goes
     /// (so ⌘] opens it again); its board when nothing is behind it.
     fn close_board_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1664,6 +1710,15 @@ impl Workspace {
                 };
                 timeline.update(cx, |timeline, cx| timeline.show_board(&board, cx));
                 window.focus(&timeline.focus_handle(cx), cx);
+            }
+            Location::ReposFile(board) => {
+                self.board.update(cx, |view, cx| view.open(&board, cx));
+                let path = self.model.read(cx).root().join(atelier_core::repos_file::FILE);
+                let name = atelier_core::repos_file::FILE;
+                let reader = self
+                    .repos_file
+                    .get_or_insert_with(|| cx.new(|cx| ReaderView::new(path, name.into(), None, None, window, cx)));
+                window.focus(&reader.focus_handle(cx), cx);
             }
             Location::BoardFile(board) => {
                 self.board.update(cx, |view, cx| view.open(&board, cx));
@@ -1925,6 +1980,22 @@ impl Render for Workspace {
                     .child(reader.clone())
                     .into_any_element()
             }),
+            Location::ReposFile(_) => self.repos_file.clone().map(|reader| {
+                let (saving, closing) = (reader.clone(), reader.clone());
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .key_context("Space")
+                    .on_action(move |_: &Save, _, cx| saving.update(cx, |reader, cx| reader.save(cx)))
+                    .on_action(cx.listener(move |workspace, _: &CloseTab, window, cx| {
+                        if closing.update(cx, |reader, cx| reader.ask_to_close(cx)) {
+                            workspace.close_repos_file(window, cx);
+                        }
+                    }))
+                    .child(reader)
+                    .into_any_element()
+            }),
             Location::Board(_) => None,
         };
         // A space and a task's changes run edge to edge, with their own padding; the board has the
@@ -1961,6 +2032,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &ShowCommands, window, cx| w.open_palette(Mode::Commands, window, cx)))
             .on_action(cx.listener(|w, _: &SearchVault, window, cx| w.open_palette(Mode::Search, window, cx)))
             .on_action(cx.listener(|w, _: &DoneTimeline, window, cx| w.open_timeline(window, cx)))
+            .on_action(cx.listener(|w, _: &EditReposFile, window, cx| w.edit_repos_file(window, cx)))
             .on_action(cx.listener(|w, _: &GoBack, window, cx| w.step(false, window, cx)))
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
             .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
@@ -3822,6 +3894,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn edit_repos_yml_opens_the_vault_s_file_in_the_window_where_command_s_saves_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.dispatch_action(EditReposFile);
+        let opened = (0..300).any(|_| {
+            settle(cx);
+            here(&workspace, cx) == Location::ReposFile("b".into())
+        });
+        assert!(opened, "the window shows it, the board behind");
+        let file = vault.0.join("repos.yml");
+        let text = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| {
+                let reader = w.repos_file.as_ref()?;
+                reader.read(cx).content().is_some().then(|| reader.read(cx).editor().read(cx).value().to_string())
+            })
+        };
+        let read = (0..300).any(|_| {
+            settle(cx);
+            text(cx).is_some_and(|text| text.starts_with("# How each repo") && file.exists())
+        });
+        assert!(read, "made, saying how a setup is written, read into Atelier's editor");
+        cx.simulate_input("github.com/me/b:\n");
+        cx.simulate_keystrokes("cmd-s");
+        let saved = (0..300).any(|_| {
+            settle(cx);
+            std::fs::read_to_string(&file).is_ok_and(|text| text.starts_with("github.com/me/b:\n# How"))
+        });
+        assert!(saved, "saved");
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()), "⌘W: back to the board");
+    }
+
+    #[gpui::test]
     fn edit_board_yml_opens_it_in_the_window_where_command_s_saves_it(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
@@ -3874,6 +3980,26 @@ mod tests {
         assert_eq!(here(&workspace, cx), Location::Board("b".into()), "the second closes it");
         let file = std::fs::read_to_string(vault.0.join("boards/b/board.yml")).unwrap();
         assert!(!file.contains("not yet"), "without them");
+    }
+
+    #[gpui::test]
+    fn a_window_left_on_repos_yml_opens_there_its_board_behind(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        std::fs::write(vault.0.join("repos.yml"), "github.com/me/b:\n").unwrap();
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::ReposFile("b".into())));
+        assert_eq!(here(&workspace, cx), Location::ReposFile("b".into()));
+        let read = (0..300).any(|_| {
+            settle(cx);
+            workspace.read_with(cx, |w, cx| {
+                w.repos_file
+                    .as_ref()
+                    .is_some_and(|reader| reader.read(cx).editor().read(cx).value() == "github.com/me/b:\n")
+            })
+        });
+        assert!(read);
+        cx.simulate_keystrokes("cmd-[");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()));
     }
 
     #[gpui::test]

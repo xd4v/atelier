@@ -162,7 +162,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     let status: Slot = Box::new(move |_, cx| {
         let space = match workspace.read(cx).current() {
             Location::Space(task) => workspace.read(cx).space(task).cloned(),
-            Location::Board(_) | Location::BoardFile(_) | Location::Done(_) => None,
+            Location::Board(_) | Location::BoardFile(_) | Location::Done(_) | Location::ReposFile(_) => None,
         };
         let vault = model.read(cx);
         let here = workspace.read(cx).current().task().cloned();
@@ -618,6 +618,10 @@ fn breadcrumb(
                 .into_any_element()
         }
         Location::Done(_) => timeline_crumb(workspace, &board, cx),
+        // The vault's, not the board's: its name alone.
+        Location::ReposFile(_) => {
+            div().debug_selector(|| "crumb-repos-file".into()).child(atelier_core::repos_file::FILE).into_any_element()
+        }
         Location::Space(_) | Location::BoardFile(_) => {
             // A task's title, or the board's file.
             let title = match here.task() {
@@ -1166,6 +1170,20 @@ mod tests {
         });
         assert!(shown, "alpha / board.yml");
         assert!(bounds(cx, "crumb-alpha").is_some(), "its board, a way back");
+    }
+
+    #[gpui::test]
+    fn the_vault_s_repos_yml_says_its_name_alone_in_the_breadcrumb(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let cx = open(cx, &vault);
+        cx.dispatch_action(crate::workspace::EditReposFile);
+        let shown = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            bounds(cx, "crumb-repos-file").is_some()
+        });
+        assert!(shown, "repos.yml");
+        assert!(bounds(cx, "crumb-alpha").is_none(), "the vault's, not the board's");
     }
 
     #[gpui::test]

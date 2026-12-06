@@ -22,6 +22,9 @@ pub enum Location {
     BoardFile(String),
     /// A board's done timeline (`atelier-done-timeline`).
     Done(String),
+    /// The vault's `repos.yml`, edited in Atelier's own editor (Edit repos.yml), opened from the
+    /// board named, which stays behind it.
+    ReposFile(String),
 }
 
 impl Location {
@@ -33,7 +36,7 @@ impl Location {
     /// The task a space is of.
     pub fn task(&self) -> Option<&TaskId> {
         match self {
-            Location::Board(_) | Location::BoardFile(_) | Location::Done(_) => None,
+            Location::Board(_) | Location::BoardFile(_) | Location::Done(_) | Location::ReposFile(_) => None,
             Location::Space(task) => Some(task),
         }
     }
@@ -46,6 +49,7 @@ pub fn to_json(windows: &[Location]) -> Json {
         Location::Space(task) => Json::object([("space", Json::str(task.as_str()))]),
         Location::BoardFile(name) => Json::object([("board_file", Json::str(name))]),
         Location::Done(name) => Json::object([("done", Json::str(name))]),
+        Location::ReposFile(name) => Json::object([("repos_file", Json::str(name))]),
     };
     Json::object([("schema", Json::Int(SCHEMA)), ("windows", Json::Array(windows.iter().map(entry).collect()))])
 }
@@ -70,6 +74,9 @@ pub fn from_json(json: &Json) -> Result<Vec<Location>, StateFileError> {
         }
         if let Some(name) = board("done") {
             return Some(Location::Done(name));
+        }
+        if let Some(name) = board("repos_file") {
+            return Some(Location::ReposFile(name));
         }
         let task = |key: &str| entry.get(key).and_then(Json::as_str).and_then(|id| TaskId::parse(id).ok());
         // A sign-off or a task's changes, from before they were none (revamp items 3 and 5): its
@@ -108,6 +115,7 @@ mod tests {
             Location::Board("atelier".into()),
             Location::BoardFile("atelier".into()),
             Location::Done("atelier".into()),
+            Location::ReposFile("atelier".into()),
         ]
     }
 
@@ -126,7 +134,7 @@ mod tests {
         let text = to_json(&sample()).to_string();
         assert_eq!(
             text,
-            r#"{"schema":1,"windows":[{"space":"fix-auth"},{"board":"atelier"},{"board_file":"atelier"},{"done":"atelier"}]}"#
+            r#"{"schema":1,"windows":[{"space":"fix-auth"},{"board":"atelier"},{"board_file":"atelier"},{"done":"atelier"},{"repos_file":"atelier"}]}"#
         );
         assert_eq!(from_json(&Json::parse(&text).unwrap()).unwrap(), sample());
     }

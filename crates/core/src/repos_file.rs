@@ -80,6 +80,27 @@ fn raw_at(root: &std::path::Path) -> Result<String, String> {
     }
 }
 
+/// The vault at `root`'s `repos.yml`, to be edited by hand: made when it is not there, saying how
+/// a repo's setup is written, so the file opened never leaves you guessing. Disk: off the UI thread.
+pub fn file_to_edit(root: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let path = root.join(FILE);
+    match crate::fs::write_new(&path, HOW.as_bytes()) {
+        // There already, or written meanwhile: that one is edited.
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(format!("cannot make {FILE}: {e}")),
+        _ => Ok(path),
+    }
+}
+
+/// What a new `repos.yml` says: how a repo's setup is written.
+const HOW: &str = "# How each repo's copy is set up when a task makes one: its commands run in the copy, in order,
+# before your eyes. $MAIN_CHECKOUT is your own checkout of the repo on this Mac.
+#
+# github.com/org/api:
+#   setup:
+#     - ln -sf \"$MAIN_CHECKOUT/.env\" .env
+#     - npm install
+";
+
 /// `raw` listing `repo`: a bare entry (`github.com/me/b:`) appended when the file does not name
 /// it yet, however it is written there; unchanged otherwise. What the ⌘N sheet writes for the repo
 /// you pick, so the file fills itself.
@@ -298,6 +319,21 @@ mod tests {
         std::fs::write(root.join(FILE), "github.com/me/b: [\n").unwrap();
         assert!(add_repo(&root, "github.com/me/c").is_err(), "a file that does not read is left alone, said");
         assert!(load(&root).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_file_to_edit_is_made_saying_how_a_setup_is_written_and_kept_once_there() {
+        let root = temp("edit");
+        let path = file_to_edit(&root).unwrap();
+        assert_eq!(path, root.join(FILE));
+        let made = std::fs::read_to_string(&path).unwrap();
+        assert!(made.lines().all(|line| line.starts_with('#')), "only words: no repo, nothing to run\n{made}");
+        assert!(made.contains("$MAIN_CHECKOUT"), "how a file is linked\n{made}");
+        assert_eq!(Repos::from_raw(&made).unwrap(), Repos::default(), "it reads");
+        std::fs::write(&path, "github.com/me/b:\n").unwrap();
+        file_to_edit(&root).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "github.com/me/b:\n", "yours, untouched");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
