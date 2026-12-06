@@ -91,6 +91,8 @@ pub struct Workspace {
     moves: HashMap<TaskId, Moving>,
     /// A move a task made while its last was running: next (the latest wins).
     moves_next: HashMap<TaskId, Moving>,
+    /// The id the next move takes (`Moving::id`).
+    move_ids: u64,
     /// The hook asked about, and the task of its move: one at a time, the others wait.
     confirming: Option<(TaskId, Entity<ConfirmHook>, Subscription)>,
     /// Moves a hook stopped, until retried, moved anyway or moved on.
@@ -211,6 +213,7 @@ impl Workspace {
             opening: HashMap::new(),
             moves: HashMap::new(),
             moves_next: HashMap::new(),
+            move_ids: 0,
             confirming: None,
             stopped: HashMap::new(),
             rang: BTreeSet::new(),
@@ -798,10 +801,26 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(current) = self.moves.get(task)
+            && from.is_none()
+        {
+            // Seen in its file, going where the move under way goes: the same move, run once.
+            if current.to == to {
+                return;
+            }
+            // Moved elsewhere by an agent or a file while yours ran: yours is overtaken, never
+            // written over it; this one runs now.
+            if current.from.is_some() {
+                self.overtaken(task, to, window, cx);
+            }
+        }
         let vault = self.model.read(cx).vault();
         let Ok((board, summary)) = vault.find(task) else { return };
         let config = board.config().clone();
+        self.move_ids += 1;
+        let id = self.move_ids;
         let moving = Moving {
+            id,
             board: board.name().to_string(),
             task: task.clone(),
             title: summary.title.clone().unwrap_or_else(|| task.to_string()),
@@ -843,7 +862,7 @@ impl Workspace {
                     workspace.trouble = Some(format!("the hooks you trusted are not read: {why}").into());
                     Default::default()
                 });
-                let Some(moving) = workspace.moves.get_mut(&task) else { return };
+                let Some(moving) = workspace.moves.get_mut(&task).filter(|moving| moving.id == id) else { return };
                 moving.trust = trust;
                 // Its checks, each waiting: a column without hooks leaves the last ones as they were.
                 if !prepared.hooks.is_empty() {
@@ -980,7 +999,7 @@ impl Workspace {
     fn run_hook(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(moving) = self.moves.get(task) else { return };
         let (Some(prepared), Some(hook)) = (moving.prepared.clone(), moving.hook().cloned()) else { return };
-        let (at, count, column) = (moving.at, prepared.hooks.len(), moving.to.clone());
+        let (at, count, column, id) = (moving.at, prepared.hooks.len(), moving.to.clone(), moving.id);
         let said = format!("{task} \u{b7} {} \u{b7} {} of {count}", hook.title(), at + 1);
         self.note = Some(Note::Done { said, failed: None });
         self.change_checks(task, &column, |checks| checks.running(at), cx);
@@ -990,6 +1009,10 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let ran = running.await;
             let _ = this.update_in(cx, |workspace, window, cx| {
+                // Overtaken while it ran: what it says is not the move under way's.
+                if !workspace.moves.get(&task).is_some_and(|moving| moving.id == id) {
+                    return;
+                }
                 let stopped = atelier_core::moving::stopped_by(&hook, ran.clone());
                 // As it ran: what it said, or, back with nothing, why it stopped.
                 let ran = ran.filter(|ran| !ran.is_empty()).or_else(|| stopped.clone().map(|ran| vec![ran]));
@@ -1047,6 +1070,21 @@ impl Workspace {
         self.stopped.insert(task.clone(), Stopped { moving, ran });
         self.show_check(task, window, cx);
         self.next_move(task, window, cx);
+        cx.notify();
+    }
+
+    /// A move made here overtaken by one to `to` an agent or a file made meanwhile: not written,
+    /// its hooks left (one running finishes, said nowhere), its question gone; said.
+    fn overtaken(&mut self, task: &TaskId, to: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(moving) = self.moves.remove(task) else { return };
+        self.moves_next.remove(task);
+        if self.confirming.as_ref().is_some_and(|(asked, _, _)| asked == task) {
+            self.confirming = None;
+            self.show(window, cx);
+        }
+        self.change_checks(task, &moving.to, |checks| checks.stopped(), cx);
+        let said = format!("{task} moved to {to} meanwhile: not to {}", moving.to);
+        self.note = Some(Note::Done { said, failed: None });
         cx.notify();
     }
 
@@ -2684,6 +2722,81 @@ mod tests {
         cx.simulate_keystrokes("cmd-enter");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         assert!(confirm_has_keys(cx), "your move");
+    }
+
+    #[gpui::test]
+    fn a_move_an_agent_makes_meanwhile_overtakes_yours(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                "columns: [todo, doing, review]\nhooks:\n  on_status:\n    doing: [\"touch $ATELIER_VAULT/ran-doing\"]\n    review: [\"touch $ATELIER_VAULT/ran-review\"]\n",
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
+        // You move it on: doing's hook asks first.
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
+        // Meanwhile its agent moves it to review.
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        let review = "1 of 1 \u{b7} touch $ATELIER_VAULT/ran-review";
+        assert!(until(cx, &|cx| asked(&workspace, cx).as_deref() == Some(review)), "the agent's move asks its own");
+        let said = said_done(&workspace, cx);
+        assert_eq!(
+            said,
+            Some(Note::Done { said: "fix-auth moved to review meanwhile: not to doing".into(), failed: None })
+        );
+        click_on(cx, "hook-confirm-run");
+        assert!(until(cx, &|cx| !workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")))));
+        assert!(vault.0.join("ran-review").exists());
+        assert!(read(&vault, "boards/b/fix-auth.md").contains("status: review"), "never written over");
+        assert!(!vault.0.join("ran-doing").exists(), "nor yours run");
+    }
+
+    #[gpui::test]
+    fn a_hook_overtaken_as_it_runs_is_not_the_new_move_s_and_the_same_move_runs_once(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                "columns: [todo, doing, review]\nhooks:\n  on_status:\n    doing: [\"sleep 1; echo x >> $ATELIER_VAULT/ran-doing\"]\n    review: [\"touch $ATELIER_VAULT/ran-review\"]\n",
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        let trusted = atelier_core::hook_trust::Trusted {
+            board: "b".into(),
+            column: "doing".into(),
+            cmd: "sleep 1; echo x >> $ATELIER_VAULT/ran-doing".into(),
+        };
+        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
+        let idle = |cx: &mut VisualTestContext| !workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")));
+        // Yours to doing, its hook running; its agent moves it there too: one move, one run.
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(until(cx, &|cx| !idle(cx)));
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &idle));
+        assert_eq!(read(&vault, "ran-doing"), "x\n", "run once");
+        // Back to todo, yours again; overtaken to review while doing's hook runs.
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &|cx| idle(cx)
+            && workspace.read_with(cx, |w, cx| {
+                w.model.read(cx).vault().find(&task("fix-auth")).is_ok_and(|(_, t)| t.status.as_deref() == Some("todo"))
+            })));
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(until(cx, &|cx| !idle(cx)));
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        let review = "1 of 1 \u{b7} touch $ATELIER_VAULT/ran-review";
+        assert!(until(cx, &|cx| asked(&workspace, cx).as_deref() == Some(review)));
+        // Doing's hook ends meanwhile: the agent's move still asks, its hook never skipped.
+        assert!(until(cx, &|_| read(&vault, "ran-doing") == "x\nx\n"));
+        for _ in 0..10 {
+            settle(cx);
+        }
+        assert_eq!(asked(&workspace, cx).as_deref(), Some(review));
+        assert!(!idle(cx), "the agent's move still waits on you, its hook not skipped");
+        assert!(!vault.0.join("ran-review").exists());
     }
 
     #[gpui::test]

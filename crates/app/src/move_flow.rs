@@ -22,6 +22,8 @@ use crate::theme::{colour, layout, text};
 
 /// A move whose hooks are running, or about to.
 pub struct Moving {
+    /// Which move of its task this is: what comes back for an older one (overtaken) is not its.
+    pub id: u64,
     pub board: String,
     pub task: TaskId,
     /// The task's title, as the confirmation says it.
