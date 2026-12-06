@@ -341,16 +341,22 @@ fn fold(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 
-/// The cells of `found` on screen, scrolled `scrolled` lines into history: each line's columns.
-pub fn found_on_screen(found: &[Found], scrolled: usize, lines: usize, columns: usize) -> Vec<(usize, Range<usize>)> {
+/// The cells of `found` on screen, scrolled `scrolled` lines into history: which place, its line,
+/// its columns.
+pub fn found_on_screen(
+    found: &[Found],
+    scrolled: usize,
+    lines: usize,
+    columns: usize,
+) -> Vec<(usize, usize, Range<usize>)> {
     let mut spans = Vec::new();
-    for place in found {
+    for (at, place) in found.iter().enumerate() {
         for grid_line in place.start.0..=place.end.0 {
             let on_screen = usize::try_from(i64::from(grid_line) + scrolled as i64).ok().filter(|line| *line < lines);
             let Some(line) = on_screen else { continue };
             let from = if grid_line == place.start.0 { place.start.1 } else { 0 };
             let to = if grid_line == place.end.0 { place.end.1 } else { columns.saturating_sub(1) };
-            spans.push((line, from..to + 1));
+            spans.push((at, line, from..to + 1));
         }
     }
     spans
@@ -861,8 +867,12 @@ pub(crate) mod tests {
             Found { start: (1, 16), end: (2, 1) },
             Found { start: (3, 3), end: (3, 5) },
         ];
-        assert_eq!(found_on_screen(&found, 0, 4, 20), [(1, 16..20), (2, 0..2), (3, 3..6)], "the live screen");
-        assert_eq!(found_on_screen(&found, 2, 4, 20), [(0, 0..5), (3, 16..20)], "two lines into history");
+        assert_eq!(
+            found_on_screen(&found, 0, 4, 20),
+            [(1, 1, 16..20), (1, 2, 0..2), (2, 3, 3..6)],
+            "the live screen: which place, its line, its columns"
+        );
+        assert_eq!(found_on_screen(&found, 2, 4, 20), [(0, 0, 0..5), (1, 3, 16..20)], "two lines into history");
     }
 
     #[test]

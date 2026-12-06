@@ -1244,12 +1244,8 @@ impl TerminalView {
     fn show_found(&mut self) {
         self.found_lit.clear();
         let Some(bar) = &self.find else { return };
-        let (lines, columns) = (self.rows.len(), self.grid.columns);
-        for (at, place) in bar.found.iter().enumerate() {
-            let current = Some(at) == bar.current;
-            let spans = screen::found_on_screen(std::slice::from_ref(place), self.scrolled, lines, columns);
-            self.found_lit.extend(spans.into_iter().map(|(line, span)| (line, span, current)));
-        }
+        let spans = screen::found_on_screen(&bar.found, self.scrolled, self.rows.len(), self.grid.columns);
+        self.found_lit = spans.into_iter().map(|(at, line, span)| (line, span, Some(at) == bar.current)).collect();
     }
 
     /// Tells the session a cell's size in device pixels when it changes: what a program asking
