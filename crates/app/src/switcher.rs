@@ -117,7 +117,7 @@ fn live(cx: &gpui::App) -> (Vec<(PathBuf, Live)>, Option<PathBuf>) {
         .iter()
         .map(|open| {
             let (working, waiting) = open.model.read(cx).agents().read(cx).agents().counts();
-            (open.root.clone(), Live { working, waiting, syncs: open.git.read(cx).syncs() })
+            (open.root.clone(), Live { working, waiting })
         })
         .collect();
     (live, vaults.shown().map(|open| open.root.clone()))

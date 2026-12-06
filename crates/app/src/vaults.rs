@@ -412,13 +412,11 @@ pub fn git(root: &Path, cx: &App) -> Option<Entity<Committer>> {
     vaults.find(root).and_then(|index| vaults.get(index)).map(|open| open.git.clone())
 }
 
-/// What the switcher's menu knows of an open vault: its agents working and waiting on you, and
-/// whether it syncs (a remote).
+/// What the switcher's menu knows of an open vault: its agents working and waiting on you.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Live {
     pub working: usize,
     pub waiting: usize,
-    pub syncs: bool,
 }
 
 /// A row of the switcher's menu (`atelier-vault-menu`).
@@ -492,8 +490,8 @@ mod tests {
             known("oss", "/Users/me/Code/oss-vault"),
         ];
         let live = |path: &Path| match path.to_str() {
-            Some("/Users/me/Atelier") => Some(Live { working: 3, waiting: 4, syncs: false }),
-            Some("/Users/me/Work/whimsical-vault") => Some(Live { working: 0, waiting: 1, syncs: true }),
+            Some("/Users/me/Atelier") => Some(Live { working: 3, waiting: 4 }),
+            Some("/Users/me/Work/whimsical-vault") => Some(Live { working: 0, waiting: 1 }),
             _ => None,
         };
         let rows = menu_rows(&known, &live, Some(Path::new("/Users/me/Atelier")));
