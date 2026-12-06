@@ -171,40 +171,55 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), StateFileError> {
 /// its folder), and the current one. What the file knew stays, its name too; a file that cannot be
 /// read is left alone, and said.
 pub fn remember(path: &Path, vault: &Path, name: Option<&str>) -> Result<(), StateFileError> {
+    change(path, |settings| {
+        settings.add(vault, name);
+        settings.current = Some(vault.to_path_buf());
+    })
+}
+
+/// Reads the settings at `path`, changes them and writes them back, holding a lock beside the file
+/// (`.settings.json.lock`) all the while: writers at once (a vault added as a switch flips) each
+/// start from what the last one wrote. A file that cannot be read is left alone.
+fn change(path: &Path, change: impl FnOnce(&mut Settings)) -> Result<(), StateFileError> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(folder).map_err(StateFileError::Io)?;
+    let name = path.file_name().map_or_else(|| "settings".into(), |name| name.to_string_lossy());
+    let lock = folder.join(format!(".{name}.lock"));
+    std::fs::OpenOptions::new().create(true).append(true).open(&lock).map_err(StateFileError::Io)?;
+    let _held = crate::fs::lock(&lock).map_err(StateFileError::Io)?;
     let mut settings = load(path)?;
-    settings.add(vault, name);
-    settings.current = Some(vault.to_path_buf());
+    change(&mut settings);
     save(path, &settings)
 }
 
 /// Forgets `vault` in the settings at `path` (its folder stays where it is): the current one
 /// becomes the next in the switcher's order, else the one before. What else the file knew stays.
 pub fn forget(path: &Path, vault: &Path) -> Result<(), StateFileError> {
-    let mut settings = load(path)?;
-    let Some(at) = settings.vaults.iter().position(|known| known.path == vault) else { return Ok(()) };
-    if settings.current() == Some(vault) {
-        let next =
-            settings.vaults.get(at + 1).or_else(|| at.checked_sub(1).and_then(|before| settings.vaults.get(before)));
-        settings.current = next.map(|next| next.path.clone());
-    }
-    settings.vaults.remove(at);
-    save(path, &settings)
+    change(path, |settings| {
+        let Some(at) = settings.vaults.iter().position(|known| known.path == vault) else { return };
+        if settings.current() == Some(vault) {
+            let next = settings
+                .vaults
+                .get(at + 1)
+                .or_else(|| at.checked_sub(1).and_then(|before| settings.vaults.get(before)));
+            settings.current = next.map(|next| next.path.clone());
+        }
+        settings.vaults.remove(at);
+    })
 }
 
 /// Sets Settings › Boards in the settings at `path`; what else the file knew stays.
 pub fn set_boards(path: &Path, boards: Boards) -> Result<(), StateFileError> {
-    let mut settings = load(path)?;
-    settings.boards = boards;
-    save(path, &settings)
+    change(path, |settings| settings.boards = boards)
 }
 
 /// Renames `vault` in the settings at `path`: only its name changes.
 pub fn rename(path: &Path, vault: &Path, name: &str) -> Result<(), StateFileError> {
-    let mut settings = load(path)?;
-    if let Some(known) = settings.vaults.iter_mut().find(|known| known.path == vault) {
-        known.name = name.to_string();
-    }
-    save(path, &settings)
+    change(path, |settings| {
+        if let Some(known) = settings.vaults.iter_mut().find(|known| known.path == vault) {
+            known.name = name.to_string();
+        }
+    })
 }
 
 /// Settings as their file holds them.
@@ -329,6 +344,26 @@ mod tests {
         {
             assert_eq!(read(&Json::parse(odd).unwrap(), 2).boards, Boards::default(), "{odd}");
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn writers_at_once_each_keep_what_they_changed() {
+        let dir = std::env::temp_dir().join(format!("atelier-settings-race-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let writers: Vec<_> = (0..20)
+            .map(|n| {
+                let path = path.clone();
+                std::thread::spawn(move || match n {
+                    0 => set_boards(&path, Boards { fold_tests: false, ..Boards::default() }).unwrap(),
+                    n => remember(&path, Path::new(&format!("/v/{n}")), None).unwrap(),
+                })
+            })
+            .collect();
+        writers.into_iter().for_each(|writer| writer.join().unwrap());
+        let settings = load(&path).unwrap();
+        assert_eq!(settings.vaults.len(), 19, "every vault remembered");
+        assert!(!settings.boards.fold_tests, "and the boards set");
         let _ = std::fs::remove_dir_all(dir);
     }
 
