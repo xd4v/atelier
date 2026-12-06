@@ -365,6 +365,8 @@ impl SpaceView {
                         }
                     }
                 }
+                // What is left was kept for panes it no longer has: a new pane never starts with it.
+                space.restoring.clear();
                 space.saving = Some(Saving {
                     store,
                     written: space.layout.clone(),
@@ -2293,6 +2295,29 @@ mod tests {
         settle(cx);
         let text = terminal.read_with(cx, |terminal, _| terminal.tail_text(10));
         assert!(!text.contains("old agent screen"), "its agent redraws it: {text}");
+    }
+
+    #[gpui::test]
+    fn a_new_pane_never_starts_with_a_history_kept_for_another(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let program = with_keymap(cx);
+        let saved = SavedSpace { layout: Layout::default(), panes: BTreeMap::new(), arrange: None };
+        // Kept for a pane the saved layout no longer has (closed, then a crash before the next quit).
+        let histories = HashMap::from([(PaneId(1), b"not yours\r\n".to_vec())]);
+        let opened = Opened { histories, ..Opened::bare(Ok(saved)) };
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let model = model(cx, &vault.0);
+        let (space, cx) =
+            cx.add_window_view(move |window, cx| SpaceView::reopen(program, store, model, opened, window, cx));
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).expect("a pane");
+        cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-d");
+        settle(cx);
+        let texts: Vec<String> = space
+            .read_with(cx, |space, cx| space.panes.values().map(|terminal| terminal.read(cx).tail_text(5)).collect());
+        assert_eq!(texts.len(), 2, "split");
+        assert!(texts.iter().all(|text| !text.contains("not yours")), "{texts:?}");
     }
 
     /// Lets sizes settle and every pane redraw: the app's timers on the test's clock, moved on;
