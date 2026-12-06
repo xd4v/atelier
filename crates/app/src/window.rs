@@ -49,7 +49,12 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
     // else a new one where this window was. What agents ask of its spaces comes to it.
     let shown = cx.global::<crate::vaults::Vaults>().all()[index].workspace.clone();
     let workspace = match shown {
-        Some((_, workspace)) => workspace,
+        // Made behind (a task landed in it) or shown before: its place, and what waited to ask.
+        Some((_, workspace)) => {
+            let showing = workspace.clone();
+            window.defer(cx, move |window, cx| showing.update(cx, |w, cx| w.shown(window, cx)));
+            workspace
+        }
         None => {
             let start = match windows::load(&root) {
                 Ok(saved) => saved.into_iter().next(),
@@ -1521,6 +1526,65 @@ mod tests {
         cx.simulate_keystrokes("ctrl-cmd-9");
         redraw(cx);
         assert!(bounds(cx, "crumb-alpha").is_some(), "no ninth vault: nothing moves");
+    }
+
+    #[gpui::test]
+    fn a_vault_not_shown_runs_its_hooks_and_asks_only_once_shown(cx: &mut TestAppContext) {
+        use atelier_core::settings::KnownVault;
+        use atelier_core::windows::Location;
+        let personal = TempDir::vault(FILES);
+        let work = TempDir::vault(&[
+            (
+                "boards/team/board.yml",
+                "columns: [todo, review, done]\nhooks:\n  on_status:\n    review: [\"touch $ATELIER_VAULT/ran-review\"]\n    done: [\"touch $ATELIER_VAULT/ran-done\"]\n",
+            ),
+            ("boards/team/x.md", "---\nstatus: todo\n---\n# X\n"),
+        ]);
+        let x = TaskId::parse("x").unwrap();
+        let trusted = atelier_core::hook_trust::Trusted {
+            board: "team".into(),
+            column: "done".into(),
+            cmd: "touch $ATELIER_VAULT/ran-done".into(),
+        };
+        atelier_core::hook_trust::trust(&work.0, &trusted).unwrap();
+        atelier_core::windows::save(&work.0, &[Location::Space(x.clone())]).unwrap();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+            let known = [&personal, &work].map(|vault| KnownVault { name: "v".into(), path: vault.0.clone() });
+            crate::vaults::know(known.to_vec(), None, cx);
+        });
+        let cx = open(cx, &personal);
+        cx.update(|_, cx| crate::vaults::open_others(cx));
+        let until = |cx: &mut VisualTestContext, done: &dyn Fn(&mut VisualTestContext) -> bool| {
+            (0..400).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                redraw(cx);
+                done(cx)
+            })
+        };
+        assert!(until(cx, &|cx| cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2));
+        // An agent moves the task in the vault not shown: the trusted hook runs there.
+        std::fs::write(work.0.join("boards/team/x.md"), "---\nstatus: done\n---\n# X\n").unwrap();
+        assert!(until(cx, &|_| work.0.join("ran-done").exists()), "its hook ran, the vault not shown");
+        // One not trusted waits to be asked: never over the vault you are looking at.
+        std::fs::write(work.0.join("boards/team/x.md"), "---\nstatus: review\n---\n# X\n").unwrap();
+        let shown = cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[0].workspace.clone().unwrap().1);
+        let behind = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[1].workspace.clone().map(|(_, w)| w))
+        };
+        assert!(until(cx, &|cx| behind(cx).is_some_and(|w| w.read_with(cx, |w, _| w.is_moving(&x)))));
+        for _ in 0..20 {
+            redraw(cx);
+        }
+        assert!(shown.read_with(cx, |w, _| w.confirming().is_none()), "not over the vault shown");
+        assert!(behind(cx).unwrap().read_with(cx, |w, _| w.confirming().is_none()), "nor taking its keys");
+        assert!(!work.0.join("ran-review").exists());
+        // Shown: where it last was, and asked.
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        assert!(until(cx, &|cx| behind(cx).unwrap().read_with(cx, |w, _| w.confirming().is_some())), "asked");
+        assert_eq!(behind(cx).unwrap().read_with(cx, |w, _| w.current().clone()), Location::Space(x));
     }
 
     #[gpui::test]

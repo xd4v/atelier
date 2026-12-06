@@ -77,6 +77,9 @@ pub enum Note {
 }
 
 pub struct Workspace {
+    /// Whether the window has shown it: one made behind it (a vault not shown, a task landing in
+    /// it) shows its place, and asks what waited, the first time it is.
+    ever_shown: bool,
     model: Entity<VaultModel>,
     board: Entity<BoardView>,
     spaces: HashMap<TaskId, Entity<SpaceView>>,
@@ -127,6 +130,20 @@ pub struct Workspace {
 impl Workspace {
     /// A window opening at `start` (its last place) if it is still there, or on the first board.
     pub fn new(
+        model: Entity<VaultModel>,
+        machine: Machine,
+        start: Option<Location>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Workspace {
+        let mut workspace = Workspace::behind(model, machine, start, window, cx);
+        workspace.shown(window, cx);
+        workspace
+    }
+
+    /// A vault's workspace made behind the window, nothing shown, nothing focused: its place is
+    /// `start`, shown the first time the window shows it (`shown`).
+    pub fn behind(
         model: Entity<VaultModel>,
         machine: Machine,
         start: Option<Location>,
@@ -185,7 +202,8 @@ impl Workspace {
             // Another app in front, you are not looking; back, you are.
             cx.observe_window_activation(window, |workspace, window, cx| workspace.look(window, cx)),
         ];
-        let mut workspace = Workspace {
+        let workspace = Workspace {
+            ever_shown: false,
             model,
             board,
             spaces: HashMap::new(),
@@ -213,7 +231,6 @@ impl Workspace {
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
-        workspace.show(window, cx);
         // What you opened before, read off the UI thread; what you open meanwhile stays first.
         let root = workspace.model.read(cx).root().to_path_buf();
         let reading = cx.background_executor().spawn(async move { goto::load_recent(&root) });
@@ -663,7 +680,7 @@ impl Workspace {
     /// A task landed in a column, its file saying so: laid out as the column says, and, moved
     /// elsewhere (an agent, `atl`, a pull, an editor), its hooks run after it. A move made here
     /// ran them before it was written.
-    fn entered(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn entered(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
         self.lay_out_arrived(entered, window, cx);
         // Moved on: what stopped its last move is over, its card no longer says it where it stayed.
         self.clear_stopped(&entered.task, window, cx);
@@ -854,8 +871,8 @@ impl Workspace {
             return self.run_hook(task, window, cx);
         }
         // One confirmation at a time, never over a sheet or a dialog: its keys (⌘↵) are not a
-        // hook's to take.
-        if self.confirming.is_some() || self.holds_window() {
+        // hook's to take; nor in a vault not shown, asked once it is.
+        if self.confirming.is_some() || self.holds_window() || self.behind_another(cx) {
             if let Some(moving) = self.moves.get_mut(task) {
                 moving.waiting = true;
             }
@@ -885,6 +902,19 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The window shows this vault: the first time, its place; and what waited to ask, asked.
+    pub fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.ever_shown, true) {
+            self.show(window, cx);
+        }
+        self.ask_waiting(window, cx);
+    }
+
+    /// Whether another vault is shown: what would ask here waits until this one is.
+    fn behind_another(&self, cx: &App) -> bool {
+        crate::vaults::is_hidden(self.model.read(cx).root(), cx)
+    }
+
     /// Whether a sheet or a dialog holds the window.
     fn holds_window(&self) -> bool {
         self.sheet.is_some() || self.delete_sheet.is_some() || self.add_vault.is_some() || self.remove_vault.is_some()
@@ -892,7 +922,7 @@ impl Workspace {
 
     /// The next move waiting to ask, asked, once nothing holds the window.
     fn ask_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.confirming.is_some() || self.holds_window() {
+        if self.confirming.is_some() || self.holds_window() || self.behind_another(cx) {
             return;
         }
         // Those trusted meanwhile run; the first still to ask, asks.

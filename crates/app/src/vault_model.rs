@@ -71,6 +71,7 @@ impl EventEmitter<VaultChanged> for VaultModel {}
 
 /// A task landed in a column, its file saying so, whoever moved it (you, `atl`, an agent, an
 /// editor, a pull): that column's hooks run (decisions.md §11).
+#[derive(Clone, Debug)]
 pub struct Entered {
     pub board: String,
     pub task: TaskId,

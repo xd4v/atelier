@@ -13,7 +13,7 @@ use gpui::{AnyWindowHandle, App, AppContext, Entity, Global, SharedString, Windo
 
 use crate::code_model::CodeModel;
 use crate::vault_git::Committer;
-use crate::vault_model::VaultModel;
+use crate::vault_model::{Entered, VaultModel};
 use crate::workspace::Workspace;
 use atelier_core::machine::Machine;
 
@@ -30,6 +30,8 @@ pub struct Open {
     pub workspace: Option<(AnyWindowHandle, Entity<Workspace>)>,
     /// What went wrong opening it (its files unreadable), said once it shows.
     pub notes: Vec<SharedString>,
+    /// Tasks landed while its workspace is being made behind the window, handed to it once it is.
+    pub arriving: Option<Vec<Entered>>,
 }
 
 /// Every vault the app has open, in the order opened; the vaults this Mac knows, in the
@@ -102,13 +104,56 @@ fn opened(root: PathBuf, loaded: std::io::Result<Vault>, cx: &mut App) -> usize 
         Vault::default()
     });
     let model = cx.new(|cx| VaultModel::new(root.clone(), vault, cx));
+    cx.subscribe(&model, |model, entered: &Entered, cx| arrived_behind(&model, entered, cx)).detach();
     let git = cx.new(|cx| Committer::new(model.clone(), cx));
     let machine = Machine::here(&root);
     let code = cx.new(|cx| CodeModel::new(machine.work.clone(), machine.clones.clone(), cx));
     // Mutable through GPUI, which tells what follows the list (the switcher).
     let vaults = cx.default_global::<Vaults>();
-    vaults.open.push(Open { root, model, git, code, machine, workspace: None, notes });
+    vaults.open.push(Open { root, model, git, code, machine, workspace: None, notes, arriving: None });
     vaults.open.len() - 1
+}
+
+/// A task landed in a column of a vault no window has shown yet: its workspace is made behind the
+/// window, on the place it last had, to run the column's hooks as any vault's (asking waits until
+/// it is shown). A vault with a workspace hears its own.
+fn arrived_behind(model: &Entity<VaultModel>, entered: &Entered, cx: &mut App) {
+    let root = model.read(cx).root().to_path_buf();
+    // Read first: a vault with its workspace, nearly always, changes nothing here.
+    let Some(vaults) = cx.try_global::<Vaults>() else { return };
+    let Some(at) = vaults.find(&root).filter(|at| vaults.get(*at).is_some_and(|open| open.workspace.is_none())) else {
+        return;
+    };
+    let Some(handle) = vaults.all().iter().find_map(|open| open.workspace.as_ref().map(|(handle, _)| *handle)) else {
+        return;
+    };
+    let Some(open) = cx.global_mut::<Vaults>().get_mut(at) else { return };
+    // Being made: this one waits with the others.
+    if let Some(arriving) = &mut open.arriving {
+        return arriving.push(entered.clone());
+    }
+    open.arriving = Some(vec![entered.clone()]);
+    let (model, machine) = (model.clone(), open.machine.clone());
+    let reading = cx.background_executor().spawn({
+        let root = root.clone();
+        async move { atelier_core::windows::load(&root).ok().and_then(|saved| saved.into_iter().next()) }
+    });
+    cx.spawn(async move |cx| {
+        let start = reading.await;
+        let _ = handle.update(cx, |_, window, cx| {
+            let workspace = cx.new(|cx| Workspace::behind(model, machine, start, window, cx));
+            let vaults = cx.global_mut::<Vaults>();
+            let Some(open) = vaults.find(&root).and_then(|at| vaults.get_mut(at)) else { return };
+            open.workspace = Some((handle, workspace.clone()));
+            let arrived = open.arriving.take().unwrap_or_default();
+            workspace.update(cx, |workspace, cx| {
+                for entered in &arrived {
+                    workspace.entered(entered, window, cx);
+                }
+            });
+        });
+    })
+    .detach();
 }
 
 /// This Mac's vaults, in the switcher's order, and where they are remembered: at launch.
