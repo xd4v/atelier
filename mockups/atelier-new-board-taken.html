@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier · new board, its name taken</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#0e0f13;font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
+a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
+button{font:inherit}
+@keyframes breathe{0%,100%{opacity:.3}50%{opacity:1}}
+.dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+.idle{box-shadow:inset 0 0 0 1px #5c5f6b}
+.thinking{background:#c9ff3b;animation:breathe 2.4s ease-in-out infinite}
+.waiting{background:#7c9cff}
+.done{background:#4a4c55}
+.done-t{color:#8b8d98}
+.meta{font-size:12px;color:#8b8d98}.meta.unread{color:#e6e6ea}
+.av{width:18px;height:18px;flex:none;border-radius:50%;background:#1d1e24;display:block}
+.mi{all:unset;cursor:pointer;display:flex;gap:16px;padding:6px 10px;border-radius:4px;font-size:14px;color:#e6e6ea}.mi:hover{background:#1a1b21}.mi span{margin-left:auto;font-size:12px;color:#8b8d98}
+.tl{width:12px;height:12px;border-radius:50%;display:inline-block}.ic{all:unset;cursor:pointer;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;border-radius:4px;color:#8b8d98}.ic:hover{background:#1a1b21;color:#e6e6ea}
+@media (prefers-reduced-motion:reduce){.thinking{animation:none}}
+input::placeholder,textarea::placeholder{color:#8b8d98}
+</style>
+</head>
+<body>
+<div style="position: relative; min-height: 900px">
+<div style="min-height: 900px; display: flex; flex-direction: column; background: #0e0f13; color: #e6e6ea; font-size: 14px; line-height: 1.5">
+<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid #1d1e24; font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><span>monom-core</span><span style="color: #8b8d98">9 tasks</span></span></header>
+<div style="flex: 1; display: flex; flex-wrap: wrap">
+
+<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid #1d1e24; display: flex; flex-direction: column; position: relative">
+<div class="vault" style="position: relative; padding: 12px 16px 0"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Vault: personal. Switch or add a vault" style="all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px; color: #8b8d98">personal<svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg><span class="dot waiting" title="whimsical: 1 waiting on you"></span></button></div>
+<nav style="flex: 1; padding: 8px 16px 20px; display: flex; flex-direction: column">
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: #16171c; color: #e6e6ea">monom-core<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span><span class="dot thinking"></span><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="padding: 6px 8px; color: #8b8d98">website</a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">infra<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">experiments<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span></span></a>
+</nav>
+
+<div style="border-top: 1px solid #1d1e24; padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: #8b8d98"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
+</aside>
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+
+<main style="flex: 1; box-sizing: border-box; padding: 24px 48px 48px">
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 32px; align-items: start">
+
+<section style="position: relative">
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">todo<span>3</span></h2><button type="button" class="ic" aria-label="todo options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in todo" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+
+<article id="shortcuts" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
+
+<span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Keyboard shortcuts for moving tasks</span>
+
+<span class="meta unread" style="grid-column: 2 / 4; grid-row: 2">shortcuts · by pi · 2m ago</span>
+
+</article>
+
+<article id="empty-board" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
+
+<span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Empty state for a new board</span>
+
+<span class="meta unread" style="grid-column: 2 / 4; grid-row: 2">empty-board · by Claude Code · 14m ago</span>
+
+</article>
+
+<article id="export-md" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
+
+<span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Export a board as markdown</span>
+<img class="av" src="avatars/david.jpg" alt="Assigned to David" title="David" style="grid-column: 3; grid-row: 1; object-fit: cover">
+<span class="meta seen" style="grid-column: 2 / 4; grid-row: 2">export-md · by you · 2d ago</span>
+
+</article>
+
+</section>
+
+<section style="position: relative">
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">in-progress<span>2</span></h2><button type="button" class="ic" aria-label="in-progress options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in in-progress" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+
+<article id="drag-cards" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<span class="dot thinking" style="grid-column: 1; grid-row: 1"></span>
+<a href="atelier-space.html" style="grid-column: 2; grid-row: 1; color: #e6e6ea; font-weight: 600">Drag tasks between columns</a>
+
+<img class="av" src="avatars/david.jpg" alt="Assigned to David" title="David" style="grid-column: 3; grid-row: 1; object-fit: cover">
+<span class="meta seen" style="grid-column: 2 / 4; grid-row: 2">drag-cards · 2 agents, 1 needs permission · 12m</span>
+
+</article>
+
+<article id="task-store" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<span class="dot thinking" style="grid-column: 1; grid-row: 1"></span>
+
+<span class="thinking-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Atomic writes for task files</span>
+<img class="av" src="avatars/marie.png" alt="Assigned to Marie" title="Marie" style="grid-column: 3; grid-row: 1; object-fit: cover">
+<span class="meta seen" style="grid-column: 2 / 4; grid-row: 2">task-store · cargo test · 4m</span>
+
+</article>
+
+</section>
+
+<section style="position: relative">
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">review<span>1</span></h2><button type="button" class="ic" aria-label="review options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in review" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+
+<article id="pane-layout" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<span class="dot waiting" style="grid-column: 1; grid-row: 1"></span>
+
+<span class="waiting-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Persist pane layout per task</span>
+<img class="av" src="avatars/david.jpg" alt="Assigned to David" title="David" style="grid-column: 3; grid-row: 1; object-fit: cover">
+<span class="meta seen" style="grid-column: 2 / 4; grid-row: 2">pane-layout · +184 −22 · ✓ 2 checks · 6m</span>
+
+
+</article>
+
+</section>
+
+<section style="position: relative">
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">done<span>3</span></h2><button type="button" class="ic" aria-label="done options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in done" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+
+<article id="pty-resize" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<span class="dot done" style="grid-column: 1; grid-row: 1"></span>
+
+<span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Resize the PTY on pane split</span>
+<img class="av" src="avatars/david.jpg" alt="Assigned to David" title="David" style="grid-column: 3; grid-row: 1; object-fit: cover">
+<span class="meta seen" style="grid-column: 2 / 4; grid-row: 2">pty-resize · done 2d ago</span>
+
+</article>
+
+<article id="sidebar-order" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<span class="dot done" style="grid-column: 1; grid-row: 1"></span>
+
+<span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Reorder boards in the sidebar</span>
+<img class="av" src="avatars/marie.png" alt="Assigned to Marie" title="Marie" style="grid-column: 3; grid-row: 1; object-fit: cover">
+<span class="meta seen" style="grid-column: 2 / 4; grid-row: 2">sidebar-order · done 2d ago</span>
+
+</article>
+
+<article id="exit-codes" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<span class="dot done" style="grid-column: 1; grid-row: 1"></span>
+
+<span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Show exit codes in pane titles</span>
+
+<span class="meta seen" style="grid-column: 2 / 4; grid-row: 2">exit-codes · done 3d ago</span>
+
+</article>
+
+</section>
+
+</div>
+</main>
+
+<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid #1d1e24; font-size: 12px">
+<span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span>
+<span aria-hidden="true" style="color: #4a4c55">·</span>
+<a href="#pane-layout" style="display: inline-flex; align-items: center; gap: 8px"><span class="dot waiting"></span>4 waiting on you</a>
+</footer>
+</div>
+</div>
+</div>
+<div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(10, 11, 14, 0.62)"></div>
+<div role="dialog" aria-label="New board" style="position: absolute; top: 120px; left: 50%; width: 600px; max-width: calc(100% - 32px); transform: translateX(-50%); box-sizing: border-box; background: #121318; border: 1px solid #1d1e24; border-radius: 8px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5); color: #e6e6ea; font-size: 14px; line-height: 1.5">
+<div style="display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px; border-bottom: 1px solid #1d1e24; font-size: 12px; color: #8b8d98">new board in personal<button type="button" class="ic" aria-label="Close" style="margin-left: auto; margin-right: -8px"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg></button></div>
+<div style="padding: 16px; display: flex; flex-direction: column; gap: 16px">
+<label style="display: flex; flex-direction: column; gap: 8px"><span style="font-size: 12px; color: #8b8d98">name<span style="color: #4a4c55"> · its folder, boards/monom-core</span></span><span style="display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 12px; border: 1px solid #2a2b32; border-radius: 4px; border-color: #7c9cff"><input type="text" value="monom-core" style="all: unset; flex: 1"></span></label>
+<label style="display: flex; flex-direction: column; gap: 8px"><span style="font-size: 12px; color: #8b8d98">columns<span style="color: #4a4c55"> · in order, by commas</span></span><span style="display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 12px; border: 1px solid #2a2b32; border-radius: 4px"><input type="text" value="todo, in-progress, review, done" style="all: unset; flex: 1"></span></label>
+</div>
+<div style="display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid #1d1e24">
+<span style="flex: 1; min-width: 0; font-size: 12px; color: #ff7a6b">board `monom-core` already exists</span><span style="margin-left: auto; display: flex; gap: 8px"><button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: #7c9cff; color: #0e0f13; display: inline-flex; align-items: center; gap: 12px; white-space: nowrap">Create<span style="font-size: 12px; opacity: 0.7">⌘↵</span></button></span>
+</div>
+</div>
+</body>
+</html>

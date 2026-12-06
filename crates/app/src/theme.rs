@@ -187,6 +187,11 @@ pub mod layout {
     /// A column's menu (`atelier-board-column-menu`): its width, and its top below the column's,
     /// its right edge on the column's.
     pub const COLUMN_MENU_WIDTH: f32 = 240.0;
+    /// The title bar's `+` menu (`atelier-new-menu`): its width, the space down to it from the
+    /// button, and how far left of the button it starts.
+    pub const NEW_MENU_WIDTH: f32 = 200.0;
+    pub const NEW_MENU_BELOW: f32 = 6.0;
+    pub const NEW_MENU_LEFT: f32 = -S4;
     pub const COLUMN_MENU_TOP: f32 = 30.0;
     /// A task row: padding above and below, between its title and meta lines, and between the dot,
     /// the title and the avatar (10 px in the mockup, off the 4 · 8 scale, kept for the grid).
@@ -549,6 +554,10 @@ pub mod terminal {
 /// Motion. Feel dials: change one per round, by name.
 pub mod motion {
     use std::time::Duration;
+
+    /// How long the `+` menu stays once the pointer has left it and its button: long enough to
+    /// cross the gap between them. A feel dial.
+    pub const NEW_MENU_GRACE: Duration = Duration::from_millis(250);
 
     /// How often a run's header draws its time again while it runs (whole seconds).
     pub const RUN_TICK: Duration = Duration::from_secs(1);

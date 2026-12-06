@@ -30,6 +30,18 @@ pub struct Chrome {
     pub bare: bool,
     /// What a bare window is, said after its traffic lights (`Settings`).
     pub title: Option<SharedString>,
+    /// The `+` menu (`atelier-new-menu`): open while the pointer is on it or its button.
+    pub new_menu: NewMenu,
+}
+
+/// The title bar's `+` menu: whether the pointer is on its button or on it, and the close that
+/// waits for it to come back.
+#[derive(Default)]
+pub struct NewMenu {
+    on_button: bool,
+    on_menu: bool,
+    open: bool,
+    _closing: Option<gpui::Task<()>>,
 }
 
 actions!(chrome, [ToggleSidebar]);
@@ -47,6 +59,7 @@ impl Default for Chrome {
             sidebar_visible: true,
             bare: false,
             title: None,
+            new_menu: NewMenu::default(),
         }
     }
 }
@@ -85,7 +98,7 @@ impl Render for Chrome {
             .font_family(text::FAMILY)
             .text_size(px(text::BODY))
             .line_height(relative(text::LINE_HEIGHT))
-            .child(title_bar(breadcrumb, actions, self.bare, self.title.clone()))
+            .child(title_bar(breadcrumb, actions, self.bare, self.title.clone(), self.new_button(cx)))
             .child(
                 div().flex_1().min_h_0().flex().when(visible && !self.bare, |row| row.child(sidebar(boards))).child(
                     div()
@@ -135,11 +148,69 @@ pub fn traffic_light_position() -> (f32, f32) {
 
 /// Drags the window like a native title bar; a double click zooms it, as macOS does.
 /// Bare, only the traffic lights' room.
+impl Chrome {
+    /// The `+`: a click is a new task; under the pointer, its menu (Task, Board), each with its
+    /// key, as the keymap has it.
+    fn new_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.new_menu.open;
+        let button = icon_button("new-task", "icons/plus.svg")
+            .when(open, |button| button.bg(colour::HOVER))
+            .on_hover(cx.listener(|chrome, hovered: &bool, _, cx| chrome.hover_new(Some(*hovered), None, cx)))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NewTask), cx));
+        let item = |selector: &str, title: &'static str, command: crate::keymap::Command| {
+            crate::menu::item(selector.to_string(), title, crate::keymap::shown(command), true, false).on_click(
+                cx.listener(move |chrome, _, window, cx| {
+                    chrome.new_menu = NewMenu::default();
+                    let action: Box<dyn gpui::Action> = match command {
+                        crate::keymap::Command::NewBoard => Box::new(crate::workspace::NewBoard),
+                        _ => Box::new(crate::workspace::NewTask),
+                    };
+                    window.dispatch_action(action, cx);
+                    cx.notify();
+                }),
+            )
+        };
+        let menu = open.then(|| {
+            let panel = crate::menu::panel(NEW_MENU_WIDTH)
+                .id("new-menu")
+                .debug_selector(|| "new-menu".into())
+                .absolute()
+                .top(px(ICON_BUTTON + NEW_MENU_BELOW))
+                .left(px(NEW_MENU_LEFT))
+                .on_hover(cx.listener(|chrome, hovered: &bool, _, cx| chrome.hover_new(None, Some(*hovered), cx)))
+                .child(item("new-menu-task", "Task", crate::keymap::Command::NewTask))
+                .child(item("new-menu-board", "Board", crate::keymap::Command::NewBoard));
+            gpui::deferred(panel).with_priority(2)
+        });
+        div().relative().child(button).children(menu).into_any_element()
+    }
+
+    /// The pointer on or off the `+` or its menu: open while on either; off both, closed once
+    /// `NEW_MENU_GRACE` has passed (coming back meanwhile drops the close, and with it its timer).
+    fn hover_new(&mut self, button: Option<bool>, menu: Option<bool>, cx: &mut Context<Self>) {
+        let state = &mut self.new_menu;
+        state.on_button = button.unwrap_or(state.on_button);
+        state.on_menu = menu.unwrap_or(state.on_menu);
+        if state.on_button || state.on_menu {
+            (state.open, state._closing) = (true, None);
+            return cx.notify();
+        }
+        state._closing = Some(cx.spawn(async move |chrome, cx| {
+            cx.background_executor().timer(crate::theme::motion::NEW_MENU_GRACE).await;
+            let _ = chrome.update(cx, |chrome, cx| {
+                chrome.new_menu.open = false;
+                cx.notify();
+            });
+        }));
+    }
+}
+
 fn title_bar(
     breadcrumb: Option<AnyElement>,
     actions: Option<AnyElement>,
     bare: bool,
     title: Option<SharedString>,
+    new_button: AnyElement,
 ) -> impl IntoElement {
     div()
         .id("title-bar")
@@ -180,10 +251,7 @@ fn title_bar(
                         icon_button("toggle-sidebar", "icons/sidebar.svg")
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
                     )
-                    .child(
-                        icon_button("new-task", "icons/plus.svg")
-                            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NewTask), cx)),
-                    ),
+                    .child(new_button),
             )
         })
         .when(!bare, |bar| {

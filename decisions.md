@@ -207,6 +207,8 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 ### New task (⌘N)
 - A sheet over the board, "new task in <board>": **title**, **column**, **repo** (picker), **branch**, **spec** (free text). ~~**start an agent**~~ removed (David, 6 December 2026): the space opens on a shell, and you start what you want in it.
 - **Create**, or **Create and open** (⌘↵) straight into its space.
+- **The title bar's `+`** (David, 6 December 2026, `atelier-new-hover`, `atelier-new-menu`): a click is a new task; under the pointer it opens a menu, **Task ⌘N** and **Board ⇧⌘B**, the keys as the keymap has them, closed a moment (`NEW_MENU_GRACE`) after the pointer has left it and its button.
+- **New board** (⇧⌘B, the `+` menu, `atelier-new-board`, `atelier-new-board-taken`): a sheet, "new board in <vault>": its **name** (lowercase letters, digits and single hyphens; its folder, said under the label: `boards/ideas`) and its **columns**, in order by commas (`todo, in-progress, review, done` until you change them; none, those). **Create ⌘↵**, its one solid button: checked against the vault in memory, written off the UI thread, and the window shows the board in the same frame; a name taken or not a name is said in its footer in coral, and nothing is written. `atl board new` checks and writes the same way.
 - As built (M2.5): ⌘N, the title bar's `+` and a column's `+` open it (a column's chooses that column; the `···` menu waits for something to put in it). Like a Mac sheet it holds the window until it closes (back, forward and ⌘1 to ⌘9 wait). Escape closes it, Tab and ⇧Tab move between fields, ↑ / ↓ change a picker. The **branch** is `task/<id>` (§3): it follows the title until you edit it, and editing it sets the id; emptied, it follows again. The **repo** picker offers the repos the vault's tasks name and the clones this Mac knows, chosen at first as the repo of the board's most recently changed task that names one; "no repo" writes no `repos:`. Below a hairline it offers two ways to a repo not offered yet (David, 4 December 2026), so a first task is never stuck on "no repo": **A folder on this Mac…** (the folder chooser; the repo its `origin` names, linked as this Mac's clone and chosen; a folder with no remote, or an origin that is no address, said in the footer) and **By its address…** (the picker becomes a field: `github.com/org/repo` or any git URL, Return takes it, Escape goes back; the task names it, and opening it offers to clone or link, as for a repo not on this Mac). The picker's list, like the column's, is drawn as every menu is. The spec's label says where it goes (`spec · goes under ## Spec in undo-moves.md`, quiet). Its agent picker (revamp item 2) is removed (David, 6 December 2026: Atelier is a terminal and a board, never choosing an agent for you). The task is checked against the vault in memory, written off the UI thread, and on the board in the same frame; what cannot be made (no title, an id already taken) is said in the sheet's footer, in coral, and nothing is written.
 
 ### Go to (⌘P)
@@ -249,6 +251,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Toggle sidebar | ⌘B |
   | **tasks** | |
   | New task | ⌘N |
+  | New board | ⇧⌘B |
   | Select a task | ↑ / ↓ / ← / → |
   | Select the top / bottom of the column, the first / last column | ⌘↑ / ⌘↓ / ⌘← / ⌘→ |
   | Open / delete the selected task | ↵ / ⌘⌫ |
@@ -277,7 +280,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Clear screen, keep scrollback | ⇧⌘K |
   | Terminal text bigger / smaller / reset | ⌃⌘= / ⌃⌘- / ⌃⌘0 |
   | **window** | |
-  | New window | ⇧⌘N |
+  | New window (not built; ⇧⌘N kept for it) | ⇧⌘N |
   | Full screen | ⌃⌘F |
   | Settings | ⌘, |
   | Quit | ⌘Q |
@@ -586,7 +589,7 @@ Drawn so far: board (+ app and column menus, the vault switcher, adding and remo
 
 Still to draw:
 1. ~~**Board settings** (Settings → Boards)~~: Settings › Boards is this Mac's switches (`atelier-settings-boards`, revamp item 12); a board's columns, hooks and layouts stay its `board.yml`, opened from a column's menu (Edit board.yml…).
-2. **New board** (the sidebar's way to add one).
+2. ~~**New board**~~: drawn and built (`atelier-new-board`, the `+` menu, ⇧⌘B; 6 December 2026).
 3. ~~**Markdown preview**~~: drawn in `atelier-review`, built (revamp item 9a, §6 Markdown pane).
 4. ~~**The full work log**~~: gone with the work log (revamp item 3).
 5. **The diff** (a pane of a task's space, ⇧⌘G; revamp item 5). The brief (David, 4 December 2026; M5.8): a view of its own, read only (no staging, reverting or committing: not a git panel, §6), side by side against where the task's branch left the default branch, committed, uncommitted and untracked work alike. Two scopes: every file the task changed, their list beside, or one file. Like the file reader it lives two ways: a tab in a space, following the worktree live as an agent works, and a place from sign-off (`board / task title / changes`, ⌘[ back to it), where `open diff` opens every file, a file's row that file, and a key opens it (not ⌘D, split right). To draw: the two sides and how a removal lines up with what replaced it, the change inside a line, the file list, a window too narrow for two sides (one column then), a long line, a large or generated file (a lockfile) folded, a binary or renamed file, and the tones of added and removed lines (§16 keeps lime for agents and coral for failure).
@@ -628,6 +631,8 @@ All in this folder. Each HTML file has a matching PNG in `screenshots/`. The HTM
 | ~~`atelier-board-views-menu`~~ | removed (revamp item 11) |
 | ~~`atelier-new-view`~~ | removed (revamp item 11) |
 | `atelier-new-task` | new task sheet |
+| `atelier-new-board`, `-taken` | new board sheet, and a name taken |
+| `atelier-new-hover`, `atelier-new-menu` | the title bar's `+`, under the pointer and its menu |
 | `atelier-go-to` | ⌘P go to |
 | `atelier-search` | ⇧⌘F search the vault |
 | `atelier-commands` | ⇧⌘P commands |

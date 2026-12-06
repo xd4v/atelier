@@ -25,6 +25,7 @@ use crate::board::{BoardView, DeleteColumn, DeleteTask, EditBoardFile, NewTaskIn
 use crate::delete_sheet::{DeleteChoice, DeleteSheet};
 use crate::keymap::{self, Scope};
 use crate::move_flow::{ConfirmHook, HookChoice, Moving, Stopped};
+use crate::new_board::{BoardSheetEvent, NewBoardSheet};
 use crate::new_task::{NewTaskSheet, SheetEvent};
 use crate::palette::{Choice, Mode, Palette, PaletteEvent};
 use crate::reader::ReaderView;
@@ -53,6 +54,7 @@ actions!(
         GoBack,
         GoForward,
         NewTask,
+        NewBoard,
         NextWaiting,
         MoveOn,
         OpenBoard1,
@@ -105,6 +107,8 @@ pub struct Workspace {
     history: History,
     /// The new task sheet, while it is open.
     sheet: Option<(Entity<NewTaskSheet>, Subscription)>,
+    /// The new board sheet (⇧⌘B), while it is open.
+    board_sheet: Option<(Entity<NewBoardSheet>, Subscription)>,
     /// A pane to give the keyboard to once its space has started (⇧⌘U to a space not yet open).
     focus_on_start: Option<(TaskId, PaneId)>,
     trouble: Option<SharedString>,
@@ -219,6 +223,7 @@ impl Workspace {
             folders: HashMap::new(),
             history: History::new(place, behind),
             sheet: None,
+            board_sheet: None,
             focus_on_start: None,
             trouble: None,
             note: None,
@@ -252,7 +257,7 @@ impl Workspace {
     /// Add vault… (the switcher's menu): its sheet over the window. A vault added becomes known
     /// and shown.
     pub fn open_add_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sheet.is_some() || self.delete_sheet.is_some() || self.add_vault.is_some() {
+        if self.holds_window() {
             return;
         }
         let root = self.model.read(cx).root().to_path_buf();
@@ -345,7 +350,7 @@ impl Workspace {
     /// ⌘P or ⇧⌘P: the palette, on places or commands. The same again closes it, the other
     /// switches it; a sheet holding the window keeps it closed.
     fn open_palette(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sheet.is_some() || self.delete_sheet.is_some() || self.add_vault.is_some() {
+        if self.holds_window() {
             return;
         }
         let was = match self.palette.take() {
@@ -584,6 +589,41 @@ impl Workspace {
 
     /// Opens the new task sheet for the board shown (behind a space, its board), in `column`
     /// (its first if `None`).
+    /// New board (⇧⌘B, the title bar's `+`): its sheet over the window; a board made is shown.
+    pub fn new_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((sheet, _)) = &self.board_sheet {
+            sheet.update(cx, |sheet, cx| sheet.focus(window, cx));
+            return;
+        }
+        if self.holds_window() {
+            return;
+        }
+        let root = self.model.read(cx).root().to_path_buf();
+        let real = root.canonicalize().unwrap_or_else(|_| root.clone());
+        let known = crate::vaults::known(cx).iter().find(|vault| vault.path == root || vault.path == real);
+        let vault = known.map_or_else(|| atelier_core::settings::name_of(&root), |vault| vault.name.clone());
+        let model = self.model.clone();
+        let sheet = cx.new(|cx| NewBoardSheet::new(model, vault, window, cx));
+        let subscription = cx.subscribe_in(&sheet, window, |workspace, _, event: &BoardSheetEvent, window, cx| {
+            workspace.board_sheet = None;
+            match event {
+                BoardSheetEvent::Created(board) => workspace.open_board(board, window, cx),
+                BoardSheetEvent::Close => workspace.show(window, cx),
+            }
+            workspace.ask_waiting(window, cx);
+            cx.notify();
+        });
+        sheet.update(cx, |sheet, cx| sheet.focus(window, cx));
+        self.board_sheet = Some((sheet, subscription));
+        cx.notify();
+    }
+
+    /// The new board sheet while it is open.
+    #[cfg(test)]
+    pub fn board_sheet(&self) -> Option<&Entity<NewBoardSheet>> {
+        self.board_sheet.as_ref().map(|(sheet, _)| sheet)
+    }
+
     pub fn new_task(&mut self, column: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((sheet, _)) = &self.sheet {
             window.focus(&sheet.focus_handle(cx), cx);
@@ -935,7 +975,11 @@ impl Workspace {
 
     /// Whether a sheet or a dialog holds the window.
     fn holds_window(&self) -> bool {
-        self.sheet.is_some() || self.delete_sheet.is_some() || self.add_vault.is_some() || self.remove_vault.is_some()
+        self.sheet.is_some()
+            || self.board_sheet.is_some()
+            || self.delete_sheet.is_some()
+            || self.add_vault.is_some()
+            || self.remove_vault.is_some()
     }
 
     /// The next move waiting to ask, asked, once nothing holds the window.
@@ -1804,6 +1848,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &GoBack, window, cx| w.step(false, window, cx)))
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
             .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
+            .on_action(cx.listener(|w, _: &NewBoard, window, cx| w.new_board(window, cx)))
             .on_action(cx.listener(|w, _: &NextWaiting, window, cx| w.next_waiting(window, cx)))
             .on_action(cx.listener(|w, _: &MoveOn, window, cx| w.move_on(window, cx)))
             .on_action(cx.listener(|w, _: &OpenBoard1, window, cx| w.open_nth(0, window, cx)))
@@ -1828,6 +1873,10 @@ impl Render for Workspace {
             .children(self.confirming.as_ref().map(|(_, view, _)| {
                 let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
                 deferred(corner.child(view.clone())).with_priority(1)
+            }))
+            .children(self.board_sheet.as_ref().map(|(sheet, _)| {
+                let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
+                deferred(corner.child(sheet.clone())).with_priority(1)
             }))
             .children(self.add_vault.as_ref().map(|(sheet, _)| {
                 let corner = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
@@ -2048,6 +2097,37 @@ mod tests {
         assert_eq!(clones.get("github.com/xd4v/atelier"), Some(&folder), "known to this Mac from now");
         cx.simulate_keystrokes("cmd-enter");
         assert!(written_task(&vault, "try-it", cx).contains("repos: [github.com/xd4v/atelier]"));
+    }
+
+    #[gpui::test]
+    fn shift_command_b_makes_a_board_and_shows_it_one_taken_said(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-shift-b");
+        settle(cx);
+        assert!(cx.debug_bounds("new-board").is_some(), "its sheet");
+        cx.simulate_input("ideas");
+        cx.simulate_keystrokes("tab cmd-a");
+        cx.simulate_input("todo, done");
+        cx.simulate_keystrokes("cmd-enter");
+        let shown = (0..300).any(|_| {
+            settle(cx);
+            here(&workspace, cx) == Location::Board("ideas".into())
+        });
+        assert!(shown, "shown at once");
+        assert_eq!(read(&vault, "boards/ideas/board.yml"), "columns: [todo, done]\n");
+        assert!(cx.debug_bounds("new-board").is_none(), "closed");
+        // A name taken: said in its footer, nothing written.
+        cx.simulate_keystrokes("cmd-shift-b");
+        settle(cx);
+        cx.simulate_input("other");
+        cx.simulate_keystrokes("cmd-enter");
+        settle(cx);
+        let said = workspace.read_with(cx, |w, cx| w.board_sheet().and_then(|sheet| sheet.read(cx).error()));
+        assert!(said.as_deref().is_some_and(|said| said.contains("already exists")), "{said:?}");
+        click_on(cx, "new-board-close");
+        settle(cx);
+        assert!(cx.debug_bounds("new-board").is_none());
     }
 
     #[gpui::test]

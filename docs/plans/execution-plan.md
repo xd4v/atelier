@@ -36,6 +36,8 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | [`atelier-board`](../../mockups/atelier-board.html) | [png](../../screenshots/atelier-board.png) | the board, the vault switcher on top of the sidebar | M2.1, M4.5 |
 | [`atelier-space`](../../mockups/atelier-space.html) | [png](../../screenshots/atelier-space.png) | a space: panes of tabs, agents, the task file, a file | M2.3, M1.8 |
 | [`atelier-new-task`](../../mockups/atelier-new-task.html) | [png](../../screenshots/atelier-new-task.png) | the new task sheet | M2.5 |
+| [`atelier-new-board`](../../mockups/atelier-new-board.html), [`-taken`](../../mockups/atelier-new-board-taken.html) | [png](../../screenshots/atelier-new-board.png) | the new board sheet | M5.7 |
+| [`atelier-new-hover`](../../mockups/atelier-new-hover.html), [`atelier-new-menu`](../../mockups/atelier-new-menu.html) | [png](../../screenshots/atelier-new-menu.png) | the title bar's `+` and its menu | M5.7 |
 | [`atelier-first-run`](../../mockups/atelier-first-run.html) | [png](../../screenshots/atelier-first-run.png) | choosing or cloning the first vault | M2.5 |
 | [`atelier-file-reader`](../../mockups/atelier-file-reader.html) | [png](../../screenshots/atelier-file-reader.png) | a file opened with ⌘-click | M2.6 |
 | [`atelier-task-menu`](../../mockups/atelier-task-menu.html) | [png](../../screenshots/atelier-task-menu.png) | a task row's right-click menu | M2.7 |
@@ -536,7 +538,7 @@ Each matches its mockup by screenshot.
 - [ ] **M5.5 Settings: shortcuts and theme** (*shortcuts built*, M5.5a; dark only, no light theme for now, so the Theme tab waits for what is left in it, [plan](settings-theme.md)), opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows 21 of the defaults (redrawn in revamp item 12d), and the page lists all of §6's; rebinding edits the M1.4 keymap
 - [x] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · needs an app bundle: the development one (`cargo xtask bundle`, [plan](dev-bundle.md)), once it
   is checked to get banners; else M6.1's signing: `docs/plans/notifications.md`
-- [ ] **M5.7 New board, empty states, General** · DESIGN FIRST (§18) · board settings are `board.yml` (Edit board.yml…), the full log went with the work log, and the light theme is not for now (David, 6 December 2026)
+- [ ] **M5.7 New board, empty states, General** · DESIGN FIRST (§18) · *New board built* (⇧⌘B, the `+` menu) · board settings are `board.yml` (Edit board.yml…), the full log went with the work log, and the light theme is not for now (David, 6 December 2026)
 - [x] **M5.8 The diff** · built, with the calm board and the new sign-off · drawn (`atelier-diff-all`, `-file`, `-split`, `-palette`, with `atelier-board-calm` and the new `atelier-sign-off`): [plan](calm-board-sign-off-diff.md), its calls first · §9, §12 Code · out of M5.7 (David,
   4 December 2026): it makes the sign-off trustworthy, so it does not wait on light theme. A view
   of its own, read only, side by side against where the task's branch left the default branch,

@@ -79,6 +79,7 @@ pub enum Command {
     ClearPane,
     ClearScreen,
     NewTask,
+    NewBoard,
     NextWaiting,
     Settings,
     Confirm,
@@ -259,6 +260,8 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::ClearScreen, "cmd-shift-k", Scope::Terminal),
     // tasks
     bind(Command::NewTask, "cmd-n", Scope::App),
+    // ⇧⌘N waits for New window (several windows, §6).
+    bind(Command::NewBoard, "cmd-shift-b", Scope::App),
     bind(Command::NextWaiting, "cmd-shift-u", Scope::App),
     // window
     bind(Command::Settings, "cmd-,", Scope::App),
@@ -378,6 +381,7 @@ pub const ROWS: &[Row] = {
         row(Navigate, "Switch vault", &[Vault1, Vault2, Vault3, Vault4, Vault5, Vault6, Vault7, Vault8, Vault9]),
         row(Navigate, "Toggle sidebar", &[ToggleSidebar]),
         row(Tasks, "New task", &[NewTask]),
+        row(Tasks, "New board", &[NewBoard]),
         row(Tasks, "Move task left", &[MoveTaskLeft]),
         row(Tasks, "Move task right", &[MoveTaskRight]),
         row(Tasks, "Move to next status", &[MoveOn]),
@@ -582,6 +586,7 @@ impl Command {
             ClearPane => "Clear pane",
             ClearScreen => "Clear screen",
             NewTask => "New task",
+            NewBoard => "New board",
             NextWaiting => "Go to what waits on you",
             Settings => "Settings",
             SyncNow => "Sync now",
@@ -913,6 +918,7 @@ mod tests {
             (ClearPane, "cmd-k", Scope::Terminal),
             (ClearScreen, "cmd-shift-k", Scope::Terminal),
             (NewTask, "cmd-n", Scope::App),
+            (NewBoard, "cmd-shift-b", Scope::App),
             (Settings, "cmd-,", Scope::App),
             (NextWaiting, "cmd-shift-u", Scope::App),
             // A form's own keys, written on its face (`esc`, `⌘↵`), not in the Settings list.

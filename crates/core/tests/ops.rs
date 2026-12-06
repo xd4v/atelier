@@ -45,6 +45,21 @@ fn create_board_writes_its_columns_and_creates_the_vault_if_needed() {
 }
 
 #[test]
+fn a_board_is_checked_against_the_vault_then_written_apart() {
+    let dir = vault_with_a_task();
+    let vault = Vault::load(&dir.0).unwrap();
+    let ready = ops::check_board(&dir.0, &vault, "ideas", &ops::columns_from("todo, doing ,, done")).unwrap();
+    assert!(!dir.0.join("boards/ideas").exists(), "checking writes nothing");
+    let path = ops::write_board(&ready).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), "columns: [todo, doing, done]\n");
+    assert!(invalid(ops::check_board(&dir.0, &vault, "core", &[])).contains("already"));
+    assert!(invalid(ops::check_board(&dir.0, &vault, "My Ideas", &[])).contains("lowercase"));
+    assert_eq!(ops::columns_from("  "), Vec::<String>::new(), "none said: the default columns");
+    let default = ops::check_board(&dir.0, &vault, "later", &[]).unwrap();
+    assert_eq!(default.columns, ["todo", "in-progress", "review", "done"]);
+}
+
+#[test]
 fn create_task_suggests_a_unique_id_and_starts_in_the_first_column() {
     let dir = vault_with_a_task();
     let vault = Vault::load(&dir.0).unwrap();

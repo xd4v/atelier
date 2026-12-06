@@ -17,6 +17,7 @@ mod gallery;
 mod keymap;
 mod menu;
 mod move_flow;
+mod new_board;
 mod new_task;
 mod notifications;
 mod own_thread;
@@ -129,6 +130,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         ClearPane => Box::new(terminal_view::ClearPane),
         ClearScreen => Box::new(terminal_view::ClearScreen),
         NewTask => Box::new(workspace::NewTask),
+        NewBoard => Box::new(workspace::NewBoard),
         NextWaiting => Box::new(workspace::NextWaiting),
         Settings => Box::new(settings_view::OpenSettings),
         Confirm => Box::new(form::Confirm),

@@ -165,22 +165,50 @@ pub fn create_board(
     name: &str,
     columns: Option<&[String]>,
 ) -> Result<(PathBuf, Vec<String>), OpError> {
+    let ready = check_board(root, vault, name, columns.unwrap_or_default())?;
+    let path = write_board(&ready)?;
+    Ok((path, ready.columns))
+}
+
+/// A new board checked against the vault and ready to write: its folder, its `board.yml`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadyBoard {
+    pub name: String,
+    pub folder: PathBuf,
+    pub columns: Vec<String>,
+    pub raw: String,
+}
+
+/// The columns a comma list names, in order, each trimmed; none for an empty list.
+pub fn columns_from(text: &str) -> Vec<String> {
+    text.split(',').map(str::trim).filter(|column| !column.is_empty()).map(String::from).collect()
+}
+
+/// Checks a new board against the vault without writing anything; no `columns`, the default.
+pub fn check_board(root: &Path, vault: &Vault, name: &str, columns: &[String]) -> Result<ReadyBoard, OpError> {
     if !is_slug(name) {
         return Err(OpError::Invalid(format!(
             "`{name}` is not a valid board name: use lowercase letters, digits and single hyphens"
         )));
     }
-    let folder = root.join("boards").join(name);
-    if vault.board(name).is_some() || folder.exists() {
+    if vault.board(name).is_some() {
         return Err(OpError::Invalid(format!("board `{name}` already exists")));
     }
-    let columns = columns.map_or_else(|| BoardConfig::default().columns, <[String]>::to_vec);
+    let columns = if columns.is_empty() { BoardConfig::default().columns } else { columns.to_vec() };
     let raw = format!("columns: {}\n", Value::List(columns).to_inline());
     let config = BoardConfig::from_raw(&raw).map_err(|e| OpError::Invalid(e.message))?;
-    std::fs::create_dir_all(&folder).map_err(OpError::Io)?;
-    let path = folder.join("board.yml");
-    write_new(&path, raw.as_bytes()).map_err(OpError::Io)?;
-    Ok((path, config.columns))
+    Ok(ReadyBoard { name: name.to_string(), folder: root.join("boards").join(name), columns: config.columns, raw })
+}
+
+/// Writes a checked board, never over a folder already there (one the vault has not read yet).
+pub fn write_board(ready: &ReadyBoard) -> Result<PathBuf, OpError> {
+    if ready.folder.exists() {
+        return Err(OpError::Invalid(format!("board `{}` already exists", ready.name)));
+    }
+    std::fs::create_dir_all(&ready.folder).map_err(OpError::Io)?;
+    let path = ready.folder.join("board.yml");
+    write_new(&path, ready.raw.as_bytes()).map_err(OpError::Io)?;
+    Ok(path)
 }
 
 /// Creates a task file. Returns its id and path.

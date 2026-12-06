@@ -1668,6 +1668,52 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_plus_opens_its_menu_under_the_pointer_and_a_click_on_it_is_a_new_task(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let cx = open(cx, &vault);
+        let away = gpui::point(gpui::px(700.0), gpui::px(500.0));
+        let plus = bounds(cx, "new-task").expect("the title bar's +").center();
+        cx.simulate_mouse_move(plus, None, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "new-menu").is_some(), "under the pointer, its menu");
+        // Crossing to it keeps it, however long it takes there.
+        let board = bounds(cx, "new-menu-board").expect("Board").center();
+        cx.simulate_mouse_move(board, None, Modifiers::default());
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        redraw(cx);
+        assert!(bounds(cx, "new-menu").is_some(), "kept while the pointer is on it");
+        // Off both a moment, back within the grace: kept.
+        cx.simulate_mouse_move(away, None, Modifiers::default());
+        cx.executor().advance_clock(crate::theme::motion::NEW_MENU_GRACE / 2);
+        cx.simulate_mouse_move(board, None, Modifiers::default());
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        redraw(cx);
+        assert!(bounds(cx, "new-menu").is_some(), "back in time: kept");
+        cx.simulate_click(board, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "new-board").is_some(), "Board: its sheet");
+        assert!(bounds(cx, "new-menu").is_none(), "a choice closes it");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        // Left, it closes a moment later.
+        cx.simulate_mouse_move(plus, None, Modifiers::default());
+        redraw(cx);
+        cx.simulate_mouse_move(away, None, Modifiers::default());
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        redraw(cx);
+        assert!(bounds(cx, "new-menu").is_none(), "gone once the pointer left");
+        // A click on the + itself: a new task, as before.
+        cx.simulate_click(plus, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "new-task-sheet").is_some(), "its sheet");
+    }
+
+    #[gpui::test]
     fn a_window_opens_on_the_board_it_last_showed(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         windows::save(&vault.0, &[Location::Board("beta".into())]).unwrap();
