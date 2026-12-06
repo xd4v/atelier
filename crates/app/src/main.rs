@@ -8,6 +8,7 @@ mod board;
 mod check_pane;
 mod chrome;
 mod code_model;
+mod crashes;
 mod delete_sheet;
 mod diff_pane;
 mod dock_icon;
@@ -188,7 +189,12 @@ fn main() {
             unsafe { std::env::remove_var(&key) };
         }
     }
-    gpui_platform::application().with_assets(Assets).run(|cx: &mut App| {
+    // A panic leaves a report in Atelier's folder, said at the next launch.
+    let crashes = std::env::home_dir().map(|home| settings::support_dir(&home).join("crashes"));
+    if let Some(crashes) = crashes.clone() {
+        crashes::record_panics(crashes);
+    }
+    gpui_platform::application().with_assets(Assets).run(move |cx: &mut App| {
         gpui_base::init(cx);
         *gpui_base::Theme::global_mut(cx) = theme::base_theme();
         dock_icon::set();
@@ -222,6 +228,9 @@ fn main() {
         let support = std::env::home_dir().map_or_else(std::env::temp_dir, |home| settings::support_dir(&home));
         // Where shell panes' histories are kept when Atelier quits, to come back with their space.
         cx.set_global(space_view::Histories(support.clone()));
+        if let Some(crashes) = &crashes {
+            crashes::look(crashes, cx);
+        }
         // An edit not saved when Atelier quits is kept here, and comes back with its file.
         cx.set_global(reader::DraftsDir(support.join("drafts")));
         let socket_note = match socket_server::AppSocket::start(&socket::default_path(&support, &std::env::temp_dir()))

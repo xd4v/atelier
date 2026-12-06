@@ -12,6 +12,7 @@ pub mod changes;
 pub mod checks;
 pub mod code_state;
 pub mod connect;
+pub mod crashes;
 pub mod date;
 pub mod delete;
 pub mod diff;

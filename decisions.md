@@ -483,6 +483,8 @@ Zed's terminal view and markdown preview are **GPL**. Reference only; write our 
 - Apple Developer ID signing + notarization via **`rcodesign`** (no Xcode). Hardened runtime.
 - Package `.app`/`.dmg` with `cargo-packager` (or `cargo-bundle`); ship via direct download + Homebrew cask.
 
+- **A panic leaves a report** (6 December 2026, before the first trial): the message, where, the version and a backtrace, in `crashes/` in Atelier's folder, the newest 10 kept. The next launch says `Atelier hit a bug last time · show report` in the status bar, in coral, once; the click shows the report in Finder. Only Rust panics: a crash of the system's own (a GPU driver) leaves macOS's own report. Nothing is sent anywhere.
+
 ### Open
 - [ ] Auto-update for a Rust app (cargo-packager's updater vs. Sparkle via FFI)
 

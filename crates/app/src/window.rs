@@ -218,7 +218,8 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .text_color(colour::FAILED)
                     .children(said)
                     .children(notes.clone())
-                    .children(stopped_elsewhere_elements(cx)),
+                    .children(stopped_elsewhere_elements(cx))
+                    .children(crash_notice(cx)),
             )
             // At its right, together: the space's code, the sync, what was just done.
             .child(
@@ -438,6 +439,21 @@ pub fn agents_said(agents: &Entity<AgentsModel>, cx: &App) -> (Option<String>, O
         n => Some(format!("{n} agents working")),
     };
     (working, (waiting > 0).then(|| format!("{waiting} waiting on you")))
+}
+
+/// `Atelier hit a bug last time · show report`, in coral, once after a panic (`crate::crashes`).
+fn crash_notice(cx: &App) -> Option<gpui::AnyElement> {
+    crate::crashes::notice(cx)?;
+    let notice = div()
+        .id("crash-notice")
+        .debug_selector(|| "crash-notice".into())
+        .flex()
+        .gap(px(layout::STATUS_DOT_GAP))
+        .cursor_pointer()
+        .on_click(|_, _, cx| crate::crashes::dismiss(cx))
+        .child("Atelier hit a bug last time")
+        .child(div().text_color(colour::YOU).child("show report"));
+    Some(notice.into_any_element())
 }
 
 /// Moves a hook stopped in the vaults not shown: each vault's name, the task, and what failed.
@@ -1715,6 +1731,29 @@ mod tests {
             "there: its vault, its task"
         );
         assert!(bounds(cx, "stopped-elsewhere-x").is_none(), "said there as any stopped move is");
+    }
+
+    #[gpui::test]
+    fn a_panic_last_time_is_said_once_with_its_report(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let crashes = TempDir::new();
+        let report = atelier_core::crashes::keep(&crashes.0, "Atelier panicked", std::time::SystemTime::now()).unwrap();
+        let cx = open(cx, &vault);
+        cx.update(|_, cx| crate::crashes::look(&crashes.0, cx));
+        let until = |cx: &mut VisualTestContext, done: &dyn Fn(&mut VisualTestContext) -> bool| {
+            (0..300).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                redraw(cx);
+                done(cx)
+            })
+        };
+        assert!(until(cx, &|cx| bounds(cx, "crash-notice").is_some()), "said in the status bar");
+        let at = bounds(cx, "crash-notice").unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "crash-notice").is_none(), "said once");
+        assert_eq!(atelier_core::crashes::unseen(&crashes.0), None, "not said at the next launch");
+        assert!(report.exists(), "kept, to read");
     }
 
     #[gpui::test]
