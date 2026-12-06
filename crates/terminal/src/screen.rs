@@ -14,6 +14,7 @@ use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{Config, TermDamage, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape as VteCursorShape, CursorStyle, NamedColor, Rgb};
 
+use crate::graphics::{self, PLACEHOLDER};
 use crate::keys::{Modes, MouseMode};
 
 /// The colours a terminal draws with, as `0xRRGGBB`. The app fills it from its theme.
@@ -84,6 +85,15 @@ pub enum CursorShape {
     HollowBlock,
 }
 
+/// A placeholder cell of an image (`graphics::PLACEHOLDER`): where it is on its line, which
+/// placement it holds the place of, and which of the image's rows it starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tile {
+    pub column: usize,
+    pub placement: u32,
+    pub row: u32,
+}
+
 /// What changed on screen since the last frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
@@ -148,7 +158,12 @@ pub fn clear_selection<L: EventListener>(term: &mut Term<L>) {
 pub fn selected_text<L: EventListener>(term: &Term<L>) -> Option<String> {
     let text = term.selection_to_string()?;
     let text = text.strip_suffix('\n').unwrap_or(&text);
-    (!text.is_empty()).then(|| text.to_string())
+    (!text.is_empty()).then(|| text.replace(PLACEHOLDER, " "))
+}
+
+/// A cell's character as text reads it: an image's placeholder is a blank.
+fn as_text(c: char) -> char {
+    if c == PLACEHOLDER { ' ' } else { c }
 }
 
 /// Scrolls through history: positive is up, into older lines; never past either end.
@@ -334,12 +349,26 @@ fn dim(colour: u32, background: u32) -> u32 {
 /// The runs of one row of the viewport (0 is the top). Blank cells at the end with the default
 /// background are left out: nothing to draw there.
 pub fn row<L: EventListener>(term: &Term<L>, line: usize, palette: &Palette) -> Vec<Run> {
+    row_parts(term, line, palette).0
+}
+
+/// A row's runs, and the image placeholders on it.
+pub fn row_parts<L: EventListener>(term: &Term<L>, line: usize, palette: &Palette) -> (Vec<Run>, Vec<Tile>) {
     let grid = term.grid();
     let cells = &grid[Line(line as i32 - grid.display_offset() as i32)];
     let mut runs: Vec<Run> = Vec::new();
+    let mut tiles = Vec::new();
     for column in 0..grid.columns() {
         let cell = &cells[Column(column)];
         if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        if cell.c == PLACEHOLDER {
+            // An image's place: drawn as a blank, the image painted over it.
+            tiles.extend(tile(cell, column));
+            runs.push(Style::of(&Cell::default(), term.colors(), palette).run(column));
+            let run = runs.last_mut().expect("just pushed");
+            (run.text, run.columns) = (" ".into(), 1);
             continue;
         }
         let columns = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
@@ -357,7 +386,17 @@ pub fn row<L: EventListener>(term: &Term<L>, line: usize, palette: &Palette) -> 
         run.columns += columns;
     }
     trim_trailing_blanks(&mut runs);
-    runs
+    (runs, tiles)
+}
+
+/// The image a placeholder cell holds the place of, read from its colours.
+fn tile(cell: &Cell, column: usize) -> Option<Tile> {
+    let (Color::Spec(foreground), Some(Color::Spec(underline))) = (cell.fg, cell.underline_color()) else {
+        return None;
+    };
+    let (placement, row) =
+        graphics::read_marker([foreground.r, foreground.g, foreground.b], [underline.r, underline.g, underline.b]);
+    Some(Tile { column, placement, row })
 }
 
 /// The stretches of screen a run of text covers, one per line: `(screen line, columns)`.
@@ -428,7 +467,7 @@ pub fn tail_text<L: EventListener>(term: &Term<L>, lines: usize) -> String {
         (0..grid.columns())
             .map(|column| &cells[Column(column)])
             .filter(|cell| !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER))
-            .flat_map(|cell| std::iter::once(cell.c).chain(cell.zerowidth().into_iter().flatten().copied()))
+            .flat_map(|cell| std::iter::once(as_text(cell.c)).chain(cell.zerowidth().into_iter().flatten().copied()))
             .collect()
     };
     // From the bottom up, only as far as the lines asked for: a read never walks the whole
@@ -486,7 +525,7 @@ pub fn text_line<L: EventListener>(term: &Term<L>, line: usize) -> TextLine {
                 }
             });
             let at = |width| TextCell { line: grid_line + offset, column, width, link };
-            text.text.push(cell.c);
+            text.text.push(as_text(cell.c));
             text.cells.push(at(if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 }));
             for c in cell.zerowidth().into_iter().flatten() {
                 text.text.push(*c);
@@ -609,6 +648,74 @@ pub(crate) mod tests {
         background: 0x0e0f13,
         dim_foreground: 0x8b8d98,
     };
+
+    /// The image placeholders on screen, by line.
+    fn tiles_of(term: &Term<VoidListener>) -> Vec<(usize, Tile)> {
+        (0..term.screen_lines())
+            .flat_map(|line| row_parts(term, line, &PALETTE).1.into_iter().map(move |tile| (line, tile)))
+            .collect()
+    }
+
+    /// An image placed as the filter places it, as text a test emulator reads.
+    fn image(placement: u32, columns: u32, rows: u32, stay: bool, autowrap: bool) -> String {
+        String::from_utf8(crate::graphics::placement_bytes(placement, columns, rows, 4, stay, autowrap)).unwrap()
+    }
+
+    fn cursor_of(term: &Term<VoidListener>) -> (i32, usize) {
+        let point = term.grid().cursor.point;
+        (point.line.0, point.column.0)
+    }
+
+    #[test]
+    fn an_image_is_held_by_a_cell_on_each_of_its_rows_and_the_cursor_left_as_kitty_leaves_it() {
+        let stayed = term(&format!("ab{}", image(7, 3, 2, true, true)));
+        let tile = |row| Tile { column: 2, placement: 7, row };
+        assert_eq!(tiles_of(&stayed), [(0, tile(0)), (1, tile(1))]);
+        assert_eq!(cursor_of(&stayed), (0, 2), "C=1: where it was");
+        let moved = term(&format!("ab{}", image(7, 3, 2, false, true)));
+        assert_eq!(tiles_of(&moved), [(0, tile(0)), (1, tile(1))]);
+        assert_eq!(cursor_of(&moved), (1, 5), "on its last row, past its last column");
+    }
+
+    #[test]
+    fn the_program_s_style_and_autowrap_come_back_after_an_image() {
+        let red = term(&format!("\x1b[31m{}x", image(1, 2, 1, false, true)));
+        let x = &red.grid()[Line(0)][Column(2)];
+        assert_eq!((x.c, x.fg), ('x', Color::Named(NamedColor::Red)), "its style");
+        assert!(x.underline_color().is_none(), "none of the image's");
+        let wraps = term(&format!("{}{}", image(1, 2, 1, true, true), "y".repeat(25)));
+        assert_eq!(wraps.grid()[Line(1)][Column(0)].c, 'y', "autowrap on, as it was");
+        let cut = term(&format!("\x1b[?7l{}{}", image(1, 2, 1, true, false), "y".repeat(25)));
+        assert_eq!(cut.grid()[Line(1)][Column(0)].c, ' ', "autowrap off, as it was");
+    }
+
+    #[test]
+    fn an_image_at_the_bottom_makes_room_as_kitty_scrolls_for_it() {
+        let bottom = term(&format!("1\r\n2\r\n3\r\n4{}", image(5, 2, 3, true, true)));
+        let tile = |row| Tile { column: 1, placement: 5, row };
+        assert_eq!(tiles_of(&bottom), [(1, tile(0)), (2, tile(1)), (3, tile(2))]);
+        assert_eq!(bottom.grid()[Line(1)][Column(0)].c, '4', "its line scrolled up with it");
+        assert_eq!(cursor_of(&bottom), (1, 1));
+    }
+
+    #[test]
+    fn an_image_taller_than_the_screen_is_held_from_its_top_on_the_screen() {
+        let tall = term(&format!("1\r\n2{}", image(5, 2, 10, true, true)));
+        let tile = |row| Tile { column: 1, placement: 5, row };
+        assert_eq!(tiles_of(&tall), [(0, tile(0)), (1, tile(1)), (2, tile(2)), (3, tile(3))]);
+        assert_eq!(tall.grid()[Line(0)][Column(0)].c, '2');
+    }
+
+    #[test]
+    fn a_placeholder_is_drawn_as_nothing_and_read_as_nothing() {
+        let mut placed = term(&format!("ab{}cd", image(9, 2, 1, false, true)));
+        let drawn: String = row(&placed, 0, &PALETTE).iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(drawn, "ab  cd");
+        assert_eq!(tail_text(&placed, 1), "ab  cd", "what an agent reads");
+        assert_eq!(text_line(&placed, 0).text.trim_end(), "ab  cd", "what ⌘-click reads");
+        select(&mut placed, CellPoint { line: 0, column: 0, right_half: false }, SelectionKind::Line);
+        assert_eq!(selected_text(&placed).as_deref(), Some("ab  cd"), "what a copy takes");
+    }
 
     /// A 20 x 4 emulator that has read `bytes`.
     pub fn term(bytes: &str) -> Term<VoidListener> {

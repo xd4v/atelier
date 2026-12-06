@@ -5,6 +5,11 @@
 /// The most PNG one upload may carry; a bigger one is read to its end and dropped.
 pub const MAX_UPLOAD: usize = 16 * 1024 * 1024;
 
+/// What holds an image's place in the grid: one cell of it at the start of each of the image's
+/// rows, from Unicode's private use (never drawn, never read as text). The cell's foreground says
+/// which placement it is, its underline colour which row (`marker`, `read_marker`).
+pub const PLACEHOLDER: char = '\u{10FFFD}';
+
 /// A command's controls are a few short `key=value` pairs; past this, the rest is not read.
 const MAX_CONTROLS: usize = 256;
 
@@ -101,6 +106,56 @@ pub fn base64(text: &[u8]) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// The colours a placeholder cell carries: its placement (24 bits) as its foreground, its row as
+/// its underline colour.
+pub fn marker(placement: u32, row: u32) -> ([u8; 3], [u8; 3]) {
+    let bytes = |n: u32| [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+    (bytes(placement), bytes(row))
+}
+
+/// A placeholder cell's placement and row, from its two colours.
+pub fn read_marker(foreground: [u8; 3], underline: [u8; 3]) -> (u32, u32) {
+    let number = |[a, b, c]: [u8; 3]| u32::from(a) << 16 | u32::from(b) << 8 | u32::from(c);
+    (number(foreground), number(underline))
+}
+
+/// What an image placed at the cursor becomes, for the emulator to read: room below it (the
+/// screen scrolling, as kitty scrolls for an image), then a placeholder at the start of each of
+/// its rows on screen (`lines` at most), the program's cursor and style saved around them and
+/// autowrap off while they are written, so a wide image is cut, not wrapped. Then the cursor
+/// where kitty leaves it: on the image's last row past its last column, or where it was (`stay`).
+pub fn placement_bytes(placement: u32, columns: u32, rows: u32, lines: u32, stay: bool, autowrap: bool) -> Vec<u8> {
+    use std::io::Write;
+    let written = rows.clamp(1, lines.max(1));
+    let mut bytes = Vec::with_capacity(64 * written as usize);
+    let (foreground, _) = marker(placement, 0);
+    let mut write = |args: std::fmt::Arguments| bytes.write_fmt(args).expect("writing to a Vec cannot fail");
+    if written > 1 {
+        write(format_args!("{}\x1b[{}A", "\n".repeat(written as usize - 1), written - 1));
+    }
+    write(format_args!("\x1b7\x1b[?7l"));
+    let [r, g, b] = foreground;
+    for row in 0..written {
+        let (_, [ur, ug, ub]) = marker(placement, row);
+        write(format_args!("\x1b8"));
+        if row > 0 {
+            write(format_args!("\x1b[{row}B"));
+        }
+        write(format_args!("\x1b[0;38;2;{r};{g};{b};58;2;{ur};{ug};{ub}m{PLACEHOLDER}"));
+    }
+    if autowrap {
+        write(format_args!("\x1b[?7h"));
+    }
+    write(format_args!("\x1b8"));
+    if !stay {
+        if rows > 1 {
+            write(format_args!("\x1b[{}B", rows - 1));
+        }
+        write(format_args!("\x1b[{columns}C"));
+    }
+    bytes
 }
 
 /// The most base64 an upload is kept to: `MAX_UPLOAD` decoded.
