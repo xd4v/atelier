@@ -2813,7 +2813,7 @@ mod tests {
         let store = Store { vault: vault.0.clone(), task: task() };
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
         let model = model(cx, &vault.0);
-        let load: crate::diff_pane::Load = Arc::new(|| crate::diff_pane::Loaded {
+        let load: crate::diff_pane::Load = Arc::new(|_| crate::diff_pane::Loaded {
             branch: "task/fix-auth".into(),
             base: None,
             files: Vec::new(),
@@ -2851,7 +2851,7 @@ mod tests {
         let store = Store { vault: vault.0.clone(), task: task() };
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
         let model = model(cx, &vault.0);
-        let load: crate::diff_pane::Load = Arc::new(|| crate::diff_pane::Loaded {
+        let load: crate::diff_pane::Load = Arc::new(|_| crate::diff_pane::Loaded {
             branch: "task/fix-auth".into(),
             base: Some("main".into()),
             files: Vec::new(),
@@ -2885,7 +2885,7 @@ mod tests {
     fn a_note_with_no_agent_to_take_it_is_kept_and_said_and_escape_lets_it_go(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         let root = vault.0.clone();
-        let load: crate::diff_pane::Load = Arc::new(move || crate::diff_pane::Loaded {
+        let load: crate::diff_pane::Load = Arc::new(move |_| crate::diff_pane::Loaded {
             branch: "task/fix-auth".into(),
             base: Some("main".into()),
             files: vec![crate::diff_pane::Changed {

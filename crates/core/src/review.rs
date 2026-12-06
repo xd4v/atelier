@@ -15,8 +15,8 @@ const LOCKFILES: [&str; 8] = [
 ];
 
 /// Why a file is folded at first: `tests`, or `generated` (lockfiles too); `None` for the rest.
-/// `generated` says git marks it so (`linguist-generated` in `.gitattributes`). Until Settings ›
-/// Boards can say otherwise (revamp item 12), these are the rules.
+/// `generated` says git marks it so (`linguist-generated` in `.gitattributes`). Settings › Boards
+/// says which of the two fold (`settings::Boards::folds`).
 pub fn fold_reason(path: &str, generated: bool) -> Option<&'static str> {
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
     let in_folder = |wanted: &[&str]| folders.split('/').any(|folder| wanted.contains(&folder));

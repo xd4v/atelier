@@ -41,11 +41,23 @@ pub struct Boards {
     pub open_layout: bool,
     /// An agent started on a task is asked to rewrite its `## Implementation` when it stops.
     pub ask_implementation: bool,
+    /// The diff opens on what changed since you looked; off, on the whole branch.
+    pub since_you_looked: bool,
+    /// The diff folds tests, and generated files and lockfiles, at first.
+    pub fold_tests: bool,
+    pub fold_generated: bool,
 }
 
 impl Default for Boards {
     fn default() -> Boards {
-        Boards { confirm_hooks: true, open_layout: true, ask_implementation: true }
+        Boards {
+            confirm_hooks: true,
+            open_layout: true,
+            ask_implementation: true,
+            since_you_looked: true,
+            fold_tests: true,
+            fold_generated: true,
+        }
     }
 }
 
@@ -120,6 +132,17 @@ impl Boards {
             confirm_hooks: flag("confirm_hooks", defaults.confirm_hooks),
             open_layout: flag("open_layout", defaults.open_layout),
             ask_implementation: flag("ask_implementation", defaults.ask_implementation),
+            since_you_looked: flag("since_you_looked", defaults.since_you_looked),
+            fold_tests: flag("fold_tests", defaults.fold_tests),
+            fold_generated: flag("fold_generated", defaults.fold_generated),
+        }
+    }
+
+    /// Whether the diff folds a file folded for `reason` (`review::fold_reason`).
+    pub fn folds(&self, reason: &str) -> bool {
+        match reason {
+            "tests" => self.fold_tests,
+            _ => self.fold_generated,
         }
     }
 
@@ -128,6 +151,9 @@ impl Boards {
             ("confirm_hooks", Json::Bool(self.confirm_hooks)),
             ("open_layout", Json::Bool(self.open_layout)),
             ("ask_implementation", Json::Bool(self.ask_implementation)),
+            ("since_you_looked", Json::Bool(self.since_you_looked)),
+            ("fold_tests", Json::Bool(self.fold_tests)),
+            ("fold_generated", Json::Bool(self.fold_generated)),
         ])
     }
 }
@@ -282,7 +308,14 @@ mod tests {
         let path = dir.join("settings.json");
         assert!(Boards::default().confirm_hooks, "asks, until you say not to");
         remember(&path, Path::new("/a/personal"), None).unwrap();
-        let off = Boards { confirm_hooks: false, open_layout: false, ask_implementation: false };
+        let off = Boards {
+            confirm_hooks: false,
+            open_layout: false,
+            ask_implementation: false,
+            since_you_looked: false,
+            fold_tests: false,
+            fold_generated: false,
+        };
         set_boards(&path, off).unwrap();
         remember(&path, Path::new("/b/oss"), None).unwrap();
         let settings = load(&path).unwrap();
@@ -297,6 +330,14 @@ mod tests {
             assert_eq!(read(&Json::parse(odd).unwrap(), 2).boards, Boards::default(), "{odd}");
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_fold_is_on_as_its_switch_says() {
+        let only_generated = Boards { fold_tests: false, ..Boards::default() };
+        assert!(!only_generated.folds("tests") && only_generated.folds("generated"));
+        let only_tests = Boards { fold_generated: false, ..Boards::default() };
+        assert!(only_tests.folds("tests") && !only_tests.folds("generated"));
     }
 
     #[test]

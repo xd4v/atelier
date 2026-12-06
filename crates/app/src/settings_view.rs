@@ -427,7 +427,7 @@ struct Switch {
 }
 
 /// Settings › Boards, section by section (`atelier-settings-boards`).
-const BOARDS: [(&str, &[Switch]); 2] = [
+const BOARDS: [(&str, &[Switch]); 3] = [
     (
         "status changes",
         &[
@@ -464,6 +464,32 @@ const BOARDS: [(&str, &[Switch]); 2] = [
             on: |boards| boards.ask_implementation,
             flip: |boards| boards.ask_implementation = !boards.ask_implementation,
         }],
+    ),
+    (
+        "diff",
+        &[
+            Switch {
+                id: "since-you-looked",
+                title: "Open on what changed since you looked",
+                note: Some("Off: on the whole branch. The diff\u{2019}s header switches between them either way."),
+                on: |boards| boards.since_you_looked,
+                flip: |boards| boards.since_you_looked = !boards.since_you_looked,
+            },
+            Switch {
+                id: "fold-tests",
+                title: "Fold tests",
+                note: None,
+                on: |boards| boards.fold_tests,
+                flip: |boards| boards.fold_tests = !boards.fold_tests,
+            },
+            Switch {
+                id: "fold-generated",
+                title: "Fold generated files and lockfiles",
+                note: None,
+                on: |boards| boards.fold_generated,
+                flip: |boards| boards.fold_generated = !boards.fold_generated,
+            },
+        ],
     ),
 ];
 
@@ -759,6 +785,9 @@ esac
             ("setting-confirm-hooks", off(|boards| boards.confirm_hooks = false)),
             ("setting-open-layout", off(|boards| boards.open_layout = false)),
             ("setting-ask-implementation", off(|boards| boards.ask_implementation = false)),
+            ("setting-since-you-looked", off(|boards| boards.since_you_looked = false)),
+            ("setting-fold-tests", off(|boards| boards.fold_tests = false)),
+            ("setting-fold-generated", off(|boards| boards.fold_generated = false)),
         ] {
             cx.update(|_, cx| crate::prefs::know(Default::default(), None, cx));
             click(cx, selector);

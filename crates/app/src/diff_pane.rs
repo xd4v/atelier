@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use atelier_core::diff::{self, FileDiff, Kind, Line, Row};
 use atelier_core::looked::{self, Since};
+use atelier_core::settings::Boards;
 use atelier_core::task::TaskId;
 use gpui::prelude::*;
 use gpui::{
@@ -66,8 +67,9 @@ pub enum Compare {
     WholeBranch,
 }
 
-/// How the pane reads its task's changes: git, so off the UI thread, each time.
-pub type Load = Arc<dyn Fn() -> Loaded + Send + Sync>;
+/// How the pane reads its task's changes: git, so off the UI thread, each time, folding what
+/// Settings › Boards says to.
+pub type Load = Arc<dyn Fn(Boards) -> Loaded + Send + Sync>;
 
 gpui::actions!(diff_pane, [SendSelection]);
 
@@ -168,7 +170,10 @@ impl DiffPane {
             task,
             loaded: None,
             code_seen: Vec::new(),
-            compare: Compare::SinceYouLooked,
+            compare: match crate::prefs::boards(cx).since_you_looked {
+                true => Compare::SinceYouLooked,
+                false => Compare::WholeBranch,
+            },
             opened: HashMap::new(),
             trouble: None,
             selection: None,
@@ -190,8 +195,8 @@ impl DiffPane {
 
     /// Reads the changes again, off the UI thread, keeping what is closed.
     pub fn read(&mut self, cx: &mut Context<Self>) {
-        let load = self.load.clone();
-        let reading = cx.background_executor().spawn(async move { load() });
+        let (load, boards) = (self.load.clone(), crate::prefs::boards(cx));
+        let reading = cx.background_executor().spawn(async move { load(boards) });
         self._reading = Some(cx.spawn(async move |pane, cx| {
             let loaded = reading.await;
             let _ = pane.update(cx, |pane, cx| {
@@ -248,6 +253,11 @@ impl DiffPane {
         let (shown, open) = (file.shown.clone(), self.is_open(file));
         self.opened.insert(shown, !open);
         self.lay_out(cx);
+    }
+
+    #[cfg(test)]
+    pub fn comparing(&self) -> Compare {
+        self.compare
     }
 
     /// Since you looked, or the whole branch.

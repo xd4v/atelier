@@ -1490,7 +1490,7 @@ impl Workspace {
         let code = crate::vaults::code(&root, cx);
         let load: crate::diff_pane::Load = std::sync::Arc::new({
             let task = task.clone();
-            move || {
+            move |boards| {
                 let file = atelier_core::task::Task::load(&root.join(task_path(&board, &task))).ok();
                 let repos: Vec<String> =
                     file.as_ref().map(|file| file.repos().into_iter().map(String::from).collect()).unwrap_or_default();
@@ -1499,7 +1499,7 @@ impl Workspace {
                     .and_then(|file| file.section_named("Implementation"))
                     .map(atelier_core::review::reading_order)
                     .unwrap_or_default();
-                load_diff(&root, &machine, &board, &task, &repos, &listed)
+                load_diff(&root, &machine, &board, &task, &repos, &listed, boards)
             }
         });
         let (vault, task) = (self.model.read(cx).root().to_path_buf(), task.clone());
@@ -1589,7 +1589,7 @@ impl Workspace {
 
 /// A task's diff, read for its diff pane: its worktrees made where they are not, as opening its
 /// space does, then each one's changes on its branch, how each file stands since you marked it
-/// viewed, whether it folds (tests, generated), in the order `listed` (the agent's "Read in this
+/// viewed, whether it folds (tests, generated, as `boards` says), in the order `listed` (the agent's "Read in this
 /// order") names them. Git: off the UI thread.
 fn load_diff(
     root: &Path,
@@ -1598,6 +1598,7 @@ fn load_diff(
     task: &TaskId,
     repos: &[String],
     listed: &[String],
+    boards: atelier_core::settings::Boards,
 ) -> crate::diff_pane::Loaded {
     let (plan, _, _) = task_folder::make(root, machine, board, task, repos);
     let several = plan.worktrees.len() > 1;
@@ -1624,7 +1625,8 @@ fn load_diff(
                     .map(|said| atelier_core::review::generated_paths(&said))
                     .unwrap_or_default();
                 files.extend(diffs.into_iter().zip(shown).zip(since).map(|((diff, shown), since)| {
-                    let folded = atelier_core::review::fold_reason(&diff.path, generated.contains(&diff.path));
+                    let folded = atelier_core::review::fold_reason(&diff.path, generated.contains(&diff.path))
+                        .filter(|why| boards.folds(why));
                     crate::diff_pane::Changed {
                         shown,
                         worktree: worktree.path.clone(),
@@ -2360,6 +2362,29 @@ mod tests {
         assert!(cx.debug_bounds("diff-hunk-0-0").is_some() && cx.debug_bounds("diff-hunk-2-0").is_some());
         assert!(cx.debug_bounds("diff-hunk-1-0").is_none() && cx.debug_bounds("diff-hunk-3-0").is_none(), "folded");
         assert!(cx.debug_bounds("diff-viewed-3").is_none(), "nothing to mark on a folded file");
+    }
+
+    #[gpui::test]
+    fn with_since_you_looked_and_a_fold_off_in_settings_the_diff_opens_so(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[(
+            "boards/b/api-task.md",
+            "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
+        )]);
+        let worktree = a_task_with_changes(&vault);
+        std::fs::create_dir_all(worktree.join("tests")).unwrap();
+        std::fs::write(worktree.join("tests/new_test.rs"), "#[test]\nfn t() {}\n").unwrap();
+        std::fs::write(worktree.join("Cargo.lock"), "version = 4\n").unwrap();
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("api-task"))));
+        let boards =
+            atelier_core::settings::Boards { since_you_looked: false, fold_tests: false, ..Default::default() };
+        cx.update(|_, cx| crate::prefs::know(boards, None, cx));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-shift-g");
+        let view = diff_shown(&workspace, cx);
+        assert_eq!(view.read_with(cx, |view, _| view.comparing()), crate::diff_pane::Compare::WholeBranch);
+        let headers: Vec<String> = (0..4).map(|at| view.read_with(cx, |view, _| view.header_text(at))).collect();
+        assert!(headers.contains(&"tests/new_test.rs +2".to_string()), "tests open: {headers:?}");
+        assert!(headers.contains(&"Cargo.lock +1 \u{b7} folded: generated".to_string()), "generated still folded");
     }
 
     #[gpui::test]
