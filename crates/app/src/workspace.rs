@@ -653,19 +653,40 @@ impl Workspace {
         let sheet = cx.new(|cx| NewTaskSheet::new(model, board, column, &[], clones_file, window, cx));
         let subscription = cx.subscribe_in(&sheet, window, |workspace, _, event: &SheetEvent, window, cx| {
             workspace.close_sheet(window, cx);
-            if let SheetEvent::Created { task, open: true } = event {
-                workspace.open_task(task, window, cx);
+            if let SheetEvent::Created { task, open, unlisted } = event {
+                if *open {
+                    workspace.open_task(task, window, cx);
+                }
+                // Said where it lands (going elsewhere clears what was said).
+                if let Some(why) = unlisted {
+                    let failed = Some(format!("its repo is not listed in repos.yml: {why}"));
+                    workspace.note = Some(Note::Done { said: format!("{task} created"), failed });
+                }
             }
         });
-        // This machine's clones join the repos offered once read, off the UI thread.
-        let clones = self.machine.clones.clone();
-        let reading = cx.background_executor().spawn(async move { task_folder::load_clones(&clones) });
+        // This machine's clones, and the repos repos.yml lists, join the repos offered once read,
+        // off the UI thread.
+        let (clones, root) = (self.machine.clones.clone(), self.model.read(cx).root().to_path_buf());
+        let reading = cx.background_executor().spawn(async move {
+            let clones = task_folder::load_clones(&clones).map(|clones| clones.into_keys().collect::<Vec<_>>());
+            let listed = atelier_core::repos_file::load(&root)
+                .map(|listed| listed.repos.into_iter().map(|(repo, _)| repo).collect::<Vec<_>>());
+            (clones, listed)
+        });
         let weak = sheet.downgrade();
         cx.spawn(async move |_, cx| {
-            let read = reading.await.map(|clones| clones.into_keys().collect::<Vec<_>>());
-            let _ = weak.update(cx, |sheet, cx| match read {
-                Ok(names) => sheet.add_clones(&names, cx),
-                Err(e) => sheet.say(format!("the clones this Mac knows are unreadable, so not offered: {e}"), cx),
+            let (clones, listed) = reading.await;
+            let _ = weak.update(cx, |sheet, cx| {
+                let mut known = Vec::new();
+                match clones {
+                    Ok(names) => known.extend(names),
+                    Err(e) => sheet.say(format!("the clones this Mac knows are unreadable, so not offered: {e}"), cx),
+                }
+                match listed {
+                    Ok(names) => known.extend(names),
+                    Err(e) => sheet.say(format!("{e}: its repos are not offered"), cx),
+                }
+                sheet.add_known(&known, cx);
             });
         })
         .detach();
@@ -2553,6 +2574,61 @@ mod tests {
         }
         let file = std::fs::read_to_string(&path).unwrap();
         assert!(file.contains("repos: [github.com/org/api]"), "{file}");
+        // And listed in repos.yml, so the vault knows how its repos are set up: it fills itself.
+        let listed = (0..100).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::fs::read_to_string(vault.0.join("repos.yml")).is_ok_and(|raw| raw == "github.com/org/api:\n")
+        });
+        assert!(listed, "{:?}", std::fs::read_to_string(vault.0.join("repos.yml")));
+    }
+
+    #[gpui::test]
+    fn a_repo_repos_yml_cannot_take_is_said_and_the_task_made(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/b/api.md", "---\nstatus: todo\nrepos: [github.com/org/api]\n---\n# Api\n"),
+            ("repos.yml", "github.com/org/web: [\n"),
+        ]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_input("More api");
+        settle(cx);
+        cx.simulate_keystrokes("cmd-enter");
+        let said = (0..100).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            workspace.read_with(
+                cx,
+                |w, _| matches!(w.note(), Some(Note::Done { failed: Some(why), .. }) if why.contains("repos.yml")),
+            )
+        });
+        assert!(said, "{:?}", workspace.read_with(cx, |w, _| w.note().cloned()));
+        assert!(vault.0.join("boards/b/more-api.md").exists(), "made all the same");
+        assert_eq!(
+            std::fs::read_to_string(vault.0.join("repos.yml")).unwrap(),
+            "github.com/org/web: [\n",
+            "left alone"
+        );
+    }
+
+    #[gpui::test]
+    fn the_sheet_offers_the_repos_repos_yml_lists(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", "columns: [todo, done]\n"),
+            ("repos.yml", "github.com/me/listed:\n  setup: [npm install]\n"),
+        ]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        let offered = |cx: &mut VisualTestContext| {
+            let sheet = workspace.read_with(cx, |w, _| w.sheet().cloned()).expect("the sheet");
+            sheet.read_with(cx, |sheet, _| sheet.offered().to_vec())
+        };
+        let listed = (0..100).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            offered(cx).contains(&"github.com/me/listed".to_string())
+        });
+        assert!(listed, "{:?}", offered(cx));
     }
 
     #[gpui::test]

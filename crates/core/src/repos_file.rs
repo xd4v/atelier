@@ -55,6 +55,31 @@ impl Repos {
     }
 }
 
+/// The vault at `root`'s `repos.yml` as read; none there reads as empty. Disk: off the UI thread.
+pub fn load(root: &std::path::Path) -> Result<Repos, String> {
+    Repos::from_raw(&raw_at(root)?).map_err(|e| format!("{FILE} cannot be read: {e}"))
+}
+
+/// Lists `repo` in the vault at `root`'s `repos.yml` (`with_repo`), made when it is not there.
+/// Written only when it changes. Disk: off the UI thread.
+pub fn add_repo(root: &std::path::Path, repo: &str) -> Result<(), String> {
+    let raw = raw_at(root)?;
+    let listed = with_repo(&raw, repo).map_err(|e| e.to_string())?;
+    if listed == raw {
+        return Ok(());
+    }
+    crate::fs::write_atomic(&root.join(FILE), listed.as_bytes()).map_err(|e| format!("cannot write {FILE}: {e}"))
+}
+
+/// The file's text; empty when it is not there.
+fn raw_at(root: &std::path::Path) -> Result<String, String> {
+    match std::fs::read_to_string(root.join(FILE)) {
+        Ok(raw) => Ok(raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("cannot read {FILE}: {e}")),
+    }
+}
+
 /// `raw` listing `repo`: a bare entry (`github.com/me/b:`) appended when the file does not name
 /// it yet, however it is written there; unchanged otherwise. What the ⌘N sheet writes for the repo
 /// you pick, so the file fills itself.
@@ -247,6 +272,33 @@ mod tests {
     fn a_setup_line_it_has_already_changes_nothing() {
         let raw = "github.com/me/b:\n  setup:\n    - npm install\n";
         assert_eq!(with_setup(raw, "github.com/me/b", "npm install").unwrap(), raw);
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("atelier-repos-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_repo_added_on_disk_makes_the_file_and_lists_it_once() {
+        let root = temp("add");
+        assert_eq!(load(&root).unwrap(), Repos::default(), "no file yet");
+        add_repo(&root, "git@github.com:me/b.git").unwrap();
+        add_repo(&root, "github.com/me/b").unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(FILE)).unwrap(), "github.com/me/b:\n", "once, normalized");
+        assert_eq!(load(&root).unwrap().repos, [("github.com/me/b".to_string(), vec![])]);
+        // Listed already: nothing written (a folder that cannot be written to is no trouble).
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let again = add_repo(&root, "github.com/me/b");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(again, Ok(()));
+        std::fs::write(root.join(FILE), "github.com/me/b: [\n").unwrap();
+        assert!(add_repo(&root, "github.com/me/c").is_err(), "a file that does not read is left alone, said");
+        assert!(load(&root).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

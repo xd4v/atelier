@@ -32,10 +32,12 @@ const BY_ADDRESS: &str = "By its address\u{2026}";
 /// What the sheet asks of the workspace.
 pub enum SheetEvent {
     Close,
-    /// The task was made: its space opens if `open`.
+    /// The task was made: its space opens if `open`. `unlisted`: why its repo could not be
+    /// listed in `repos.yml`, to say.
     Created {
         task: TaskId,
         open: bool,
+        unlisted: Option<String>,
     },
 }
 
@@ -164,6 +166,12 @@ impl NewTaskSheet {
         }
     }
 
+    /// The repos offered, by name.
+    #[cfg(test)]
+    pub fn offered(&self) -> &[String] {
+        &self.repos
+    }
+
     /// The board the task goes in.
     #[cfg(test)]
     pub fn board(&self) -> &str {
@@ -200,12 +208,12 @@ impl NewTaskSheet {
         self.branch.update(cx, |input, cx| input.set_value(branch.to_string(), window, cx));
     }
 
-    /// Adds the clones this machine knows to the repos offered, once they are read; the repo
-    /// chosen stays chosen.
-    pub fn add_clones(&mut self, clones: &[String], cx: &mut Context<Self>) {
+    /// Adds the repos known besides the vault's tasks (this Mac's clones, those `repos.yml` lists)
+    /// to the repos offered, once they are read; the repo chosen stays chosen.
+    pub fn add_known(&mut self, known: &[String], cx: &mut Context<Self>) {
         let current = self.chosen_repo(cx).map(String::from);
         let vault = self.model.read(cx).vault();
-        let (repos, _) = repo_choices(vault, &self.board, clones);
+        let (repos, _) = repo_choices(vault, &self.board, known);
         let chosen = current.and_then(|current| repos.iter().position(|r| *r == current)).map_or(0, |i| i + 1);
         self.repo.update(cx, |select, cx| select.set_options(repo_options(&repos), chosen, cx));
         self.repos = repos;
@@ -328,19 +336,25 @@ impl NewTaskSheet {
                 self.creating = true;
                 self.error = None;
                 let board = self.board.clone();
+                // Its repo listed in repos.yml once it is made, so the file fills itself.
+                let (root, repo) = (self.model.read(cx).root().to_path_buf(), self.chosen_repo(cx).map(String::from));
                 let write = cx.background_executor().spawn({
                     let ready = ready.clone();
-                    async move { ops::write_task(&ready) }
+                    async move {
+                        ops::write_task(&ready)?;
+                        let listed = repo.map_or(Ok(()), |repo| atelier_core::repos_file::add_repo(&root, &repo));
+                        Ok::<_, ops::OpError>(listed.err())
+                    }
                 });
                 cx.spawn_in(window, async move |this, cx| {
                     let written = write.await;
                     let _ = this.update(cx, |sheet, cx| {
                         sheet.creating = false;
                         match written {
-                            Ok(()) => {
+                            Ok(unlisted) => {
                                 let path = task_path(&board, &ready.id);
                                 sheet.model.update(cx, |model, cx| model.created(path, ready.contents, cx));
-                                cx.emit(SheetEvent::Created { task: ready.id, open });
+                                cx.emit(SheetEvent::Created { task: ready.id, open, unlisted });
                             }
                             Err(why) => sheet.error = Some(why.to_string().into()),
                         }
