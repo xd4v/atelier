@@ -79,3 +79,28 @@ fn nothing_to_run_is_no_script() {
     assert_eq!(script(&[]), None);
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn what_is_offered_is_read_from_the_checkout_and_the_copy() {
+    let root = temp("missing");
+    let (main, task) = (root.join("code/b"), root.join("task/b"));
+    std::fs::create_dir_all(main.join("config")).unwrap();
+    std::fs::create_dir_all(main.join("node_modules/x")).unwrap();
+    std::fs::create_dir_all(&task).unwrap();
+    let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&main).args(args).status().unwrap().success());
+    git(&["init", "-q"]);
+    std::fs::write(main.join(".gitignore"), ".env\n.env.local\nconfig/secrets.yml\nnode_modules/\n").unwrap();
+    for (path, text) in [(".env", "KEY=1\n"), (".env.local", "X=1\n"), ("config/secrets.yml", "k: v\n")] {
+        std::fs::write(main.join(path), text).unwrap();
+    }
+    std::fs::write(main.join("node_modules/x/index.js"), "").unwrap();
+    std::fs::write(main.join("tracked.txt"), "").unwrap();
+    std::fs::write(task.join(".env.local"), "linked already\n").unwrap();
+    let offered = atelier_core::setup::missing_in(&main, &task, &[]).unwrap();
+    assert_eq!(offered, [".env", "config/secrets.yml"]);
+    // A link there already, even one pointing nowhere: yours, not offered again.
+    std::os::unix::fs::symlink(root.join("moved-away"), task.join(".env")).unwrap();
+    assert_eq!(atelier_core::setup::missing_in(&main, &task, &[]).unwrap(), ["config/secrets.yml"]);
+    assert!(atelier_core::setup::missing_in(&root.join("nowhere"), &task, &[]).is_err(), "no checkout: said");
+    std::fs::remove_dir_all(&root).unwrap();
+}

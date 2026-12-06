@@ -18,6 +18,45 @@ pub struct Copy {
     pub setup: Vec<Hook>,
 }
 
+/// The largest file "Link it?" offers: secrets and configs are small; caches and databases are not.
+pub const MAX_OFFERED: u64 = 64 * 1024;
+
+/// What "Link it?" offers (`docs/plans/repo-setup.md`), from `listed`, `git ls-files --others
+/// --ignored --exclude-standard --directory -z` in your checkout: the files git ignores there that
+/// are small (`size`, none for one that cannot be read), not noise (`.DS_Store`, logs), missing
+/// from the copy (`in_copy`) and not declined. Folders (`node_modules/`) are what setup commands
+/// make again: never offered. In git's order.
+pub fn missing(
+    listed: &str,
+    size: impl Fn(&str) -> Option<u64>,
+    in_copy: impl Fn(&str) -> bool,
+    declined: &[String],
+) -> Vec<String> {
+    let noise = |path: &str| {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        name == ".DS_Store" || name.ends_with(".log")
+    };
+    listed
+        .split('\0')
+        .filter(|path| !path.is_empty() && !path.ends_with('/') && !noise(path))
+        .filter(|path| size(path).is_some_and(|size| size <= MAX_OFFERED))
+        .filter(|path| !in_copy(path) && !declined.iter().any(|declined| declined == path))
+        .map(String::from)
+        .collect()
+}
+
+/// What "Link it?" offers for a copy: `missing`, read from the checkout at `main` (git, then the
+/// files' sizes) and the copy at `copy`. Disk and git: off the UI thread.
+pub fn missing_in(main: &std::path::Path, copy: &std::path::Path, declined: &[String]) -> Result<Vec<String>, String> {
+    let args = ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"];
+    let listed = crate::git::run_untrimmed(main, &args)?;
+    let size =
+        |path: &str| std::fs::metadata(main.join(path)).ok().filter(|file| file.is_file()).map(|file| file.len());
+    // A link already there counts, wherever it points.
+    let in_copy = |path: &str| copy.join(path).symlink_metadata().is_ok();
+    Ok(missing(&listed, size, in_copy, declined))
+}
+
 /// The words the script ends on.
 pub const DONE: &str = "setup done";
 pub const FAILED: &str = "setup failed";
@@ -59,4 +98,25 @@ pub fn script(copies: &[Copy]) -> Option<String> {
         "if [ $atelier_failed -eq 0 ]; then printf '\\n%s\\n' {DONE:?}; else printf '\\n\\033[31m%s\\033[0m\\n' {FAILED:?}; exit 1; fi\n"
     ));
     Some(script)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_offered_is_small_ignored_files_the_copy_lacks() {
+        let listed =
+            ".env\0node_modules/\0config/secrets.yml\0.DS_Store\0npm-debug.log\0data.db\0.env.local\0has it\0gone\0";
+        let size = |path: &str| match path {
+            "data.db" => Some(MAX_OFFERED + 1),
+            "gone" => None,
+            _ => Some(120),
+        };
+        let in_copy = |path: &str| path == "has it";
+        let declined = [".env.local".to_string()];
+        assert_eq!(missing(listed, size, in_copy, &declined), [".env", "config/secrets.yml"]);
+        assert_eq!(missing("", size, in_copy, &[]), Vec::<String>::new());
+        assert_eq!(missing(".env\0", |_| Some(MAX_OFFERED), |_| false, &[]), [".env"], "at most, offered");
+    }
 }
