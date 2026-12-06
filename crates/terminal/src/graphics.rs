@@ -250,6 +250,8 @@ pub struct Store {
     order: std::collections::VecDeque<u32>,
     /// The last placement number given (1 to 2^24 - 1, then round again).
     last: u32,
+    /// The image every refused one is placed as: no pixels, so its cells say it could not be shown.
+    broken: Option<u64>,
     /// Counts sends and placements, to know which image was used least lately.
     clock: u64,
     bytes: usize,
@@ -286,6 +288,18 @@ impl Store {
             self.forget(oldest);
         }
         Some(key)
+    }
+
+    /// The image a refused one is placed as, made once: no pixels, never under a program's number.
+    fn broken(&mut self) -> u64 {
+        if let Some(key) = self.broken.filter(|key| self.images.contains_key(key)) {
+            return key;
+        }
+        let key = NEXT_KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let image = Image { key, png: std::sync::Arc::from([]), width: 0, height: 0 };
+        self.images.insert(key, (image, self.clock));
+        self.broken = Some(key);
+        key
     }
 
     /// Places a kept image: the placement's number.
@@ -379,6 +393,12 @@ pub fn respond(store: &mut Store, command: Command, pane: Pane, autowrap: bool) 
             match kept {
                 Ok(key) if command.action == b'T' => (place(store, key), answer(Ok(()))),
                 Ok(_) => (Vec::new(), answer(Ok(()))),
+                // Placed all the same, as the broken image: the pane says so where it would be,
+                // even when the program asked to hear nothing.
+                Err(refused) if command.action == b'T' => {
+                    let key = store.broken();
+                    (place(store, key), answer(Err(refused)))
+                }
                 Err(refused) => (Vec::new(), answer(Err(refused))),
             }
         }
@@ -803,8 +823,7 @@ mod tests {
     fn what_cannot_be_drawn_is_refused_out_loud_unless_asked_to_be_quiet() {
         let mut store = Store::default();
         let refused = |store: &mut Store, command: Command| respond(store, command, PANE, true);
-        let (bytes, reply) = refused(&mut store, command(b'T', 3, b"not a png".to_vec()));
-        assert!(bytes.is_empty());
+        let (_, reply) = refused(&mut store, command(b'T', 3, b"not a png".to_vec()));
         assert!(reply.unwrap().starts_with(b"\x1b_Gi=3;EBADPNG:"));
         let raw = Command { format: 32, ..command(b'T', 3, png(1, 1)) };
         assert!(refused(&mut store, raw).1.unwrap().starts_with(b"\x1b_Gi=3;EINVAL:"));
@@ -814,6 +833,22 @@ mod tests {
         let quiet = Command { quiet: 2, ..command(b'p', 9, Vec::new()) };
         assert_eq!(refused(&mut store, quiet), (Vec::new(), None));
         assert_eq!(refused(&mut store, command(b'T', 0, b"x".to_vec())).1, None, "no id: no one to answer");
+    }
+
+    #[test]
+    fn an_image_refused_still_takes_its_cells_so_the_pane_says_it_could_not_be_shown() {
+        let mut store = Store::default();
+        let broken = |id| Command { columns: 4, rows: 2, quiet: 2, ..command(b'T', id, b"not a png".to_vec()) };
+        let (bytes, reply) = respond(&mut store, broken(3), PANE, true);
+        assert_eq!((bytes, reply), (placement_bytes(1, 4, 2, 24, false, true), None), "pi asked for quiet");
+        let placed = store.placed(1).expect("its cells held");
+        assert!(placed.image.png.is_empty(), "nothing to draw: the view says it could not be shown");
+        assert_eq!((placed.columns, placed.rows), (4, 2));
+        respond(&mut store, broken(4), PANE, true);
+        assert_eq!(store.placed(2).unwrap().image.key, placed.image.key, "one broken image for all");
+        let again = Command { quiet: 2, ..command(b'p', 3, Vec::new()) };
+        assert!(respond(&mut store, again, PANE, true).0.is_empty(), "nothing kept under its number");
+        assert!(respond(&mut store, command(b't', 5, b"x".to_vec()), PANE, true).0.is_empty(), "sent, not placed");
     }
 
     #[test]

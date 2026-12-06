@@ -1936,6 +1936,17 @@ mod tests {
         assert!(wait_for(&view, cx, failed));
     }
 
+    #[gpui::test]
+    fn an_image_refused_says_so_in_its_cells_even_when_its_program_asked_for_quiet(cx: &mut TestAppContext) {
+        // `not a png`, base64.
+        let script = "printf '\\033_Ga=T,f=100,c=4,r=1,q=2;bm90IGEgcG5n\\033\\\\done'; sleep 5";
+        let (view, cx) = pane(script, "done", cx);
+        let failed = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.images_drawn().iter().any(|(_, state)| *state == "failed"))
+        };
+        assert!(wait_for(&view, cx, failed));
+    }
+
     fn pane<'a>(
         script: &str,
         ready: &str,
