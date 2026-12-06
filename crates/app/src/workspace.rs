@@ -2969,6 +2969,8 @@ mod tests {
     fn a_task_landing_in_review_is_laid_out_for_review_now_or_when_it_next_opens(cx: &mut TestAppContext) {
         use atelier_core::space::Preset;
         let vault = TempDir::vault(FILES);
+        // Laid out only as board.yml says: none by default.
+        vault.write("boards/b/board.yml", "columns: [todo, in-progress, review, done]\nlayouts:\n  review: review\n");
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
         let model = workspace.read_with(cx, |w, _| w.model.clone());
         let opened = (0..300).any(|_| {

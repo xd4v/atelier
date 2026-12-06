@@ -1655,7 +1655,7 @@ mod tests {
         click(cx, "column-more-2");
         assert!(cx.debug_bounds("column-menu-Layout for tasks here").is_some());
         let said_of = |cx: &mut VisualTestContext, at| view.read_with(cx, |view, cx| view.layout_words(at, cx));
-        assert_eq!(said_of(cx, 2), "review", "review's, by default");
+        assert_eq!(said_of(cx, 2), "none", "none until board.yml says, whatever the column's name");
         let item = bounds(cx, "column-menu-Layout for tasks here").center();
         cx.simulate_mouse_move(item, None, gpui::Modifiers::default());
         drawn(cx);

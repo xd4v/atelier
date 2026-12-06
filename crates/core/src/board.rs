@@ -41,24 +41,16 @@ impl Default for BoardConfig {
 }
 
 impl BoardConfig {
-    /// The layout a task landing in `column` is arranged in, if any: as `layouts:` says, or, for a
-    /// board that says nothing, `review` for its `review` column.
+    /// The layout a task landing in `column` is arranged in, if `layouts:` gives it one: none by
+    /// default (David, 6 December 2026).
     pub fn layout_of(&self, column: &str) -> Option<Preset> {
-        match &self.layouts {
-            Some(layouts) => layouts.iter().find(|(named, _)| named == column).and_then(|(_, layout)| *layout),
-            None => (column == "review").then_some(Preset::Review),
-        }
+        let layouts = self.layouts.as_deref().unwrap_or_default();
+        layouts.iter().find(|(named, _)| named == column).and_then(|(_, layout)| *layout)
     }
 
-    /// Every column's layout as `layouts:` would write it: as said, or the defaults.
+    /// Every column's layout as `layouts:` would write it.
     fn layouts_said(&self) -> Vec<(String, Option<Preset>)> {
-        match &self.layouts {
-            Some(layouts) => layouts.clone(),
-            None => {
-                let review = self.columns.iter().find(|column| *column == "review");
-                review.map(|column| (column.clone(), Some(Preset::Review))).into_iter().collect()
-            }
-        }
+        self.layouts.clone().unwrap_or_default()
     }
 
     /// The last column: where a task is done, its dot quiet (§7, §9).
@@ -416,9 +408,9 @@ mod tests {
     const BOARD: &str = "# the board\ncolumns: [todo, in-progress, done]   # ours\nhooks:\n  on_status:\n    in-progress: [npm run dev]\n    done:\n      - cargo test\nlater: x\n";
 
     #[test]
-    fn a_column_s_layout_is_what_board_yml_says_review_s_by_default() {
+    fn a_column_s_layout_is_what_board_yml_says_none_by_default() {
         let defaults = BoardConfig::from_raw("columns: [todo, review, done]\n").unwrap();
-        assert_eq!(defaults.layout_of("review"), Some(Preset::Review), "Review, by default");
+        assert_eq!(defaults.layout_of("review"), None, "a column named review is a name, nothing more");
         assert_eq!(defaults.layout_of("todo"), None);
         let said = BoardConfig::from_raw(
             "columns: [todo, doing, review, done]\nlayouts:\n  doing: agent-task\n  review: none\n  done: big\n",
@@ -433,20 +425,21 @@ mod tests {
 
     #[test]
     fn a_column_s_layout_is_written_in_its_place_and_nothing_else() {
-        // A board on the defaults: review's is written too, so it keeps it.
-        let set = set_layout("columns: [todo, doing, review]   # ours\n", "doing", Some(Preset::AgentTask)).unwrap();
-        assert_eq!(set, "columns: [todo, doing, review]   # ours\nlayouts:\n  review: review\n  doing: agent-task\n");
+        // A board with none: only the one set is written.
+        let first = set_layout("columns: [todo, doing, review]   # ours\n", "doing", Some(Preset::AgentTask)).unwrap();
+        assert_eq!(first, "columns: [todo, doing, review]   # ours\nlayouts:\n  doing: agent-task\n");
+        let set = set_layout(&first, "review", Some(Preset::Review)).unwrap();
         let changed = set_layout(&set, "review", None).unwrap();
         assert_eq!(changed, set.replace("  review: review", "  review: none"), "only its line");
         let added = set_layout(&changed, "todo", Some(Preset::Review)).unwrap();
-        assert!(added.ends_with("  doing: agent-task\n  todo: review\n"), "{added}");
+        assert!(added.ends_with("  doing: agent-task\n  review: none\n  todo: review\n"), "{added}");
         assert_eq!(BoardConfig::from_raw(&added).unwrap().layout_of("todo"), Some(Preset::Review));
         assert!(set_layout(&set, "nowhere", None).is_err(), "a column the board does not have");
         // Renamed, a column keeps its layout; deleted, its layout goes.
         let renamed = rename_column(&set, "review", "qa").unwrap();
         assert_eq!(BoardConfig::from_raw(&renamed).unwrap().layout_of("qa"), Some(Preset::Review));
         let on_defaults = rename_column("columns: [todo, review, done]\n", "review", "qa").unwrap();
-        assert_eq!(BoardConfig::from_raw(&on_defaults).unwrap().layout_of("qa"), Some(Preset::Review), "{on_defaults}");
+        assert_eq!(BoardConfig::from_raw(&on_defaults).unwrap().layout_of("qa"), None, "{on_defaults}");
         let deleted = delete_column(&set, "doing").unwrap();
         assert!(!deleted.contains("doing"), "{deleted}");
     }
