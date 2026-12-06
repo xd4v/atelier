@@ -1904,7 +1904,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_control_s_shortcut_is_hinted_after_two_seconds_and_the_next_at_once(cx: &mut TestAppContext) {
+    fn a_control_s_shortcut_is_hinted_after_a_rest_and_the_next_at_once(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_base::init(cx);
             let bindings = crate::keymap::key_bindings(crate::command_action, cx);
@@ -1942,6 +1942,19 @@ mod tests {
         assert_eq!(hint(cx).as_deref(), Some("Settings \u{2318},"));
         let tip = bounds(cx, "shortcut-hint").expect("drawn");
         assert!(tip.bottom() < settings.top(), "no room below: above it");
+        // At the window's right edge, in a space: its right edge on the control's.
+        let one = TaskId::parse("one").unwrap();
+        let workspace = shown_workspace(cx);
+        workspace.update_in(cx, |w, window, cx| w.open_task(&one, window, cx));
+        redraw(cx);
+        let file = bounds(cx, "toggle-task-file").expect("the task file's toggle");
+        cx.simulate_mouse_move(file.center(), None, Modifiers::default());
+        cx.executor().advance_clock(crate::hints::DELAY);
+        redraw(cx);
+        let tip = bounds(cx, "shortcut-hint").expect("drawn");
+        let window = cx.update(|window, _| window.viewport_size());
+        assert_eq!(tip.right(), file.right(), "its right edge on the control's");
+        assert!(tip.right() <= window.width, "inside the window");
     }
 
     #[gpui::test]

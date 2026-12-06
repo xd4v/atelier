@@ -5,8 +5,9 @@
 
 use std::time::{Duration, Instant};
 
-/// How long the pointer rests on a control before its hint shows (David: 2 s, not 3).
-pub const DELAY: Duration = Duration::from_secs(2);
+/// How long the pointer rests on a control before its hint shows (David: 1 s; the drawing's 3,
+/// then 2, were slow).
+pub const DELAY: Duration = Duration::from_secs(1);
 
 /// How long after leaving a control with its hint shown the next one shows its at once.
 pub const WARM: Duration = Duration::from_secs(1);
@@ -67,7 +68,25 @@ impl Hints {
         }
         self.shown.as_deref()
     }
+}
 
+/// Where a hint goes about its control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// Below the control; else above it, no room below.
+    pub below: bool,
+    /// Its left edge on the control's; else its right edge on the control's, no room to the right.
+    pub left: bool,
+}
+
+/// Where a hint `size` wide and tall goes about a control at `control` (left, top, right,
+/// bottom), in a window `room` wide and tall, `gap` from the control.
+pub fn place(control: (f32, f32, f32, f32), size: (f32, f32), room: (f32, f32), gap: f32) -> Place {
+    let (left, _, _, bottom) = control;
+    Place { below: bottom + gap + size.1 <= room.1, left: left + size.0 <= room.0 }
+}
+
+impl Hints {
     /// The hint showing, as last looked.
     pub fn showing(&self) -> Option<&str> {
         self.shown.as_deref()
@@ -191,15 +210,28 @@ pub fn overlay(window: &gpui::Window, cx: &gpui::App) -> gpui::AnyElement {
     .absolute()
     .size_0();
     let Some((bounds, (title, keys))) = showing(cx) else { return scrolls.into_any_element() };
-    let below = bounds.bottom() + px(layout::HINT_BELOW);
-    let room = below + px(layout::HINT_HEIGHT) <= window.viewport_size().height;
-    let top = if room { below } else { bounds.top() - px(layout::HINT_BELOW + layout::HINT_HEIGHT) };
+    // Monospaced: its width is its characters', plus its padding, gap and border.
+    let characters = (title.chars().count() + keys.chars().count()) as f32;
+    let width = characters * 0.6 * text::META + layout::HINT_GAP + 2.0 * (layout::HINT_PAD + layout::HAIRLINE);
+    let viewport = window.viewport_size();
+    let edges = |bounds: gpui::Bounds<gpui::Pixels>| {
+        (f32::from(bounds.left()), f32::from(bounds.top()), f32::from(bounds.right()), f32::from(bounds.bottom()))
+    };
+    let room = (f32::from(viewport.width), f32::from(viewport.height));
+    let Place { below, left } = place(edges(bounds), (width, layout::HINT_HEIGHT), room, layout::HINT_BELOW);
+    let top = if below {
+        bounds.bottom() + px(layout::HINT_BELOW)
+    } else {
+        bounds.top() - px(layout::HINT_BELOW + layout::HINT_HEIGHT)
+    };
     let (down, blur, strength) = layout::HINT_SHADOW;
     let tip = div()
         .debug_selector(|| "shortcut-hint".into())
         .absolute()
         .top(top)
-        .left(bounds.left())
+        // No room to the right: its right edge on the control's, measured from the window's.
+        .when(left, |tip| tip.left(bounds.left()))
+        .when(!left, |tip| tip.right(viewport.width - bounds.right()))
         .h(px(layout::HINT_HEIGHT))
         .flex()
         .items_center()
@@ -229,20 +261,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_quick_pass_shows_nothing_a_rest_of_two_seconds_shows_the_hint() {
+    fn a_hint_goes_below_and_from_the_left_unless_it_would_leave_the_window() {
+        let (size, room, gap) = ((150.0, 28.0), (1000.0, 700.0), 6.0);
+        let at = |left: f32, top: f32| place((left, top, left + 28.0, top + 28.0), size, room, gap);
+        assert_eq!(at(100.0, 40.0), Place { below: true, left: true });
+        assert_eq!(at(950.0, 40.0), Place { below: true, left: false }, "the right edge: its right on the control's");
+        assert_eq!(at(100.0, 660.0), Place { below: false, left: true }, "the bottom: above");
+        assert_eq!(at(950.0, 660.0), Place { below: false, left: false });
+        assert!(at(850.0, 40.0).left, "just fits");
+        assert!(!at(851.0, 40.0).left);
+    }
+
+    #[test]
+    fn a_quick_pass_shows_nothing_a_rest_shows_the_hint() {
         let (mut hints, t0) = (Hints::default(), Instant::now());
         hints.enter("sidebar", t0);
-        assert_eq!(hints.shown(t0 + Duration::from_millis(1900)), None, "a pass");
+        assert_eq!(hints.shown(t0 + DELAY - Duration::from_millis(100)), None, "a pass");
         assert_eq!(hints.due(), Some(t0 + DELAY));
-        assert_eq!(hints.shown(t0 + DELAY), Some("sidebar"), "two seconds");
+        assert_eq!(hints.shown(t0 + DELAY), Some("sidebar"), "a rest");
         hints.leave("sidebar", t0 + DELAY + Duration::from_millis(10));
         assert_eq!(hints.shown(t0 + DELAY + Duration::from_millis(10)), None, "the pointer gone, the hint with it");
         let (mut passing, t0) = (Hints::default(), Instant::now());
         passing.enter("sidebar", t0);
-        passing.leave("sidebar", t0 + Duration::from_millis(500));
-        passing.enter("settings", t0 + Duration::from_millis(600));
-        assert_eq!(passing.shown(t0 + Duration::from_millis(2100)), None, "its own two seconds start over");
-        assert_eq!(passing.shown(t0 + Duration::from_millis(2600)), Some("settings"));
+        let (half, later) = (DELAY / 2, DELAY / 2 + Duration::from_millis(100));
+        passing.leave("sidebar", t0 + half);
+        passing.enter("settings", t0 + later);
+        assert_eq!(passing.shown(t0 + DELAY + Duration::from_millis(50)), None, "its own rest starts over");
+        assert_eq!(passing.shown(t0 + later + DELAY), Some("settings"));
     }
 
     #[test]
