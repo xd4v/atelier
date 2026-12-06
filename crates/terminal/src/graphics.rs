@@ -177,6 +177,223 @@ enum State {
     GraphicsEscape,
 }
 
+/// The most PNG a pane keeps, and the most placements: past either, the least recently placed
+/// goes first, and its cells draw nothing.
+pub const MAX_STORED: usize = 64 * 1024 * 1024;
+pub const MAX_PLACEMENTS: usize = 4096;
+
+/// The tallest or widest an image is placed, in cells: far past any screen.
+const MAX_CELLS: u32 = 10_000;
+
+/// An image a pane keeps: its PNG, its size in pixels, and a key no other image in the app has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub key: u64,
+    pub png: std::sync::Arc<[u8]>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A placement: its image, and the cells it covers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub image: Image,
+    pub columns: u32,
+    pub rows: u32,
+}
+
+/// What a pane knows that its images are drawn with: its screen and a cell's size in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pane {
+    pub lines: u32,
+    pub cell_width: u32,
+    pub cell_height: u32,
+}
+
+/// A PNG's size in pixels, from its header; `None` when it is not a PNG.
+pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    if png.len() < 24 || !png.starts_with(b"\x89PNG\r\n\x1a\n") || &png[12..16] != b"IHDR" {
+        return None;
+    }
+    let read = |at: usize| u32::from_be_bytes([png[at], png[at + 1], png[at + 2], png[at + 3]]);
+    Some((read(16), read(20)))
+}
+
+/// The cells an image covers: as asked, the side not asked kept to its shape, or its own size in
+/// cells when nothing is asked; at least one, at most `MAX_CELLS`.
+pub fn cells(columns: u32, rows: u32, (width, height): (u32, u32), pane: Pane) -> (u32, u32) {
+    let (cell_width, cell_height) = (f64::from(pane.cell_width.max(1)), f64::from(pane.cell_height.max(1)));
+    let (width, height) = (f64::from(width.max(1)), f64::from(height.max(1)));
+    let (columns, rows) = match (f64::from(columns), f64::from(rows)) {
+        (0.0, 0.0) => ((width / cell_width).ceil(), (height / cell_height).ceil()),
+        (columns, 0.0) => (columns, (height * (columns * cell_width / width) / cell_height).ceil()),
+        (0.0, rows) => ((width * (rows * cell_height / height) / cell_width).ceil(), rows),
+        both => both,
+    };
+    // `as` saturates: a size past u32 is MAX_CELLS like any other.
+    let fit = |cells: f64| (cells as u32).clamp(1, MAX_CELLS);
+    (fit(columns), fit(rows))
+}
+
+/// Keys images get, unique in the app, so a view's cache never mistakes one pane's for another's.
+static NEXT_KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A pane's images and their placements, bounded.
+#[derive(Default)]
+pub struct Store {
+    /// Each image by its key, with when it was last sent or placed.
+    images: std::collections::HashMap<u64, (Image, u64)>,
+    /// The program's numbers for its images.
+    by_id: std::collections::HashMap<u32, u64>,
+    /// Each placement: its image, columns and rows; and their order, oldest first.
+    placements: std::collections::HashMap<u32, (u64, u32, u32)>,
+    order: std::collections::VecDeque<u32>,
+    /// The last placement number given (1 to 2^24 - 1, then round again).
+    last: u32,
+    /// Counts sends and placements, to know which image was used least lately.
+    clock: u64,
+    bytes: usize,
+}
+
+impl Store {
+    /// The placement a placeholder names, while it and its image are kept.
+    pub fn placed(&self, placement: u32) -> Option<Placed> {
+        let (key, columns, rows) = *self.placements.get(&placement)?;
+        let (image, _) = self.images.get(&key)?;
+        Some(Placed { image: image.clone(), columns, rows })
+    }
+
+    /// Keeps a PNG the program sent, under its number when it gave one (replacing the image it
+    /// had), and says what it is kept as; `None` when it is not a PNG.
+    fn transmit(&mut self, id: u32, png: Vec<u8>) -> Option<u64> {
+        let (width, height) = png_size(&png)?;
+        if let Some(old) = self.by_id.remove(&id).filter(|_| id != 0) {
+            self.forget(old);
+        }
+        let key = NEXT_KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.bytes += png.len();
+        self.clock += 1;
+        self.images.insert(key, (Image { key, png: png.into(), width, height }, self.clock));
+        if id != 0 {
+            self.by_id.insert(id, key);
+        }
+        // Past its bound, the image used least lately goes; a few images, so a walk is cheap.
+        while self.bytes > MAX_STORED {
+            let Some((&oldest, _)) = self.images.iter().filter(|(k, _)| **k != key).min_by_key(|(_, (_, used))| used)
+            else {
+                break;
+            };
+            self.forget(oldest);
+        }
+        Some(key)
+    }
+
+    /// Places a kept image: the placement's number.
+    fn place(&mut self, key: u64, columns: u32, rows: u32) -> u32 {
+        self.last = self.last % 0xff_ffff + 1;
+        let placement = self.last;
+        self.placements.insert(placement, (key, columns, rows));
+        self.order.retain(|kept| *kept != placement);
+        self.order.push_back(placement);
+        while self.order.len() > MAX_PLACEMENTS {
+            if let Some(oldest) = self.order.pop_front() {
+                self.placements.remove(&oldest);
+            }
+        }
+        self.clock += 1;
+        if let Some((_, used)) = self.images.get_mut(&key) {
+            *used = self.clock;
+        }
+        placement
+    }
+
+    /// `a=d`: `i`/`I` the placements of one image (`I` the image too), `a`/`A` every placement
+    /// (`A` every image too). The other ways kitty deletes (by cell, by column) are not taken.
+    fn delete(&mut self, what: u8, id: u32) {
+        match what {
+            b'i' | b'I' => {
+                let Some(&key) = self.by_id.get(&id) else { return };
+                self.placements.retain(|_, (image, _, _)| *image != key);
+                let placements = &self.placements;
+                self.order.retain(|placement| placements.contains_key(placement));
+                if what == b'I' {
+                    self.forget(key);
+                }
+            }
+            b'a' | b'A' => {
+                self.placements.clear();
+                self.order.clear();
+                if what == b'A' {
+                    (self.images, self.by_id, self.bytes) = Default::default();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn forget(&mut self, key: u64) {
+        if let Some((image, _)) = self.images.remove(&key) {
+            self.bytes -= image.png.len();
+        }
+        self.by_id.retain(|_, kept| *kept != key);
+    }
+
+    /// The PNG it keeps, in bytes.
+    #[cfg(test)]
+    fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+/// What a command does: the bytes it leaves in the stream for the emulator (an image placed), and
+/// what is answered to the program, if anything: only to a command with a number, `OK` unless
+/// `q` is 1 or 2, a refusal unless it is 2.
+pub fn respond(store: &mut Store, command: Command, pane: Pane, autowrap: bool) -> (Vec<u8>, Option<Vec<u8>>) {
+    type Refusal = (&'static str, &'static str);
+    let (id, quiet) = (command.id, command.quiet);
+    let answer = |result: Result<(), Refusal>| match result {
+        _ if id == 0 => None,
+        Ok(()) if quiet == 0 => Some(format!("\x1b_Gi={id};OK\x1b\\").into_bytes()),
+        Err((code, why)) if quiet < 2 => Some(format!("\x1b_Gi={id};{code}:{why}\x1b\\").into_bytes()),
+        _ => None,
+    };
+    let taken = match command.format == 100 && command.medium == b'd' && !command.compressed {
+        true => Ok(()),
+        false => Err(("EINVAL", "only PNG sent in the command is taken")),
+    };
+    let place = |store: &mut Store, key: u64| {
+        let Some((image, _)) = store.images.get(&key) else { return Vec::new() };
+        let (columns, rows) = cells(command.columns, command.rows, (image.width, image.height), pane);
+        let placement = store.place(key, columns, rows);
+        placement_bytes(placement, columns, rows, pane.lines, command.stay, autowrap)
+    };
+    match command.action {
+        b'q' => (Vec::new(), answer(taken)),
+        b't' | b'T' => {
+            let size = match command.too_big {
+                true => Err(("EFBIG", "past the 16 MB an image may be")),
+                false => Ok(()),
+            };
+            let kept =
+                taken.and(size).and_then(|()| store.transmit(id, command.payload).ok_or(("EBADPNG", "not a PNG")));
+            match kept {
+                Ok(key) if command.action == b'T' => (place(store, key), answer(Ok(()))),
+                Ok(_) => (Vec::new(), answer(Ok(()))),
+                Err(refused) => (Vec::new(), answer(Err(refused))),
+            }
+        }
+        b'p' => match store.by_id.get(&id).copied() {
+            Some(key) => (place(store, key), answer(Ok(()))),
+            None => (Vec::new(), answer(Err(("ENOENT", "no image with that number")))),
+        },
+        b'd' => {
+            store.delete(command.delete, id);
+            (Vec::new(), None)
+        }
+        _ => (Vec::new(), None),
+    }
+}
+
 /// The pane's output with graphics commands taken out, the rest passed on byte for byte. Reads
 /// output that arrives in pieces, a command split across them included.
 #[derive(Default)]
@@ -526,6 +743,124 @@ mod tests {
                 (24, Seen::Autowrap(true))
             ]
         );
+    }
+
+    /// A real PNG, `width` x `height`: its signature and header, enough for what is read here.
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend_from_slice(&width.to_be_bytes());
+        png.extend_from_slice(&height.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        png
+    }
+
+    const PANE: Pane = Pane { lines: 24, cell_width: 10, cell_height: 20 };
+
+    fn command(action: u8, id: u32, payload: Vec<u8>) -> Command {
+        Command { action, format: 100, id, quiet: 0, payload, ..Command::default() }
+    }
+
+    #[test]
+    fn a_png_s_size_is_read_from_its_header() {
+        assert_eq!(png_size(&png(640, 480)), Some((640, 480)));
+        assert_eq!(png_size(b"GIF89a not a png at all"), None);
+        assert_eq!(png_size(&png(1, 1)[..20]), None, "cut short");
+    }
+
+    #[test]
+    fn an_image_covers_the_cells_asked_its_shape_kept_on_a_side_not_asked() {
+        assert_eq!(cells(8, 3, (640, 480), PANE), (8, 3), "as asked");
+        assert_eq!(cells(32, 0, (640, 480), PANE), (32, 12), "320 px wide: 240 px tall, 12 rows");
+        assert_eq!(cells(0, 12, (640, 480), PANE), (32, 12));
+        assert_eq!(cells(0, 0, (95, 41), PANE), (10, 3), "its own size, rounded up");
+        assert_eq!(cells(0, 0, (1, 1), PANE), (1, 1));
+        assert_eq!(cells(0, 0, (1, 1_000_000), PANE).1, MAX_CELLS);
+    }
+
+    #[test]
+    fn transmit_and_place_keeps_the_image_and_places_it_at_the_cursor() {
+        let mut store = Store::default();
+        let placing = Command { columns: 4, rows: 2, stay: true, ..command(b'T', 7, png(40, 40)) };
+        let (bytes, reply) = respond(&mut store, placing, PANE, true);
+        assert_eq!(bytes, placement_bytes(1, 4, 2, 24, true, true), "placement 1, as asked");
+        assert_eq!(reply.as_deref(), Some(&b"\x1b_Gi=7;OK\x1b\\"[..]), "an id and no q: told OK");
+        let placed = store.placed(1).expect("kept");
+        assert_eq!(
+            (placed.columns, placed.rows, placed.image.width, &placed.image.png[..]),
+            (4, 2, 40, &png(40, 40)[..])
+        );
+        // Placed again by its number, with nothing sent again: a new placement of the same image.
+        let again = Command { columns: 2, rows: 1, quiet: 2, ..command(b'p', 7, Vec::new()) };
+        let (bytes, reply) = respond(&mut store, again, PANE, false);
+        assert_eq!((bytes, reply), (placement_bytes(2, 2, 1, 24, false, false), None), "q=2: quiet");
+        assert_eq!(store.placed(2).unwrap().image, placed.image);
+    }
+
+    #[test]
+    fn what_cannot_be_drawn_is_refused_out_loud_unless_asked_to_be_quiet() {
+        let mut store = Store::default();
+        let refused = |store: &mut Store, command: Command| respond(store, command, PANE, true);
+        let (bytes, reply) = refused(&mut store, command(b'T', 3, b"not a png".to_vec()));
+        assert!(bytes.is_empty());
+        assert!(reply.unwrap().starts_with(b"\x1b_Gi=3;EBADPNG:"));
+        let raw = Command { format: 32, ..command(b'T', 3, png(1, 1)) };
+        assert!(refused(&mut store, raw).1.unwrap().starts_with(b"\x1b_Gi=3;EINVAL:"));
+        let big = Command { too_big: true, ..command(b'T', 3, Vec::new()) };
+        assert!(refused(&mut store, big).1.unwrap().starts_with(b"\x1b_Gi=3;EFBIG:"));
+        assert!(refused(&mut store, command(b'p', 9, Vec::new())).1.unwrap().starts_with(b"\x1b_Gi=9;ENOENT:"));
+        let quiet = Command { quiet: 2, ..command(b'p', 9, Vec::new()) };
+        assert_eq!(refused(&mut store, quiet), (Vec::new(), None));
+        assert_eq!(refused(&mut store, command(b'T', 0, b"x".to_vec())).1, None, "no id: no one to answer");
+    }
+
+    #[test]
+    fn a_query_is_answered_for_what_is_taken() {
+        let mut store = Store::default();
+        let (bytes, reply) = respond(&mut store, command(b'q', 31, png(1, 1)), PANE, true);
+        assert!(bytes.is_empty() && store.placed(1).is_none(), "a question keeps nothing");
+        assert_eq!(reply.as_deref(), Some(&b"\x1b_Gi=31;OK\x1b\\"[..]));
+        let file = Command { medium: b'f', ..command(b'q', 31, Vec::new()) };
+        assert!(respond(&mut store, file, PANE, true).1.unwrap().starts_with(b"\x1b_Gi=31;EINVAL:"));
+    }
+
+    #[test]
+    fn deletes_drop_an_image_or_every_placement() {
+        let mut store = Store::default();
+        let quiet = |action, id, payload| Command { quiet: 2, columns: 1, rows: 1, ..command(action, id, payload) };
+        respond(&mut store, quiet(b'T', 1, png(2, 2)), PANE, true);
+        respond(&mut store, quiet(b'T', 2, png(2, 2)), PANE, true);
+        respond(&mut store, Command { delete: b'I', ..quiet(b'd', 1, Vec::new()) }, PANE, true);
+        assert!(store.placed(1).is_none() && store.placed(2).is_some(), "d=I: that image");
+        assert!(respond(&mut store, Command { quiet: 0, ..quiet(b'p', 1, Vec::new()) }, PANE, true).1.is_some());
+        respond(&mut store, Command { delete: b'a', ..quiet(b'd', 0, Vec::new()) }, PANE, true);
+        assert!(store.placed(2).is_none(), "d=a: every placement");
+        let (bytes, _) = respond(&mut store, quiet(b'p', 2, Vec::new()), PANE, true);
+        assert!(!bytes.is_empty(), "its image kept, to be placed again");
+        respond(&mut store, Command { delete: b'A', ..quiet(b'd', 0, Vec::new()) }, PANE, true);
+        assert!(respond(&mut store, quiet(b'p', 2, Vec::new()), PANE, true).0.is_empty(), "d=A: images too");
+    }
+
+    #[test]
+    fn a_pane_keeps_its_images_and_placements_bounded_the_oldest_going_first() {
+        let mut store = Store::default();
+        for id in 1..=MAX_PLACEMENTS as u32 + 1 {
+            respond(&mut store, Command { quiet: 2, columns: 1, rows: 1, ..command(b'T', id, png(1, 1)) }, PANE, true);
+        }
+        assert!(store.placed(1).is_none(), "the oldest placement gone");
+        assert!(store.placed(MAX_PLACEMENTS as u32 + 1).is_some());
+        let mut store = Store::default();
+        let big = |width| {
+            let mut png = png(width, 1);
+            png.resize(MAX_STORED / 3, 0);
+            png
+        };
+        for id in 1..=4 {
+            store.transmit(id, big(id));
+        }
+        assert!(store.bytes() <= MAX_STORED, "kept within its bound");
+        let (bytes, _) = respond(&mut store, Command { quiet: 2, ..command(b'p', 1, Vec::new()) }, PANE, true);
+        assert!(bytes.is_empty(), "the first sent, gone");
+        assert!(!respond(&mut store, Command { quiet: 2, ..command(b'p', 4, Vec::new()) }, PANE, true).0.is_empty());
     }
 
     #[test]
