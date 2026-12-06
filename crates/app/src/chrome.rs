@@ -146,8 +146,6 @@ pub fn traffic_light_position() -> (f32, f32) {
     (TITLE_BAR_PAD_LEFT, (TITLE_BAR_HEIGHT - TRAFFIC_LIGHT) / 2.0)
 }
 
-/// Drags the window like a native title bar; a double click zooms it, as macOS does.
-/// Bare, only the traffic lights' room.
 impl Chrome {
     /// The `+`: a click is a new task; under the pointer, its menu (Task, Board), each with its
     /// key, as the keymap has it.
@@ -205,6 +203,8 @@ impl Chrome {
     }
 }
 
+/// Drags the window like a native title bar; a double click zooms it, as macOS does.
+/// Bare, only the traffic lights' room.
 fn title_bar(
     breadcrumb: Option<AnyElement>,
     actions: Option<AnyElement>,

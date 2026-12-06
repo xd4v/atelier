@@ -589,17 +589,19 @@ impl BoardView {
 /// `atelier-empty-board`): a title, one sentence, and New task: the vault's first board's main
 /// action, solid; another's, a link.
 fn empty_block(empty: &board_view::Empty) -> gpui::Div {
-    let new_task = div()
-        .id("board-empty-new")
-        .debug_selector(|| "board-empty-new".into())
-        .cursor_pointer()
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NewTask), cx));
+    let new_task = |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+        window.dispatch_action(Box::new(crate::workspace::NewTask), cx)
+    };
     let key = crate::keymap::shown(crate::keymap::Command::NewTask);
     let action = match empty {
-        board_view::Empty::Vault => crate::form::solid_button("board-empty-new", "New task", Some(key))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::NewTask), cx))
-            .into_any_element(),
-        board_view::Empty::Board(_) => new_task
+        board_view::Empty::Vault => {
+            crate::form::solid_button("board-empty-new", "New task", Some(key)).on_click(new_task).into_any_element()
+        }
+        board_view::Empty::Board(_) => div()
+            .id("board-empty-new")
+            .debug_selector(|| "board-empty-new".into())
+            .cursor_pointer()
+            .on_click(new_task)
             .flex()
             .gap(px(layout::EMPTY_KEY_GAP))
             .text_size(px(text::META))

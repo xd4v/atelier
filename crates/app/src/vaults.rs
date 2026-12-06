@@ -173,11 +173,14 @@ pub fn know(known: Vec<KnownVault>, settings: Option<PathBuf>, cx: &mut App) {
     (vaults.known, vaults.real, vaults.settings) = (known, real, settings);
 }
 
-/// The vault at `root` as the switcher names it, else after its folder.
+/// The vault at `root` as the switcher names it, else after its folder: matched against the
+/// real paths read at launch, as it is drawn on a frame.
 pub fn display_name(root: &Path, cx: &App) -> String {
-    let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let known = known(cx).iter().find(|vault| vault.path == root || vault.path == real);
-    known.map_or_else(|| atelier_core::settings::name_of(root), |vault| vault.name.clone())
+    let named = cx.try_global::<Vaults>().and_then(|vaults| {
+        let at = vaults.known.iter().zip(&vaults.real).position(|(vault, real)| vault.path == root || real == root)?;
+        Some(vaults.known[at].name.clone())
+    });
+    named.unwrap_or_else(|| atelier_core::settings::name_of(root))
 }
 
 /// This Mac's vaults' real paths: what is known already, not added twice.
@@ -542,6 +545,21 @@ pub fn route(open: &[PathBuf], named: Option<&Path>) -> Result<usize, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn a_vault_is_named_as_the_switcher_names_it_by_any_of_its_paths(cx: &mut gpui::TestAppContext) {
+        let dir = crate::test_support::TempDir::new();
+        let real = dir.0.join("notes-vault");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = dir.0.join("linked");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        cx.update(|cx| {
+            know(vec![KnownVault { name: "notes".into(), path: link.clone() }], None, cx);
+            assert_eq!(display_name(&link, cx), "notes", "by the path it was added by");
+            assert_eq!(display_name(&real.canonicalize().unwrap(), cx), "notes", "by its real path");
+            assert_eq!(display_name(&dir.0.join("other"), cx), "other", "unknown: after its folder");
+        });
+    }
 
     #[test]
     fn the_menu_lists_this_mac_s_vaults_with_their_agents_and_the_current_one_checked() {
