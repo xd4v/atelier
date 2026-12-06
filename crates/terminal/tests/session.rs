@@ -260,6 +260,20 @@ fn a_cell_s_size_is_the_one_the_view_measured() {
 }
 
 #[test]
+fn a_phrase_is_found_off_the_ui_thread_then_selected_and_shown() {
+    let script = "echo Needle here; for i in $(seq 1 20); do echo after $i; done; sleep 5";
+    let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("after 20")), "{}", screen.text());
+    let finder = session.finder();
+    let found = std::thread::spawn(move || finder.find("needle")).join().unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    session.show_found(&found[0]);
+    assert_eq!(session.selected_text().as_deref(), Some("Needle"));
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("Needle here")), "scrolled to it: {}", screen.text());
+}
+
+#[test]
 fn pi_is_told_a_pane_draws_kitty_images() {
     let session = Session::spawn(options("/bin/sh", &["-c", "printf '<%s>' \"$PI_IMAGE_PROTOCOL\"; sleep 5"])).unwrap();
     let mut screen = Screen::default();

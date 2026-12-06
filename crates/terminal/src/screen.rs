@@ -94,6 +94,17 @@ pub struct Tile {
     pub row: u32,
 }
 
+/// A phrase found in a pane: its first and last cell in the grid, `(line, column)`, lines below 0
+/// in the history above the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub start: (i32, usize),
+    pub end: (i32, usize),
+}
+
+/// The most places a find keeps: past it, `1000+`.
+pub const MAX_FOUND: usize = 1000;
+
 /// What changed on screen since the last frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
@@ -263,6 +274,86 @@ fn take_frame<L: EventListener>(term: &mut Term<L>, palette: &Palette, all: bool
         .selection
         .map_or_else(Vec::new, |range| selected_columns(range, content.display_offset, columns, lines));
     Frame { columns, lines, full, rows, tiles, cursor, modes, selection, scrolled: content.display_offset }
+}
+
+/// Every place `phrase` is in the screen and its history, letters in any case, a line wrapped onto
+/// the next read as one, oldest first: at most `MAX_FOUND`. Nothing for an empty phrase.
+pub fn find<L: EventListener>(term: &Term<L>, phrase: &str) -> Vec<Found> {
+    let needle: Vec<char> = phrase.chars().map(fold).collect();
+    let mut found = Vec::new();
+    if needle.is_empty() {
+        return found;
+    }
+    let grid = term.grid();
+    let (bottom, last) = (grid.bottommost_line(), Column(grid.columns() - 1));
+    let (mut text, mut cells) = (Vec::new(), Vec::new());
+    let mut line = grid.topmost_line();
+    while line <= bottom && found.len() < MAX_FOUND {
+        // A line, and the rows it wraps into: what reads as one.
+        text.clear();
+        cells.clear();
+        loop {
+            let row = &grid[line];
+            for column in 0..grid.columns() {
+                let cell = &row[Column(column)];
+                if !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                    text.push(fold(as_text(cell.c)));
+                    cells.push((line.0, column));
+                }
+            }
+            let wraps = row[last].flags.contains(Flags::WRAPLINE);
+            line = Line(line.0 + 1);
+            if !wraps || line > bottom {
+                break;
+            }
+        }
+        let mut at = 0;
+        while at + needle.len() <= text.len() && found.len() < MAX_FOUND {
+            if text[at..at + needle.len()] == needle[..] {
+                found.push(Found { start: cells[at], end: cells[at + needle.len() - 1] });
+                at += needle.len();
+            } else {
+                at += 1;
+            }
+        }
+    }
+    found
+}
+
+/// Selects a place found, so a copy takes it, and brings it into view a third of the way down when
+/// it is off screen; on screen, the view stays.
+pub fn show_found<L: EventListener>(term: &mut Term<L>, found: &Found) {
+    let point = |(line, column): (i32, usize)| Point::new(Line(line), Column(column));
+    let mut selection = Selection::new(SelectionType::Simple, point(found.start), Side::Left);
+    selection.update(point(found.end), Side::Right);
+    term.selection = Some(selection);
+    let (lines, offset) = (term.screen_lines() as i32, term.grid().display_offset() as i32);
+    let on_screen = found.start.0 + offset;
+    if !(0..lines).contains(&on_screen) || found.end.0 + offset >= lines {
+        // Its line a third of the way down; alacritty keeps the offset within the history.
+        let wanted = lines / 3 - found.start.0;
+        term.scroll_display(Scroll::Delta(wanted - offset));
+    }
+}
+
+/// A character as find compares it: in lower case, one for one.
+fn fold(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// The cells of `found` on screen, scrolled `scrolled` lines into history: each line's columns.
+pub fn found_on_screen(found: &[Found], scrolled: usize, lines: usize, columns: usize) -> Vec<(usize, Range<usize>)> {
+    let mut spans = Vec::new();
+    for place in found {
+        for grid_line in place.start.0..=place.end.0 {
+            let on_screen = usize::try_from(i64::from(grid_line) + scrolled as i64).ok().filter(|line| *line < lines);
+            let Some(line) = on_screen else { continue };
+            let from = if grid_line == place.start.0 { place.start.1 } else { 0 };
+            let to = if grid_line == place.end.0 { place.end.1 } else { columns.saturating_sub(1) };
+            spans.push((line, from..to + 1));
+        }
+    }
+    spans
 }
 
 /// The input modes a program has set.
@@ -728,6 +819,50 @@ pub(crate) mod tests {
         let cleared = frame(&mut placed, &PALETTE);
         assert!(cleared.tiles.contains(&(1, vec![])), "its second row cleared: none left there");
         assert!(cleared.tiles.iter().all(|(line, tiles)| *line == 0 || tiles.is_empty()), "{:?}", cleared.tiles);
+    }
+
+    #[test]
+    fn find_reads_the_screen_and_its_history_in_any_case_a_wrapped_line_as_one() {
+        // 20 x 4, so the first lines go into history; the last line wraps.
+        let found = term("Alpha one\r\nbeta\r\nalpha two ALPHA\r\nx\r\ny\r\n1234567890123456alpha");
+        let at = |start, end| Found { start, end };
+        assert_eq!(
+            find(&found, "alpha"),
+            [at((-3, 0), (-3, 4)), at((-1, 0), (-1, 4)), at((-1, 10), (-1, 14)), at((2, 16), (3, 0))],
+            "history first, then the screen; across the wrap"
+        );
+        assert!(find(&found, "").is_empty());
+        assert!(find(&found, "gamma").is_empty());
+        let many = term(&"aa".repeat(40));
+        assert_eq!(find(&many, "a").len(), 80);
+        let flood = term(&"a".repeat(MAX_FOUND * 2));
+        assert_eq!(find(&flood, "a").len(), MAX_FOUND, "bounded");
+    }
+
+    #[test]
+    fn a_place_found_is_selected_and_brought_into_view_only_when_out_of_it() {
+        let mut far = term("Needle\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6");
+        let needle = find(&far, "needle")[0];
+        assert_eq!(needle.start, (-3, 0), "in history");
+        show_found(&mut far, &needle);
+        assert_eq!(selected_text(&far).as_deref(), Some("Needle"), "a copy takes it");
+        let on_screen = needle.start.0 + far.grid().display_offset() as i32;
+        assert!((0..4).contains(&on_screen), "brought into view: line {on_screen}");
+        let mut near = term("a\r\nNeedle");
+        let needle = find(&near, "needle")[0];
+        show_found(&mut near, &needle);
+        assert_eq!((near.grid().display_offset(), selected_text(&near).as_deref()), (0, Some("Needle")));
+    }
+
+    #[test]
+    fn what_is_found_shows_where_it_is_on_screen_scrolled_or_not() {
+        let found = [
+            Found { start: (-2, 0), end: (-2, 4) },
+            Found { start: (1, 16), end: (2, 1) },
+            Found { start: (3, 3), end: (3, 5) },
+        ];
+        assert_eq!(found_on_screen(&found, 0, 4, 20), [(1, 16..20), (2, 0..2), (3, 3..6)], "the live screen");
+        assert_eq!(found_on_screen(&found, 2, 4, 20), [(0, 0..5), (3, 16..20)], "two lines into history");
     }
 
     #[test]

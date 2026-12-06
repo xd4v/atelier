@@ -756,11 +756,33 @@ impl Session {
         }
     }
 
+    /// What finds a phrase in this pane, on any thread: a search of a long history is not the UI
+    /// thread's to wait for.
+    pub fn finder(&self) -> Finder {
+        Finder(self.term.clone())
+    }
+
+    /// Selects a place found and brings it into view when it is out of it.
+    pub fn show_found(&self, found: &screen::Found) {
+        let mut term = self.term.lock();
+        screen::show_found(&mut term, found);
+        self.scrolled.store(term.grid().display_offset() > 0, Ordering::Relaxed);
+    }
+
     /// Scrolls through history: positive is up, into older lines.
     pub fn scroll(&self, lines: i32) {
         let mut term = self.term.lock();
         screen::scroll(&mut term, lines);
         self.scrolled.store(term.grid().display_offset() > 0, Ordering::Relaxed);
+    }
+}
+
+/// Finds a phrase in a pane's screen and history (`screen::find`), from any thread.
+pub struct Finder(Arc<FairMutex<Term<Listener>>>);
+
+impl Finder {
+    pub fn find(&self, phrase: &str) -> Vec<screen::Found> {
+        screen::find(&self.0.lock(), phrase)
     }
 }
 
