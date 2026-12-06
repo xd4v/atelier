@@ -83,22 +83,8 @@ impl BoardConfig {
                         match (hook.key.as_str(), hook.value) {
                             ("on_status", Node::Map(statuses)) => {
                                 for status in statuses {
-                                    let plain = |cmd: String| Hook { name: None, cmd };
-                                    let commands = match status.value {
-                                        Node::List(commands) => commands.into_iter().map(plain).collect(),
-                                        Node::Text(command) if command.is_empty() => Vec::new(),
-                                        Node::Text(command) => vec![plain(command)],
-                                        Node::Items(items) => items
-                                            .into_iter()
-                                            .filter_map(|item| match item {
-                                                Item::Text(cmd) => Some(plain(cmd)),
-                                                Item::Map(keys) => hook_of(&keys, &mut config.bad_hooks),
-                                            })
-                                            .collect(),
-                                        Node::Map(_) => {
-                                            return Err(error(status.line, "a status's hooks are a list of commands"));
-                                        }
-                                    };
+                                    let commands = hooks_of(status.value, &mut config.bad_hooks)
+                                        .ok_or_else(|| error(status.line, "a status's hooks are a list of commands"))?;
                                     config.on_status.push((status.key, commands));
                                 }
                             }
@@ -147,6 +133,25 @@ impl Hook {
     pub fn title(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.cmd)
     }
+}
+
+/// A list of hooks as written (`[a, b]`, one command, or `- ` items, plain or as keys); the ones
+/// that cannot run kept in `bad`. None when it is keys, not a list.
+pub(crate) fn hooks_of(value: Node, bad: &mut Vec<(usize, String)>) -> Option<Vec<Hook>> {
+    let plain = |cmd: String| Hook { name: None, cmd };
+    Some(match value {
+        Node::List(commands) => commands.into_iter().map(plain).collect(),
+        Node::Text(command) if command.is_empty() => Vec::new(),
+        Node::Text(command) => vec![plain(command)],
+        Node::Items(items) => items
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Text(cmd) => Some(plain(cmd)),
+                Item::Map(keys) => hook_of(&keys, bad),
+            })
+            .collect(),
+        Node::Map(_) => return None,
+    })
 }
 
 /// A hook written as keys: `cmd`, and a `name` to say it by. One with no `cmd`, or a key it does

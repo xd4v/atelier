@@ -1,7 +1,7 @@
 # Setting up a task's copy of a repo
 
-Status: proposed (6 December 2026), for David's review. Nothing built. Steps 5 and 6 need a
-drawing first (`atelier-setup`).
+Status: agreed with David (6 December 2026), the file filling itself from the ⌘N sheet; being
+built in the order below. Steps 6 and 7 need a drawing first (`atelier-setup`).
 
 A task's copy of a repo (its worktree in the task folder) holds only what git tracks. A `.env` or a
 `secrets.yml` your code needs stays in your own checkout, so scripts and agents fail in the copy.
@@ -35,6 +35,19 @@ github.com/me/b:
 - Forgiving: no file, or a repo not in it, means no setup. Unknown keys are ignored. A file that
   does not parse is said in the status bar, and no setup runs from it.
 - Optional, like `board.yml`. Nobody has to know it exists until they need it.
+
+## It fills itself
+
+- **The ⌘N sheet writes the repo you pick**: a repo not in `repos.yml` yet gets a bare entry
+  (`github.com/me/b:`, no setup), appended, the rest of the file untouched. Nothing is asked in the
+  sheet: it stays title, repo, ⌘↵.
+- **The sheet's picker reads it**: the repos in `repos.yml` are offered on every Mac, beside the
+  folders linked on this one (a repo with no checkout here is named by its address, as today).
+- **"Link it?" fills in the setup** (below), the first time a copy of the repo is made.
+- So the usual flow writes nothing by hand: pick `b` in ⌘N, the copy is made, **Link it** on
+  `.env`, and every later task of `b` has it. Only commands Atelier cannot guess (`npm install`)
+  are typed into the file.
+- Onboarding asks nothing about repos: the first task is the moment.
 
 ## When it runs
 
@@ -84,17 +97,19 @@ need nothing.
 ## Build order (each step test-first)
 
 1. **`core::repos_file`**: parse `repos.yml` into repo → setup commands; forgiving reading;
-   append one setup line under a repo, surgically. Pure, from a `&str`.
-2. **`core::setup`**: the script a repo's setup runs (each command announced, stopping at the
+   add a bare repo entry, and one setup line under a repo, surgically. Pure, from a `&str`.
+2. **App, the ⌘N sheet**: picking a repo writes its bare entry (off the UI thread, auto-committed
+   as any vault change); the picker offers the repos `repos.yml` lists.
+3. **`core::setup`**: the script a repo's setup runs (each command announced, stopping at the
    first failure, its exit code and index reported), and its environment with `MAIN_CHECKOUT`.
    Pure.
-3. **`core::setup::missing`**: filter `git ls-files` output against sizes and the copy. Pure; a
+4. **`core::setup::missing`**: filter `git ls-files` output against sizes and the copy. Pure; a
    thin wrapper runs git off the UI thread.
-4. **Trust** keyed by repo, in `hook_trust`.
-5. **App, the setup tab** (after `atelier-setup` is drawn): opened in front when copies were added,
+5. **Trust** keyed by repo, in `hook_trust`.
+6. **App, the setup tab** (after `atelier-setup` is drawn): opened in front when copies were added,
    a terminal running the script; title state; failure foot with retry; **Run setup** command.
-6. **App, "Link it?"** at the tab's foot.
-7. `decisions.md` §5 gets the rule; the execution plan gets the mockup.
+7. **App, "Link it?"** at the tab's foot.
+8. `decisions.md` §5 gets the rule; the execution plan gets the mockup.
 
 ## Not in this plan
 

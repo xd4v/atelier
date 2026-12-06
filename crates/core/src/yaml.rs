@@ -125,13 +125,18 @@ impl<'a> Reader<'_, 'a> {
             }
             self.take(&line);
 
-            let Some((key, rest)) =
-                content.split_once(':').filter(|(_, rest)| rest.is_empty() || rest.starts_with([' ', '\t']))
-            else {
+            // The key ends at the first colon before a space or the line's end, as YAML has it: a
+            // repo's address is one (`github.com/org/api`, `git@github.com:org/api.git`).
+            let colon = content.match_indices(':').map(|(at, _)| at).find(|&at| {
+                let rest = &content[at + 1..];
+                rest.is_empty() || rest.starts_with([' ', '\t'])
+            });
+            let Some((key, rest)) = colon.map(|at| (&content[..at], &content[at + 1..])) else {
                 return Err(error(number, "expected `key: value`"));
             };
-            if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
-                return Err(error(number, "a key is letters, digits, `_` and `-`"));
+            let key_byte = |b: u8| b.is_ascii_alphanumeric() || b"_-./:@~+".contains(&b);
+            if key.is_empty() || !key.bytes().all(key_byte) {
+                return Err(error(number, "a key is letters, digits and `_-./:@~+`, with no spaces"));
             }
             if entries.iter().any(|e| e.key == key) {
                 return Err(error(number, &format!("`{key}` appears twice")));
@@ -412,6 +417,14 @@ mod tests {
                 format!("{{{}}}", inner.join(", "))
             }
         }
+    }
+
+    #[test]
+    fn a_key_may_be_a_repo_s_address_ending_at_the_colon_before_a_space() {
+        let raw = "github.com/me/b:\n  setup: [x]\nhttps://github.com/Me/B.git:\ngit@github.com:me/b.git: y\n";
+        let keys: Vec<_> = parse(raw).unwrap().into_iter().map(|entry| entry.key).collect();
+        assert_eq!(keys, ["github.com/me/b", "https://github.com/Me/B.git", "git@github.com:me/b.git"]);
+        assert!(parse("two words: x\n").is_err(), "still no spaces");
     }
 
     #[test]
