@@ -371,11 +371,16 @@ impl Render for Palette {
             .border_color(colour::HAIRLINE)
             .child(div().text_color(colour::YOU).child("\u{203A}"))
             .child(div().flex_1().child(Input::new(&self.field)))
+            // Escape closes it too, never printed (revamp item 12e).
             .child(
-                div()
-                    .text_size(px(text::META))
-                    .text_color(colour::TEXT_SECONDARY)
-                    .child(keymap::shown(Command::PaletteClose)),
+                crate::chrome::icon_button_sized(
+                    "palette-close".into(),
+                    "palette-close".into(),
+                    "icons/close.svg",
+                    layout::SHEET_CLOSE_ICON,
+                )
+                .mr(px(layout::SHEET_CLOSE_MARGIN))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(PaletteEvent::Closed))),
             );
         let (title_y, title_x) = layout::PALETTE_TITLE_PAD;
         let (row_y, row_x) = layout::PALETTE_ROW_PAD;

@@ -209,7 +209,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
 
 ### Go to (⌘P)
 - One field over everything: **recent** tasks (with board · column), **boards** (with task counts), **other vaults** (revamp item 10b).
-- As built (M5.1, `docs/plans/go-to-and-commands.md`): with nothing typed, `recent` is the tasks you opened, latest first, at most 5 (kept per machine in `.atelier/recent.json`; a task gone is skipped), filled with the vault's latest changed, each with its row's dot; then `boards` with their counts. Typing finds tasks by title or id (`task/<id>`, a branch, reads as its task) and boards, ranked by our own fuzzy match (letters in order; runs, word starts and a prefix higher), at most 8 tasks and 4 boards; nothing matching says `nothing matches`. ↑ / ↓ move across sections, ↵ or a click goes, esc (or a click outside) closes and gives the keyboard back. The selected row is its grey alone: the mockups' `↵` beside it is not drawn, in go to, commands or search (David, 4 December 2026). A sheet holding the window keeps it closed.
+- As built (M5.1, `docs/plans/go-to-and-commands.md`): with nothing typed, `recent` is the tasks you opened, latest first, at most 5 (kept per machine in `.atelier/recent.json`; a task gone is skipped), filled with the vault's latest changed, each with its row's dot; then `boards` with their counts. Typing finds tasks by title or id (`task/<id>`, a branch, reads as its task) and boards, ranked by our own fuzzy match (letters in order; runs, word starts and a prefix higher), at most 8 tasks and 4 boards; nothing matching says `nothing matches`. ↑ / ↓ move across sections, ↵ or a click goes, Escape, the field's ×, or a click outside closes it and gives the keyboard back. The selected row is its grey alone: the mockups' `↵` beside it is not drawn, in go to, commands or search (David, 4 December 2026). A sheet holding the window keeps it closed.
 
 ### Search the vault (⇧⌘F)
 - Matches across all boards in **titles · bodies · commands**, each hit with its board · column and the line it matched (`body :8`, `cmd :41`). Footer: "7 matches in 4 tasks · 2 boards".
@@ -523,6 +523,7 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (done dot), `#2
 - Spacing in 4 · 8 · 16 · 24 · 32 · 48.
 - One solid blue button per screen, its main action: the new task sheet's **Create and open**, the delete dialog's **Stop agents and delete** (David, M2.7).
 - Selected text is washed in `#2A2B32`, a neutral grey: blue stays for what you can act on.
+- **Escape is never printed** (revamp item 12e): it still closes and cancels everything, but a palette (go to, commands, search) and a sheet (new task, clone a vault) close with a × at their top right, and a dialog's way out is a plain **Cancel**; an inline flow (the note composer, changing a shortcut) says a quiet **cancel**.
 
 ### Terminal
 - 12 px text on 20 px rows (the mockup's 1.7 line height, rounded so every row sits on whole pixels), 16 px padding.

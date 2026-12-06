@@ -215,7 +215,18 @@ impl Render for AddVaultSheet {
             .text_size(px(text::META))
             .text_color(colour::TEXT_SECONDARY)
             .child("clone a vault")
-            .child(div().ml_auto().child(keymap::shown(Command::Cancel)));
+            // Escape closes it too, never printed (revamp item 12e).
+            .child(
+                crate::chrome::icon_button_sized(
+                    "add-vault-close".into(),
+                    "add-vault-close".into(),
+                    "icons/close.svg",
+                    layout::SHEET_CLOSE_ICON,
+                )
+                .ml_auto()
+                .mr(px(layout::SHEET_CLOSE_MARGIN))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(AddVaultEvent::Close))),
+            );
         let remote_focused = focused(self.remote.read(cx).focus_handle(cx));
         let remote = form::field(
             "git remote of a team\u{2019}s vault",

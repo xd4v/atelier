@@ -1369,6 +1369,11 @@ mod tests {
         cx.simulate_keystrokes("escape");
         redraw(cx);
         assert!(bounds(cx, "add-vault").is_none(), "escape closes it");
+        add_vault_sheet(cx);
+        let cross = bounds(cx, "add-vault-close").expect("the header's cross").center();
+        cx.simulate_click(cross, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "add-vault").is_none(), "so does its cross");
     }
 
     #[gpui::test]

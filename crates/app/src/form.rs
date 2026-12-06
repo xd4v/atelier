@@ -156,7 +156,7 @@ pub fn dialog_line(label: &'static str, value: impl IntoElement) -> Div {
         .child(div().flex_1().min_w_0().child(value))
 }
 
-/// Cancel, with its key after it, in grey: a dialog's way out.
+/// Cancel, in grey: a dialog's way out. Escape cancels too, never printed (revamp item 12e).
 pub fn cancel_button(id: &'static str) -> Stateful<Div> {
     div()
         .id(id)
@@ -165,11 +165,9 @@ pub fn cancel_button(id: &'static str) -> Stateful<Div> {
         .px(px(layout::TEXT_BUTTON_PAD_X))
         .flex()
         .items_center()
-        .gap(px(layout::DIALOG_KEY_GAP))
         .text_color(colour::TEXT_SECONDARY)
         .cursor_pointer()
         .child("Cancel")
-        .child(div().text_size(px(text::META)).child(crate::keymap::shown(crate::keymap::Command::Cancel)))
 }
 
 /// The screen's main action: solid blue, its shortcut after it.

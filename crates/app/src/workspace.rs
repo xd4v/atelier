@@ -2950,6 +2950,20 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_palette_s_cross_closes_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        for keys in ["cmd-p", "cmd-shift-p", "cmd-shift-f"] {
+            cx.simulate_keystrokes(keys);
+            settle(cx);
+            let cross = cx.debug_bounds("palette-close").unwrap_or_else(|| panic!("{keys}: the field's cross"));
+            cx.simulate_click(cross.center(), Modifiers::default());
+            settle(cx);
+            assert!(!palette_open(&workspace, cx), "{keys}");
+        }
+    }
+
+    #[gpui::test]
     fn go_to_finds_a_task_as_you_type_and_opens_its_space(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
