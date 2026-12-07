@@ -163,6 +163,21 @@ pub fn encode(key: Key, mods: Mods, modes: Modes) -> Option<Vec<u8>> {
     }
 }
 
+/// The kitty keyboard protocol's flags Atelier honours: disambiguate (1). Not release events (2),
+/// alternate keys (4), every key as an escape (8) or associated text (16).
+pub const KITTY_FLAGS: u16 = 1;
+
+/// A reply the emulator writes back to a program, told only what Atelier honours: asked which
+/// keyboard flags are on (`CSI ? u`), the emulator answers with those pushed, so `CSI ? 7 u` says
+/// `CSI ? 1 u`. Any other reply as it is.
+pub fn honest_reply(text: String) -> String {
+    let flags = text.strip_prefix("\x1b[?").and_then(|rest| rest.strip_suffix('u'));
+    match flags.and_then(|flags| flags.parse::<u16>().ok()) {
+        Some(flags) => format!("\x1b[?{}u", flags & KITTY_FLAGS),
+        None => text,
+    }
+}
+
 /// macOS's line-editing keys, as Terminal.app, iTerm, cmux and VS Code send them, which shells and
 /// programs like Claude Code and pi read: ⌥← / ⌥→ a word back and forward (`ESC b` / `ESC f`),
 /// ⌘← / ⌘→ the line's start and end (`⌃A` / `⌃E`), ⌘⌫ deletes to the line's start (`⌃U`). (⌥⌫,
@@ -292,6 +307,16 @@ mod tests {
         assert_eq!(sends(Key::Tab, NONE, KITTY).as_deref(), Some("\t"));
         assert_eq!(sends(Key::Backspace, NONE, KITTY).as_deref(), Some("\x7f"));
         assert_eq!(sends(Key::Enter, SHIFT, NORMAL).as_deref(), Some("\r"), "not asked: as xterm");
+    }
+
+    #[test]
+    fn the_keyboard_flags_said_are_only_those_honoured() {
+        assert_eq!(honest_reply("\x1b[?7u".into()), "\x1b[?1u");
+        assert_eq!(honest_reply("\x1b[?31u".into()), "\x1b[?1u");
+        assert_eq!(honest_reply("\x1b[?6u".into()), "\x1b[?0u");
+        assert_eq!(honest_reply("\x1b[?0u".into()), "\x1b[?0u");
+        assert_eq!(honest_reply("\x1b[?1;2c".into()), "\x1b[?1;2c", "not about keys: as it is");
+        assert_eq!(honest_reply("\x1b[?u".into()), "\x1b[?u");
     }
 
     #[test]

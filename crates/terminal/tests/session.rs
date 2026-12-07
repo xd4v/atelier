@@ -202,7 +202,7 @@ fn a_program_asking_for_the_kitty_keyboard_protocol_is_told_it_has_it() {
                   r=$(dd bs=1 count=5 2>/dev/null | od -An -c | tr -d ' \\n'); stty sane; printf 'reply:%s.' \"$r\"; sleep 5";
     let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
     let mut screen = Screen::default();
-    assert!(wait_for(&session, &mut screen, |s| s.text().contains("reply:033[?7u.")), "{}", screen.text());
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("reply:033[?1u.")), "{}", screen.text());
     assert!(session.frame().modes.disambiguate);
 }
 

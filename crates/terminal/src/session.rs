@@ -387,7 +387,7 @@ impl EventListener for Listener {
         match event {
             Event::Title(title) => state.title = Some(title),
             Event::ResetTitle => state.title = None,
-            Event::PtyWrite(text) => reply(&state, text),
+            Event::PtyWrite(text) => reply(&state, crate::keys::honest_reply(text)),
             Event::ColorRequest(index, format) => {
                 let colour = colour_at(&state.palette, index);
                 reply(&state, format(colour));
