@@ -337,7 +337,8 @@ fn status(args: &[String]) {
     let detail = Detail {
         harness,
         session: said.session.or(payload.session),
-        resume: said.resume,
+        // atl runs in its agent's environment: the profiles it was started in come back with it.
+        resume: said.resume.map(|resume| agents::in_profiles(&resume, var)),
         message: said.message.or(payload.message),
         command,
         ended: said.ended.or(payload.ended),

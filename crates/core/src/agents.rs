@@ -88,6 +88,22 @@ pub fn fill(template: &str, session: Option<&str>) -> Option<String> {
     }
 }
 
+/// `template` with each agent profile its agent runs in (`var` reads its environment) and the
+/// line does not set, in front: it comes back in the same profiles however it was started (pi
+/// through a Claude bridge in `~/.claude-personal`).
+pub fn in_profiles(template: &str, var: impl Fn(&str) -> Option<String>) -> String {
+    let sets = |name: &str| {
+        template.split_whitespace().any(|word| word.strip_prefix(name).is_some_and(|rest| rest.starts_with('=')))
+    };
+    let mut line = String::new();
+    for name in Harness::ALL.map(Harness::profile_var) {
+        if let Some(value) = var(name).filter(|value| !value.is_empty() && !sets(name)) {
+            line.push_str(&format!("{name}={} ", crate::quote::shell_word(&value)));
+        }
+    }
+    line + template
+}
+
 /// What an agent said last (`atl status working | waiting | done`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Report {
@@ -869,6 +885,31 @@ mod tests {
         assert_eq!(fill("mytool --continue", None).as_deref(), Some("mytool --continue"), "a command as it is");
         assert_eq!(fill("codex resume {session}", None), None, "no session yet, nothing to resume");
         assert_eq!(fill("  ", Some("s")), None);
+    }
+
+    #[test]
+    fn a_resume_comes_back_in_the_profiles_its_agent_ran_in() {
+        let env = |set: &'static [(&'static str, &'static str)]| {
+            move |name: &str| set.iter().find(|(var, _)| *var == name).map(|(_, value)| value.to_string())
+        };
+        // pi through a Claude bridge, started as `pi-personal`: both profiles come back with it.
+        let personal = env(&[
+            ("PI_CODING_AGENT_DIR", "/Users/me/.pi/agent-personal"),
+            ("CLAUDE_CONFIG_DIR", "/Users/me/.claude-personal"),
+        ]);
+        assert_eq!(
+            in_profiles("PI_CODING_AGENT_DIR=/Users/me/.pi/agent-personal pi --session {session}", personal),
+            "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal PI_CODING_AGENT_DIR=/Users/me/.pi/agent-personal pi --session {session}",
+            "one the line sets is not said twice"
+        );
+        assert_eq!(in_profiles("pi --session {session}", env(&[])), "pi --session {session}", "the default");
+        let spaced = env(&[("CODEX_HOME", "/Users/me/my codex")]);
+        assert_eq!(
+            in_profiles("codex resume {session}", spaced),
+            "CODEX_HOME='/Users/me/my codex' codex resume {session}"
+        );
+        let unrelated = env(&[("HOME", "/Users/me"), ("PATH", "/bin")]);
+        assert_eq!(in_profiles("claude --resume {session}", unrelated), "claude --resume {session}", "profiles only");
     }
 
     #[test]

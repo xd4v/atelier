@@ -276,7 +276,7 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_and_flags() {
         ("ATELIER_SOCKET", socket_path),
         ("ATELIER_VAULT", "/Users/me/vault"),
     ];
-    // Its profile in its environment says nothing to atl: the hook says how to resume it there.
+    // Its profile in its environment, which the hook's resume already sets: not said twice.
     let claude = [env[0], env[1], env[2], env[3], ("CLAUDE_CONFIG_DIR", "/Users/me/.claude-personal")];
     let payload = r#"{"session_id":"5f1c","message":"Claude needs your permission to use Bash"}"#;
     let resume = "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume {session}";
@@ -337,6 +337,41 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_and_flags() {
     assert_eq!((failed.exit, failed.duration_ms), (Some(101), Some(913)));
     assert_eq!((failed.ended.as_deref(), failed.command), (Some("cargo test"), None), "which ended, none starting");
     assert_eq!(detail(&heard[5]).0, Report::Done);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn status_resumes_an_agent_in_the_profiles_it_runs_in() {
+    use atelier_core::protocol::{Reply, Request};
+    use atelier_core::socket;
+
+    let dir = socket_dir("profiles");
+    let path = dir.join("atelier.sock");
+    let listener = socket::listen(&path).unwrap();
+    let app = std::thread::spawn(move || {
+        let mut stream = listener.accept().unwrap();
+        let sent = socket::read_request(&mut stream).unwrap();
+        socket::answer(&mut stream, &Ok(Reply::Noted)).unwrap();
+        sent.request
+    });
+    // pi started as `pi-personal`: its own profile, and the Claude login its bridge runs in.
+    let env = [
+        ("TASK_ID", "fix-auth"),
+        ("ATELIER_PANE", "2"),
+        ("ATELIER_SOCKET", path.to_str().unwrap()),
+        ("PI_CODING_AGENT_DIR", "/Users/me/.pi/agent-personal"),
+        ("CLAUDE_CONFIG_DIR", "/Users/me/.claude-personal"),
+    ];
+    let resume = "PI_CODING_AGENT_DIR=/Users/me/.pi/agent-personal pi --session {session}";
+    let done = ["done", "--harness", "pi", "--session", "01a2", "--resume", resume];
+    assert_eq!(status_with_input(&env, &done, Some("")).0, 0);
+    let Request::Status { detail, .. } = app.join().unwrap() else { panic!("not a status") };
+    assert_eq!(
+        detail.resume.as_deref(),
+        Some(
+            "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal PI_CODING_AGENT_DIR=/Users/me/.pi/agent-personal pi --session {session}"
+        )
+    );
     let _ = fs::remove_dir_all(dir);
 }
 
