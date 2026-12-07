@@ -233,7 +233,10 @@ impl Request {
             "read_pane" => Ok(Request::ReadPane {
                 task: task()?,
                 caller: pane("caller").ok(),
-                pane: pane("pane").ok(),
+                pane: match json.get("pane") {
+                    None | Some(Json::Null) => None,
+                    Some(_) => Some(pane("pane")?),
+                },
                 lines: number("lines").ok_or_else(|| malformed("no lines"))?,
             }),
             "open_pane" => Ok(Request::OpenPane {
@@ -418,6 +421,9 @@ mod tests {
         }
         let no_pane = r#"{"v":1,"kind":"wait_for_exit","task":"fix-auth","seconds":5}"#;
         assert_eq!(Request::from_line(no_pane).unwrap_err().code, Code::Malformed);
+        // A pane read may name none, never a garbled one: that is refused, not read as none.
+        let garbled = r#"{"v":1,"kind":"read_pane","task":"fix-auth","pane":"x","lines":5}"#;
+        assert_eq!(Request::from_line(garbled).unwrap_err().code, Code::Malformed);
         for reply in [Reply::Pane { pane: PaneId(3) }, Reply::Said { text: "ok \u{b7} exit 0\nlast".into() }] {
             assert_eq!(response_from_line(&response_line(&Ok(reply.clone()))), Ok(Ok(reply)));
         }
