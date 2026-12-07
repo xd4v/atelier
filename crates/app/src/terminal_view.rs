@@ -1736,6 +1736,10 @@ fn paint_drawn(c: char, cell: Bounds<Pixels>, colour: Hsla, window: &mut Window)
                 window.paint_quad(fill(Bounds::new(at((x, y)), gpui_size(px(width), px(height))), colour));
                 continue;
             }
+            Shape::Shade(strength) => {
+                window.paint_quad(fill(cell, Hsla { a: colour.a * strength, ..colour }));
+                continue;
+            }
             Shape::Polygon(corners) => {
                 let mut path = gpui::PathBuilder::fill();
                 path.add_polygon(&corners.into_iter().map(at).collect::<Vec<_>>(), true);

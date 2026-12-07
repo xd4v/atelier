@@ -29,11 +29,13 @@ pub enum Shape {
         points: Vec<(f32, f32)>,
         width: f32,
     },
+    /// The whole cell, the colour at this strength (a shade, `░`).
+    Shade(f32),
 }
 
 /// Whether `c` is drawn as shapes rather than from a font.
 pub fn is_drawn(c: char) -> bool {
-    matches!(c, '\u{e0b0}'..='\u{e0bf}' | '\u{2500}'..='\u{257f}')
+    matches!(c, '\u{e0b0}'..='\u{e0bf}' | '\u{2500}'..='\u{259f}')
 }
 
 /// The shapes that draw `c` in `cell`; none for a character a font draws.
@@ -41,6 +43,7 @@ pub fn shapes(c: char, cell: Cell) -> Vec<Shape> {
     match c {
         '\u{e0b0}'..='\u{e0bf}' => powerline(c, cell),
         '\u{2500}'..='\u{257f}' => box_drawing(c, cell),
+        '\u{2580}'..='\u{259f}' => block(c, cell),
         _ => Vec::new(),
     }
 }
@@ -357,6 +360,51 @@ fn box_drawing(c: char, cell: Cell) -> Vec<Shape> {
     merged(shapes)
 }
 
+/// Block elements (`U+2580` to `U+259F`): halves, eighths, quarters and shades of the cell, out to
+/// its own edges so blocks join, their inner edges on whole device pixels.
+fn block(c: char, cell: Cell) -> Vec<Shape> {
+    let (w, h, scale) = (cell.width, cell.height, cell.scale);
+    let snap_x = |x: f32| ((cell.origin.0 + x) * scale).round() / scale - cell.origin.0;
+    let snap_y = |y: f32| ((cell.origin.1 + y) * scale).round() / scale - cell.origin.1;
+    let rect = |x0: f32, y0: f32, x1: f32, y1: f32| Shape::Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+    let (mid_x, mid_y) = (snap_x(w / 2.0), snap_y(h / 2.0));
+    let code = c as u32;
+    let eighths = |n: u32| n as f32 / 8.0;
+    match code {
+        0x2580 => vec![rect(0.0, 0.0, w, mid_y)],
+        // Lower one eighth to the whole block.
+        0x2581..=0x2588 => vec![rect(0.0, snap_y(h * eighths(0x2588 - code)), w, h)],
+        // Left seven eighths to one.
+        0x2589..=0x258f => vec![rect(0.0, 0.0, snap_x(w * eighths(0x2590 - code)), h)],
+        0x2590 => vec![rect(mid_x, 0.0, w, h)],
+        0x2591..=0x2593 => vec![Shape::Shade((code - 0x2590) as f32 / 4.0)],
+        0x2594 => vec![rect(0.0, 0.0, w, snap_y(h * eighths(1)))],
+        0x2595 => vec![rect(snap_x(w * eighths(7)), 0.0, w, h)],
+        _ => {
+            // Quarters: upper left, upper right, lower left, lower right.
+            let [ul, ur, ll, lr] = match code {
+                0x2596 => [false, false, true, false],
+                0x2597 => [false, false, false, true],
+                0x2598 => [true, false, false, false],
+                0x2599 => [true, false, true, true],
+                0x259a => [true, false, false, true],
+                0x259b => [true, true, true, false],
+                0x259c => [true, true, false, true],
+                0x259d => [false, true, false, false],
+                0x259e => [false, true, true, false],
+                _ => [false, true, true, true],
+            };
+            let quarters = [
+                (ul, rect(0.0, 0.0, mid_x, mid_y)),
+                (ur, rect(mid_x, 0.0, w, mid_y)),
+                (ll, rect(0.0, mid_y, mid_x, h)),
+                (lr, rect(mid_x, mid_y, w, h)),
+            ];
+            quarters.into_iter().filter(|(on, _)| *on).map(|(_, quarter)| quarter).collect()
+        }
+    }
+}
+
 /// Rectangles that are one line in two pieces (the same row or column, touching), as one.
 fn merged(shapes: Vec<Shape>) -> Vec<Shape> {
     let mut out: Vec<Shape> = Vec::new();
@@ -596,6 +644,28 @@ mod tests {
         assert_eq!(shapes('\u{2571}', CELL), [Shape::Line { points: vec![(w, 0.0), (0.0, h)], width: CELL.line }]);
         assert_eq!(shapes('\u{2573}', CELL).len(), 2, "╳ both");
         assert!(('\u{2500}'..='\u{257f}').all(|c| !shapes(c, CELL).is_empty()), "every box character draws");
+    }
+
+    #[test]
+    fn blocks_fill_their_part_of_the_cell_to_its_edges() {
+        let (w, h) = (CELL.width, CELL.height);
+        assert_eq!(rects('\u{2588}'), [(0.0, 0.0, w, h)], "█ the whole cell");
+        assert_eq!(rects('\u{2580}'), [(0.0, 0.0, w, 10.0)], "▀ the upper half");
+        assert_eq!(rects('\u{2584}'), [(0.0, 10.0, w, 10.0)], "▄ the lower");
+        assert_eq!(rects('\u{2581}'), [(0.0, 17.5, w, 2.5)], "▁ the lowest eighth");
+        assert_eq!(rects('\u{258f}'), [(0.0, 0.0, 1.0, h)], "▏ the leftmost eighth, on whole pixels");
+        assert_eq!(rects('\u{2590}'), [(4.0, 0.0, w - 4.0, h)], "▐ the right half");
+        assert_eq!(rects('\u{2595}'), [(7.5, 0.0, w - 7.5, h)], "▕ the rightmost eighth");
+        assert_eq!(rects('\u{2594}'), [(0.0, 0.0, w, 2.5)], "▔ the top eighth");
+        assert_eq!(rects('\u{2596}'), [(0.0, 10.0, 4.0, 10.0)], "▖ the lower left quarter");
+        let mut checker = rects('\u{259a}');
+        checker.sort_by(|a, b| a.1.total_cmp(&b.1));
+        assert_eq!(checker, [(0.0, 0.0, 4.0, 10.0), (4.0, 10.0, w - 4.0, 10.0)], "▚ upper left and lower right");
+        assert_eq!(rects('\u{259f}').len(), 3, "▟ three quarters");
+        assert_eq!(shapes('\u{2591}', CELL), [Shape::Shade(0.25)]);
+        assert_eq!(shapes('\u{2592}', CELL), [Shape::Shade(0.5)]);
+        assert_eq!(shapes('\u{2593}', CELL), [Shape::Shade(0.75)]);
+        assert!(('\u{2580}'..='\u{259f}').all(|c| is_drawn(c) && !shapes(c, CELL).is_empty()));
     }
 
     #[test]

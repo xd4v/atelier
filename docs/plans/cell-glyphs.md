@@ -1,6 +1,6 @@
 # Characters a pane draws itself: plan
 
-- **Status:** building (David, 7 December 2026: "the ▶ at the end is slightly too small for the
+- **Status:** built (David, 7 December 2026: "the ▶ at the end is slightly too small for the
   line height").
 - **Spec:** decisions.md §16 Terminal.
 
