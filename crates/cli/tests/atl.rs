@@ -512,8 +512,13 @@ fn setup_runs_each_trusted_command_in_the_copy_and_says_what_it_lacks() {
     assert!(world.copy().join("set-up").exists(), "run in the copy, made first: {out}{err}");
     assert!(out.contains("\u{258d}") && out.contains("api \u{b7}") && out.contains("touch set-up"), "{out}");
     assert!(out.contains("\u{2713}"), "{out}");
-    assert!(out.contains("has files git ignores that this copy lacks:") && out.contains("   .env\n"), "{out}");
-    assert!(out.contains("atl link .env"), "{out}");
+    assert!(out.contains("has files that look like secrets or settings, not in this copy:"), "{out}");
+    assert!(out.contains("   .env\n") && out.contains("atl link .env"), "{out}");
+    let repos_file = world.vault().join("repos.yml");
+    assert!(
+        out.contains(&format!("how each repo's copy is set up: {}", repos_file.display())),
+        "the file to open: {out}"
+    );
     assert!(!out.contains('\x1b'), "read by an agent, not a terminal: words only\n{out:?}");
 }
 

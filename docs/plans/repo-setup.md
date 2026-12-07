@@ -37,7 +37,8 @@ github.com/me/b:
   coral when setup runs, never only dropped.
 - **It fills itself**: the ⌘N sheet adds the repo you pick (`github.com/me/b:`), and its picker
   offers the repos the file lists; `atl link` adds a link line. **Edit repos.yml** in the command
-  palette opens it in Atelier's own editor, made first, its comments saying how a setup is written.
+  palette opens it in Atelier's own editor (a tab in the pane you are in, in a space), made first,
+  its comments saying how a setup is written.
 
 ## When it runs, and how it looks
 
@@ -70,15 +71,20 @@ terminal), it is not run, and said.
 ## What a copy lacks
 
 After the commands, for each copy, the files git ignores in your checkout
-(`git ls-files --others --ignored --exclude-standard --directory`) that are files (not folders such
-as `node_modules/`, which setup makes), small (64 KB at most), not noise (`.DS_Store`, logs) and
-missing from the copy (a link there, even dangling, counts):
+(`git ls-files --others --ignored --exclude-standard --directory`) whose path looks like a secret or
+a setting (it holds `.env`, `config`, `secret`, `credential`, `.local`, `.pem` or `.key`, any case:
+David, after everything git ignores in a real repo filled the pane with caches and samples), that
+are files (not folders such as `node_modules/`), small (64 KB at most) and missing from the copy (a
+link there, even dangling, counts); five at most, the rest counted. Then how it works, every time:
 
 ```
-▍ ~/code/web has files git ignores that this copy lacks:
+▍ ~/code/web has files that look like secrets or settings, not in this copy:
 ▍   .env.local
 ▍ link one into every task's copy: atl link .env.local
+▍ how each repo's copy is set up: ~/vault/repos.yml
 ```
+
+The path is ⌘-clickable, and **Edit repos.yml** opens it as a tab in the pane you are in.
 
 **`atl link <file>`**, in the copy (or anywhere in the pane of a task with one copy), checks the
 file is in your checkout, adds `ln -sf "$MAIN_CHECKOUT/<file>" <file>` under the repo in

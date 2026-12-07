@@ -26,12 +26,12 @@ fn what_is_offered_is_read_from_the_checkout_and_the_copy() {
     std::fs::write(main.join("node_modules/x/index.js"), "").unwrap();
     std::fs::write(main.join("tracked.txt"), "").unwrap();
     std::fs::write(task.join(".env.local"), "linked already\n").unwrap();
-    let offered = atelier_core::setup::missing_in(&main, &task, &[]).unwrap();
+    let offered = atelier_core::setup::missing_in(&main, &task).unwrap();
     assert_eq!(offered, [".env", "config/secrets.yml"]);
     // A link there already, even one pointing nowhere: yours, not offered again.
     std::os::unix::fs::symlink(root.join("moved-away"), task.join(".env")).unwrap();
-    assert_eq!(atelier_core::setup::missing_in(&main, &task, &[]).unwrap(), ["config/secrets.yml"]);
-    assert!(atelier_core::setup::missing_in(&root.join("nowhere"), &task, &[]).is_err(), "no checkout: said");
+    assert_eq!(atelier_core::setup::missing_in(&main, &task).unwrap(), ["config/secrets.yml"]);
+    assert!(atelier_core::setup::missing_in(&root.join("nowhere"), &task).is_err(), "no checkout: said");
     std::fs::remove_dir_all(&root).unwrap();
 }
 

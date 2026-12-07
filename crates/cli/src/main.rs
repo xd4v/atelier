@@ -16,7 +16,7 @@ use atelier_core::json::Json;
 use atelier_core::machine::Machine;
 use atelier_core::protocol::{Request, Sent};
 use atelier_core::settings;
-use atelier_core::setup::{self, Answer, Copy, Ended, Ink};
+use atelier_core::setup::{self, Answer, Copy, Ended, Ink, Setup};
 use atelier_core::socket::{self, ClientError};
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
@@ -98,12 +98,16 @@ fn here() -> Option<String> {
     actions::here(std::env::var("TASK_ID").ok().as_deref(), branch.as_deref())
 }
 
+/// Your home folder, to say paths under it as `~/`.
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
 /// This pane's task's copies, made where missing, with what went wrong on the way.
 fn task_copies(root: &Path) -> Result<(Machine, Vec<Copy>, Vec<String>), String> {
     let task = here().ok_or("run it in a task's pane, or in a copy on its branch (task/<id>)")?;
     let machine = Machine::here(root);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let (copies, trouble) = setup::of_task(root, &machine, &task, home.as_deref())?;
+    let (copies, trouble) = setup::of_task(root, &machine, &task, home().as_deref())?;
     Ok((machine, copies, trouble))
 }
 
@@ -169,16 +173,17 @@ fn setup(vault: Option<&str>) -> Result<ExitCode, String> {
         }
     };
     let lacks = |copy: &Copy| {
-        setup::missing_in(&copy.main_checkout, &copy.dir, &[]).unwrap_or_else(|why| {
+        setup::missing_in(&copy.main_checkout, &copy.dir).unwrap_or_else(|why| {
             eprintln!("atl setup: what {} lacks cannot be read: {why}", copy.name);
             Vec::new()
         })
     };
     let trusted = |copy: &Copy, hook: &Hook| trust.trusts_setup(&copy.repo, &hook.cmd);
     let mut out = std::io::stdout().lock();
-    let done =
-        setup::run(&copies, &trouble, &ink, trusted, ask, |copy, hook| exec(&machine, copy, hook), lacks, &mut out)
-            .map_err(|e| format!("cannot write: {e}"))?;
+    let repos_file = atelier_core::paths::tilde(&root.join(atelier_core::repos_file::FILE), home().as_deref());
+    let task = Setup { copies: &copies, trouble: &trouble, repos_file: &repos_file };
+    let done = setup::run(&task, &ink, trusted, ask, |copy, hook| exec(&machine, copy, hook), lacks, &mut out)
+        .map_err(|e| format!("cannot write: {e}"))?;
     Ok(if done.failed > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS })
 }
 
@@ -216,24 +221,21 @@ fn link(vault: Option<&str>, file: &str) -> Result<ExitCode, String> {
     atelier_core::repos_file::add_setup(&root, &copy.repo, &line)?;
     let trusted = atelier_core::hook_trust::Trusted::setup(&copy.repo, &line);
     atelier_core::hook_trust::trust(&root, &trusted).map_err(|e| format!("cannot keep it as trusted: {e}"))?;
-    let linking = Copy { setup: vec![Hook { name: None, cmd: line }], ..copy.clone() };
+    let hook = Hook { name: None, cmd: line };
     let ink = ink();
     let mut out = std::io::stdout().lock();
-    let done = setup::run(
-        &[linking],
-        &[],
-        &ink,
-        |_, _| true,
-        |_, _, _| Answer::Yes,
-        |copy, hook| exec(&machine, copy, hook),
-        |_| Vec::new(),
-        &mut out,
-    )
-    .map_err(|e| format!("cannot write: {e}"))?;
+    let written = |out: &mut std::io::StdoutLock, text: &str| {
+        out.write_all(text.as_bytes()).map_err(|e| format!("cannot write: {e}"))
+    };
+    written(&mut out, &setup::announced(&ink, copy, &hook))?;
+    out.flush().map_err(|e| format!("cannot write: {e}"))?;
+    let (ended, ok) = setup::ended_line(&ink, &exec(&machine, copy, &hook));
+    written(&mut out, &ended)?;
+    let repos_file = atelier_core::paths::tilde(&root.join(atelier_core::repos_file::FILE), home().as_deref());
     let (bar, secondary, reset) = (format!("{}\u{258d}{}", ink.automation, ink.reset), &ink.secondary, &ink.reset);
-    let said = format!("{bar} {secondary}in repos.yml: every new copy of {} links it{reset}\n\n", copy.name);
-    out.write_all(said.as_bytes()).map_err(|e| format!("cannot write: {e}"))?;
-    Ok(if done.failed > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS })
+    let said = format!("{bar} {secondary}every new copy of {} links it:{reset} {repos_file}\n\n", copy.name);
+    written(&mut out, &said)?;
+    Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
 /// Where the app that owns this pane listens: `ATELIER_SOCKET`, else where an app listens by

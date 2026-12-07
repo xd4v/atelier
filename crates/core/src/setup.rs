@@ -98,10 +98,47 @@ impl Ink {
     }
 }
 
+/// What a setup is given: the task's copies, what went wrong before (said first), and where its
+/// `repos.yml` is, as said (`~/vault/repos.yml`).
+#[derive(Clone, Debug)]
+pub struct Setup<'a> {
+    pub copies: &'a [Copy],
+    pub trouble: &'a [String],
+    pub repos_file: &'a str,
+}
+
 /// What a setup came to: how many commands failed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Done {
     pub failed: usize,
+}
+
+/// The violet bar that starts each line Atelier writes, where a prompt would be.
+fn bar(ink: &Ink) -> String {
+    format!("{}\u{258d}{}", ink.automation, ink.reset)
+}
+
+/// A setup command, as if you had typed it: `▍ api · npm install  repos.yml`.
+pub fn announced(ink: &Ink, copy: &Copy, hook: &Hook) -> String {
+    let Ink { secondary, quiet, reset, .. } = ink;
+    let (bar, file) = (bar(ink), crate::repos_file::FILE);
+    format!("{bar} {secondary}{} \u{b7}{reset} {}  {quiet}{file}{reset}\n", copy.name, hook.cmd)
+}
+
+/// How a command ended, as said under it (`▍ ✓ 0.2s`, a failure in coral), and whether it passed.
+pub fn ended_line(ink: &Ink, ended: &Ended) -> (String, bool) {
+    let Ink { secondary, failed, reset, .. } = ink;
+    let (bar, took) = (bar(ink), crate::date::clock(ended.took));
+    let failure = match &ended.exit {
+        Ok(Some(0)) => None,
+        Ok(Some(code)) => Some(format!("exit {code} \u{b7} {took}")),
+        Ok(None) => Some(format!("stopped by a signal \u{b7} {took}")),
+        Err(why) => Some(format!("could not start: {why}")),
+    };
+    match failure {
+        None => (format!("{bar} {secondary}\u{2713} {took}{reset}\n"), true),
+        Some(failure) => (format!("{bar} {failed}\u{d7} {failure}{reset}\n"), false),
+    }
 }
 
 /// Sets `copies` up, writing to `out` as it goes: each copy's commands in order, each announced
@@ -111,10 +148,8 @@ pub struct Done {
 /// (`lacks`), and the `atl link` line that links one for every task; `atl setup` again after a
 /// failure. What went wrong before any of it (`trouble`: a copy that could not be made, a line of
 /// `repos.yml` left out) is said first, in coral. Nothing to say, nothing written.
-#[allow(clippy::too_many_arguments)]
 pub fn run(
-    copies: &[Copy],
-    trouble: &[String],
+    setup: &Setup,
     ink: &Ink,
     trusted: impl Fn(&Copy, &Hook) -> bool,
     mut ask: impl FnMut(&Copy, &Hook, &mut dyn Write) -> Answer,
@@ -122,63 +157,60 @@ pub fn run(
     mut lacks: impl FnMut(&Copy) -> Vec<String>,
     out: &mut dyn Write,
 ) -> std::io::Result<Done> {
-    let Ink { automation, secondary, quiet, failed, reset } = ink;
-    // Each line Atelier writes starts with the violet bar, where a prompt would be.
-    let bar = format!("{automation}\u{258d}{reset}");
+    let Setup { copies, trouble, repos_file } = setup;
+    let Ink { secondary, failed, reset, .. } = ink;
+    let bar = bar(ink);
     let mut done = Done::default();
     let mut said = false;
-    for why in trouble {
+    for why in *trouble {
         said = true;
         writeln!(out, "{bar} {failed}\u{d7} {why}{reset}")?;
     }
-    for copy in copies {
+    for copy in *copies {
         for hook in &copy.setup {
             said = true;
-            writeln!(
-                out,
-                "{bar} {secondary}{} \u{b7}{reset} {}  {quiet}{}{reset}",
-                copy.name,
-                hook.cmd,
-                crate::repos_file::FILE
-            )?;
+            write!(out, "{}", announced(ink, copy, hook))?;
             if !trusted(copy, hook) && ask(copy, hook, out) == Answer::No {
                 writeln!(out, "{bar} {secondary}skipped{reset}")?;
                 continue;
             }
             out.flush()?;
-            let ended = exec(copy, hook);
-            let took = crate::date::clock(ended.took);
-            let failure = match ended.exit {
-                Ok(Some(0)) => None,
-                Ok(Some(code)) => Some(format!("exit {code} \u{b7} {took}")),
-                Ok(None) => Some(format!("stopped by a signal \u{b7} {took}")),
-                Err(why) => Some(format!("could not start: {why}")),
-            };
-            match failure {
-                None => writeln!(out, "{bar} {secondary}\u{2713} {took}{reset}")?,
-                Some(failure) => {
-                    writeln!(out, "{bar} {failed}\u{d7} {failure}{reset}")?;
-                    done.failed += 1;
-                    break;
-                }
+            let (line, ok) = ended_line(ink, &exec(copy, hook));
+            write!(out, "{line}")?;
+            if !ok {
+                done.failed += 1;
+                break;
             }
         }
     }
     let mut after = String::new();
-    for copy in copies {
+    let mut example = None;
+    for copy in *copies {
         let files = lacks(copy);
         let Some(first) = files.first() else { continue };
+        example.get_or_insert_with(|| first.clone());
+        let main = &copy.main_said;
         after.push_str(&format!(
-            "{bar} {secondary}{} has files git ignores that this copy lacks:{reset}\n",
-            copy.main_said
+            "{bar} {secondary}{main} has files that look like secrets or settings, not in this copy:{reset}\n"
         ));
-        for file in &files {
+        for file in files.iter().take(MAX_SAID) {
             after.push_str(&format!("{bar}   {file}\n"));
         }
-        after.push_str(&format!("{bar} {secondary}link one into every task's copy:{reset} atl link {first}\n"));
+        if files.len() > MAX_SAID {
+            after.push_str(&format!("{bar}   {secondary}and {} more{reset}\n", files.len() - MAX_SAID));
+        }
     }
     if done.failed > 0 {
         after.push_str(&format!("{bar} {secondary}run the setup again:{reset} atl setup\n"));
+    }
+    // How it works, every time a task's copies are set up: the command, and the file to open.
+    if !copies.is_empty() {
+        let link = match &example {
+            Some(file) => format!("{secondary}link one into every task's copy:{reset} atl link {file}"),
+            None => format!("{secondary}link a file of your checkout into every task's copy:{reset} atl link <file>"),
+        };
+        after.push_str(&format!("{bar} {link}\n"));
+        after.push_str(&format!("{bar} {secondary}how each repo's copy is set up:{reset} {repos_file}\n"));
     }
     // A blank line closes the commands, and what follows them, before your prompt.
     if said {
@@ -226,40 +258,42 @@ pub fn of_task(
 /// The largest file offered for linking: secrets and configs are small; caches and databases are not.
 pub const MAX_OFFERED: u64 = 64 * 1024;
 
-/// What a copy lacks, as setup says it (`docs/plans/repo-setup.md`), from `listed`, `git ls-files --others
-/// --ignored --exclude-standard --directory -z` in your checkout: the files git ignores there that
-/// are small (`size`, none for one that cannot be read), not noise (`.DS_Store`, logs), missing
-/// from the copy (`in_copy`) and not declined. Folders (`node_modules/`) are what setup commands
+/// What a path holds, when it looks like a secret or a setting (David: a few words that match, not
+/// everything git ignores, which in a real repo is caches, samples and data by the hundred).
+pub const LOOKS_LIKE: [&str; 7] = [".env", "config", "secret", "credential", ".local", ".pem", ".key"];
+
+/// The most files a copy is said to lack: what is past it is counted (`and 3 more`).
+pub const MAX_SAID: usize = 5;
+
+/// What a copy lacks, as setup says it (`docs/plans/repo-setup.md`), from `listed`, `git ls-files
+/// --others --ignored --exclude-standard --directory -z` in your checkout: the files git ignores
+/// there whose path holds one of `LOOKS_LIKE` (any case), small (`size`, none for one that cannot be
+/// read) and missing from the copy (`in_copy`). Folders (`node_modules/`) are what setup commands
 /// make again: never offered. In git's order.
-pub fn missing(
-    listed: &str,
-    size: impl Fn(&str) -> Option<u64>,
-    in_copy: impl Fn(&str) -> bool,
-    declined: &[String],
-) -> Vec<String> {
-    let noise = |path: &str| {
-        let name = path.rsplit('/').next().unwrap_or(path);
-        name == ".DS_Store" || name.ends_with(".log")
+pub fn missing(listed: &str, size: impl Fn(&str) -> Option<u64>, in_copy: impl Fn(&str) -> bool) -> Vec<String> {
+    let looks_like = |path: &str| {
+        let path = path.to_lowercase();
+        LOOKS_LIKE.iter().any(|word| path.contains(word))
     };
     listed
         .split('\0')
-        .filter(|path| !path.is_empty() && !path.ends_with('/') && !noise(path))
+        .filter(|path| !path.is_empty() && !path.ends_with('/') && looks_like(path))
         .filter(|path| size(path).is_some_and(|size| size <= MAX_OFFERED))
-        .filter(|path| !in_copy(path) && !declined.iter().any(|declined| declined == path))
+        .filter(|path| !in_copy(path))
         .map(String::from)
         .collect()
 }
 
 /// What a copy lacks: `missing`, read from the checkout at `main` (git, then the
 /// files' sizes) and the copy at `copy`. Disk and git: off the UI thread.
-pub fn missing_in(main: &std::path::Path, copy: &std::path::Path, declined: &[String]) -> Result<Vec<String>, String> {
+pub fn missing_in(main: &std::path::Path, copy: &std::path::Path) -> Result<Vec<String>, String> {
     let args = ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"];
     let listed = crate::git::run_untrimmed(main, &args)?;
     let size =
         |path: &str| std::fs::metadata(main.join(path)).ok().filter(|file| file.is_file()).map(|file| file.len());
     // A link already there counts, wherever it points.
     let in_copy = |path: &str| copy.join(path).symlink_metadata().is_ok();
-    Ok(missing(&listed, size, in_copy, declined))
+    Ok(missing(&listed, size, in_copy))
 }
 
 #[cfg(test)]
@@ -292,8 +326,7 @@ mod tests {
         let mut out = Vec::new();
         let mut ran = Vec::new();
         let done = run(
-            copies,
-            &[],
+            &Setup { copies, trouble: &[], repos_file: "~/v/repos.yml" },
             &Ink::plain(),
             trusted,
             |_, _, out| {
@@ -345,7 +378,12 @@ mod tests {
         assert_eq!(ran, ["api ln -sf x .env", "web npm install"]);
         assert_eq!(
             out,
-            "\u{258d} api \u{b7} ln -sf x .env  repos.yml\n\u{258d} \u{2713} 0.2s\n\u{258d} web \u{b7} npm install  repos.yml\n\u{258d} \u{2713} 0.2s\n\n"
+            concat!(
+                "\u{258d} api \u{b7} ln -sf x .env  repos.yml\n\u{258d} \u{2713} 0.2s\n",
+                "\u{258d} web \u{b7} npm install  repos.yml\n\u{258d} \u{2713} 0.2s\n\n",
+                "\u{258d} link a file of your checkout into every task's copy: atl link <file>\n",
+                "\u{258d} how each repo's copy is set up: ~/v/repos.yml\n\n"
+            )
         );
         assert_eq!(done, Done { failed: 0 });
     }
@@ -356,7 +394,7 @@ mod tests {
         let (out, ran, done) = said(&copies, |_, _| true, Answer::Yes, &[("exit 3", 3)], &[]);
         assert_eq!(ran, ["api exit 3", "web touch still"], "stopped there, the next copy ran");
         assert!(out.contains("\u{258d} \u{d7} exit 3 \u{b7} 0.2s\n"), "{out}");
-        assert!(out.ends_with("\u{258d} run the setup again: atl setup\n\n"), "{out}");
+        assert!(out.contains("\u{258d} run the setup again: atl setup\n"), "{out}");
         assert_eq!(done, Done { failed: 1 });
     }
 
@@ -373,12 +411,19 @@ mod tests {
     #[test]
     fn what_a_copy_lacks_is_said_with_the_line_that_links_one() {
         let copies = [copy("api", &[]), copy("web", &[])];
-        let (out, ran, _) =
-            said(&copies, |_, _| true, Answer::Yes, &[], &[("web", &[".env.local", "config/keys.json"])]);
+        let lacking: &[&str] = &[".env.local", "config/keys.json", "a.env", "b.env", "c.env", "d.env", "e.env"];
+        let (out, ran, _) = said(&copies, |_, _| true, Answer::Yes, &[], &[("web", lacking)]);
         assert!(ran.is_empty());
         assert_eq!(
             out,
-            "\u{258d} ~/code/web has files git ignores that this copy lacks:\n\u{258d}   .env.local\n\u{258d}   config/keys.json\n\u{258d} link one into every task's copy: atl link .env.local\n\n"
+            concat!(
+                "\u{258d} ~/code/web has files that look like secrets or settings, not in this copy:\n",
+                "\u{258d}   .env.local\n\u{258d}   config/keys.json\n\u{258d}   a.env\n\u{258d}   b.env\n\u{258d}   c.env\n",
+                "\u{258d}   and 2 more\n",
+                "\u{258d} link one into every task's copy: atl link .env.local\n",
+                "\u{258d} how each repo's copy is set up: ~/v/repos.yml\n\n"
+            ),
+            "at most five, so a pane never floods"
         );
     }
 
@@ -388,8 +433,7 @@ mod tests {
         let trouble = ["repos.yml line 3: its commands go under `setup:`".to_string()];
         let ink = Ink { failed: "<coral>".into(), ..Ink::plain() };
         run(
-            &[copy("api", &[])],
-            &trouble,
+            &Setup { copies: &[copy("api", &[])], trouble: &trouble, repos_file: "~/v/repos.yml" },
             &ink,
             |_, _| true,
             |_, _, _| Answer::Yes,
@@ -399,7 +443,10 @@ mod tests {
         )
         .unwrap();
         let out = String::from_utf8(out).unwrap();
-        assert_eq!(out, "\u{258d} <coral>\u{d7} repos.yml line 3: its commands go under `setup:`\n\n");
+        assert!(
+            out.starts_with("\u{258d} <coral>\u{d7} repos.yml line 3: its commands go under `setup:`\n\n"),
+            "{out}"
+        );
     }
 
     #[test]
@@ -414,8 +461,8 @@ mod tests {
     }
 
     #[test]
-    fn nothing_to_run_or_say_writes_nothing() {
-        let (out, _, _) = said(&[copy("api", &[])], |_, _| true, Answer::Yes, &[], &[]);
+    fn a_task_with_no_copy_writes_nothing() {
+        let (out, _, _) = said(&[], |_, _| true, Answer::Yes, &[], &[]);
         assert_eq!(out, "");
     }
 
@@ -424,8 +471,7 @@ mod tests {
         let mut out = Vec::new();
         let ink = Ink::terminal();
         run(
-            &[copy("api", &["false"])],
-            &[],
+            &Setup { copies: &[copy("api", &["false"])], trouble: &[], repos_file: "~/v/repos.yml" },
             &ink,
             |_, _| true,
             |_, _, _| Answer::Yes,
@@ -440,18 +486,29 @@ mod tests {
     }
 
     #[test]
-    fn what_is_offered_is_small_ignored_files_the_copy_lacks() {
-        let listed =
-            ".env\0node_modules/\0config/secrets.yml\0.DS_Store\0npm-debug.log\0data.db\0.env.local\0has it\0gone\0";
+    fn what_is_offered_is_small_files_that_look_like_secrets_or_settings_the_copy_lacks() {
+        let listed = concat!(
+            ".env\0node_modules/\0config/secrets.yml\0.DS_Store\0npm-debug.log\0wlens/.cache/samples/prod.fct.json\0",
+            "whimdash/page_dates.json\0.claude/settings.local.json\0certs/server.PEM\0app.key\0creds.json\0",
+            "aws/credentials\0big.env\0.env.local\0has it.env\0gone.env\0"
+        );
         let size = |path: &str| match path {
-            "data.db" => Some(MAX_OFFERED + 1),
-            "gone" => None,
+            "big.env" => Some(MAX_OFFERED + 1),
+            "gone.env" => None,
             _ => Some(120),
         };
-        let in_copy = |path: &str| path == "has it";
-        let declined = [".env.local".to_string()];
-        assert_eq!(missing(listed, size, in_copy, &declined), [".env", "config/secrets.yml"]);
-        assert_eq!(missing("", size, in_copy, &[]), Vec::<String>::new());
-        assert_eq!(missing(".env\0", |_| Some(MAX_OFFERED), |_| false, &[]), [".env"], "at most, offered");
+        let in_copy = |path: &str| path == "has it.env";
+        let offered = [
+            ".env",
+            "config/secrets.yml",
+            ".claude/settings.local.json",
+            "certs/server.PEM",
+            "app.key",
+            "aws/credentials",
+            ".env.local",
+        ];
+        assert_eq!(missing(listed, size, in_copy), offered, "caches, samples and data never");
+        assert_eq!(missing("", size, in_copy), Vec::<String>::new());
+        assert_eq!(missing(".env\0", |_| Some(MAX_OFFERED), |_| false), [".env"], "at most, offered");
     }
 }
