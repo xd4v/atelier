@@ -140,7 +140,22 @@ pub fn created_board(name: &str, columns: &[String], path: &Path, json: bool) ->
     format!("created board {name}: {}\n", columns.join(" · "))
 }
 
-pub fn created_task(board: &str, id: &TaskId, status: &str, path: &Path, json: bool) -> String {
+/// The most characters a task's title reads whole in: on a board card's two lines, and in a Go to
+/// row beside its board and column (David, 7 December 2026). Agents are told; longer is cut.
+pub const TITLE_MOST: usize = 40;
+
+/// What to say of a title longer than `TITLE_MOST`: it is kept, and cut where it shows.
+pub fn long_title(title: &str) -> Option<String> {
+    let count = title.trim().chars().count();
+    (count > TITLE_MOST).then(|| {
+        format!(
+            "its title is {count} characters: past {TITLE_MOST} it is cut on the board and in Go to, so a shorter one, \
+             concise but precise, reads whole"
+        )
+    })
+}
+
+pub fn created_task(board: &str, id: &TaskId, status: &str, path: &Path, note: Option<&str>, json: bool) -> String {
     if json {
         let fields = [
             ("id", Json::str(id.as_str())),
@@ -148,9 +163,11 @@ pub fn created_task(board: &str, id: &TaskId, status: &str, path: &Path, json: b
             ("status", Json::str(status)),
             ("path", Json::str(path.to_string_lossy())),
         ];
-        return format!("{}\n", Json::object(fields));
+        let note = note.map(|note| ("note", Json::str(note)));
+        return format!("{}\n", Json::object(fields.into_iter().chain(note)));
     }
-    format!("created {id} in {board} ({status}): {}\n", path.display())
+    let note = note.map(|note| format!("{note}\n")).unwrap_or_default();
+    format!("created {id} in {board} ({status}): {}\n{note}", path.display())
 }
 
 /// After a move or an edit: one line for people, the task's new state for scripts.
@@ -201,6 +218,21 @@ fn column_counts(board: &Board) -> Vec<(&str, usize)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_title_past_the_most_is_kept_and_said_cut() {
+        use super::*;
+        assert_eq!(long_title("Fix Usage report: created_channel column"), None, "40: whole");
+        let long = "Fix the Usage report broken by dim_item.created_channel";
+        let said = long_title(long).unwrap();
+        assert!(said.contains("55 characters") && said.contains("40"), "{said}");
+        let id = TaskId::parse("usage").unwrap();
+        let text = created_task("tasks", &id, "todo", Path::new("/v/usage.md"), Some(&said), false);
+        assert!(text.starts_with("created usage in tasks (todo)") && text.trim_end().ends_with(&said), "{text}");
+        let json = created_task("tasks", &id, "todo", Path::new("/v/usage.md"), Some(&said), true);
+        assert!(json.contains("\"note\""), "{json}");
+        assert!(!created_task("tasks", &id, "todo", Path::new("/v/usage.md"), None, true).contains("note"));
+    }
+
     use super::*;
 
     fn vault() -> Vault {

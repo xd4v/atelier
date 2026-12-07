@@ -46,7 +46,12 @@ const TOOLS: [Tool; 6] = [
         description: "Creates a task on a board.",
         takes: &[
             ("board", "string", "Its board.", true),
-            ("title", "string", "What it is, in a few words.", true),
+            (
+                "title",
+                "string",
+                "What it is, concise but precise: 40 characters at most, or it is cut where it shows.",
+                true,
+            ),
             ("spec", "string", "What it asks, in markdown.", false),
             ("status", "string", "Its column; the board's first if omitted.", false),
             ("id", "string", "Its id, a slug; made from the title if omitted.", false),
@@ -58,7 +63,7 @@ const TOOLS: [Tool; 6] = [
         takes: &[
             TASK,
             ("status", "string", "Its new column.", false),
-            ("title", "string", "Its new title.", false),
+            ("title", "string", "Its new title, concise but precise: 40 characters at most.", false),
             ("fields", "object", "Front matter fields to set: a string, or a list of strings.", false),
         ],
     },
@@ -216,4 +221,19 @@ fn update(arguments: &Json, task: String) -> Result<Action, String> {
 
 fn strings(list: &Json) -> Option<Vec<String>> {
     list.as_array()?.iter().map(|item| item.as_str().map(String::from)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_is_told_how_long_a_title_reads_whole() {
+        let most = format!("{} characters at most", atelier_core::output::TITLE_MOST);
+        for name in ["create_task", "update_task"] {
+            let tool = TOOLS.iter().find(|tool| tool.name == name).unwrap();
+            let title = tool.takes.iter().find(|(key, ..)| *key == "title").unwrap();
+            assert!(title.2.contains(&most), "{name}: {}", title.2);
+        }
+    }
 }

@@ -125,7 +125,8 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
             let (id, path) = ops::create_task(root, &vault, &new).map_err(|e| e.to_string())?;
             wrote = Some(path.clone());
             let task = Task::load(&path).map_err(|e| e.to_string())?;
-            output::created_task(&board, &id, task.status().unwrap_or_default(), &path, json)
+            let note = output::long_title(&title);
+            output::created_task(&board, &id, task.status().unwrap_or_default(), &path, note.as_deref(), json)
         }
         Action::TaskShow { task } => {
             let (board, id, path) = locate(root, &vault, task.as_deref())?;
