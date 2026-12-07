@@ -37,6 +37,7 @@ use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, terminal, text};
 use atelier_core::agents::{self, Agent, Running};
 use atelier_core::socket::SOCKET_ENV;
+use atelier_terminal::drawn;
 
 actions!(terminal, [Copy, Paste, ClearPane, ClearScreen, Find, FindNext, FindPrevious]);
 
@@ -89,6 +90,8 @@ pub struct Bell;
 /// A terminal pane: its session (or why it could not start), and what was last drawn.
 pub struct TerminalView {
     session: Result<Session, String>,
+    /// The shapes of the characters it draws itself, worked out once (`drawn::Cache`).
+    drawn_shapes: atelier_terminal::drawn::Cache,
     /// Where an image ⌘V pastes is saved (`atelier_core::pasted::folder`).
     pasted_folder: PathBuf,
     focus: FocusHandle,
@@ -367,6 +370,7 @@ impl TerminalView {
 
         TerminalView {
             session,
+            drawn_shapes: Default::default(),
             pasted_folder: atelier_core::pasted::folder(),
             focus,
             rows: Vec::new(),
@@ -1588,6 +1592,7 @@ impl Grid {
             let (rows, selection) = (std::mem::take(&mut view.rows), std::mem::take(&mut view.selection));
             (rows, selection, view.cursor, cell_width, view.blink_shown, view.exit_code, view.marked.clone())
         });
+        let mut drawn_shapes = self.view.update(cx, |view, _| std::mem::take(&mut view.drawn_shapes));
         let (text_size, row_height) = self.view.read_with(cx, |view, _| (view.text_size, px(view.row_height)));
         let cursor_height = px(terminal::cursor_height(text_size));
         let cell = |line: usize, column: usize, columns: usize| {
@@ -1637,7 +1642,7 @@ impl Grid {
                 let _ = shaped.paint(origin, row_height, TextAlign::Left, None, window, cx);
             }
             for (column, c, foreground) in &row.drawn {
-                paint_drawn(*c, cell(line, *column, 1), colour_of(*foreground), window);
+                paint_drawn(*c, cell(line, *column, 1), colour_of(*foreground), &mut drawn_shapes, window);
             }
         }
 
@@ -1713,6 +1718,7 @@ impl Grid {
         }
         self.view.update(cx, |view, _| {
             view.rows = rows;
+            view.drawn_shapes = drawn_shapes;
             view.selection = selection;
             view.cursor_bounds = cursor_bounds;
         });
@@ -1720,8 +1726,8 @@ impl Grid {
 }
 
 /// A character that fills its cell, drawn as its shapes (`atelier_terminal::drawn`) in `cell`.
-fn paint_drawn(c: char, cell: Bounds<Pixels>, colour: Hsla, window: &mut Window) {
-    use atelier_terminal::drawn::{self, Shape};
+fn paint_drawn(c: char, cell: Bounds<Pixels>, colour: Hsla, kept: &mut drawn::Cache, window: &mut Window) {
+    use atelier_terminal::drawn::Shape;
     let sized = drawn::Cell {
         origin: (f32::from(cell.origin.x), f32::from(cell.origin.y)),
         width: f32::from(cell.size.width),
@@ -1730,8 +1736,8 @@ fn paint_drawn(c: char, cell: Bounds<Pixels>, colour: Hsla, window: &mut Window)
         line: terminal::BOX_LINE,
     };
     let at = |(x, y): (f32, f32)| point(cell.origin.x + px(x), cell.origin.y + px(y));
-    for shape in drawn::shapes(c, sized) {
-        let path = match shape {
+    for shape in kept.get(c, sized).iter() {
+        let path = match shape.clone() {
             Shape::Rect { x, y, width, height } => {
                 window.paint_quad(fill(Bounds::new(at((x, y)), gpui_size(px(width), px(height))), colour));
                 continue;

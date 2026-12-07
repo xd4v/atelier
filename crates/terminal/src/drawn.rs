@@ -33,6 +33,43 @@ pub enum Shape {
     Shade(f32),
 }
 
+/// The most shapes a `Cache` keeps before it starts again: a screen uses a few dozen characters at
+/// a few places within a device pixel.
+pub const MAX_CACHED: usize = 1024;
+
+/// Shapes worked out once and drawn every frame: by character, the cell's size, scale and line,
+/// and where in a device pixel the cell starts (all a character's shapes depend on). Bounded.
+#[derive(Default)]
+pub struct Cache {
+    shapes: std::collections::HashMap<(char, [u32; 5]), std::rc::Rc<[Shape]>>,
+}
+
+impl Cache {
+    /// `shapes(c, cell)`, worked out the first time.
+    pub fn get(&mut self, c: char, cell: Cell) -> std::rc::Rc<[Shape]> {
+        // Where in a device pixel the cell starts, to a 64th: cells a whole number of pixels apart
+        // snap alike, so draw alike.
+        let within = |v: f32| ((v * cell.scale).rem_euclid(1.0) * 64.0).round() as u32 % 64;
+        let place = within(cell.origin.0) | within(cell.origin.1) << 8;
+        let key = (c, [cell.width.to_bits(), cell.height.to_bits(), cell.scale.to_bits(), cell.line.to_bits(), place]);
+        if let Some(kept) = self.shapes.get(&key) {
+            return kept.clone();
+        }
+        if self.shapes.len() >= MAX_CACHED {
+            self.shapes.clear();
+        }
+        let worked_out: std::rc::Rc<[Shape]> = shapes(c, cell).into();
+        self.shapes.insert(key, worked_out.clone());
+        worked_out
+    }
+
+    /// How many are kept.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.shapes.len()
+    }
+}
+
 /// Whether `c` is drawn as shapes rather than from a font.
 pub fn is_drawn(c: char) -> bool {
     matches!(c, '\u{e0b0}'..='\u{e0bf}' | '\u{2500}'..='\u{259f}')
@@ -666,6 +703,40 @@ mod tests {
         assert_eq!(shapes('\u{2592}', CELL), [Shape::Shade(0.5)]);
         assert_eq!(shapes('\u{2593}', CELL), [Shape::Shade(0.75)]);
         assert!(('\u{2580}'..='\u{259f}').all(|c| is_drawn(c) && !shapes(c, CELL).is_empty()));
+    }
+
+    #[test]
+    fn shapes_are_worked_out_once_a_place_and_kept_bounded() {
+        let mut cache = Cache::default();
+        let at = |x: f32, y: f32| Cell { origin: (x, y), ..CELL };
+        // Columns 0 to 9 and rows 0 to 4: 8.4 wide on a 2x screen, five places within a pixel.
+        for (column, line) in (0..10).flat_map(|column| (0..5).map(move |line| (column, line))) {
+            let cell = at(column as f32 * 8.4, line as f32 * 20.0);
+            for c in ['\u{2502}', '\u{2500}', '\u{e0b0}'] {
+                // The same, to a thousandth of a pixel (float rounding differs from cell to cell).
+                let numbers = |shapes: &[Shape]| -> Vec<f32> {
+                    shapes
+                        .iter()
+                        .flat_map(|shape| match shape {
+                            Shape::Rect { x, y, width, height } => vec![*x, *y, *width, *height],
+                            Shape::Polygon(points) | Shape::Line { points, .. } => {
+                                points.iter().flat_map(|(x, y)| [*x, *y]).collect()
+                            }
+                            Shape::Shade(strength) => vec![*strength],
+                        })
+                        .collect()
+                };
+                let (kept, direct) = (numbers(&cache.get(c, cell)), numbers(&shapes(c, cell)));
+                assert_eq!(kept.len(), direct.len());
+                assert!(kept.iter().zip(&direct).all(|(a, b)| (a - b).abs() < 1e-3), "{c:?} at {column}, {line}");
+            }
+        }
+        // 8.4 px is 16.8 device pixels: a column starts at one of five places within one.
+        assert_eq!(cache.len(), 3 * 5, "once a place");
+        for i in 0..(MAX_CACHED as u32 + 10) {
+            cache.get(char::from_u32(0x2500 + i % 0x80).unwrap(), at(i as f32 * 0.37, 0.0));
+        }
+        assert!(cache.len() <= MAX_CACHED);
     }
 
     #[test]
