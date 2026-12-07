@@ -496,8 +496,10 @@ pub mod layout {
     pub const DIALOG_PAD: (f32, f32) = (20.0, S24);
     pub const DIALOG_LINES_PAD: f32 = 12.0;
     pub const DIALOG_LABEL_WIDTH: f32 = 14.0 * super::text::ADVANCE * super::text::META;
-    /// The sheet's shadow (`0 24px 64px rgba(0, 0, 0, 0.5)`): offset down, blur, strength.
-    pub const SHEET_SHADOW: (f32, f32, f32) = (S24, 64.0, 0.5);
+    /// The sheet's shadow: offset down, blur, strength. Tighter than the mockups' `0 24px 64px
+    /// rgba(0, 0, 0, 0.5)` (David, 7 December 2026): on the near-black ground a shadow spans only
+    /// about five shades, and GPUI draws it without dithering, so 64 px of blur showed as rings.
+    pub const SHEET_SHADOW: (f32, f32, f32) = (S8, S24, 0.5);
 
     // The vault switcher (`atelier-vault-menu`, `atelier-board`), at the top of the sidebar.
     /// Its button: padding, vertical and side; the gap between its name, chevron and dot.
