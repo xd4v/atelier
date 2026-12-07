@@ -3795,6 +3795,24 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_file_s_tab_in_a_strip_right_clicked_offers_to_show_it_in_finder(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let (space, _reader, _path, cx) = a_file_open(cx, &vault, "drag.rs", "fn drag() {}\n");
+        vault.write("work/plan.md", "# Plan\n");
+        let second = vault.0.join("work/plan.md");
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), second.clone(), None, None, window, cx));
+        settle(cx);
+        let tabs = space.read_with(cx, |space, _| space.readers().map(|(tab, _)| tab).collect::<Vec<_>>());
+        assert_eq!(tabs.len(), 2);
+        assert!(found(cx, "tab-strip".to_string()).is_some(), "two files in one pane: its strip");
+        let tab = found(cx, format!("tab-{}", tabs[0].0)).expect("a file's tab in the strip");
+        cx.simulate_mouse_down(tab.center(), MouseButton::Right, Modifiers::default());
+        settle(cx);
+        assert!(found(cx, "tab-menu".to_string()).is_some(), "its menu");
+        assert!(found(cx, "tab-show".to_string()).is_some());
+    }
+
+    #[gpui::test]
     fn a_file_s_tab_right_clicked_offers_to_show_it_in_finder(cx: &mut TestAppContext) {
         let vault = TempDir::new();
         let (space, _reader, _path, cx) = a_file_open(cx, &vault, "drag.rs", "fn drag() {}\n");
