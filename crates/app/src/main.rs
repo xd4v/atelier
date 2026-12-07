@@ -170,7 +170,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         DoneTimeline => Box::new(workspace::DoneTimeline),
         EditReposFile => Box::new(workspace::EditReposFile),
         ShowTaskFile => Box::new(space_view::ShowTaskFile),
-        TogglePreview => Box::new(task_file::TogglePreview),
+        TogglePreview => Box::new(crate::preview::TogglePreview),
         PaletteUp => Box::new(palette::Up),
         PaletteDown => Box::new(palette::Down),
         PaletteRun => Box::new(palette::Run),

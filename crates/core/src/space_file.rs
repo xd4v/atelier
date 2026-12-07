@@ -36,7 +36,7 @@ pub struct SavedPane {
     pub file: Option<PathBuf>,
     /// The task's diff (revamp item 5), not a terminal.
     pub diff: bool,
-    /// The task file, showing its preview.
+    /// A markdown file, the task file's or another's, showing its preview.
     pub preview: bool,
 }
 
@@ -126,7 +126,8 @@ impl SavedSpace {
             let file = entry.get("file").and_then(Json::as_str).map(PathBuf::from);
             let diff = entry.get("diff") == Some(&Json::Bool(true));
             if cwd.is_some() || agent.is_some() || task_file || file.is_some() || diff {
-                let preview = task_file && entry.get("preview") == Some(&Json::Bool(true));
+                // Only a file's pane previews: the task file, or a markdown file.
+                let preview = (task_file || file.is_some()) && entry.get("preview") == Some(&Json::Bool(true));
                 panes.insert(id, SavedPane { cwd, agent, task_file, file, diff, preview });
             }
         }
@@ -402,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn the_task_file_s_preview_is_remembered() {
+    fn a_markdown_file_s_preview_is_remembered() {
         let mut space = sample();
         let pane = space.layout.tabs()[0];
         space.panes.insert(pane, SavedPane { task_file: true, preview: true, ..SavedPane::default() });
@@ -411,6 +412,11 @@ mod tests {
         assert!(back.panes[&pane].task_file && back.panes[&pane].preview);
         space.panes.insert(pane, SavedPane { task_file: true, ..SavedPane::default() });
         assert!(!space.to_json().to_string().contains("preview"), "editing, as by default: nothing written");
+        // A markdown file's, as well.
+        let notes = Some(PathBuf::from("/w/notes.md"));
+        space.panes.insert(pane, SavedPane { file: notes, preview: true, ..SavedPane::default() });
+        let back = SavedSpace::from_json(&Json::parse(&space.to_json().to_string()).unwrap()).unwrap();
+        assert!(back.panes[&pane].preview, "a file's preview");
     }
 
     #[test]

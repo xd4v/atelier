@@ -48,6 +48,11 @@ pub enum Block {
 /// A task file's blocks as its preview draws them: its fields, then its body without its title
 /// (the window's breadcrumb says it) and without comments.
 pub fn preview(raw: &str) -> Vec<Block> {
+    with_fields(raw, true)
+}
+
+/// A file's fields, then its body's blocks, its title left out if `untitled`.
+fn with_fields(raw: &str, untitled: bool) -> Vec<Block> {
     let task = Task::from_raw(raw);
     let fields: Vec<(String, String)> = task
         .fields()
@@ -60,7 +65,13 @@ pub fn preview(raw: &str) -> Vec<Block> {
         })
         .collect();
     let fields = (!fields.is_empty()).then_some(Block::Fields(fields));
-    fields.into_iter().chain(blocks(task.body_text())).collect()
+    fields.into_iter().chain(blocks(task.body_text(), untitled)).collect()
+}
+
+/// Any markdown file's blocks as its preview draws them: its fields if it has any, then its body,
+/// its title kept (no breadcrumb says it), without comments.
+pub fn preview_file(raw: &str) -> Vec<Block> {
+    with_fields(raw, false)
 }
 
 /// What is being gathered as the lines go by.
@@ -100,8 +111,9 @@ impl Gathering {
 }
 
 /// The body's blocks, its first `# heading` (the title) left out.
-fn blocks(body: &str) -> Vec<Block> {
-    let mut at = Gathering::default();
+fn blocks(body: &str, untitled: bool) -> Vec<Block> {
+    // A title kept counts as skipped already: none is left out.
+    let mut at = Gathering { title_skipped: !untitled, ..Gathering::default() };
     let mut code: Option<(String, Vec<&str>)> = None;
     for line in body.lines() {
         let trimmed = line.trim();
@@ -282,6 +294,15 @@ fn spans(text: &str) -> Vec<Span> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_markdown_file_s_preview_keeps_its_title_the_task_file_s_does_not() {
+        let raw = "# Notes\n\nSome text.\n\n## More\n";
+        let headings = |blocks: &[Block]| blocks.iter().filter(|block| matches!(block, Block::Heading(_))).count();
+        assert_eq!(headings(&preview_file(raw)), 2, "{:?}", preview_file(raw));
+        assert!(matches!(preview_file(raw).first(), Some(Block::Heading(_))), "the title first");
+        assert_eq!(headings(&preview(raw)), 1, "the task's title is in the breadcrumb");
+    }
+
     use super::*;
 
     fn plain(text: &str) -> Span {

@@ -16,7 +16,6 @@ use atelier_core::vault::task_path;
 use gpui::{
     App, AppContext, Context, Edges, Entity, FocusHandle, Focusable, HighlightStyle, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
-    relative,
 };
 use gpui_base::input::{
     Editor, EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputEvent, InputHighlighter,
@@ -26,12 +25,9 @@ use gpui_base::input::{
 use crate::keymap::Scope;
 use crate::theme::{colour, layout, motion, space, terminal, text};
 use crate::vault_model::{VaultChanged, VaultModel};
-use crate::{chrome, pane, preview};
+use crate::{pane, preview};
 
-gpui::actions!(task_file, [TogglePreview]);
-
-/// Its preview was shown or left: the space saves it.
-pub struct Previewed;
+use crate::preview::{Previewed, TogglePreview};
 
 impl gpui::EventEmitter<Previewed> for TaskFileView {}
 
@@ -259,14 +255,7 @@ impl TaskFileView {
     /// then one icon to the other mode (David, 5 December 2026): the eye while editing, the
     /// pencil while previewing.
     pub fn header_right_element(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let size = (layout::PANE_ICON_BUTTON, layout::PANE_ICON);
-        let (id, icon) = if self.preview {
-            ("task-file-edit", "icons/edit.svg")
-        } else {
-            ("task-file-preview", "icons/preview.svg")
-        };
-        let switch = chrome::toggle_button_sized(id, icon, false, size);
-        let switch = crate::hints::hinted(switch, id, crate::keymap::Command::TogglePreview)
+        let switch = preview::switch(self.preview, ("task-file-preview", "task-file-edit"))
             .on_click(cx.listener(|view, _, window, cx| view.set_preview(!view.preview, window, cx)));
         let clash = div()
             .flex()
@@ -577,21 +566,7 @@ impl Render for TaskFileView {
         let header =
             (!self.in_strip).then(|| pane::header().child(self.title()).children(self.header_right_element(cx)));
         let body = match self.preview {
-            true => div()
-                .id("task-preview")
-                .debug_selector(|| "task-preview".into())
-                .track_focus(&self.focus)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .py(px(layout::PREVIEW_PAD.0))
-                .px(px(layout::PREVIEW_PAD.1))
-                .font_family(text::FAMILY)
-                .text_size(px(text::BODY))
-                .line_height(relative(layout::PREVIEW_LINE_HEIGHT))
-                .text_color(colour::TEXT)
-                .children(preview::blocks(&self.preview_blocks_now(cx)))
-                .into_any_element(),
+            true => preview::pane("task-preview", &self.focus.clone(), &self.preview_blocks_now(cx)),
             false => div()
                 .debug_selector(|| "task-file-editor".into())
                 .flex_1()
@@ -604,7 +579,7 @@ impl Render for TaskFileView {
                 .into_any_element(),
         };
         div()
-            .key_context(Scope::TaskFile.context().unwrap_or_default())
+            .key_context(Scope::Markdown.context().unwrap_or_default())
             // ⌘E: the editor or its preview, the other.
             .on_action(cx.listener(|view, _: &TogglePreview, window, cx| view.set_preview(!view.preview, window, cx)))
             .size_full()

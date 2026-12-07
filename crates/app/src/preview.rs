@@ -1,13 +1,57 @@
-//! The task file's preview (decisions.md §6 Markdown pane, `atelier-review`'s `.md`): the blocks
-//! `core::markdown` reads, drawn in the theme's tones. Headings and fields are 12 px and quiet,
-//! the rest 14; strong text is the second weight.
+//! A markdown file's preview, the task file's and any other's (decisions.md §6 Markdown pane,
+//! `atelier-review`'s `.md`): the blocks `core::markdown` reads, drawn in the theme's tones.
+//! Headings and fields are 12 px and quiet, the rest 14; strong text is the second weight. ⌘E goes
+//! between it and the text.
 
 use std::ops::Range;
 
 use atelier_core::markdown::{Block, Item, Span, Style};
-use gpui::{AnyElement, HighlightStyle, IntoElement, ParentElement, Styled, StyledText, div, px};
+use gpui::{
+    AnyElement, FocusHandle, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, StyledText, div, px, relative,
+};
 
 use crate::theme::{colour, layout, text};
+
+gpui::actions!(preview, [TogglePreview]);
+
+/// A pane's preview was shown or left: the space saves it.
+pub struct Previewed;
+
+/// Whether `path` names a markdown file, the files ⌘E previews.
+pub fn is_markdown(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
+}
+
+/// The preview filling its pane, scrolling, its focus `focus` while the text's editor is not drawn.
+pub fn pane(selector: &'static str, focus: &FocusHandle, drawn: &[Block]) -> AnyElement {
+    div()
+        .id(selector)
+        .debug_selector(move || selector.into())
+        .track_focus(focus)
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .py(px(layout::PREVIEW_PAD.0))
+        .px(px(layout::PREVIEW_PAD.1))
+        .font_family(text::FAMILY)
+        .text_size(px(text::BODY))
+        .line_height(relative(layout::PREVIEW_LINE_HEIGHT))
+        .text_color(colour::TEXT)
+        .children(blocks(drawn))
+        .into_any_element()
+}
+
+/// The one icon to the other mode (David, 5 December 2026): the eye while editing, the pencil while
+/// previewing; `ids`, the control's while editing and while previewing (its hint's place).
+pub fn switch(previewing: bool, ids: (&'static str, &'static str)) -> Stateful<gpui::Div> {
+    let size = (layout::PANE_ICON_BUTTON, layout::PANE_ICON);
+    let (id, icon) = if previewing { (ids.1, "icons/edit.svg") } else { (ids.0, "icons/preview.svg") };
+    let switch = crate::chrome::toggle_button_sized(id, icon, false, size);
+    crate::hints::hinted(switch, id, crate::keymap::Command::TogglePreview)
+}
 
 /// Every block, each spaced from the one before as the mockup's CSS spaces them: the larger of
 /// the space under the one and over the other (margins collapse), none over the first.

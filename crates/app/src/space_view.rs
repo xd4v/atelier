@@ -2,7 +2,7 @@
 //! `atelier_core::space`; this draws it, with hairline dividers you can drag.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -25,8 +25,9 @@ use crate::check_pane::{CheckEvent, CheckPane};
 use crate::diff_pane::{DiffEvent, DiffPane};
 use crate::dot::{DotState, dot};
 use crate::pane::Face;
+use crate::preview::Previewed;
 use crate::reader::ReaderView;
-use crate::task_file::{Previewed, TaskFileView};
+use crate::task_file::TaskFileView;
 use crate::terminal_view::{
     Answered, Bell, CommandEnded, Exited, Interrupted, NotPasted, OpenFile, Renamed, RunningChanged, TerminalView,
 };
@@ -281,11 +282,11 @@ impl FilePane {
 
 struct Saving {
     store: Store,
-    /// The layout last saved, or about to be, its panes' agent sessions, and whether the task file
-    /// showed its preview.
+    /// The layout last saved, or about to be, its panes' agent sessions, and the markdown panes
+    /// that showed their preview.
     written: Layout,
     written_agents: BTreeMap<PaneId, AgentSession>,
-    written_preview: bool,
+    written_preview: BTreeSet<PaneId>,
     /// When the layout last changed, and whether a timer is armed to save it once it holds still.
     changed_at: Instant,
     armed: bool,
@@ -360,6 +361,11 @@ impl SpaceView {
                         space.open_diff(pane, cx);
                     } else if let Some(file) = saved.file {
                         space.open_reader(pane, file, None, None, None, window, cx);
+                        if saved.preview
+                            && let Some(FilePane::Reader(view)) = space.files.get(&pane).cloned()
+                        {
+                            view.update(cx, |view, cx| view.set_preview(true, window, cx));
+                        }
                     } else {
                         // An agent's pane comes back by its agent's resume, which redraws it.
                         if saved.agent.is_some() {
@@ -604,9 +610,12 @@ impl SpaceView {
         })
     }
 
-    /// Whether the task file shows its preview.
-    fn previewing(&self, cx: &App) -> bool {
-        self.task_file().is_some_and(|view| view.read(cx).previewing())
+    /// The markdown panes showing their preview: the task file's, any file's.
+    fn previewing(&self, cx: &App) -> BTreeSet<PaneId> {
+        let task_file =
+            self.file_pane(false).filter(|_| self.task_file().is_some_and(|view| view.read(cx).previewing()));
+        let readers = self.readers().filter(|(_, reader)| reader.read(cx).previewing()).map(|(pane, _)| pane);
+        task_file.into_iter().chain(readers).collect()
     }
 
     /// Closes the task file's pane, or opens it beside the focused pane (the title bar's toggle).
@@ -728,7 +737,8 @@ impl SpaceView {
     ) {
         let title = title.unwrap_or_else(|| atelier_core::paths::tilde(&path, std::env::home_dir().as_deref()));
         let view = cx.new(|cx| ReaderView::new(path, title, line, column, window, cx));
-        self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify())]);
+        let previewed = cx.subscribe(&view, |space, _, _: &Previewed, cx| space.note_changes(cx));
+        self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify()), previewed]);
         self.files.insert(pane, FilePane::Reader(view));
     }
 
@@ -886,7 +896,7 @@ impl SpaceView {
                             task_file: task_file == Some(pane),
                             file: read.get(&pane).cloned(),
                             diff: diff == Some(pane),
-                            preview: previewing && task_file == Some(pane),
+                            preview: previewing.contains(&pane),
                         },
                     )
                 })
@@ -1821,7 +1831,7 @@ impl SpaceView {
         let right = match (self.panes.get(&shown), self.files.get(&shown)) {
             (Some(terminal), _) => terminal.read(cx).header_right_element(),
             (None, Some(FilePane::Task(view))) => view.update(cx, |view, cx| view.header_right_element(cx)),
-            (None, Some(FilePane::Reader(view))) => view.read(cx).header_right_element(),
+            (None, Some(FilePane::Reader(view))) => view.update(cx, |view, cx| view.header_right_element(cx)),
             (None, Some(FilePane::Diff(view))) => view.read(cx).header_right_element(),
             (None, Some(FilePane::Check(_))) => None,
             (None, None) => None,
@@ -2948,6 +2958,30 @@ mod tests {
             view.update(cx, |view, cx| view.set_preview(true, window, cx));
         });
         assert!((0..200).any(|_| saved_preview(cx)), "saved too");
+    }
+
+    #[gpui::test]
+    fn a_markdown_file_s_preview_comes_back_and_is_saved(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let notes = vault.0.join("notes.md");
+        std::fs::write(&notes, "# Notes\n").unwrap();
+        let mut layout = Layout::default();
+        let (shell, file) = (layout.new_tab(), layout.new_tab());
+        layout.focus(shell);
+        let panes = [(file, SavedPane { file: Some(notes), preview: true, ..SavedPane::default() })].into();
+        space_file::save(&vault.0, &task(), &SavedSpace { layout, panes, arrange: None }).unwrap();
+        let (space, cx) = saved_space(cx, &vault.0, &vault.0);
+        let reader = space.read_with(cx, |space, _| space.readers().next().map(|(_, reader)| reader.clone())).unwrap();
+        assert!(reader.read_with(cx, |reader, _| reader.previewing()), "as it was left");
+        let saved_preview = |cx: &mut VisualTestContext| {
+            settle(cx);
+            let saved = space_file::load(&vault.0, &task()).unwrap().unwrap();
+            saved.panes[&file].preview
+        };
+        reader.update_in(cx, |reader, window, cx| reader.set_preview(false, window, cx));
+        assert!((0..200).any(|_| !saved_preview(cx)), "left, and saved");
+        reader.update_in(cx, |reader, window, cx| reader.set_preview(true, window, cx));
+        assert!((0..200).any(|_| saved_preview(cx)), "shown again, and saved");
     }
 
     #[gpui::test]

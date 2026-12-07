@@ -143,8 +143,8 @@ pub enum Scope {
     Diff,
     /// A hook's output, sent to the agent.
     Check,
-    /// The task file's pane, editing or previewing it.
-    TaskFile,
+    /// A markdown file's pane, the task file's or another's: editing or previewing it.
+    Markdown,
     /// The Settings window.
     Settings,
 }
@@ -160,7 +160,7 @@ impl Scope {
         Scope::Palette,
         Scope::Diff,
         Scope::Check,
-        Scope::TaskFile,
+        Scope::Markdown,
         Scope::Settings,
     ];
 
@@ -176,7 +176,7 @@ impl Scope {
             Scope::Palette => Some("Palette"),
             Scope::Diff => Some("Diff"),
             Scope::Check => Some("Check"),
-            Scope::TaskFile => Some("TaskFile"),
+            Scope::Markdown => Some("Markdown"),
             Scope::Settings => Some("Settings"),
         }
     }
@@ -295,7 +295,7 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::ConfirmDelete, "cmd-backspace", Scope::Dialog),
     bind(Command::ShowDiff, "cmd-shift-g", Scope::Space),
     bind(Command::ShowTaskFile, "cmd-shift-e", Scope::Space),
-    bind(Command::TogglePreview, "cmd-e", Scope::TaskFile),
+    bind(Command::TogglePreview, "cmd-e", Scope::Markdown),
     bind(Command::RetryMove, "cmd-enter", Scope::Space),
     bind(Command::SendSelection, "cmd-l", Scope::Diff),
     bind(Command::SendOutput, "cmd-l", Scope::Check),
@@ -438,7 +438,7 @@ pub const ROWS: &[Row] = {
         row(Panes, "Even out splits", &[EvenOut]),
         row(Panes, "Rename tab", &[RenameTab]),
         row(Panes, "Show or hide the task file", &[ShowTaskFile]),
-        row(Panes, "Edit or preview the task file", &[TogglePreview]),
+        row(Panes, "Edit or preview a markdown file", &[TogglePreview]),
         row(Panes, "Save file", &[Save]),
         row(Panes, "Clear the pane", &[ClearPane]),
         row(Panes, "Find in the pane", &[Find]),
@@ -517,7 +517,7 @@ pub enum Refused {
 /// holds its terminals, its diff, a hook's output and the task file.
 fn overlap(a: Scope, b: Scope) -> bool {
     let in_space =
-        |scope| matches!(scope, Scope::Space | Scope::Terminal | Scope::Diff | Scope::Check | Scope::TaskFile);
+        |scope| matches!(scope, Scope::Space | Scope::Terminal | Scope::Diff | Scope::Check | Scope::Markdown);
     a == b || a == Scope::App || b == Scope::App || (in_space(a) && in_space(b))
 }
 
@@ -969,7 +969,7 @@ mod tests {
             (ConfirmDelete, "cmd-backspace", Scope::Dialog),
             (ShowDiff, "cmd-shift-g", Scope::Space),
             (ShowTaskFile, "cmd-shift-e", Scope::Space),
-            (TogglePreview, "cmd-e", Scope::TaskFile),
+            (TogglePreview, "cmd-e", Scope::Markdown),
             (SendSelection, "cmd-l", Scope::Diff),
             (SendOutput, "cmd-l", Scope::Check),
             (RetryMove, "cmd-enter", Scope::Space),
@@ -1041,8 +1041,8 @@ mod tests {
     fn the_scopes_offered_are_those_on_the_way_to_the_keyboard_innermost_first() {
         let contexts = |names: &[&str]| names.iter().map(|name| KeyContext::parse(name).unwrap()).collect::<Vec<_>>();
         assert_eq!(
-            scopes_where(&contexts(&["Workspace", "Space", "TaskFile"])),
-            [Scope::TaskFile, Scope::Space, Scope::App],
+            scopes_where(&contexts(&["Workspace", "Space", "Markdown"])),
+            [Scope::Markdown, Scope::Space, Scope::App],
             "the task file's own, not the diff's"
         );
         assert_eq!(scopes_where(&contexts(&["Space", "Terminal"])), [Scope::Terminal, Scope::Space, Scope::App]);

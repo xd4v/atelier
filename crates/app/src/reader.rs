@@ -23,6 +23,7 @@ use crate::keymap::{Command, shown};
 
 use crate::images::{self, Decoded};
 use crate::pane;
+use crate::preview::{self, Previewed, TogglePreview};
 use crate::theme::{colour, layout, space, terminal, text};
 
 /// The largest file the reader loads: past it, it says how large and offers Finder. Reading and
@@ -168,6 +169,11 @@ pub struct ReaderView {
     picture_read: u64,
     /// Where its image was last drawn.
     drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// A markdown file showing its preview (⌘E), not its text; the preview's blocks, read again only
+    /// once the text changed; its focus, while the editor is not drawn.
+    preview: bool,
+    blocks: Option<Rc<Vec<atelier_core::markdown::Block>>>,
+    preview_focus: FocusHandle,
     _edits: Subscription,
     _quit: Subscription,
     _release: Subscription,
@@ -199,6 +205,7 @@ impl ReaderView {
         let edits = cx.subscribe(&editor, |reader, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 reader.version += 1;
+                reader.blocks = None;
                 cx.notify();
             }
         });
@@ -221,6 +228,9 @@ impl ReaderView {
             picture: None,
             picture_read: 0,
             drawn: Rc::default(),
+            preview: false,
+            blocks: None,
+            preview_focus: cx.focus_handle(),
             _edits: edits,
             _quit: cx.on_app_quit(|reader, cx| reader.keep_at_quit(cx)),
             // A reader gone frees its image from every window's atlas.
@@ -275,23 +285,70 @@ impl ReaderView {
     /// What its header says at the right, in coral, the most pressing first: a save that failed,
     /// unsaved changes ⌘W would lose, an agent's change under yours, changes it cannot follow.
     /// Nothing when all is well.
-    pub fn header_right_element(&self) -> Option<gpui::AnyElement> {
+    pub fn header_right_element(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let said = |selector: &'static str, words: String| {
             div().debug_selector(move || selector.into()).ml_auto().text_color(colour::FAILED).child(words)
         };
         let (save, close) = (shown(Command::Save), shown(Command::CloseTab));
         let said = if let Some(why) = &self.trouble {
-            said("file-trouble", why.clone())
+            Some(said("file-trouble", why.clone()))
         } else if self.closing && self.unsaved() {
-            said("unsaved-warning", format!("unsaved: {save} saves, {close} again closes without"))
+            Some(said("unsaved-warning", format!("unsaved: {save} saves, {close} again closes without")))
         } else if let Some(clash) = &self.clash {
-            said("file-clash", format!("{clash}: {save} writes over it"))
-        } else if let Some(why) = &self.not_following {
-            said("not-following", format!("not following changes: {why}"))
+            Some(said("file-clash", format!("{clash}: {save} writes over it")))
         } else {
-            return None;
+            self.not_following.as_ref().map(|why| said("not-following", format!("not following changes: {why}")))
         };
-        Some(said.into_any_element())
+        // A markdown file: the icon to its preview, or back to its text, as the task file's.
+        let switch = self.previews().then(|| {
+            preview::switch(self.preview, ("file-preview", "file-edit"))
+                .on_click(cx.listener(|reader, _, window, cx| reader.set_preview(!reader.preview, window, cx)))
+        });
+        if switch.is_none() && said.is_none() {
+            return None;
+        }
+        let right =
+            div().ml_auto().flex().items_center().gap(px(layout::PANE_ICON_GAP)).children(said).children(switch);
+        Some(right.into_any_element())
+    }
+
+    /// Whether it shows its preview, not the editor.
+    pub fn previewing(&self) -> bool {
+        self.preview
+    }
+
+    /// Whether it can show a preview: a markdown file, read as text.
+    fn previews(&self) -> bool {
+        preview::is_markdown(&self.path) && matches!(self.content, Some(Content::Text(_)))
+    }
+
+    /// Shows its preview (`true`) or its text, as the task file does; a file that is not markdown
+    /// stays its text. Focused before, it keeps the focus.
+    pub fn set_preview(&mut self, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Asked before its text is read (a tab coming back): its name says whether it will.
+        if preview == self.preview || (preview && !preview::is_markdown(&self.path)) {
+            return;
+        }
+        let focused = self.focus_handle(cx).contains_focused(window, cx);
+        self.preview = preview;
+        if focused {
+            window.focus(&self.focus_handle(cx), cx);
+        }
+        cx.emit(Previewed);
+        cx.notify();
+    }
+
+    /// The blocks its preview draws: read from its text, again only once it changed.
+    fn preview_blocks_now(&mut self, cx: &App) -> Rc<Vec<atelier_core::markdown::Block>> {
+        // Its title kept: only the task file's is in the breadcrumb.
+        let text = || atelier_core::markdown::preview_file(&self.editor.read(cx).value());
+        self.blocks.get_or_insert_with(|| Rc::new(text())).clone()
+    }
+
+    /// The blocks its preview draws, for tests.
+    #[cfg(test)]
+    pub fn preview_blocks(&self) -> Vec<atelier_core::markdown::Block> {
+        self.blocks.as_deref().cloned().unwrap_or_default()
     }
 
     /// Where its image was last drawn, once decoded.
@@ -526,6 +583,7 @@ impl ReaderView {
         if let Content::Text(text) = &content
             && self.content.as_ref() != Some(&content)
         {
+            self.blocks = None;
             let text = text.clone();
             self.editor.update(cx, |editor, cx| {
                 // An agent's edit: the text changes under you, and you stay where you were.
@@ -565,6 +623,7 @@ impl ReaderView {
         }
         self.content = Some(Content::Text(draft.base));
         self.editor.update(cx, |editor, cx| editor.set_value(draft.text, window, cx));
+        self.blocks = None;
         self.version = self.saved + 1;
         cx.notify();
     }
@@ -621,9 +680,11 @@ impl EditorLineNumberRenderer for Gutter {
     }
 }
 
+impl gpui::EventEmitter<Previewed> for ReaderView {}
+
 impl Focusable for ReaderView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.editor.read(cx).focus_handle(cx)
+        if self.preview { self.preview_focus.clone() } else { self.editor.read(cx).focus_handle(cx) }
     }
 }
 
@@ -631,7 +692,7 @@ impl Render for ReaderView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // In a strip of tabs, the strip says all this.
         let header =
-            (!self.in_strip).then(|| pane::header().child(self.title.clone()).children(self.header_right_element()));
+            (!self.in_strip).then(|| pane::header().child(self.title.clone()).children(self.header_right_element(cx)));
         let name = self.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         // What cannot be shown is said, with Finder to take it from there.
         let said = match &self.content {
@@ -680,6 +741,10 @@ impl Render for ReaderView {
                 .min_h_0()
                 .children(image.map(|image| picture_canvas(image, self.drawn.clone())))
                 .into_any_element(),
+            (None, None) if self.preview && self.previews() => {
+                let focus = self.preview_focus.clone();
+                preview::pane("file-preview-body", &focus, &self.preview_blocks_now(cx))
+            }
             (None, None) => div()
                 .flex_1()
                 .min_h_0()
@@ -690,7 +755,18 @@ impl Render for ReaderView {
                 .child(Editor::new(&self.editor).with_line_number_renderer(Gutter))
                 .into_any_element(),
         };
-        div().size_full().flex().flex_col().bg(colour::GROUND).children(header).child(body)
+        div()
+            .key_context(crate::keymap::Scope::Markdown.context().unwrap_or_default())
+            // ⌘E: a markdown file's text or its preview, the other.
+            .on_action(
+                cx.listener(|reader, _: &TogglePreview, window, cx| reader.set_preview(!reader.preview, window, cx)),
+            )
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(colour::GROUND)
+            .children(header)
+            .child(body)
     }
 }
 
@@ -766,6 +842,57 @@ mod tests {
         let factor: f64 = std::env::var("ATELIER_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
         let budget = std::time::Duration::from_millis(33).mul_f64(factor);
         assert!(opened < budget, "{opened:?}");
+    }
+
+    /// `name` in `dir`, open in a reader with the keyboard, its text in.
+    fn opened<'a>(
+        dir: &TempDir,
+        name: &str,
+        cx: &'a mut gpui::TestAppContext,
+    ) -> (Entity<ReaderView>, &'a mut gpui::VisualTestContext) {
+        let path = dir.0.join(name);
+        let (reader, cx) =
+            cx.add_window_view(|window, cx| ReaderView::new(path.clone(), name.into(), None, None, window, cx));
+        reader.update_in(cx, |reader, window, cx| {
+            reader.apply(&path, read(&path), window, cx);
+            window.focus(&reader.focus_handle(cx), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (reader, cx)
+    }
+
+    #[gpui::test]
+    fn command_e_previews_a_markdown_file_as_it_does_the_task_file(cx: &mut gpui::TestAppContext) {
+        use atelier_core::markdown::Block;
+        let dir = TempDir::new();
+        dir.write("notes.md", "# Notes\n\nSome **text**.\n");
+        let (reader, cx) = opened(&dir, "notes.md", cx);
+        cx.dispatch_action(crate::preview::TogglePreview);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(reader.read_with(cx, |reader, _| reader.previewing()));
+        let headings = |reader: &Entity<ReaderView>, cx: &mut gpui::VisualTestContext| {
+            let blocks = reader.read_with(cx, |reader, _| reader.preview_blocks());
+            blocks.iter().filter(|block| matches!(block, Block::Heading(_))).count()
+        };
+        assert_eq!(headings(&reader, cx), 1, "drawn as the task file's preview is");
+        // An agent's change on disk: the preview follows it.
+        let path = dir.0.join("notes.md");
+        reader.update_in(cx, |reader, window, cx| {
+            reader.apply(&path, Content::Text("# Notes\n\n## More\n".into()), window, cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(headings(&reader, cx), 2);
+        cx.dispatch_action(crate::preview::TogglePreview);
+        assert!(!reader.read_with(cx, |reader, _| reader.previewing()), "and back to its text");
+    }
+
+    #[gpui::test]
+    fn a_file_that_is_not_markdown_has_no_preview(cx: &mut gpui::TestAppContext) {
+        let dir = TempDir::new();
+        dir.write("main.rs", "# not a heading\n");
+        let (reader, cx) = opened(&dir, "main.rs", cx);
+        cx.dispatch_action(crate::preview::TogglePreview);
+        assert!(!reader.read_with(cx, |reader, _| reader.previewing()));
     }
 
     #[test]
