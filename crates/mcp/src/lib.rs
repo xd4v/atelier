@@ -107,7 +107,12 @@ impl Server {
         Some(match method {
             "initialize" => ok(id, hello(params)),
             "ping" => ok(id, Json::Object(Vec::new())),
-            "tools/list" => ok(id, tools::list()),
+            "tools/list" => {
+                // Read when asked, so a repo added meanwhile is offered; unreadable, none are.
+                let known = atelier_core::repos_file::load(&self.root).map(|repos| repos.repos).unwrap_or_default();
+                let known: Vec<String> = known.into_iter().map(|(repo, _)| repo).collect();
+                ok(id, tools::list(&known))
+            }
             "tools/call" => {
                 let today = (self.today)();
                 match tools::call(params, &self.root, &today, self.here.as_deref(), self.app.as_ref()) {

@@ -203,6 +203,37 @@ fn a_task_an_agent_creates_works_in_the_repos_it_names_else_those_of_its_own_tas
 }
 
 #[test]
+fn an_agent_is_shown_the_vault_s_repos_and_told_what_its_task_got() {
+    let vault = Vault::new();
+    fs::write(vault.0.join("repos.yml"), "github.com/acme/api:\n").unwrap();
+    let mut server = vault.server(None);
+    let answer = ask(&mut server, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    let tools = answer.get("result").and_then(|r| r.get("tools")).and_then(Json::as_array).unwrap().to_vec();
+    let create = tools.iter().find(|t| t.get("name").and_then(Json::as_str) == Some("create_task")).unwrap();
+    let said = |path: &[&str]| path.iter().try_fold(create, |at, key| at.get(key)).and_then(Json::as_str).unwrap();
+    let description = said(&["description"]);
+    assert!(description.contains("repos") && description.contains("task/<id>"), "{description}");
+    let repos = said(&["inputSchema", "properties", "repos", "description"]);
+    assert!(repos.contains("github.com/acme/api"), "the vault's, to pick from: {repos}");
+
+    // Named as a remote says it: its address. Not an address: left out, and said.
+    let named = r#"{"board":"core","title":"Site","repos":["git@github.com:acme/web.git","data"]}"#;
+    let (failed, created) = call(&mut server, "create_task", named);
+    assert!(!failed, "{created}");
+    let created = Json::parse(&created).unwrap();
+    assert_eq!(created.get("repos"), Some(&Json::strs(["github.com/acme/web"])));
+    assert_eq!(created.get("branch").and_then(Json::as_str), Some("task/site"));
+    let note = created.get("note").and_then(Json::as_str).unwrap_or_default();
+    assert!(note.contains("`data`") && note.contains("github.com/owner/name"), "{note}");
+    assert!(vault.read("boards/core/site.md").contains("repos: [github.com/acme/web]"));
+
+    // In no repo: said, with how to give it one.
+    let (_, created) = call(&mut server, "create_task", r#"{"board":"core","title":"Loose"}"#);
+    let note = Json::parse(&created).unwrap().get("note").and_then(Json::as_str).unwrap_or_default().to_string();
+    assert!(note.contains("no repo") && note.contains("update_task"), "{note}");
+}
+
+#[test]
 fn it_updates_a_task_and_moves_it_to_review_as_any_column() {
     let vault = Vault::new();
     let mut server = vault.server(Some("fix-auth"));

@@ -383,6 +383,17 @@ fn status_reaches_the_app_that_owns_the_pane() {
 }
 
 #[test]
+fn a_task_in_no_repo_is_said_only_in_a_vault_that_has_repos() {
+    let vault = Vault::new();
+    vault.ok(&["board", "new", "notes"]);
+    let out = vault.ok(&["task", "new", "Read a book", "--board", "notes"]);
+    assert!(!out.contains("no repo"), "a vault without code: {out}");
+    fs::write(vault.0.join("repos.yml"), "github.com/acme/api:\n").unwrap();
+    let out = vault.ok(&["task", "new", "Fix auth", "--board", "notes"]);
+    assert!(out.contains("no repo"), "{out}");
+}
+
+#[test]
 fn a_task_made_in_a_task_s_pane_works_in_its_repos_unless_named() {
     let vault = Vault::new();
     vault.ok(&["board", "new", "core"]);

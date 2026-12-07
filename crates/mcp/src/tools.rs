@@ -43,7 +43,9 @@ const TOOLS: [Tool; 6] = [
     },
     Tool {
         name: "create_task",
-        description: "Creates a task on a board.",
+        description: "Creates a task on a board. Set its repos to those the work happens in: opening it makes their \
+                      copies, on its branch task/<id>, so give it an id that names the work (made from the title \
+                      if omitted).",
         takes: &[
             ("board", "string", "Its board.", true),
             (
@@ -58,6 +60,7 @@ const TOOLS: [Tool; 6] = [
                 "array",
                 "The repos it works in, by address (github.com/owner/name); those of the task you work in if \
                  omitted.",
+                // The vault's repos are added to this when listed (`list`).
                 false,
             ),
             ("status", "string", "Its column; the board's first if omitted.", false),
@@ -81,11 +84,15 @@ fn every() -> impl Iterator<Item = &'static Tool> {
     TOOLS.iter().chain(live::TOOLS.iter())
 }
 
-/// Every tool, with what it takes.
-pub(crate) fn list() -> Json {
+/// Every tool, with what it takes; a task's `repos` with the vault's `known` ones, to pick from.
+pub(crate) fn list(known: &[String]) -> Json {
     let tools = every().map(|tool| {
         let properties = tool.takes.iter().map(|(name, kind, description, _)| {
-            let mut schema = vec![("type", Json::str(*kind)), ("description", Json::str(*description))];
+            let description = match (tool.name, *name, known) {
+                ("create_task", "repos", [_, ..]) => format!("{description} This vault's: {}.", known.join(", ")),
+                _ => description.to_string(),
+            };
+            let mut schema = vec![("type", Json::str(*kind)), ("description", Json::str(description))];
             if *kind == "array" {
                 schema.push(("items", Json::object([("type", Json::str("string"))])));
             }

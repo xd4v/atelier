@@ -155,19 +155,45 @@ pub fn long_title(title: &str) -> Option<String> {
     })
 }
 
-pub fn created_task(board: &str, id: &TaskId, status: &str, path: &Path, note: Option<&str>, json: bool) -> String {
+/// What to say of a task made in no repo, in a vault that has repos (`code`): opening it makes no
+/// copy, and how to give it its repos. A vault without code never hears it.
+pub fn in_no_repo(repos: &[&str], code: bool) -> Option<String> {
+    (repos.is_empty() && code).then(|| {
+        "it works in no repo, so opening it makes no copy: set its repos with update_task (fields: repos) or atl task \
+         edit --set repos=[github.com/owner/name]"
+            .to_string()
+    })
+}
+
+/// A task made: where, the repos it works in and its branch, and anything to say of it.
+pub fn created_task(
+    board: &str,
+    id: &TaskId,
+    status: &str,
+    path: &Path,
+    repos: &[&str],
+    note: Option<&str>,
+    json: bool,
+) -> String {
+    let branch = id.branch();
     if json {
         let fields = [
             ("id", Json::str(id.as_str())),
             ("board", Json::str(board)),
             ("status", Json::str(status)),
             ("path", Json::str(path.to_string_lossy())),
+            ("repos", Json::strs(repos.iter().copied())),
+            ("branch", Json::str(&branch)),
         ];
         let note = note.map(|note| ("note", Json::str(note)));
         return format!("{}\n", Json::object(fields.into_iter().chain(note)));
     }
+    let works = match repos {
+        [] => String::new(),
+        repos => format!("works in {} on {branch}\n", repos.join(", ")),
+    };
     let note = note.map(|note| format!("{note}\n")).unwrap_or_default();
-    format!("created {id} in {board} ({status}): {}\n{note}", path.display())
+    format!("created {id} in {board} ({status}): {}\n{works}{note}", path.display())
 }
 
 /// After a move or an edit: one line for people, the task's new state for scripts.
@@ -226,11 +252,13 @@ mod tests {
         let said = long_title(long).unwrap();
         assert!(said.contains("55 characters") && said.contains("40"), "{said}");
         let id = TaskId::parse("usage").unwrap();
-        let text = created_task("tasks", &id, "todo", Path::new("/v/usage.md"), Some(&said), false);
+        let path = Path::new("/v/usage.md");
+        let text = created_task("tasks", &id, "todo", path, &["github.com/a/b"], Some(&said), false);
         assert!(text.starts_with("created usage in tasks (todo)") && text.trim_end().ends_with(&said), "{text}");
-        let json = created_task("tasks", &id, "todo", Path::new("/v/usage.md"), Some(&said), true);
+        assert!(text.contains("works in github.com/a/b on task/usage"), "{text}");
+        let json = created_task("tasks", &id, "todo", path, &[], Some(&said), true);
         assert!(json.contains("\"note\""), "{json}");
-        assert!(!created_task("tasks", &id, "todo", Path::new("/v/usage.md"), None, true).contains("note"));
+        assert!(!created_task("tasks", &id, "todo", path, &[], None, true).contains("note"));
     }
 
     use super::*;
