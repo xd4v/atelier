@@ -43,6 +43,12 @@ impl Trust {
     }
 
     /// Trusts it, once.
+    /// Board `board` deleted: the hooks trusted on it go with it, so a new board of its name is
+    /// asked about them again.
+    pub fn forget_board(&mut self, board: &str) {
+        self.0.retain(|hook| hook.board != board);
+    }
+
     /// Board `from` renamed `to`: the hooks trusted on it are trusted on it still.
     pub fn rename_board(&mut self, from: &str, to: &str) {
         for hook in self.0.iter_mut().filter(|hook| hook.board == from) {
@@ -110,11 +116,20 @@ pub fn trust(vault: &Path, hook: &Trusted) -> Result<(), StateFileError> {
 }
 
 /// Board `from` renamed `to` in the vault at `vault`: the hooks trusted on it, trusted on it still.
-/// Written only if any were.
 pub fn rename_board(vault: &Path, from: &str, to: &str) -> Result<(), StateFileError> {
+    rewrite(vault, |trust| trust.rename_board(from, to))
+}
+
+/// Board `board` deleted in the vault at `vault`: the hooks trusted on it go with it.
+pub fn forget_board(vault: &Path, board: &str) -> Result<(), StateFileError> {
+    rewrite(vault, |trust| trust.forget_board(board))
+}
+
+/// The vault's trust as `edit` leaves it, written only if it changed.
+fn rewrite(vault: &Path, edit: impl FnOnce(&mut Trust)) -> Result<(), StateFileError> {
     let mut trust = load(vault)?;
     let before = trust.clone();
-    trust.rename_board(from, to);
+    edit(&mut trust);
     if trust == before {
         return Ok(());
     }
@@ -132,6 +147,9 @@ mod tests {
         trust.rename_board("core", "engine");
         assert!(trust.trusts("engine", "done", "gh pr create") && !trust.trusts("core", "done", "gh pr create"));
         assert!(trust.trusts("web", "done", "npm test"), "another board's, as it was");
+        trust.forget_board("engine");
+        assert!(!trust.trusts("engine", "done", "gh pr create"), "deleted: a new board of its name is asked again");
+        assert!(trust.trusts("web", "done", "npm test"));
     }
 
     use super::*;

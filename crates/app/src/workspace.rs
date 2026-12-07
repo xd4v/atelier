@@ -1636,8 +1636,11 @@ impl Workspace {
                             .collect()
                     })
                     .unwrap_or_default();
+                let root = workspace.model.read(cx).root().to_path_buf();
                 Some(cx.background_executor().spawn(async move {
                     let forgot = histories.iter().find_map(|dir| atelier_core::histories::forget(dir).err());
+                    // The hooks trusted on it go with it: a new board of its name is asked again.
+                    let untrusted = atelier_core::hook_trust::forget_board(&root, &plan.board).err();
                     let sent = delete::run(&plan.rest(), |path| trash(path));
                     // Their folders gone, their branches with them (David: everything goes).
                     let unbranched = sent.is_ok().then(|| {
@@ -1645,17 +1648,18 @@ impl Workspace {
                             delete::drop_branches(&task_plan.facts.branches, &task.branch()).err()
                         })
                     });
-                    (sent, unbranched.flatten(), forgot, plan)
+                    (sent, unbranched.flatten(), forgot, untrusted, plan)
                 }))
             });
             let Ok(Some(rest)) = rest else { return };
-            let (sent, unbranched, forgot, plan) = rest.await;
+            let (sent, unbranched, forgot, untrusted, plan) = rest.await;
             let _ = this.update(cx, |workspace, cx| {
                 let failed = sent
                     .err()
                     .map(|failed| format!("{} stayed: {}", failed.path.display(), delete::why(&failed.error)))
                     .or(unbranched.map(|why| format!("a branch stayed: {why}")))
-                    .or(forgot.map(|e| format!("a pane history stayed: {e}")));
+                    .or(forgot.map(|e| format!("a pane history stayed: {e}")))
+                    .or(untrusted.map(|e| format!("the hooks trusted on it stayed trusted: {e}")));
                 workspace.note = Some(Note::Done { said: plan.done(), failed });
                 cx.notify();
             });
@@ -4657,6 +4661,9 @@ mod tests {
     #[gpui::test]
     fn a_board_deleted_takes_its_tasks_with_it_asked_first(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
+        let trusted =
+            atelier_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: "true".into() };
+        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let layout = atelier_core::space_file::path(&vault.0, &task("drag-cards"));
         std::fs::create_dir_all(layout.parent().unwrap()).unwrap();
         std::fs::write(&layout, "{}").unwrap();
@@ -4695,6 +4702,8 @@ mod tests {
             Location::Board("other".into()),
             "another board"
         );
+        let trust = atelier_core::hook_trust::load(&vault.0).unwrap();
+        assert!(!trust.trusts("b", "done", "true"), "its hooks' trust gone with it");
     }
 
     #[gpui::test]
