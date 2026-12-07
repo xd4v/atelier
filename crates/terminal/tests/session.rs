@@ -207,6 +207,18 @@ fn a_program_asking_for_the_kitty_keyboard_protocol_is_told_it_has_it() {
 }
 
 #[test]
+fn a_prompt_takes_back_the_kitty_keyboard_protocol_a_program_left_on() {
+    // A program that pushed it and died without popping it (pi killed), then the shell's prompt:
+    // Ctrl-C must reach the shell as Ctrl-C again.
+    let script = "printf '\\033[>1u'; sleep 0.3; printf 'gone\\033]133;A\\007$ '; sleep 5";
+    let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |_| session.frame().modes.disambiguate), "pushed");
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("gone")), "{}", screen.text());
+    assert!(wait_for(&session, &mut screen, |_| !session.frame().modes.disambiguate), "taken back at the prompt");
+}
+
+#[test]
 fn typed_bytes_reach_the_program() {
     let session = Session::spawn(options("/bin/cat", &[])).unwrap();
     assert!(session.write(b"typed\r".as_slice()));

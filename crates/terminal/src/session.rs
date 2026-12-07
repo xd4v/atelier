@@ -122,6 +122,8 @@ struct Tapped {
     images: Arc<Mutex<graphics::Store>>,
     /// Whether the program has autowrap on: an image's placeholders turn it off, then back.
     autowrap: bool,
+    /// Whether the last read held a prompt's start: the keyboard is the shell's again.
+    prompted: bool,
     /// What the emulator reads next, from what was read; `sent` of it given already. Placing an
     /// image adds bytes, so a read may leave some for the next.
     queue: Vec<u8>,
@@ -234,6 +236,11 @@ impl io::Read for Tapped {
             self.queue.clear();
             self.sent = 0;
             self.take_images(&buf[..read]);
+            if std::mem::take(&mut self.prompted) {
+                // Whatever pushed the kitty keyboard protocol has ended (pi killed before it
+                // popped it): every mode popped, so Ctrl-C is Ctrl-C at the prompt again.
+                self.queue.extend_from_slice(b"\x1b[<65535u");
+            }
         }
         let given = (self.queue.len() - self.sent).min(buf.len());
         buf[..given].copy_from_slice(&self.queue[self.sent..self.sent + given]);
@@ -282,12 +289,13 @@ impl Tapped {
                 self.watch = ClearWatch::default();
             }
         }
-        let Tapped { scanner, tracker, state, .. } = self;
+        let Tapped { scanner, tracker, state, prompted, .. } = self;
         let now = Instant::now();
         if read > 0 {
             lock(state).last_output = now;
         }
         scanner.scan(&buf[..read], &mut |mark| {
+            *prompted |= matches!(mark, Mark::PromptStart { .. });
             let cwd = match &mark {
                 Mark::Cwd(path) => Some(path.clone()),
                 _ => None,
@@ -544,6 +552,7 @@ impl Session {
             filter: graphics::Filter::default(),
             images: images.clone(),
             autowrap: true,
+            prompted: false,
             queue: Vec::new(),
             sent: 0,
         };
