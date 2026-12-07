@@ -1,6 +1,7 @@
-//! Deleting a task (decisions.md §6 Board, `docs/plans/task-menu.md`): what goes to the Trash,
-//! what stays, whether to ask first, and how each is said. Pure, but for `facts`, which looks at
-//! the disk, and `run`, which is given the Trash to call.
+//! Deleting a task (decisions.md §6 Board, `docs/plans/task-menu.md`): everything goes, its file,
+//! state and folder to the Trash, its branch deleted; whether to ask first, and how each is said.
+//! Pure, but for `facts`, which looks at the disk and git, `run`, which is given the Trash to
+//! call, and `drop_branches`, which runs git.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,9 +18,11 @@ pub struct Facts {
     pub looked: Option<PathBuf>,
     /// Its checks as they last ran (`.atelier/checks/<task>.json`), if any.
     pub checks: Option<PathBuf>,
-    /// Its task folder, if there is one, and how many worktrees are in it.
+    /// Its task folder, if there is one.
     pub folder: Option<PathBuf>,
-    pub worktrees: usize,
+    /// Where each of its copies' branches lives: the repo's git folder, where `task/<id>` is
+    /// deleted once the folder has gone (David: everything goes).
+    pub branches: Vec<PathBuf>,
 }
 
 /// Looks at what a task has on disk beside its file: its layout, what you viewed in its diff, its
@@ -28,16 +31,23 @@ pub struct Facts {
 pub fn facts(vault: &Path, work: &Path, board: &str, task: &TaskId) -> Facts {
     let there = |path: PathBuf| path.is_file().then_some(path);
     let folder = work.join(board).join(task.as_str());
-    // A worktree is a folder whose `.git` is a file naming its clone.
-    let worktrees = std::fs::read_dir(&folder)
-        .map(|entries| entries.flatten().filter(|entry| entry.path().join(".git").is_file()).count())
-        .unwrap_or(0);
+    // A copy is a folder whose `.git` is a file naming its clone; git says where its branch lives.
+    let common = |copy: PathBuf| {
+        let said = crate::git::run(&copy, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok()?;
+        std::fs::canonicalize(said).ok()
+    };
+    let branches = std::fs::read_dir(&folder)
+        .map(|entries| {
+            let copies = entries.flatten().map(|entry| entry.path()).filter(|path| path.join(".git").is_file());
+            copies.filter_map(common).collect()
+        })
+        .unwrap_or_default();
     Facts {
         layout: there(crate::space_file::path(vault, task)),
         looked: there(crate::looked::path(vault, task)),
         checks: there(crate::checks::path(vault, task)),
         folder: folder.is_dir().then_some(folder),
-        worktrees,
+        branches,
     }
 }
 
@@ -66,46 +76,41 @@ impl Plan {
         goes.extend(self.facts.looked.as_ref().map(|_| "files viewed".to_string()));
         goes.extend(self.facts.checks.as_ref().map(|_| "checks".to_string()));
         goes.extend(self.facts.folder.as_ref().map(|_| "task folder".to_string()));
+        goes.extend(match self.facts.branches.len() {
+            0 => None,
+            1 => Some("its branch".to_string()),
+            n => Some(format!("its {n} branches")),
+        });
         goes.join(" \u{b7} ")
     }
 
-    /// What stays, as the dialog says it: the branches of its repos' copies (`its branch`), where
-    /// its committed work is; `None` when there is none.
-    pub fn stays(&self) -> Option<String> {
-        self.facts.folder.as_ref()?;
-        match self.facts.worktrees {
-            0 => None,
-            1 => Some("its branch".into()),
-            n => Some(format!("their {n} branches")),
-        }
-    }
-
-    /// What the status bar says once it is done: `export-md.md and its folder are in the Trash ·
-    /// its branch stays`.
+    /// What the status bar says once it is done (David: simply): `drag-cards deleted`.
     pub fn done(&self) -> String {
         let name = self.file_name();
-        let gone = match &self.facts.folder {
-            Some(_) => format!("{name} and its folder are in the Trash"),
-            None => format!("{name} is in the Trash"),
-        };
-        match (self.stays(), self.facts.worktrees) {
-            (Some(stays), 1) => format!("{gone} \u{b7} {stays} stays"),
-            (Some(stays), _) => format!("{gone} \u{b7} {stays} stay"),
-            (None, _) => gone,
-        }
+        format!("{} deleted", name.strip_suffix(".md").unwrap_or(&name))
     }
 
     /// What the status bar says once it is done, and what failed of it: the thing at `stayed`
-    /// that would not go to the Trash, and why. Its folder staying is said with where it is,
-    /// and not claimed gone.
-    pub fn said(&self, stayed: Option<(&Path, String)>, home: Option<&Path>) -> (String, Option<String>) {
-        let Some((path, why)) = stayed else { return (self.done(), None) };
-        if self.facts.folder.as_deref() == Some(path) {
-            let gone = format!("{} is in the Trash", self.file_name());
-            return (gone, Some(format!("its folder stayed at {}: {why}", crate::paths::tilde(path, home))));
-        }
-        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        (self.done(), Some(format!("{name} stayed in .atelier: {why}")))
+    /// that would not go to the Trash, and why; or why its branch would not go (`unbranched`).
+    /// Its folder staying is said with where it is.
+    pub fn said(
+        &self,
+        stayed: Option<(&Path, String)>,
+        unbranched: Option<String>,
+        home: Option<&Path>,
+    ) -> (String, Option<String>) {
+        let failed = match (stayed, unbranched) {
+            (Some((path, why)), _) if self.facts.folder.as_deref() == Some(path) => {
+                Some(format!("its folder stayed at {}: {why}", crate::paths::tilde(path, home)))
+            }
+            (Some((path, why)), _) => {
+                let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                Some(format!("{name} stayed in .atelier: {why}"))
+            }
+            (None, Some(why)) => Some(format!("its branch stayed: {why}")),
+            (None, None) => None,
+        };
+        (self.done(), failed)
     }
 
     /// The task's file, which goes first.
@@ -122,6 +127,21 @@ impl Plan {
     pub fn file_name(&self) -> String {
         self.trash[0].file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
     }
+}
+
+/// Deletes `branch` (a task's, `task/<id>`) in each repo of `branches` (their git folders), once
+/// its copies' folder has gone: git first forgets the copies whose folder is gone, which still
+/// held it. One not there counts as gone. Git: off the UI thread.
+pub fn drop_branches(branches: &[PathBuf], branch: &str) -> Result<(), String> {
+    for git_dir in branches {
+        let repo = |why: String| format!("{}: {why}", git_dir.parent().unwrap_or(git_dir).display());
+        crate::git::run(git_dir, &["worktree", "prune"]).map_err(repo)?;
+        let named = format!("refs/heads/{branch}");
+        if crate::git::run(git_dir, &["show-ref", "--verify", "--quiet", &named]).is_ok() {
+            crate::git::run(git_dir, &["branch", "-D", branch]).map_err(repo)?;
+        }
+    }
+    Ok(())
 }
 
 /// The agents live in a task, named as the dialog says them, by their harnesses (`claude`,
@@ -212,16 +232,16 @@ mod tests {
     }
 
     #[test]
-    fn the_file_goes_first_then_what_else_there_is() {
+    fn the_file_goes_first_then_what_else_there_is_and_its_branch() {
         let none = plan(file(), Facts::default());
         assert_eq!(none.trash, [file()]);
-        assert_eq!((none.goes(), none.stays()), ("drag-cards.md".into(), None));
+        assert_eq!(none.goes(), "drag-cards.md");
         let all = Facts {
             layout: Some("/v/.atelier/spaces/drag-cards.json".into()),
             looked: Some("/v/.atelier/looked/drag-cards.json".into()),
             checks: Some("/v/.atelier/checks/drag-cards.json".into()),
             folder: Some("/v/work/b/drag-cards".into()),
-            worktrees: 1,
+            branches: vec!["/code/api/.git".into()],
         };
         let plan = plan(file(), all.clone());
         let rest = [
@@ -233,32 +253,20 @@ mod tests {
         assert_eq!(plan.trash, [vec![file()], rest.to_vec()].concat(), "its folder too, last (David)");
         assert_eq!(
             plan.goes(),
-            "drag-cards.md \u{b7} saved layout \u{b7} files viewed \u{b7} checks \u{b7} task folder"
+            "drag-cards.md \u{b7} saved layout \u{b7} files viewed \u{b7} checks \u{b7} task folder \u{b7} its branch",
+            "everything goes (David)"
         );
-        assert_eq!(plan.stays().as_deref(), Some("its branch"), "committed work is never lost");
+        let two = Facts { branches: vec!["/code/api/.git".into(), "/code/web/.git".into()], ..all };
+        assert!(super::plan(file(), two).goes().ends_with("task folder \u{b7} its 2 branches"));
         assert_eq!(plan.file_name(), "drag-cards.md");
     }
 
     #[test]
-    fn what_stays_is_its_branches_counted() {
-        let facts = |worktrees| Facts { folder: Some("/v/work/b/t".into()), worktrees, ..Facts::default() };
-        assert_eq!(plan(file(), facts(0)).stays(), None, "a folder with no repo: nothing stays");
-        assert_eq!(plan(file(), facts(2)).stays().as_deref(), Some("their 2 branches"));
-    }
-
-    #[test]
-    fn done_says_what_went_and_that_its_branch_stays() {
-        let folder = |worktrees| Facts { folder: Some("/v/work/b/drag-cards".into()), worktrees, ..Facts::default() };
-        assert_eq!(
-            plan(file(), folder(1)).done(),
-            "drag-cards.md and its folder are in the Trash \u{b7} its branch stays"
-        );
-        assert_eq!(
-            plan(file(), folder(2)).done(),
-            "drag-cards.md and its folder are in the Trash \u{b7} their 2 branches stay"
-        );
-        assert_eq!(plan(file(), folder(0)).done(), "drag-cards.md and its folder are in the Trash");
-        assert_eq!(plan(file(), Facts::default()).done(), "drag-cards.md is in the Trash");
+    fn done_is_said_in_two_words() {
+        let all =
+            Facts { folder: Some("/v/work/b/drag-cards".into()), branches: vec!["/c/.git".into()], ..Facts::default() };
+        assert_eq!(plan(file(), all).done(), "drag-cards deleted");
+        assert_eq!(plan(file(), Facts::default()).done(), "drag-cards deleted");
     }
 
     #[test]
@@ -266,20 +274,25 @@ mod tests {
         let home = Path::new("/Users/me");
         let folder = PathBuf::from("/Users/me/vault/work/b/drag-cards");
         let layout = PathBuf::from("/Users/me/vault/.atelier/spaces/drag-cards.json");
-        let facts =
-            Facts { folder: Some(folder.clone()), layout: Some(layout.clone()), worktrees: 1, ..Facts::default() };
+        let facts = Facts {
+            folder: Some(folder.clone()),
+            layout: Some(layout.clone()),
+            branches: vec!["/c/.git".into()],
+            ..Facts::default()
+        };
         let plan = plan(file(), facts);
-        assert_eq!(plan.said(None, Some(home)), (plan.done(), None));
+        assert_eq!(plan.said(None, None, Some(home)), ("drag-cards deleted".into(), None));
         assert_eq!(
-            plan.said(Some((&folder, "in use".into())), Some(home)),
-            (
-                "drag-cards.md is in the Trash".into(),
-                Some("its folder stayed at ~/vault/work/b/drag-cards: in use".into())
-            )
+            plan.said(Some((&folder, "in use".into())), None, Some(home)),
+            ("drag-cards deleted".into(), Some("its folder stayed at ~/vault/work/b/drag-cards: in use".into()))
         );
         assert_eq!(
-            plan.said(Some((&layout, "permission denied".into())), Some(home)),
-            (plan.done(), Some("drag-cards.json stayed in .atelier: permission denied".into()))
+            plan.said(Some((&layout, "permission denied".into())), None, Some(home)),
+            ("drag-cards deleted".into(), Some("drag-cards.json stayed in .atelier: permission denied".into()))
+        );
+        assert_eq!(
+            plan.said(None, Some("api: not a git repository".into()), Some(home)),
+            ("drag-cards deleted".into(), Some("its branch stayed: api: not a git repository".into()))
         );
     }
 
@@ -352,9 +365,9 @@ mod tests {
             looked: Some(looked),
             checks: Some(checks),
             folder: Some(folder),
-            worktrees: 1,
+            branches: vec![],
         };
-        assert_eq!(found, facts);
+        assert_eq!(found, facts, "a folder that is no repo's copy has no branch to delete");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

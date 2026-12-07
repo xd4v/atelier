@@ -122,6 +122,28 @@ fn making_a_task_s_folder_says_the_copies_it_just_made_and_only_then() {
 }
 
 #[test]
+fn deleting_a_task_deletes_its_branch_once_its_folder_has_gone() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    let before = state(&api);
+    let work = dir.0.join("work");
+    let clones = Clones::from([("github.com/org/api".to_string(), api.clone())]);
+    let plan = plan(&work, "core", &task(), &["github.com/org/api"], &clones);
+    assert_eq!(prepare(&work, &plan).errors, Vec::<String>::new());
+    let vault = dir.0.join("vault");
+    let facts = atelier_core::delete::facts(&vault, &work, "core", &task());
+    let common = std::fs::canonicalize(api.join(".git")).unwrap();
+    assert_eq!(facts.branches, [common], "where its branch lives");
+    // Its folder to the Trash, then its branch.
+    std::fs::rename(&plan.dir, dir.0.join("trashed")).unwrap();
+    atelier_core::delete::drop_branches(&facts.branches, &task().branch()).unwrap();
+    let branches = git(&api, &["branch", "--list", "task/*"]);
+    assert_eq!(branches, "", "task/fix-auth gone");
+    assert_eq!(state(&api), before, "the clone's own branch and files as they were");
+    atelier_core::delete::drop_branches(&facts.branches, &task().branch()).unwrap();
+}
+
+#[test]
 fn several_repos_get_one_worktree_each() {
     let dir = TempDir::new();
     let (api, web) =

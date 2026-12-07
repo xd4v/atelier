@@ -107,6 +107,6 @@ need nothing.
 ## Not in this plan
 
 - Copying instead of linking: a line you can write yourself (`cp`), never a default.
-- Cleaning up copies when a task is done: deleting a task sends its folder to the Trash; anything
-  else is a column hook's job.
+- Cleaning up copies when a task is done: deleting a task sends its folder to the Trash and deletes
+  its branch; anything else is a column hook's job.
 - A Settings page for `repos.yml`: it is a file, edited like `board.yml`.

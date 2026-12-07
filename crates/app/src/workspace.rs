@@ -73,8 +73,8 @@ actions!(
     ]
 );
 
-/// What the status bar says at its right of something just done: done, in grey (`export-md.md is
-/// in the Trash · its folder stays at ...`, `renamed column review to qa`), with what failed of it if
+/// What the status bar says at its right of something just done: done, in grey (`export-md
+/// deleted`, `renamed column review to qa`), with what failed of it if
 /// anything (in coral); or a delete that failed, with retry (`atelier-task-delete-failed`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
@@ -1463,16 +1463,21 @@ impl Workspace {
                 let histories = cx.try_global::<crate::space_view::Histories>().map(|histories| {
                     atelier_core::histories::dir(&histories.0, workspace.model.read(cx).root(), &task)
                 });
+                let branch = task.branch();
                 Some(cx.background_executor().spawn(async move {
                     let forgot = histories.map_or(Ok(()), |dir| atelier_core::histories::forget(&dir));
-                    (delete::run(&rest, |path| trash(path)), forgot, plan)
+                    let sent = delete::run(&rest, |path| trash(path));
+                    // Its folder gone, its branches with it (David: everything goes); with its
+                    // folder still there, they are checked out in it: left.
+                    let unbranched = sent.is_ok().then(|| delete::drop_branches(&plan.facts.branches, &branch).err());
+                    (sent, unbranched.flatten(), forgot, plan)
                 }))
             });
             let Ok(Some(rest)) = rest else { return };
-            let (sent, forgot, plan) = rest.await;
+            let (sent, unbranched, forgot, plan) = rest.await;
             let _ = this.update(cx, |workspace, cx| {
                 let stayed = sent.as_ref().err().map(|failed| (failed.path.as_path(), delete::why(&failed.error)));
-                let (said, failed) = plan.said(stayed, std::env::home_dir().as_deref());
+                let (said, failed) = plan.said(stayed, unbranched, std::env::home_dir().as_deref());
                 let failed = failed.or_else(|| forgot.err().map(|e| format!("its pane history stayed: {e}")));
                 workspace.note = Some(Note::Done { said, failed });
                 cx.notify();
@@ -4364,8 +4369,37 @@ mod tests {
         let task_folder = vault.0.join("work/b/export-md");
         assert_eq!(*sent.lock().unwrap(), [file, layout, task_folder], "the file first, then its layout, its folder");
         let said = note(&workspace, cx);
-        let expected = "export-md.md and its folder are in the Trash \u{b7} its branch stays".to_string();
+        let expected = "export-md deleted".to_string();
         assert_eq!(said, Some(Note::Done { said: expected, failed: None }));
+    }
+
+    #[gpui::test]
+    fn deleting_a_task_deletes_its_copy_and_its_branch(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[("boards/b/api-task.md", "---\nstatus: todo\nrepos: [github.com/org/api]\n---\n# Api\n")]);
+        let clone = known_clone(&vault, "api");
+        let (workspace, cx) = workspace(cx, &vault, None);
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("api-task"), window, cx));
+        until_started(&workspace, cx, "api-task");
+        let branches = || {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&clone)
+                .args(["branch", "--list", "--format=%(refname:short)", "task/*"])
+                .output();
+            String::from_utf8(out.unwrap().stdout).unwrap().trim().to_string()
+        };
+        assert_eq!(branches(), "task/api-task");
+        let sent = fake_trash(cx, vault.0.join(".test-trash"), Default::default());
+        workspace.update_in(cx, |w, window, cx| w.delete_task(&task("api-task"), window, cx));
+        let gone = (0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            branches().is_empty()
+        });
+        assert!(gone, "its branch deleted (David: everything goes)");
+        assert!(sent.lock().unwrap().contains(&root_work(&vault).join("b/api-task")), "its folder to the Trash");
+        assert_eq!(note(&workspace, cx), Some(Note::Done { said: "api-task deleted".into(), failed: None }));
     }
 
     #[gpui::test]
@@ -4397,7 +4431,6 @@ mod tests {
                 "Delete export-md?".to_string(),
                 "Claude Code is running in this task. Deleting stops them.".to_string(),
                 "export-md.md".to_string(),
-                None
             )
         );
         assert!(sent.lock().unwrap().is_empty(), "nothing yet");
@@ -4436,7 +4469,7 @@ mod tests {
             matches!(note(&workspace, cx), Some(Note::Done { .. }))
         }));
         let expected = Note::Done {
-            said: "export-md.md is in the Trash".into(),
+            said: "export-md deleted".into(),
             failed: Some("export-md.json stayed in .atelier: permission denied".into()),
         };
         assert_eq!(note(&workspace, cx), Some(expected), "the task is gone; what stayed is said in coral");

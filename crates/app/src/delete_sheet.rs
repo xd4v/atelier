@@ -1,5 +1,5 @@
 //! The dialog that asks before a task with live agents is deleted (`atelier-task-delete`): which
-//! agents it stops, what goes to the Trash and what stays. Like a sheet, it holds the window.
+//! agents it stops, and what it deletes. Like a sheet, it holds the window.
 
 use atelier_core::delete::Plan;
 use atelier_core::task::TaskId;
@@ -31,19 +31,18 @@ pub struct DeleteSheet {
     /// Whether any of them works now: the sentence's dot is lime, else blue.
     working: bool,
     goes: String,
-    stays: Option<String>,
     focus: FocusHandle,
 }
 
 impl DeleteSheet {
     pub fn new(task: TaskId, agents: String, working: bool, plan: &Plan, cx: &mut Context<Self>) -> DeleteSheet {
-        DeleteSheet { task, agents, working, goes: plan.goes(), stays: plan.stays(), focus: cx.focus_handle() }
+        DeleteSheet { task, agents, working, goes: plan.goes(), focus: cx.focus_handle() }
     }
 
-    /// What it says: its title, its sentence, what goes and what stays.
-    pub fn words(&self) -> (String, String, String, Option<String>) {
+    /// What it says: its title, its sentence, what it deletes.
+    pub fn words(&self) -> (String, String, String) {
         let sentence = format!("{} running in this task. Deleting stops them.", self.agents);
-        (format!("Delete {}?", self.task), sentence, self.goes.clone(), self.stays.clone())
+        (format!("Delete {}?", self.task), sentence, self.goes.clone())
     }
 }
 
@@ -56,7 +55,7 @@ impl Focusable for DeleteSheet {
 impl Render for DeleteSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
-        let (title, sentence, goes, stays) = self.words();
+        let (title, sentence, goes) = self.words();
         let state = if self.working { DotState::Thinking } else { DotState::Waiting };
         let said = div()
             .debug_selector(|| "delete-sheet-agents".into())
@@ -67,9 +66,7 @@ impl Render for DeleteSheet {
             .text_color(colour::TEXT_SECONDARY)
             .child(dot(state, "delete-sheet-dot", cx.reduce_motion()))
             .child(sentence);
-        let lines = form::dialog_lines()
-            .child(form::dialog_line("to the Trash", goes))
-            .children(stays.map(|stays| form::dialog_line("stays", stays)));
+        let lines = form::dialog_lines().child(form::dialog_line("deletes", goes));
         let cancel =
             form::cancel_button("delete-cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(DeleteChoice::Cancel)));
         let delete =
@@ -100,7 +97,8 @@ mod tests {
 
     #[gpui::test]
     fn the_dialog_is_drawn_to_the_mockup_s_measures(cx: &mut TestAppContext) {
-        let facts = Facts { folder: Some("/v/work/b/drag-cards".into()), worktrees: 1, ..Facts::default() };
+        let facts =
+            Facts { folder: Some("/v/work/b/drag-cards".into()), branches: vec!["/c/.git".into()], ..Facts::default() };
         let plan = plan("/v/boards/b/drag-cards.md".into(), facts);
         let task = TaskId::parse("drag-cards").unwrap();
         let (_, cx) =
