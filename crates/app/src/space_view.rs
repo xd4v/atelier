@@ -173,6 +173,8 @@ pub struct SpaceView {
     closed: Vec<ClosedTab>,
     /// The tab under the pointer in a strip: it shows its close button.
     hovered_tab: Option<PaneId>,
+    /// A file's tab right-clicked: its menu (Show in Finder), where it was asked.
+    tab_menu: Option<(PaneId, gpui::Point<Pixels>)>,
     /// The tab being dragged, veiled where it was, and where it would land if let go now.
     dragging_tab: Option<PaneId>,
     drop: Option<Drop>,
@@ -813,6 +815,7 @@ impl SpaceView {
             reported: HashMap::new(),
             closed: Vec::new(),
             hovered_tab: None,
+            tab_menu: None,
             dragging_tab: None,
             drop: None,
             diff_source: None,
@@ -1726,6 +1729,46 @@ impl SpaceView {
         }
     }
 
+    /// The file a tab shows, if it shows one: a file read, or the task file.
+    fn file_of(&self, tab: PaneId, cx: &App) -> Option<PathBuf> {
+        match self.files.get(&tab)? {
+            FilePane::Reader(view) => Some(view.read(cx).path().to_path_buf()),
+            FilePane::Task(view) => Some(view.read(cx).path().to_path_buf()),
+            FilePane::Diff(_) | FilePane::Check(_) => None,
+        }
+    }
+
+    /// A tab right-clicked at `at`: a file's opens its menu; another's, nothing.
+    fn ask_tab_menu(&mut self, tab: PaneId, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        if self.file_of(tab, cx).is_some() {
+            self.tab_menu = Some((tab, at));
+            cx.notify();
+        }
+    }
+
+    /// A file tab's menu, at the pointer, drawn as a board's: Show in Finder.
+    fn tab_menu_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (tab, at) = self.tab_menu?;
+        let file = self.file_of(tab, cx)?;
+        let show = crate::menu::item("tab-show".into(), "Show in Finder", "", true, false).on_click(cx.listener(
+            move |space, _, _, cx| {
+                space.tab_menu = None;
+                cx.reveal_path(&file);
+                cx.notify();
+            },
+        ));
+        let panel = crate::menu::panel(layout::BOARD_MENU_WIDTH)
+            .debug_selector(|| "tab-menu".into())
+            .on_mouse_down_out(cx.listener(|space, _, _, cx| {
+                space.tab_menu = None;
+                cx.notify();
+            }))
+            .child(show);
+        let corner = gpui::anchored().position_mode(gpui::AnchoredPositionMode::Window).position(at);
+        let menu = gpui::deferred(corner.snap_to_window_with_margin(px(layout::MENU_BELOW)).child(panel));
+        Some(menu.with_priority(3).into_any_element())
+    }
+
     /// Tells each tab whether it is one of two or more in its pane, whose strip is its header.
     fn show_strips(&self, cx: &mut Context<Self>) {
         for tab in self.layout.tabs() {
@@ -1758,11 +1801,22 @@ impl SpaceView {
                 // One tab: its header is where a dragged tab joins it.
                 let header = strip.is_none().then(|| {
                     let measured = self.measured.clone();
-                    div().absolute().top_0().left_0().w_full().h(px(layout::TAB_STRIP_HEIGHT + layout::HAIRLINE)).child(
-                        record(move |bounds| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .h(px(layout::TAB_STRIP_HEIGHT + layout::HAIRLINE))
+                        // Its header right-clicked: a file's menu.
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |space, event: &gpui::MouseDownEvent, _, cx| {
+                                space.ask_tab_menu(pane, event.position, cx)
+                            }),
+                        )
+                        .child(record(move |bounds| {
                             measured.borrow_mut().strips.insert(pane, bounds);
-                        }),
-                    )
+                        }))
                 });
                 let indicator = self.drop_indicator(pane);
                 let shown = div()
@@ -1991,6 +2045,12 @@ impl SpaceView {
         div()
             .id(("tab", tab.0))
             .debug_selector(move || format!("tab-{}", tab.0))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |space, event: &gpui::MouseDownEvent, _, cx| {
+                    space.ask_tab_menu(tab, event.position, cx)
+                }),
+            )
             .relative()
             .flex()
             .flex_shrink(1.)
@@ -2207,6 +2267,7 @@ impl Render for SpaceView {
             .when(dragging == Some(Axis::Row), |d| d.cursor_col_resize())
             .when(dragging == Some(Axis::Column), |d| d.cursor_row_resize())
             .child(self.node(self.layout.root(), cx))
+            .children(self.tab_menu_element(cx))
     }
 }
 
@@ -3690,6 +3751,31 @@ mod tests {
         assert!(until_read(&space, cx, text));
         let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
         (space, reader, path, cx)
+    }
+
+    #[gpui::test]
+    fn a_file_s_tab_right_clicked_offers_to_show_it_in_finder(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let (space, _reader, _path, cx) = a_file_open(cx, &vault, "drag.rs", "fn drag() {}\n");
+        settle(cx);
+        let file = space.read_with(cx, |space, _| space.file_pane(true)).unwrap();
+        let top = |cx: &mut VisualTestContext, pane: PaneId| {
+            let bounds = found(cx, format!("pane-{}", pane.0)).unwrap();
+            point(bounds.origin.x + px(20.), bounds.origin.y + px(10.))
+        };
+        let at = top(cx, file);
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        settle(cx);
+        assert!(found(cx, "tab-menu".to_string()).is_some(), "its menu, at the pointer");
+        assert!(found(cx, "tab-show".to_string()).is_some(), "Show in Finder");
+        cx.simulate_mouse_down(point(px(1.), px(1.)), MouseButton::Left, Modifiers::default());
+        settle(cx);
+        assert!(found(cx, "tab-menu".to_string()).is_none(), "a click elsewhere closes it");
+        // A terminal's tab: no file to show.
+        let at = top(cx, PaneId(0));
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        settle(cx);
+        assert!(found(cx, "tab-menu".to_string()).is_none());
     }
 
     fn unsaved(space: &Entity<SpaceView>, cx: &mut VisualTestContext) -> bool {

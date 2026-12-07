@@ -287,6 +287,11 @@ impl TaskFileView {
         Some(right.into_any_element())
     }
 
+    /// The task file shown.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Whether it shows its preview, not the editor.
     pub fn previewing(&self) -> bool {
         self.preview
