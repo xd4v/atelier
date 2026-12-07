@@ -1069,7 +1069,7 @@ impl SpaceView {
     }
 
     /// A pane's last `lines` lines, as text (MCP `read_pane`). No `pane`: the terminal of this
-    /// space that is not the `caller`'s, said first; with several, which there are.
+    /// space that is not the `caller`'s, said first; with several, which they are.
     pub fn read_pane(&self, caller: Option<PaneId>, pane: Option<PaneId>, lines: u64, cx: &App) -> Response {
         let Some(pane) = pane else {
             let mut others: Vec<PaneId> = self.panes.keys().copied().filter(|pane| Some(*pane) != caller).collect();
@@ -1083,7 +1083,10 @@ impl SpaceView {
                     let Reply::Said { text } = read else { return Ok(read) };
                     Ok(Reply::Said { text: format!("{}\n{text}", self.pane_line(other, cx)) })
                 }
-                _ => Ok(Reply::Said { text: format!("{}\nname one with `pane`", self.describe(cx)) }),
+                _ => {
+                    let listed: Vec<String> = others.iter().map(|other| self.pane_line(*other, cx)).collect();
+                    Ok(Reply::Said { text: format!("{}\nname one with `pane`", listed.join("\n")) })
+                }
             };
         };
         let terminal = self.panes.get(&pane).ok_or_else(|| no_pane(pane))?;
@@ -4315,6 +4318,7 @@ mod tests {
         let Ok(Reply::Said { text }) = several else { panic!("{several:?}") };
         assert!(text.contains(&format!("pane {}", pane.0)) && text.contains("`pane`"), "{text}");
         assert!(!text.contains("one\ntwo"), "none read: {text}");
+        assert!(!text.contains("pane 0 "), "only the others, its own left out: {text}");
     }
 
     fn settle_quick(cx: &mut VisualTestContext) {
