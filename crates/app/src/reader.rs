@@ -170,10 +170,11 @@ pub struct ReaderView {
     /// Where its image was last drawn.
     drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// A markdown file showing its preview (⌘E), not its text; the preview's blocks, read again only
-    /// once the text changed; its focus, while the editor is not drawn.
+    /// once the text changed. Its focus while its editor is not drawn: its preview, an image, or
+    /// what it says of a file it cannot show.
     preview: bool,
     blocks: Option<Rc<Vec<atelier_core::markdown::Block>>>,
-    preview_focus: FocusHandle,
+    focus: FocusHandle,
     _edits: Subscription,
     _quit: Subscription,
     _release: Subscription,
@@ -230,7 +231,7 @@ impl ReaderView {
             drawn: Rc::default(),
             preview: false,
             blocks: None,
-            preview_focus: cx.focus_handle(),
+            focus: cx.focus_handle(),
             _edits: edits,
             _quit: cx.on_app_quit(|reader, cx| reader.keep_at_quit(cx)),
             // A reader gone frees its image from every window's atlas.
@@ -315,6 +316,12 @@ impl ReaderView {
     /// Whether it shows its preview, not the editor.
     pub fn previewing(&self) -> bool {
         self.preview
+    }
+
+    /// Whether it draws its editor: its text (or nothing yet), not its preview, an image, or what
+    /// it says of a file it cannot show.
+    fn shows_editor(&self) -> bool {
+        matches!(self.content, None | Some(Content::Text(_))) && !(self.preview && self.previews())
     }
 
     /// Whether it can show a preview: a markdown file, read as text.
@@ -684,7 +691,9 @@ impl gpui::EventEmitter<Previewed> for ReaderView {}
 
 impl Focusable for ReaderView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if self.preview { self.preview_focus.clone() } else { self.editor.read(cx).focus_handle(cx) }
+        // Its editor's only while it draws it: the keyboard on what is not drawn reaches nothing,
+        // ⌘W included (a file whose folder went).
+        if self.shows_editor() { self.editor.read(cx).focus_handle(cx) } else { self.focus.clone() }
     }
 }
 
@@ -717,7 +726,10 @@ impl Render for ReaderView {
             (Some((said, failed, finder)), _) => {
                 let path = self.path.clone();
                 div()
+                    .id("reader-said")
                     .debug_selector(|| "reader-said".into())
+                    .track_focus(&self.focus)
+                    .size_full()
                     .p(px(space::S16))
                     .flex()
                     .gap(px(space::S16))
@@ -737,12 +749,13 @@ impl Render for ReaderView {
             }
             (None, Some(image)) => div()
                 .debug_selector(|| "reader-image".into())
+                .track_focus(&self.focus)
                 .flex_1()
                 .min_h_0()
                 .children(image.map(|image| picture_canvas(image, self.drawn.clone())))
                 .into_any_element(),
             (None, None) if self.preview && self.previews() => {
-                let focus = self.preview_focus.clone();
+                let focus = self.focus.clone();
                 preview::pane("file-preview-body", &focus, &self.preview_blocks_now(cx), preview::Headings::Document)
             }
             (None, None) => div()

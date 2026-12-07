@@ -3795,6 +3795,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_file_gone_from_disk_is_closed_as_any_tab(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let (space, _reader, path, cx) = a_file_open(cx, &vault, "plan.md", "# Plan\n");
+        let file = space.read_with(cx, |space, _| space.file_pane(true)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        // Its reader says it is gone: no text to type in.
+        assert!((0..300).any(|_| {
+            settle_quick(cx);
+            std::thread::sleep(Duration::from_millis(10));
+            found(cx, "reader-said".to_string()).is_some()
+        }));
+        // Clicked, it has the keyboard; ⌘W closes it.
+        let pane = found(cx, format!("pane-{}", file.0)).unwrap();
+        cx.simulate_click(pane.center(), Modifiers::default());
+        settle(cx);
+        assert_eq!(focused(&space, cx), file.0, "the click gives it the keyboard");
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert!(space.read_with(cx, |space, _| space.file_pane(true).is_none()), "closed");
+    }
+
+    #[gpui::test]
+    fn a_file_whose_folder_is_gone_is_closed_as_any_tab(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let path = vault.0.join("gone/docs/content-plan.md");
+        let (space, cx) = space(cx);
+        space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path, None, None, window, cx));
+        assert!(
+            (0..300).any(|_| {
+                settle_quick(cx);
+                std::thread::sleep(Duration::from_millis(10));
+                found(cx, "not-following".to_string()).is_some()
+            }),
+            "said as in the screenshot"
+        );
+        let file = space.read_with(cx, |space, _| space.file_pane(true)).unwrap();
+        let pane = found(cx, format!("pane-{}", file.0)).unwrap();
+        cx.simulate_click(pane.center(), Modifiers::default());
+        settle(cx);
+        // The keyboard on something drawn: in the window, where the space is not its root, keys
+        // reach the space only from there.
+        let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
+        let drawn = cx.update(|window, cx| reader.read(cx).focus_handle(cx).contains_focused(window, cx));
+        assert!(drawn, "its keyboard on what it draws, not on its editor, which it does not");
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert!(space.read_with(cx, |space, _| space.file_pane(true).is_none()), "closed");
+    }
+
+    #[gpui::test]
     fn a_file_s_tab_in_a_strip_right_clicked_offers_to_show_it_in_finder(cx: &mut TestAppContext) {
         let vault = TempDir::new();
         let (space, _reader, _path, cx) = a_file_open(cx, &vault, "drag.rs", "fn drag() {}\n");
