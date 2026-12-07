@@ -376,6 +376,35 @@ pub fn make(root: &Path, machine: &Machine, board: &str, task: &TaskId, repos: &
     (plan, folder, fallback)
 }
 
+/// Moves board `from`'s task folders under `work` to `to`'s, a board renamed: git told where each
+/// copy went (`git worktree repair`), so it is still a copy and its branch still checked out
+/// there. None there: nothing to do. Git: off the UI thread.
+pub fn move_board(work: &Path, from: &str, to: &str) -> Result<(), String> {
+    let (old, new) = (work.join(from), work.join(to));
+    if !old.exists() {
+        return Ok(());
+    }
+    if new.exists() {
+        return Err(format!("{} is already there", new.display()));
+    }
+    std::fs::rename(&old, &new).map_err(|e| format!("{} could not move: {e}", old.display()))?;
+    // A copy is a folder whose `.git` is a file naming its clone: told where it is now.
+    let copies = std::fs::read_dir(&new)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|task| std::fs::read_dir(task.path()).into_iter().flatten().flatten())
+        .map(|copy| copy.path())
+        .filter(|copy| copy.join(".git").is_file());
+    let mut trouble = None;
+    for copy in copies {
+        if let Err(e) = crate::git::run(&copy, &["worktree", "repair"]) {
+            trouble.get_or_insert(format!("git lost track of {}: {e}", copy.display()));
+        }
+    }
+    trouble.map_or(Ok(()), Err)
+}
+
 /// A task's environment, for its panes and its hooks: `TASK_ID`, `TASK_FILE`, `TASK_DIR`,
 /// `TASK_BRANCH` (its name cleaned up for git where it must be), `BOARD`, and the vault it is in,
 /// for `atl` and `atl mcp` run there (decisions.md §10).

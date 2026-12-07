@@ -346,3 +346,28 @@ fn a_folder_on_this_mac_is_linked_as_the_repo_its_origin_names() {
     let said = atelier_core::task_folder::link_folder(&clones, &odd).unwrap_err();
     assert!(said.contains("/somewhere/on/disk"), "an origin that is no address, said: {said}");
 }
+
+#[test]
+fn a_board_renamed_takes_its_tasks_copies_along_and_git_follows_them() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    let work = dir.0.join("work");
+    let clones = Clones::from([("github.com/org/api".to_string(), api.clone())]);
+    let plan = plan(&work, "core", &task(), &["github.com/org/api"], &clones);
+    assert_eq!(prepare(&work, &plan).errors, Vec::<String>::new());
+    task_folder::move_board(&work, "core", "engine").unwrap();
+    let moved = work.join("engine").join(task().as_str()).join("api");
+    assert!(!work.join("core").exists() && moved.is_dir());
+    assert_eq!(git(&moved, &["rev-parse", "--abbrev-ref", "HEAD"]), "task/fix-auth", "a copy git still knows");
+    let listed = git(&api, &["worktree", "list", "--porcelain"]);
+    let moved = moved.canonicalize().unwrap();
+    assert!(listed.contains(moved.to_str().unwrap()), "the clone knows where it went: {listed}");
+    // Opening the task again, under its new board, finds its copy: nothing to make.
+    let again = task_folder::plan(&work, "engine", &task(), &["github.com/org/api"], &clones);
+    assert_eq!(prepare(&work, &again).errors, Vec::<String>::new());
+    // No copies: nothing to move; a folder already there: left alone, and said.
+    task_folder::move_board(&work, "nothing", "else").unwrap();
+    std::fs::create_dir_all(work.join("taken")).unwrap();
+    assert!(task_folder::move_board(&work, "engine", "taken").is_err());
+    assert!(work.join("engine").is_dir());
+}

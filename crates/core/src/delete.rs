@@ -129,6 +129,60 @@ impl Plan {
     }
 }
 
+/// A board's deletion, planned: its folder (its tasks' files and `board.yml`) to the Trash first,
+/// then each task's state, folder and branch, as a deleted task's (David: everything goes).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardPlan {
+    pub board: String,
+    pub folder: PathBuf,
+    pub tasks: Vec<(TaskId, Plan)>,
+}
+
+impl BoardPlan {
+    /// What goes, as the dialog says it: `the core folder · 12 tasks · their folders · 3 branches`.
+    pub fn goes(&self) -> String {
+        let mut goes = vec![format!("the {} folder", self.board)];
+        if !self.tasks.is_empty() {
+            goes.push(crate::words::count(self.tasks.len(), "task"));
+        }
+        if self.tasks.iter().any(|(_, plan)| plan.facts.folder.is_some()) {
+            goes.push("their folders".to_string());
+        }
+        let branches: usize = self.tasks.iter().map(|(_, plan)| plan.facts.branches.len()).sum();
+        match branches {
+            0 => {}
+            1 => goes.push("1 branch".to_string()),
+            n => goes.push(format!("{n} branches")),
+        }
+        goes.join(" \u{b7} ")
+    }
+
+    /// What goes once the board's folder has: every task's state and folder (their files went
+    /// with it).
+    pub fn rest(&self) -> Vec<PathBuf> {
+        self.tasks.iter().flat_map(|(_, plan)| plan.rest().iter().cloned()).collect()
+    }
+
+    /// What the status bar says once it is done: `board core deleted`.
+    pub fn done(&self) -> String {
+        format!("board {} deleted", self.board)
+    }
+}
+
+/// Plans deleting board `board`, its folder `folder` under the vault, from its tasks' facts.
+/// Disk work: off the UI thread.
+pub fn board_plan(vault: &Path, work: &Path, board: &str, tasks: &[TaskId]) -> BoardPlan {
+    let folder = vault.join("boards").join(board);
+    let tasks = tasks
+        .iter()
+        .map(|task| {
+            let file = folder.join(format!("{task}.md"));
+            (task.clone(), plan(file, facts(vault, work, board, task)))
+        })
+        .collect();
+    BoardPlan { board: board.to_string(), folder, tasks }
+}
+
 /// Deletes `branch` (a task's, `task/<id>`) in each repo of `branches` (their git folders), once
 /// its copies' folder has gone: git first forgets the copies whose folder is gone, which still
 /// held it. One not there counts as gone. Git: off the UI thread.
@@ -220,6 +274,37 @@ pub fn run(paths: &[PathBuf], trash: impl Fn(&Path) -> io::Result<()>) -> Result
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_board_s_deletion_says_what_goes_and_sends_its_folder_first() {
+        let task = |id: &str| TaskId::parse(id).unwrap();
+        let with = |id: &str, folder: bool, branches: usize| {
+            let facts = Facts {
+                layout: Some(PathBuf::from(format!("/v/.atelier/spaces/{id}.json"))),
+                folder: folder.then(|| PathBuf::from(format!("/w/core/{id}"))),
+                branches: vec![PathBuf::from("/c/.git"); branches],
+                ..Facts::default()
+            };
+            (task(id), plan(PathBuf::from(format!("/v/boards/core/{id}.md")), facts))
+        };
+        let board = BoardPlan {
+            board: "core".into(),
+            folder: "/v/boards/core".into(),
+            tasks: vec![with("a", true, 1), with("b", true, 2), with("c", false, 0)],
+        };
+        assert_eq!(board.goes(), "the core folder \u{b7} 3 tasks \u{b7} their folders \u{b7} 3 branches");
+        assert_eq!(board.done(), "board core deleted");
+        let rest = board.rest();
+        assert!(
+            !rest.iter().any(|path| path.extension().is_some_and(|ext| ext == "md")),
+            "the files went with the folder"
+        );
+        assert!(
+            rest.contains(&PathBuf::from("/w/core/a")) && rest.contains(&PathBuf::from("/v/.atelier/spaces/c.json"))
+        );
+        let empty = BoardPlan { board: "web".into(), folder: "/v/boards/web".into(), tasks: Vec::new() };
+        assert_eq!(empty.goes(), "the web folder");
+    }
+
     use super::*;
     use std::cell::RefCell;
 

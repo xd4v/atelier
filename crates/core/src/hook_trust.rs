@@ -43,6 +43,13 @@ impl Trust {
     }
 
     /// Trusts it, once.
+    /// Board `from` renamed `to`: the hooks trusted on it are trusted on it still.
+    pub fn rename_board(&mut self, from: &str, to: &str) {
+        for hook in self.0.iter_mut().filter(|hook| hook.board == from) {
+            hook.board = to.to_string();
+        }
+    }
+
     pub fn add(&mut self, board: &str, column: &str, cmd: &str) {
         if !self.trusts(board, column, cmd) {
             self.0.push(Trusted { board: board.into(), column: column.into(), cmd: cmd.into() });
@@ -104,6 +111,16 @@ pub fn trust(vault: &Path, hook: &Trusted) -> Result<(), StateFileError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_board_renamed_keeps_the_hooks_trusted_on_it() {
+        let mut trust = Trust::default();
+        trust.add("core", "done", "gh pr create");
+        trust.add("web", "done", "npm test");
+        trust.rename_board("core", "engine");
+        assert!(trust.trusts("engine", "done", "gh pr create") && !trust.trusts("core", "done", "gh pr create"));
+        assert!(trust.trusts("web", "done", "npm test"), "another board's, as it was");
+    }
+
     use super::*;
 
     #[test]

@@ -346,3 +346,42 @@ fn a_column_s_layout_is_written_in_its_board_s_file() {
     let refused = invalid(ops::set_layout(&dir.0, vault.board("core").unwrap(), "nowhere", None));
     assert!(refused.contains("nowhere"), "{refused}");
 }
+
+#[test]
+fn a_board_is_renamed_with_its_tasks_and_said_as_the_vault_takes_it() {
+    use atelier_core::vault::Change;
+    let dir = vault_with_a_task();
+    let vault = Vault::load(&dir.0).unwrap();
+    let changes = ops::rename_board(&dir.0, &vault, "core", "engine").unwrap();
+    assert!(!dir.0.join("boards/core").exists() && dir.0.join("boards/engine/undo-task-moves.md").is_file());
+    let renamed = Vault::load(&dir.0).unwrap();
+    assert!(renamed.board("core").is_none() && renamed.board("engine").is_some());
+    // As the vault takes them: the old folder gone, each file written in the new.
+    let gone = |path: &str| {
+        changes
+            .iter()
+            .any(|change| matches!(change, Change::Removed { path: p } if p.as_path() == std::path::Path::new(path)))
+    };
+    let written = |path: &str| {
+        changes.iter().any(|change| matches!(change, Change::Written { path: p, contents, .. } if p.as_path() == std::path::Path::new(path) && !contents.is_empty()))
+    };
+    assert!(gone("boards/core") && written("boards/engine/undo-task-moves.md"), "{changes:?}");
+    assert!(written("boards/engine/board.yml"));
+    let mut moved = vault.clone();
+    for change in changes {
+        moved.apply(change);
+    }
+    assert!(moved.board("engine").is_some_and(|board| board.tasks().count() == 1) && moved.board("core").is_none());
+}
+
+#[test]
+fn a_board_is_renamed_only_to_a_name_a_new_board_could_take() {
+    let dir = vault_with_a_task();
+    ops::create_board(&dir.0, &Vault::load(&dir.0).unwrap(), "web", None).unwrap();
+    let vault = Vault::load(&dir.0).unwrap();
+    assert!(invalid(ops::rename_board(&dir.0, &vault, "core", "web")).contains("already exists"));
+    assert!(invalid(ops::rename_board(&dir.0, &vault, "core", "Core Board")).contains("lowercase"));
+    assert!(invalid(ops::rename_board(&dir.0, &vault, "nope", "other")).contains("no board"));
+    assert!(ops::rename_board(&dir.0, &vault, "core", "core").unwrap().is_empty(), "the same name: nothing to do");
+    assert!(dir.0.join("boards/core/undo-task-moves.md").is_file(), "refused: nothing moved");
+}

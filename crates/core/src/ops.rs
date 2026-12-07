@@ -9,7 +9,7 @@ use crate::board::BoardConfig;
 use crate::fs::write_new;
 use crate::space::Preset;
 use crate::task::{EditError, FileError, InvalidId, Task, TaskId, Value, is_slug};
-use crate::vault::{Board, Vault};
+use crate::vault::{Board, Change, Vault};
 
 #[derive(Debug)]
 pub enum OpError {
@@ -186,18 +186,25 @@ pub fn columns_from(text: &str) -> Vec<String> {
 
 /// Checks a new board against the vault without writing anything; no `columns`, the default.
 pub fn check_board(root: &Path, vault: &Vault, name: &str, columns: &[String]) -> Result<ReadyBoard, OpError> {
+    check_board_name(root, vault, name)?;
+    let columns = if columns.is_empty() { BoardConfig::default().columns } else { columns.to_vec() };
+    let raw = format!("columns: {}\n", Value::List(columns).to_inline());
+    let config = BoardConfig::from_raw(&raw).map_err(|e| OpError::Invalid(e.message))?;
+    Ok(ReadyBoard { name: name.to_string(), folder: root.join("boards").join(name), columns: config.columns, raw })
+}
+
+/// Whether a board may be named `name`: lowercase letters, digits and single hyphens, and no board
+/// of the vault's, read or not yet, has it.
+fn check_board_name(root: &Path, vault: &Vault, name: &str) -> Result<(), OpError> {
     if !is_slug(name) {
         return Err(OpError::Invalid(format!(
             "`{name}` is not a valid board name: use lowercase letters, digits and single hyphens"
         )));
     }
-    if vault.board(name).is_some() {
+    if vault.board(name).is_some() || root.join("boards").join(name).exists() {
         return Err(OpError::Invalid(format!("board `{name}` already exists")));
     }
-    let columns = if columns.is_empty() { BoardConfig::default().columns } else { columns.to_vec() };
-    let raw = format!("columns: {}\n", Value::List(columns).to_inline());
-    let config = BoardConfig::from_raw(&raw).map_err(|e| OpError::Invalid(e.message))?;
-    Ok(ReadyBoard { name: name.to_string(), folder: root.join("boards").join(name), columns: config.columns, raw })
+    Ok(())
 }
 
 /// Writes a checked board, never over a folder already there (one the vault has not read yet).
@@ -209,6 +216,39 @@ pub fn write_board(ready: &ReadyBoard) -> Result<PathBuf, OpError> {
     let path = ready.folder.join("board.yml");
     write_new(&path, ready.raw.as_bytes()).map_err(OpError::Io)?;
     Ok(path)
+}
+
+/// Renames board `from` to `to`: its folder, with its tasks and `board.yml`. `to` is checked as a
+/// new board's name is. The changes it made, as the vault takes them: the old folder removed, each
+/// file written in the new, so a board moves on screen before the watcher says so.
+pub fn rename_board(root: &Path, vault: &Vault, from: &str, to: &str) -> Result<Vec<Change>, OpError> {
+    if vault.board(from).is_none() {
+        return Err(OpError::Invalid(format!("no board `{from}` in this vault")));
+    }
+    if from == to {
+        return Ok(Vec::new());
+    }
+    check_board_name(root, vault, to)?;
+    let boards = root.join("boards");
+    std::fs::rename(boards.join(from), boards.join(to)).map_err(OpError::Io)?;
+    // What the vault reads of a board: its tasks' files and its `board.yml`.
+    let read = std::fs::read_dir(boards.join(to)).map_err(OpError::Io)?;
+    let mut changes = vec![Change::Removed { path: Path::new("boards").join(from) }];
+    for entry in read.flatten() {
+        let name = entry.file_name();
+        let path = Path::new(&name);
+        let taken = path.extension().is_some_and(|ext| ext == "md") || path == Path::new("board.yml");
+        if !taken || !entry.path().is_file() {
+            continue;
+        }
+        let new = Path::new("boards").join(to).join(&name);
+        // One that cannot be read now is left for the watcher, which reads it again.
+        if let Ok(contents) = std::fs::read_to_string(entry.path()) {
+            let modified = entry.metadata().and_then(|meta| meta.modified()).ok();
+            changes.push(Change::Written { path: new, contents, modified });
+        }
+    }
+    Ok(changes)
 }
 
 /// Creates a task file. Returns its id and path.
