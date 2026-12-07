@@ -1835,15 +1835,14 @@ impl SpaceView {
                 let header = strip.is_none().then(|| {
                     let measured = self.measured.clone();
                     let space = cx.entity().downgrade();
-                    let face = self.face(pane, cx).unwrap_or(Face {
-                        label: SharedString::default(),
-                        dot: None,
-                        unsaved: false,
-                    });
+                    // Being named, a press in its header selects in the field, never drags.
+                    let renaming = self.panes.get(&pane).is_some_and(|terminal| terminal.read(cx).is_renaming());
                     div()
                         .id(("pane-header", pane.0))
                         .debug_selector(move || format!("pane-header-{}", pane.0))
-                        .on_drag(DraggedTab(pane), move |_, _, _, cx| start_drag(&space, pane, face.clone(), cx))
+                        .when(!renaming, |header| {
+                            header.on_drag(DraggedTab(pane), move |_, _, _, cx| start_drag(&space, pane, cx))
+                        })
                         .absolute()
                         .top_0()
                         .left_0()
@@ -2042,11 +2041,13 @@ impl SpaceView {
     /// One tab of a strip. Its label is white when it is shown, under the pointer, or its agent
     /// waits on you, even in the background.
     fn tab(&self, tab: PaneId, shown: bool, reduce_motion: bool, cx: &mut Context<Self>) -> AnyElement {
-        let face = self.face(tab, cx).unwrap_or(Face { label: SharedString::default(), dot: None, unsaved: false });
+        let face = self.face(tab, cx).unwrap_or_default();
         let hovered = self.hovered_tab == Some(tab);
         let bright = tab_bright(shown, hovered, face.dot);
         let renaming =
             self.panes.get(&tab).and_then(|terminal| terminal.update(cx, |terminal, cx| terminal.rename_field(cx)));
+        // Being named, a press in its tab selects in the field, never drags.
+        let draggable = renaming.is_none();
         let label: AnyElement = match renaming {
             Some(field) => div().w(px(layout::TAB_RENAME_WIDTH)).child(field).into_any_element(),
             None => {
@@ -2061,7 +2062,6 @@ impl SpaceView {
         };
         let measured = self.measured.clone();
         let space = cx.entity().downgrade();
-        let preview = face.clone();
         // The icon where it always was; around it, a square to hit (`TAB_CLOSE_TARGET`), reaching
         // into the gap before it and the tab's padding after, so the tab is no wider for it.
         let inset = (layout::TAB_CLOSE_TARGET - layout::TAB_CLOSE_ICON) / 2.0;
@@ -2130,7 +2130,7 @@ impl SpaceView {
                 }
             }))
             .on_click(cx.listener(move |space, _, window, cx| space.pick_tab(tab, window, cx)))
-            .on_drag(DraggedTab(tab), move |_, _, _, cx| start_drag(&space, tab, preview.clone(), cx))
+            .when(draggable, |item| item.on_drag(DraggedTab(tab), move |_, _, _, cx| start_drag(&space, tab, cx)))
             .child(record(move |bounds| {
                 measured.borrow_mut().tabs.insert(tab, bounds);
             }))
@@ -2310,9 +2310,10 @@ fn drag_ratio(pointer: f32, origin: f32, extent: f32, divider: f32, min: f32) ->
 }
 
 /// A tab's drag begun, from its strip or, alone, its pane's header: it is veiled where it was, and
-/// its copy follows the pointer until the drag ends, however it does (a drop, Escape, a release
-/// anywhere).
-fn start_drag(space: &WeakEntity<SpaceView>, tab: PaneId, face: Face, cx: &mut App) -> Entity<TabPreview> {
+/// its copy, as it looks now, follows the pointer until the drag ends, however it does (a drop,
+/// Escape, a release anywhere).
+fn start_drag(space: &WeakEntity<SpaceView>, tab: PaneId, cx: &mut App) -> Entity<TabPreview> {
+    let face = space.upgrade().and_then(|space| space.read(cx).face(tab, cx)).unwrap_or_default();
     let copy = cx.new(|_| TabPreview { face });
     let space = space.clone();
     let _ = space.update(cx, |space, cx| {
@@ -3070,6 +3071,30 @@ mod tests {
         cx.simulate_click(header_a, Modifiers::default());
         settle(cx);
         assert_eq!(focused(&space, cx), a);
+    }
+
+    #[gpui::test]
+    fn a_tab_being_named_is_not_dragged_by_selecting_its_name(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-d cmd-r");
+        settle(cx);
+        let b = focused(&space, cx);
+        let press_and_move = |cx: &mut VisualTestContext, from: gpui::Point<Pixels>| {
+            cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(from + point(px(30.), px(0.)), MouseButton::Left, Modifiers::default());
+            let dragging = cx.update(|_, cx| cx.has_active_drag());
+            cx.simulate_mouse_up(from + point(px(30.), px(0.)), MouseButton::Left, Modifiers::default());
+            settle(cx);
+            dragging
+        };
+        let header = found(cx, format!("pane-header-{b}")).unwrap();
+        let in_its_name = point(header.left() + px(20.), header.center().y);
+        assert!(!press_and_move(cx, in_its_name), "alone: selecting in its header's field");
+        cx.simulate_keystrokes("escape cmd-t cmd-r");
+        settle(cx);
+        let c = focused(&space, cx);
+        let tab = found(cx, format!("tab-{c}")).unwrap();
+        assert!(!press_and_move(cx, tab.center()), "in a strip: selecting in its tab's field");
     }
 
     #[gpui::test]

@@ -590,6 +590,11 @@ impl TerminalView {
         }
     }
 
+    /// Whether it is being named (⌘R).
+    pub fn is_renaming(&self) -> bool {
+        self.renaming.is_some()
+    }
+
     /// The field its name is typed into (⌘R), while it is being named: Escape leaves the name as
     /// it was, before the field sees it.
     pub fn rename_field(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -616,11 +621,6 @@ impl TerminalView {
             let right = if running { right.debug_selector(|| "pane-running".into()) } else { right };
             right.into_any_element()
         })
-    }
-
-    #[cfg(test)]
-    pub fn is_renaming(&self) -> bool {
-        self.renaming.is_some()
     }
 
     /// The text on screen, row by row.

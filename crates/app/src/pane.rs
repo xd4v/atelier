@@ -8,7 +8,7 @@ use crate::theme::{colour, layout, space, text};
 
 /// What a tab shows of itself in its pane's strip (`atelier-tabs`): its label, its agent's dot,
 /// and whether a file in it has changes not saved (`drag.rs*`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Face {
     pub label: SharedString,
     pub dot: Option<DotState>,
