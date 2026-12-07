@@ -17,7 +17,8 @@ use atelier_terminal::session::working_directory;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement,
     IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, Window, actions, canvas, deferred, div, prelude::FluentBuilder, px, relative, svg,
+    Styled, Subscription, WeakEntity, Window, actions, canvas, deferred, div, prelude::FluentBuilder, px, relative,
+    svg,
 };
 
 use crate::agents_model::AgentsModel;
@@ -1814,17 +1815,35 @@ impl SpaceView {
                 let measured = self.measured.clone();
                 let pane = tabs.shown();
                 let count = self.layout.shown().len();
-                let strength = pane_strength(pane == self.layout.focused(), count);
+                // Dragged by its header: alone in it, its one tab is.
+                let dragged = tabs.tabs().len() == 1 && self.dragging_tab == Some(pane);
+                let strength = pane_strength(pane == self.layout.focused(), count, dragged);
                 // A veil over the finished pane, not opacity on each glyph: it catches no clicks.
                 let veil = (strength < 1.0).then(|| {
-                    div().absolute().top_0().left_0().size_full().bg(Hsla::from(colour::GROUND).opacity(1.0 - strength))
+                    div()
+                        .debug_selector(move || format!("pane-veil-{}", pane.0))
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .bg(Hsla::from(colour::GROUND).opacity(1.0 - strength))
                 });
                 // Two tabs or more: their strip, which is the pane's header.
                 let strip = (tabs.tabs().len() > 1).then(|| self.strip(tabs, cx));
-                // One tab: its header is where a dragged tab joins it.
+                // One tab: its header is where a dragged tab joins it, and where the pane is dragged
+                // from, as its tab.
                 let header = strip.is_none().then(|| {
                     let measured = self.measured.clone();
+                    let space = cx.entity().downgrade();
+                    let face = self.face(pane, cx).unwrap_or(Face {
+                        label: SharedString::default(),
+                        dot: None,
+                        unsaved: false,
+                    });
                     div()
+                        .id(("pane-header", pane.0))
+                        .debug_selector(move || format!("pane-header-{}", pane.0))
+                        .on_drag(DraggedTab(pane), move |_, _, _, cx| start_drag(&space, pane, face.clone(), cx))
                         .absolute()
                         .top_0()
                         .left_0()
@@ -1976,8 +1995,8 @@ impl SpaceView {
         Some(line.into_any_element())
     }
 
-    /// Where a tab dragged to `pointer` would land, from what was last painted.
-    fn drag_tab_over(&mut self, pointer: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+    /// Where `tab`, dragged to `pointer`, would land, from what was last painted.
+    fn drag_tab_over(&mut self, tab: PaneId, pointer: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         let drop = {
             let measured = self.measured.borrow();
             let listed = |map: &HashMap<PaneId, Bounds<Pixels>>| map.iter().map(|(tab, b)| (*tab, *b)).collect();
@@ -1986,7 +2005,8 @@ impl SpaceView {
                 strips: listed(&measured.strips),
                 panes: listed(&measured.panes),
             };
-            drop_at(pointer, &targets, layout::TAB_DROP_EDGE)
+            let alone = self.layout.pane_of(tab).is_some_and(|pane| pane.tabs().len() == 1);
+            landing(drop_at(pointer, &targets, layout::TAB_DROP_EDGE), tab, alone)
         };
         if drop != self.drop {
             self.drop = drop;
@@ -2110,24 +2130,7 @@ impl SpaceView {
                 }
             }))
             .on_click(cx.listener(move |space, _, window, cx| space.pick_tab(tab, window, cx)))
-            .on_drag(DraggedTab(tab), move |_, _, _, cx| {
-                let copy = cx.new(|_| TabPreview { face: preview.clone() });
-                let space = space.clone();
-                let _ = space.update(cx, |space, cx| {
-                    space.dragging_tab = Some(tab);
-                    cx.notify();
-                });
-                // However the drag ends (a drop, Escape, a release anywhere), its copy goes.
-                cx.observe_release(&copy, move |_, cx| {
-                    let _ = space.update(cx, |space, cx| {
-                        space.dragging_tab = None;
-                        space.drop = None;
-                        cx.notify();
-                    });
-                })
-                .detach();
-                copy
-            })
+            .on_drag(DraggedTab(tab), move |_, _, _, cx| start_drag(&space, tab, preview.clone(), cx))
             .child(record(move |bounds| {
                 measured.borrow_mut().tabs.insert(tab, bounds);
             }))
@@ -2274,7 +2277,8 @@ impl Render for SpaceView {
                 cx.listener(|space, _: &TextReset, _, cx| space.set_text_size(crate::theme::terminal::TEXT_SIZE, cx)),
             )
             .on_drag_move(cx.listener(|space, event: &gpui::DragMoveEvent<DraggedTab>, _, cx| {
-                space.drag_tab_over(event.event.position, cx)
+                let tab = event.drag(cx).0;
+                space.drag_tab_over(tab, event.event.position, cx)
             }))
             .on_drop(cx.listener(|space, dragged: &DraggedTab, window, cx| space.drop_tab(dragged.0, window, cx)))
             // Escape lets go of a dragged tab where it was, before the terminal sends it on.
@@ -2305,10 +2309,37 @@ fn drag_ratio(pointer: f32, origin: f32, extent: f32, divider: f32, min: f32) ->
     (pointer - origin).clamp(min, share - min) / share
 }
 
+/// A tab's drag begun, from its strip or, alone, its pane's header: it is veiled where it was, and
+/// its copy follows the pointer until the drag ends, however it does (a drop, Escape, a release
+/// anywhere).
+fn start_drag(space: &WeakEntity<SpaceView>, tab: PaneId, face: Face, cx: &mut App) -> Entity<TabPreview> {
+    let copy = cx.new(|_| TabPreview { face });
+    let space = space.clone();
+    let _ = space.update(cx, |space, cx| {
+        space.dragging_tab = Some(tab);
+        cx.notify();
+    });
+    cx.observe_release(&copy, move |_, cx| {
+        let _ = space.update(cx, |space, cx| {
+            space.dragging_tab = None;
+            space.drop = None;
+            cx.notify();
+        });
+    })
+    .detach();
+    copy
+}
+
 /// How strongly a pane is drawn: the focused one, or the only one, at full strength; the others
-/// dimmed.
-fn pane_strength(focused: bool, panes: usize) -> f32 {
-    if focused || panes < 2 { 1.0 } else { colour::UNFOCUSED_PANE_STRENGTH }
+/// dimmed; one dragged by its header, veiled as a dragged tab.
+fn pane_strength(focused: bool, panes: usize, dragged: bool) -> f32 {
+    if dragged {
+        colour::DRAGGED_TAB_STRENGTH
+    } else if focused || panes < 2 {
+        1.0
+    } else {
+        colour::UNFOCUSED_PANE_STRENGTH
+    }
 }
 
 /// Where a dragged tab would land if let go now (`atelier-tabs`, the board's drag language).
@@ -2354,6 +2385,16 @@ fn drop_at(pointer: gpui::Point<Pixels>, targets: &Targets, edge: f32) -> Option
     ];
     let (nearest, side) = sides.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).expect("four sides");
     Some(if nearest < edge { Drop::Edge(shown, side) } else { Drop::Into(shown) })
+}
+
+/// Where a dragged tab lands, unless letting go there would leave everything as it was: beside
+/// itself, or, alone in its pane, on that pane.
+fn landing(drop: Option<Drop>, dragged: PaneId, alone: bool) -> Option<Drop> {
+    match drop? {
+        Drop::Beside { over, .. } if over == dragged => None,
+        Drop::Into(target) | Drop::Edge(target, _) if alone && target == dragged => None,
+        drop => Some(drop),
+    }
 }
 
 /// Where in a strip a dragged tab goes when let go before or after `over`: its place among the
@@ -2890,6 +2931,20 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_shows_no_landing_where_letting_go_changes_nothing() {
+        let (me, other) = (PaneId(1), PaneId(2));
+        let beside = |over| Some(Drop::Beside { over, after: true });
+        assert_eq!(landing(beside(me), me, false), None, "beside itself");
+        assert_eq!(landing(beside(other), me, false), beside(other));
+        assert_eq!(landing(Some(Drop::Into(me)), me, true), None, "a pane alone on itself");
+        assert_eq!(landing(Some(Drop::Edge(me, Direction::Left)), me, true), None);
+        assert_eq!(landing(Some(Drop::Into(other)), me, true), Some(Drop::Into(other)));
+        let out = Some(Drop::Edge(me, Direction::Left));
+        assert_eq!(landing(out, me, false), out, "a tab out of its strip, beside its mates");
+        assert_eq!(landing(None, me, true), None);
+    }
+
+    #[test]
     fn a_tab_let_go_beside_another_takes_its_place_among_the_others() {
         let strip = [PaneId(0), PaneId(1), PaneId(2)];
         assert_eq!(place_in_strip(&strip, PaneId(2), PaneId(0), false), 0);
@@ -2925,7 +2980,13 @@ mod tests {
     /// Presses on a tab, drags it to `to` in a few moves, and lets go there (or not, if `escape`
     /// first).
     fn drag_tab(cx: &mut VisualTestContext, tab: u64, to: gpui::Point<Pixels>, escape: bool) {
-        let from = found(cx, format!("tab-{tab}")).unwrap().center();
+        drag_from(cx, format!("tab-{tab}"), to, escape)
+    }
+
+    /// Presses on what `selector` names, drags it to `to` in a few moves, and lets go there (or
+    /// not, if `escape` first).
+    fn drag_from(cx: &mut VisualTestContext, selector: String, to: gpui::Point<Pixels>, escape: bool) {
+        let from = found(cx, selector).unwrap().center();
         cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
         for step in 1..=4 {
             cx.simulate_mouse_move(from + (to - from) * (step as f32 / 4.), MouseButton::Left, Modifiers::default());
@@ -2962,6 +3023,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_pane_dragged_by_its_header_joins_another_pane_or_takes_its_side(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-d");
+        settle(cx);
+        let [[a], [b]] = [&strips(&space, cx)[0][..], &strips(&space, cx)[1][..]].map(|s| [s[0]]);
+        let header_a = found(cx, format!("pane-header-{a}")).unwrap();
+        drag_from(cx, format!("pane-header-{b}"), header_a.center(), false);
+        assert_eq!(strips(&space, cx), [vec![a, b]], "a tab of the pane it was let go on");
+        assert!(has_keyboard(&space, b, cx));
+        cx.simulate_keystrokes("cmd-d");
+        settle(cx);
+        let c = focused(&space, cx);
+        let left = found(cx, format!("pane-{b}")).unwrap();
+        let left_edge = point(left.left() + px(10.), left.center().y);
+        drag_from(cx, format!("pane-header-{c}"), left_edge, false);
+        assert_eq!(strips(&space, cx), [vec![c], vec![a, b]], "a pane again, on that side");
+    }
+
+    #[gpui::test]
+    fn a_dragged_pane_is_veiled_never_lands_on_itself_and_escape_lets_go(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-d");
+        settle(cx);
+        let b = focused(&space, cx);
+        let a = strips(&space, cx)[0][0];
+        let from = found(cx, format!("pane-header-{b}")).unwrap().center();
+        let own = found(cx, format!("pane-{b}")).unwrap().center();
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(from + point(px(0.), px(20.)), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(own, MouseButton::Left, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(found(cx, format!("pane-veil-{b}")).is_some(), "veiled where it was, though focused");
+        assert!(cx.debug_bounds("drop-indicator").is_none(), "over itself: nowhere to land");
+        let other = found(cx, format!("pane-{a}")).unwrap().center();
+        cx.simulate_mouse_move(other, MouseButton::Left, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("drop-indicator").is_some(), "over the other pane: its strip");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_mouse_up(other, MouseButton::Left, Modifiers::default());
+        settle(cx);
+        assert_eq!(strips(&space, cx), [vec![a], vec![b]], "nothing moved");
+        assert!(found(cx, format!("pane-veil-{b}")).is_none(), "and its veil gone");
+        // Not dragged, a press on its header is a click, as before: the other pane's takes the keyboard.
+        let header_a = found(cx, format!("pane-header-{a}")).unwrap().center();
+        cx.simulate_click(header_a, Modifiers::default());
+        settle(cx);
+        assert_eq!(focused(&space, cx), a);
+    }
+
+    #[gpui::test]
     fn a_dragged_tab_is_veiled_shows_where_it_lands_and_escape_lets_go(cx: &mut TestAppContext) {
         let (space, cx) = space(cx);
         cx.simulate_keystrokes("cmd-t");
@@ -2974,6 +3085,7 @@ mod tests {
         cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(found(cx, format!("tab-veil-{b}")).is_some(), "veiled where it was");
+        assert!(found(cx, format!("pane-veil-{b}")).is_none(), "its tab, not the pane it shows in");
         let line = cx.debug_bounds("drop-indicator").expect("where it would land");
         let tab_a = found(cx, format!("tab-{a}")).unwrap();
         assert_eq!((line.origin.x, line.size.width), (tab_a.origin.x, px(layout::HAIRLINE)), "before a");
@@ -4662,9 +4774,14 @@ mod tests {
     #[test]
     fn only_the_focused_pane_is_at_full_strength() {
         use crate::theme::colour::UNFOCUSED_PANE_STRENGTH;
-        assert_eq!(pane_strength(true, 3), 1.0);
-        assert_eq!(pane_strength(false, 3), UNFOCUSED_PANE_STRENGTH);
-        assert_eq!(pane_strength(false, 1), 1.0, "a pane alone is never dimmed");
+        assert_eq!(pane_strength(true, 3, false), 1.0);
+        assert_eq!(pane_strength(false, 3, false), UNFOCUSED_PANE_STRENGTH);
+        assert_eq!(pane_strength(false, 1, false), 1.0, "a pane alone is never dimmed");
+        assert_eq!(
+            pane_strength(true, 2, true),
+            colour::DRAGGED_TAB_STRENGTH,
+            "dragged by its header: veiled as its tab"
+        );
     }
 
     #[test]
