@@ -135,7 +135,10 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                     source.map(|task| task.repos().into_iter().map(String::from).collect()).unwrap_or_default()
                 }
             };
-            let repos: Vec<&str> = repos.iter().map(String::as_str).collect();
+            // One repo however often, and in whatever form, it is named.
+            let mut repos: Vec<&str> = repos.iter().map(String::as_str).collect();
+            let mut seen = std::collections::HashSet::new();
+            repos.retain(|repo| seen.insert(*repo));
             // Whether the vault has repos at all: else a task in none is as it should be.
             let has_code = crate::repos_file::load(root).is_ok_and(|known| !known.repos.is_empty());
             let template = crate::template::load(root)
@@ -163,7 +166,7 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
             let notes: Vec<String> = output::long_title(&title)
                 .into_iter()
                 .chain(not_repos)
-                .chain(output::in_no_repo(&repos, has_code))
+                .chain(output::in_no_repo(&id, &repos, has_code))
                 .chain(unlisted)
                 .collect();
             let note = (!notes.is_empty()).then(|| notes.join("\n"));

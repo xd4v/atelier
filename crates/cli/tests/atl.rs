@@ -390,7 +390,7 @@ fn a_task_in_no_repo_is_said_only_in_a_vault_that_has_repos() {
     assert!(!out.contains("no repo"), "a vault without code: {out}");
     fs::write(vault.0.join("repos.yml"), "github.com/acme/api:\n").unwrap();
     let out = vault.ok(&["task", "new", "Fix auth", "--board", "notes"]);
-    assert!(out.contains("no repo"), "{out}");
+    assert!(out.contains("no repo") && out.contains("atl task edit fix-auth --set repos="), "names the task: {out}");
 }
 
 #[test]
@@ -410,9 +410,10 @@ fn a_task_made_in_a_task_s_pane_works_in_its_repos_unless_named() {
     in_pane(&["task", "new", "Follow up", "--board", "core", "--id", "follow"]);
     let follow = fs::read_to_string(vault.0.join("boards/core/follow.md")).unwrap();
     assert!(follow.contains("repos: [github.com/acme/api]"), "{follow}");
-    in_pane(&["task", "new", "Site", "--board", "core", "--id", "site", "--repo", "github.com/acme/web"]);
+    let site = ["task", "new", "Site", "--board", "core", "--id", "site", "--repo", "github.com/acme/web"];
+    in_pane(&[&site[..], &["--repo", "git@github.com:acme/web.git"]].concat());
     let site = fs::read_to_string(vault.0.join("boards/core/site.md")).unwrap();
-    assert!(site.contains("repos: [github.com/acme/web]"), "{site}");
+    assert!(site.contains("repos: [github.com/acme/web]\n"), "one repo, however it is named: {site}");
 }
 
 #[test]

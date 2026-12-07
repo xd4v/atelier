@@ -155,13 +155,14 @@ pub fn long_title(title: &str) -> Option<String> {
     })
 }
 
-/// What to say of a task made in no repo, in a vault that has repos (`code`): opening it makes no
-/// copy, and how to give it its repos. A vault without code never hears it.
-pub fn in_no_repo(repos: &[&str], code: bool) -> Option<String> {
+/// What to say of task `id` made in no repo, in a vault that has repos (`code`): opening it makes
+/// no copy, and how to give it its repos. A vault without code never hears it.
+pub fn in_no_repo(id: &TaskId, repos: &[&str], code: bool) -> Option<String> {
     (repos.is_empty() && code).then(|| {
-        "it works in no repo, so opening it makes no copy: set its repos with update_task (fields: repos) or atl task \
-         edit --set repos=[github.com/owner/name]"
-            .to_string()
+        format!(
+            "it works in no repo, so opening it makes no copy: set its repos with update_task (fields: repos) or \
+             atl task edit {id} --set repos=[github.com/owner/name]"
+        )
     })
 }
 
