@@ -234,6 +234,19 @@ fn an_agent_is_shown_the_vault_s_repos_and_told_what_its_task_got() {
 }
 
 #[test]
+fn a_title_too_long_to_read_whole_is_said_when_it_is_changed_too() {
+    let vault = Vault::new();
+    let mut server = vault.server(Some("fix-auth"));
+    let long = r#"{"title":"Fix the refresh race in the token store, every client"}"#;
+    let (failed, said) = call(&mut server, "update_task", long);
+    assert!(!failed, "{said}");
+    let note = Json::parse(&said).unwrap().get("note").and_then(Json::as_str).unwrap_or_default().to_string();
+    assert!(note.contains("characters"), "{said}");
+    let (_, said) = call(&mut server, "update_task", r#"{"title":"Fix the refresh race"}"#);
+    assert!(Json::parse(&said).unwrap().get("note").is_none(), "{said}");
+}
+
+#[test]
 fn it_updates_a_task_and_moves_it_to_review_as_any_column() {
     let vault = Vault::new();
     let mut server = vault.server(Some("fix-auth"));

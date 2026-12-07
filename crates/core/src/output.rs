@@ -199,10 +199,28 @@ pub fn created_task(
 
 /// After a move or an edit: one line for people, the task's new state for scripts.
 pub fn changed(verb: &str, board: &str, id: &TaskId, path: &Path, task: &Task, json: bool) -> String {
+    changed_saying(verb, board, id, path, task, None, json)
+}
+
+/// `changed`, and something to say of it (`note`, as when a task is created).
+pub fn changed_saying(
+    verb: &str,
+    board: &str,
+    id: &TaskId,
+    path: &Path,
+    task: &Task,
+    note: Option<&str>,
+    json: bool,
+) -> String {
     if json {
-        return format!("{}\n", task_json(board, id, path, task));
+        let mut said = task_json(board, id, path, task);
+        if let (Json::Object(fields), Some(note)) = (&mut said, note) {
+            fields.push(("note".to_string(), Json::str(note)));
+        }
+        return format!("{said}\n");
     }
-    format!("{verb} {id} ({board}, {})\n", task.status().unwrap_or("no status"))
+    let note = note.map(|note| format!("{note}\n")).unwrap_or_default();
+    format!("{verb} {id} ({board}, {})\n{note}", task.status().unwrap_or("no status"))
 }
 
 /// The files the vault could not use, for stderr: never silent, never mixed into stdout.

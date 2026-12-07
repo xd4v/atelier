@@ -205,7 +205,11 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                 .collect::<Result<Vec<_>, String>>()?;
             let edited = ops::edit_task(root, &vault, &task, &edits).map_err(|e| e.to_string())?;
             wrote = Some(path.clone());
-            output::changed("edited", &board, &id, &path, &edited, json)
+            let long = edits.iter().find_map(|edit| match edit {
+                Edit::Title(title) => output::long_title(title),
+                _ => None,
+            });
+            output::changed_saying("edited", &board, &id, &path, &edited, long.as_deref(), json)
         }
     };
     Ok(Done { out, problems, wrote })
