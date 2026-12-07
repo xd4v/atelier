@@ -903,6 +903,9 @@ mod tests {
             "one the line sets is not said twice"
         );
         assert_eq!(in_profiles("pi --session {session}", env(&[])), "pi --session {session}", "the default");
+        // A profile folder with a space, as connecting quotes it: still the line's own.
+        let quoted = "PI_CODING_AGENT_DIR='/Users/me/.pi/agent-my work' pi --session {session}";
+        assert_eq!(in_profiles(quoted, env(&[("PI_CODING_AGENT_DIR", "/Users/me/.pi/agent-my work")])), quoted);
         let spaced = env(&[("CODEX_HOME", "/Users/me/my codex")]);
         assert_eq!(
             in_profiles("codex resume {session}", spaced),
