@@ -195,6 +195,27 @@ fn zsh_runs_a_line_after_zshrc() {
 }
 
 #[test]
+fn zsh_runs_the_line_on_the_terminal_whatever_a_prompt_did_with_its_output() {
+    // As Powerlevel10k's instant prompt does: the output of .zshrc to a file, input from nowhere,
+    // given back by a precmd of its own, which runs after Atelier's (registered before .zshrc).
+    let zshrc = concat!(
+        "exec {saved}>&1\n",
+        "exec >$HOME/captured 2>&1 </dev/null\n",
+        "_give_back() { exec >&$saved 2>&1 </dev/tty; precmd_functions=(${precmd_functions:#_give_back}) }\n",
+        "precmd_functions+=(_give_back)\n",
+        "export ATELIER_TEST_RC=yes\nPS1='$ '\n",
+    );
+    let home = Home::new(&[(".zshrc", zshrc)]);
+    let line = "read -t 1 answer; echo \"first:$ATELIER_TEST_RC:${answer:-none}\"";
+    let session = start_with("/bin/zsh", &home, &[(integration::FIRST_PROMPT, line)]);
+    sleep(Duration::from_millis(300));
+    assert!(session.write(b"typed\r".as_slice()));
+    shows(&session, "first:yes:typed").unwrap_or_else(|screen| panic!("on the terminal, read from it: {screen}"));
+    let captured = fs::read_to_string(home.0.join("captured")).unwrap_or_default();
+    assert!(!captured.contains("first:"), "never into the prompt's capture: {captured}");
+}
+
+#[test]
 fn bash_3_runs_a_line_after_its_profile() {
     runs_a_line_after_the_startup_files("/bin/bash", (".bash_profile", "export ATELIER_TEST_RC=yes\nPS1='$ '\n"));
 }

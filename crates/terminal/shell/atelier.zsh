@@ -54,7 +54,14 @@ _atelier_first_prompt() {
         # Gone from the environment first: a shell started from it never runs it again.
         builtin local first=$ATELIER_FIRST_PROMPT
         builtin unset ATELIER_FIRST_PROMPT
-        builtin eval "$first"
+        # On the terminal itself, from a clean line: a prompt's instant prompt (Powerlevel10k)
+        # may still hold this shell's output in a file and its input from nowhere.
+        if { : >/dev/tty } 2>/dev/null; then
+            builtin print -n '\r\e[K' >/dev/tty
+            builtin eval "$first" </dev/tty >/dev/tty 2>&1
+        else
+            builtin eval "$first"
+        fi
     fi
     _atelier_precmd
     return ret

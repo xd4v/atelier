@@ -140,6 +140,11 @@ fi
 if [ -n "${ATELIER_FIRST_PROMPT-}" ]; then
     _atelier_first=$ATELIER_FIRST_PROMPT
     builtin unset ATELIER_FIRST_PROMPT
-    builtin eval "$_atelier_first"
+    # On the terminal itself: a prompt may still hold this shell's output, as zsh's can.
+    if { : >/dev/tty; } 2>/dev/null; then
+        builtin eval "$_atelier_first" </dev/tty >/dev/tty 2>&1
+    else
+        builtin eval "$_atelier_first"
+    fi
     builtin unset _atelier_first
 fi
