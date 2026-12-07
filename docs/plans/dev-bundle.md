@@ -29,3 +29,7 @@
   bundle, Settings asks to reconnect once (they read "out of date") so its hooks run the bundle's
   `atl`. Keep to one bundle (debug or release) so that stays put.
 - An ad-hoc signed bundle gets banners: checked on David's Mac (macOS 26, 4 December 2026).
+- **`cargo xtask install`** (David, 7 December 2026): the release bundle, made and copied into
+  `/Applications` with `ditto` (its signature kept), beside the one there then swapped in, so a
+  failure leaves the old one whole. Run it again after each change; reconnect agents once from the
+  installed app so their hooks call its `atl`.

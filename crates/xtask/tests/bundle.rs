@@ -84,3 +84,24 @@ fn a_bundle_is_assembled_signed_and_swapped_in_whole() {
     assert!(std::fs::read_to_string(app.join("Contents/Info.plist")).unwrap().contains("0.2.0"));
     assert!(!dir.0.join("Atelier.app.part").exists(), "nothing half made left behind");
 }
+
+#[test]
+fn install_copies_the_bundle_over_the_one_there_its_signature_kept() {
+    let dir = TempDir::new("install");
+    let built = dir.0.join("target");
+    std::fs::create_dir_all(&built).unwrap();
+    let app = built.join("Atelier.app");
+    let (main, atl) = (binary(&built, EXECUTABLE), binary(&built, "atl"));
+    let icon = dir.0.join("AppIcon.icns");
+    std::fs::write(&icon, b"icns").unwrap();
+    bundle::make(&app, &[&main, &atl], &icon, &bundle::info_plist("1.0.0")).unwrap();
+    let applications = dir.0.join("Applications");
+    std::fs::create_dir_all(applications.join("Atelier.app/Contents")).unwrap();
+    std::fs::write(applications.join("Atelier.app/Contents/old"), b"an older build").unwrap();
+    let installed = bundle::install(&app, &applications).unwrap();
+    assert_eq!(installed, applications.join("Atelier.app"));
+    assert!(installed.join("Contents/MacOS/atl").is_file(), "atl inside, beside the app");
+    assert!(!installed.join("Contents/old").exists(), "the older build replaced, not merged");
+    assert!(!applications.join("Atelier.app.part").exists(), "nothing left beside it");
+    ok("codesign", &["--verify", "--strict", installed.to_str().unwrap()]).expect("still signed");
+}

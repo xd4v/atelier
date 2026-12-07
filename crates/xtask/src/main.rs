@@ -1,5 +1,6 @@
 //! `cargo xtask bundle [--release]`: builds the app and `atl`, then makes
 //! `target/<profile>/Atelier.app` (`docs/plans/dev-bundle.md`).
+//! `cargo xtask install`: the release bundle, copied into /Applications.
 //! `cargo xtask check [--all]`: before a commit, formatting, clippy and the tests of what changed;
 //! `--all`, before a push, every test and a build (`xtask::check`).
 
@@ -10,7 +11,7 @@ use std::time::Instant;
 
 use xtask::{bundle, check};
 
-const USAGE: &str = "usage: cargo xtask bundle [--release] | cargo xtask check [--all]";
+const USAGE: &str = "usage: cargo xtask bundle [--release] | cargo xtask install | cargo xtask check [--all]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -19,6 +20,7 @@ fn main() -> ExitCode {
         ["bundle", "--release"] => true,
         ["check"] => return said(run_check(false)),
         ["check", "--all"] => return said(run_check(true)),
+        ["install"] => return said(install()),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::FAILURE;
@@ -55,6 +57,17 @@ fn make(release: bool) -> Result<PathBuf, String> {
     let bundled = out.join(format!("{}.app", bundle::NAME));
     bundle::make(&bundled, &[&app, &atl], &icon, &bundle::info_plist(env!("CARGO_PKG_VERSION")))?;
     Ok(bundled)
+}
+
+/// `cargo xtask install`: the release bundle, made and copied into /Applications, where macOS
+/// keeps apps; then what to do once.
+fn install() -> Result<(), String> {
+    let app = make(true)?;
+    let installed = bundle::install(&app, Path::new("/Applications"))?;
+    println!("installed {}", installed.display());
+    println!("quit Atelier if it runs, then open it from /Applications");
+    println!("once: Settings › Agents, reconnect, so agents call the atl inside it");
+    Ok(())
 }
 
 fn said(done: Result<(), String>) -> ExitCode {

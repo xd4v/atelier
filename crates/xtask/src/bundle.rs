@@ -2,7 +2,7 @@
 //! icon and `Info.plist`, signed ad hoc so macOS gives it what it gives an app (notifications).
 //! Not for anyone else's Mac: that is M6.1's signing and notarization.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Its identifier: development only. The release's comes with the domain (M6.3), in M6.1.
@@ -60,6 +60,26 @@ pub fn make(app: &Path, binaries: &[&Path], icon: &Path, plist: &str) -> Result<
         std::fs::remove_dir_all(app).map_err(|e| format!("{}: {e}", app.display()))?;
     }
     std::fs::rename(&part, app).map_err(|e| format!("{}: {e}", app.display()))
+}
+
+/// Copies the bundle `app` into `folder` (`/Applications`), keeping its signature (`ditto`): beside
+/// the one there, then swapped in, so a failure leaves the old one whole. Where it went.
+pub fn install(app: &Path, folder: &Path) -> Result<PathBuf, String> {
+    let name = app.file_name().ok_or_else(|| format!("{} is no bundle", app.display()))?;
+    let installed = folder.join(name);
+    let part = installed.with_extension("app.part");
+    let _ = std::fs::remove_dir_all(&part);
+    let copied = Command::new("ditto").arg(app).arg(&part).output().map_err(|e| format!("ditto: {e}"))?;
+    if !copied.status.success() {
+        let _ = std::fs::remove_dir_all(&part);
+        return Err(format!("ditto {}: {}", part.display(), String::from_utf8_lossy(&copied.stderr).trim()));
+    }
+    // The old one goes only once the new one is whole.
+    if installed.exists() {
+        std::fs::remove_dir_all(&installed).map_err(failed(&installed))?;
+    }
+    std::fs::rename(&part, &installed).map_err(failed(&installed))?;
+    Ok(installed)
 }
 
 /// An IO error, said with the path it was about.
