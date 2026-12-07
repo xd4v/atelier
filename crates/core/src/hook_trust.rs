@@ -109,6 +109,19 @@ pub fn trust(vault: &Path, hook: &Trusted) -> Result<(), StateFileError> {
     crate::fs::write_atomic(&path, format!("{}\n", trust.to_json()).as_bytes()).map_err(StateFileError::Io)
 }
 
+/// Board `from` renamed `to` in the vault at `vault`: the hooks trusted on it, trusted on it still.
+/// Written only if any were.
+pub fn rename_board(vault: &Path, from: &str, to: &str) -> Result<(), StateFileError> {
+    let mut trust = load(vault)?;
+    let before = trust.clone();
+    trust.rename_board(from, to);
+    if trust == before {
+        return Ok(());
+    }
+    let path = state::prepare(vault, Path::new(FILE)).map_err(StateFileError::Io)?;
+    crate::fs::write_atomic(&path, format!("{}\n", trust.to_json()).as_bytes()).map_err(StateFileError::Io)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

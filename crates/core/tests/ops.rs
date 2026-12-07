@@ -385,3 +385,14 @@ fn a_board_is_renamed_only_to_a_name_a_new_board_could_take() {
     assert!(ops::rename_board(&dir.0, &vault, "core", "core").unwrap().is_empty(), "the same name: nothing to do");
     assert!(dir.0.join("boards/core/undo-task-moves.md").is_file(), "refused: nothing moved");
 }
+
+#[test]
+fn a_board_name_is_read_kindly_from_what_was_typed() {
+    use atelier_core::ops::board_name_from;
+    assert_eq!(board_name_from("engine"), "engine");
+    assert_eq!(board_name_from("  Engine Room "), "engine-room");
+    assert_eq!(board_name_from("web_app 2"), "web-app-2");
+    assert_eq!(board_name_from("Q4 -- plans!"), "q4-plans", "one hyphen at a time, nothing else");
+    assert_eq!(board_name_from("caf\u{e9}"), "caf");
+    assert_eq!(board_name_from("!!"), "", "nothing a name can hold");
+}

@@ -218,6 +218,20 @@ pub fn write_board(ready: &ReadyBoard) -> Result<PathBuf, OpError> {
     Ok(path)
 }
 
+/// A board name from what was typed, read as kindly as can be: `Engine Room` is `engine-room`;
+/// lowercase, a space or an underscore a hyphen, what a name cannot hold left out.
+pub fn board_name_from(typed: &str) -> String {
+    let mut name = String::new();
+    for c in typed.trim().chars().map(|c| c.to_ascii_lowercase()) {
+        match c {
+            'a'..='z' | '0'..='9' => name.push(c),
+            ' ' | '_' | '-' if !name.is_empty() && !name.ends_with('-') => name.push('-'),
+            _ => {}
+        }
+    }
+    name.trim_end_matches('-').to_string()
+}
+
 /// Renames board `from` to `to`: its folder, with its tasks and `board.yml`. `to` is checked as a
 /// new board's name is. The changes it made, as the vault takes them: the old folder removed, each
 /// file written in the new, so a board moves on screen before the watcher says so.

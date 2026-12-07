@@ -45,6 +45,20 @@ impl History {
         Some(self.current())
     }
 
+    /// Board `from` renamed `to`: every place of it, behind and ahead and here, is of `to`.
+    pub fn rename_board(&mut self, from: &str, to: &str) {
+        for place in &mut self.places {
+            if let Location::Board(board)
+            | Location::BoardFile(board)
+            | Location::Done(board)
+            | Location::ReposFile(board) = place
+                && board == from
+            {
+                *board = to.to_string();
+            }
+        }
+    }
+
     /// Forward to the nearest later place that `exists`.
     pub fn forward(&mut self, exists: impl Fn(&Location) -> bool) -> Option<&Location> {
         self.at = (self.at + 1..self.places.len()).find(|&i| exists(&self.places[i]))?;
@@ -56,6 +70,19 @@ impl History {
 mod tests {
     use super::*;
     use crate::task::TaskId;
+
+    #[test]
+    fn a_board_renamed_is_renamed_wherever_it_has_been() {
+        let mut history = History::new(board("core"), None);
+        history.go(Location::Done("core".into()));
+        history.go(board("web"));
+        history.go(Location::BoardFile("core".into()));
+        history.rename_board("core", "engine");
+        assert_eq!(history.current(), &Location::BoardFile("engine".into()), "here");
+        assert_eq!(history.back(|_| true), Some(&board("web")), "another board's, as it was");
+        assert_eq!(history.back(|_| true), Some(&Location::Done("engine".into())));
+        assert_eq!(history.back(|_| true), Some(&board("engine")), "behind");
+    }
 
     fn board(name: &str) -> Location {
         Location::Board(name.into())
