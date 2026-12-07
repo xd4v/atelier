@@ -416,6 +416,9 @@ fn show(index: usize, path: &Path, window: &mut Window, cx: &mut App) {
         return;
     }
     let root = vaults.open[index].root.clone();
+    // Its root replaced, the keyboard would point at nothing drawn: kept for its return.
+    let leaving = vaults.shown().and_then(|open| open.workspace.as_ref()).map(|(_, workspace)| workspace.clone());
+    let keyboard = window.focused(cx);
     if let Some(settings) = vaults.settings.clone() {
         // As settings name it, so it is the vault they know, not a second one by another path.
         let remembered = path.to_path_buf();
@@ -429,8 +432,11 @@ fn show(index: usize, path: &Path, window: &mut Window, cx: &mut App) {
         })
         .detach();
     }
-    // Once what asked for it is done: the window's root is what draws it.
+    // Once what asked for it is done (a workspace, Go to's): the window's root is what draws it.
     window.defer(cx, move |window, cx| {
+        if let Some(leaving) = leaving {
+            leaving.update(cx, |workspace, _| workspace.hidden(keyboard));
+        }
         window.replace_root(cx, |window, cx| crate::window::board_window(&root, None, window, cx));
     });
 }

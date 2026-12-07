@@ -87,6 +87,8 @@ pub struct Workspace {
     /// Whether the window has shown it: one made behind it (a vault not shown, a task landing in
     /// it) shows its place, and asks what waited, the first time it is.
     ever_shown: bool,
+    /// Where the keyboard was when another vault was shown: given back when this one is again.
+    keyboard: Option<FocusHandle>,
     model: Entity<VaultModel>,
     board: Entity<BoardView>,
     spaces: HashMap<TaskId, Entity<SpaceView>>,
@@ -228,6 +230,7 @@ impl Workspace {
         ];
         let workspace = Workspace {
             ever_shown: false,
+            keyboard: None,
             model,
             board,
             spaces: HashMap::new(),
@@ -1005,12 +1008,21 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The window shows this vault: the first time, its place; and what waited to ask, asked.
+    /// The window shows this vault: the first time, its place; again, the keyboard where it was
+    /// (else on the workspace, so its keys still reach it); and what waited to ask, asked.
     pub fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.ever_shown, true) {
             self.show(window, cx);
+        } else {
+            let keyboard = self.keyboard.take().unwrap_or_else(|| self.focus.clone());
+            window.focus(&keyboard, cx);
         }
         self.ask_waiting(window, cx);
+    }
+
+    /// Another vault is shown in its place; `keyboard`, where the keyboard was, kept for its return.
+    pub fn hidden(&mut self, keyboard: Option<FocusHandle>) {
+        self.keyboard = keyboard;
     }
 
     /// Whether another vault is shown: what would ask here waits until this one is.

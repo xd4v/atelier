@@ -1731,6 +1731,8 @@ mod tests {
             first.read_with(cx, |w, _| w.space(&one).is_some())
         });
         assert!(started);
+        let typing_in = cx.update(|window, cx| window.focused(cx));
+        assert!(typing_in.is_some());
         cx.simulate_keystrokes("ctrl-cmd-2");
         redraw(cx);
         assert!(bounds(cx, "crumb-team").is_some(), "the second vault's board");
@@ -1761,9 +1763,24 @@ mod tests {
         assert!(bounds(cx, "crumb-alpha").is_some(), "back");
         let again = cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[0].workspace.clone().unwrap().1);
         assert_eq!(again.entity_id(), first.entity_id(), "the same workspace: nothing reloaded");
+        assert_eq!(cx.update(|window, cx| window.focused(cx)), typing_in, "the keyboard where it was");
         cx.simulate_keystrokes("ctrl-cmd-9");
         redraw(cx);
         assert!(bounds(cx, "crumb-alpha").is_some(), "no ninth vault: nothing moves");
+        // And the keys keep switching, every time (David, 7 December 2026: only once).
+        for (keys, board) in [("ctrl-cmd-2", "crumb-team"), ("ctrl-cmd-1", "crumb-alpha"), ("ctrl-cmd-2", "crumb-team")]
+        {
+            cx.simulate_keystrokes(keys);
+            redraw(cx);
+            assert!(bounds(cx, board).is_some(), "{keys}: {board}");
+        }
+        // Left with the keyboard on nothing, it comes back on the workspace, its keys working.
+        first.update(cx, |workspace, _| workspace.hidden(None));
+        for (keys, board) in [("ctrl-cmd-1", "crumb-alpha"), ("ctrl-cmd-2", "crumb-team")] {
+            cx.simulate_keystrokes(keys);
+            redraw(cx);
+            assert!(bounds(cx, board).is_some(), "{keys}: {board}, from nothing focused");
+        }
     }
 
     #[gpui::test]
