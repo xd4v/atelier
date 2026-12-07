@@ -12,12 +12,18 @@ pub const FILES: [(&str, &str); 3] = [
     ("zsh/.zshenv", include_str!("../shell/zsh/.zshenv")),
 ];
 
+/// The variable a pane's shell is handed a line in, to run once at its first prompt, after your
+/// startup files (a new task's setup, `atl setup`): the integration's scripts run it.
+pub const FIRST_PROMPT: &str = "ATELIER_FIRST_PROMPT";
+
 /// How to start a shell: a line for `zsh -fc` (which can set the shell's `argv[0]`, `-zsh` making a
 /// login shell, as Terminal does), and what to add to its environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
     pub exec: String,
     pub env: HashMap<String, String>,
+    /// Whether the shell reads Atelier's integration script: then it runs `FIRST_PROMPT`.
+    pub integrated: bool,
 }
 
 /// How to start `shell` (a path) with the integration in `folder`, or without when `folder` is
@@ -30,7 +36,7 @@ pub fn plan(
     env: impl Fn(&str) -> Option<String>,
 ) -> Launch {
     let name = shell.rsplit('/').next().unwrap_or(shell);
-    let plain = Launch { exec: format!("exec -a -{name} {}", quote(shell)), env: HashMap::new() };
+    let plain = Launch { exec: format!("exec -a -{name} {}", quote(shell)), env: HashMap::new(), integrated: false };
     let Some(folder) = folder.filter(|_| env("ATELIER_SHELL_INTEGRATION").as_deref() != Some("0")) else {
         return plain;
     };
@@ -46,17 +52,18 @@ pub fn plan(
     match (name, bash_major) {
         ("zsh", _) => {
             keep("ZDOTDIR", "ATELIER_ZSH_ZDOTDIR", path("zsh"));
-            Launch { exec: plain.exec, env: vars }
+            Launch { exec: plain.exec, env: vars, integrated: true }
         }
         ("bash", Some(major)) if major >= 4 => {
             keep("ENV", "ATELIER_BASH_ENV", path("atelier.bash"));
             vars.insert("ATELIER_BASH_POSIX".into(), "1".into());
-            Launch { exec: format!("{} --posix", plain.exec), env: vars }
+            Launch { exec: format!("{} --posix", plain.exec), env: vars, integrated: true }
         }
         // Bash 3.2 reads `ENV` only when it is not a login shell (tested), so it is not one.
         ("bash", Some(_)) => Launch {
             exec: format!("exec -a bash {} --rcfile {}", quote(shell), quote(&path("atelier.bash"))),
             env: vars,
+            integrated: true,
         },
         _ => plain,
     }
@@ -109,6 +116,20 @@ pub fn before(program: &(String, Vec<String>), line: &str) -> (String, Vec<Strin
     ("/bin/sh".to_string(), vec!["-c".to_string(), format!("{line}; exec {}", started.join(" "))])
 }
 
+/// A program and its arguments, as a pane starts it.
+pub type Program = (String, Vec<String>);
+
+/// How a pane starts `program`, its shell, with `line` run first: handed to its first prompt
+/// (`FIRST_PROMPT`) when the shell is `integrated`, after your startup files, as if typed there;
+/// else ahead of the shell's start (`before`), which knows only your login files. The program,
+/// and what to add to its environment.
+pub fn first(program: &Program, integrated: bool, line: &str) -> (Program, Option<(String, String)>) {
+    match integrated {
+        true => (program.clone(), Some((FIRST_PROMPT.to_string(), line.to_string()))),
+        false => (before(program, line), None),
+    }
+}
+
 /// `launch` started the way macOS terminals start a shell: through `login`, so it is a tty session
 /// (and says "Last login"); `-q` when your home has a `.hushlogin`.
 pub fn login_command(launch: &Launch, user: &str, hushlogin: bool) -> (String, Vec<String>) {
@@ -135,6 +156,15 @@ mod tests {
             before(&plain, "atl setup"),
             ("/bin/sh".to_string(), vec!["-c".into(), "atl setup; exec '/bin/sh'".into()])
         );
+    }
+
+    #[test]
+    fn an_integrated_shell_runs_the_line_at_its_first_prompt_else_before_it() {
+        let login = login_command(&plan("/bin/zsh", None, Some(Path::new(DIR)), |_| None), "me", false);
+        let (program, var) = first(&login, true, "'/A/atl' setup");
+        assert_eq!(program, login, "your shell starts as always");
+        assert_eq!(var, Some((FIRST_PROMPT.to_string(), "'/A/atl' setup".to_string())), "after your .zshrc");
+        assert_eq!(first(&login, false, "atl setup"), (before(&login, "atl setup"), None));
     }
 
     #[test]
@@ -166,6 +196,7 @@ mod tests {
         let launch = plan("/bin/zsh", None, folder, env(&[]));
         assert_eq!(launch.exec, "exec -a -zsh '/bin/zsh'");
         assert_eq!(launch.env, vars(&[("ZDOTDIR", &format!("{DIR}/zsh"))]));
+        assert!(launch.integrated);
         let theirs = plan("/bin/zsh", None, folder, env(&[("ZDOTDIR", "/Users/me/.config/zsh")]));
         assert_eq!(theirs.env["ATELIER_ZSH_ZDOTDIR"], "/Users/me/.config/zsh");
     }
@@ -175,6 +206,7 @@ mod tests {
         let launch =
             plan("/opt/homebrew/bin/bash", Some(5), Some(Path::new(DIR)), env(&[("ENV", "/Users/me/.shinit")]));
         assert_eq!(launch.exec, "exec -a -bash '/opt/homebrew/bin/bash' --posix");
+        assert!(launch.integrated);
         assert_eq!(
             launch.env,
             vars(&[
@@ -190,6 +222,7 @@ mod tests {
         let launch = plan("/bin/bash", Some(3), Some(Path::new(DIR)), env(&[]));
         assert_eq!(launch.exec, format!("exec -a bash '/bin/bash' --rcfile '{DIR}/atelier.bash'"));
         assert!(launch.env.is_empty());
+        assert!(launch.integrated);
     }
 
     #[test]
@@ -197,6 +230,7 @@ mod tests {
         let plain = |shell: &str| Launch {
             exec: format!("exec -a -{} '{shell}'", shell.rsplit('/').next().unwrap()),
             env: HashMap::new(),
+            integrated: false,
         };
         let folder = Some(Path::new(DIR));
         assert_eq!(plan("/opt/homebrew/bin/fish", None, folder, env(&[])), plain("/opt/homebrew/bin/fish"));
@@ -218,7 +252,7 @@ mod tests {
 
     #[test]
     fn login_starts_the_line_without_touching_the_environment_or_folder() {
-        let launch = Launch { exec: "exec -a -zsh '/bin/zsh'".into(), env: HashMap::new() };
+        let launch = Launch { exec: "exec -a -zsh '/bin/zsh'".into(), env: HashMap::new(), integrated: false };
         let (program, args) = login_command(&launch, "me", false);
         assert_eq!(program, "/usr/bin/login");
         assert_eq!(args, ["-flp", "me", "/bin/zsh", "-fc", "exec -a -zsh '/bin/zsh'"]);

@@ -13,6 +13,9 @@ use gpui::Global;
 pub struct ShellStart {
     pub program: (String, Vec<String>),
     pub env: HashMap<String, String>,
+    /// Whether the shell reads Atelier's integration: then a first line waits for its first
+    /// prompt, after your startup files (`integration::first`).
+    pub integrated: bool,
 }
 
 impl Global for ShellStart {}
@@ -68,7 +71,8 @@ pub fn prepare() -> (Option<ShellStart>, Option<String>) {
     if let Some(bin) = atl().parent().filter(|bin| !bin.as_os_str().is_empty()) {
         env.insert("PATH".into(), integration::path_with(bin, var("PATH").as_deref()));
     }
-    (Some(ShellStart { program, env }), note.or_else(|| version_note(&shell, bash_major)))
+    let integrated = launch.integrated;
+    (Some(ShellStart { program, env, integrated }), note.or_else(|| version_note(&shell, bash_major)))
 }
 
 /// Why the integration is off for a shell that was asked its version and did not answer.

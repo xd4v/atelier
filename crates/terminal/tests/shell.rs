@@ -50,9 +50,15 @@ impl Drop for Home {
 
 /// `shell` started as a pane starts it (without `login`, which would reset the home).
 fn start(shell: &str, home: &Home) -> Session {
+    start_with(shell, home, &[])
+}
+
+/// As `start`, `extra` added to its environment.
+fn start_with(shell: &str, home: &Home, extra: &[(&str, &str)]) -> Session {
     let major = integration::bash_major(shell);
     let launch = integration::plan(shell, major, Some(&home.integration()), |_| None);
     let mut env: HashMap<String, String> = launch.env;
+    env.extend(extra.iter().map(|(key, value)| (key.to_string(), value.to_string())));
     env.insert("HOME".into(), home.0.to_string_lossy().into_owned());
     // The test's own history and prompt settings stay out of the shell under test.
     env.insert("HISTFILE".into(), home.0.join(".history").to_string_lossy().into_owned());
@@ -167,6 +173,41 @@ fn zsh_reports_its_commands() {
     // In vi mode the key starts like Escape; zsh still reads it whole.
     run(&session, "bindkey -v");
     clears_to_the_prompt(&session);
+}
+
+/// A line given to the shell's first prompt runs once, after the user's startup files: what it
+/// sees is what they set, and it is gone from the environment by then (a subshell never runs it).
+fn runs_a_line_after_the_startup_files(shell: &str, rc: (&str, &str)) {
+    let home = Home::new(&[rc]);
+    let line = "echo \"first:$ATELIER_TEST_RC:${ATELIER_FIRST_PROMPT-gone}\"";
+    let session = start_with(shell, &home, &[(integration::FIRST_PROMPT, line)]);
+    shows(&session, "first:yes:gone").unwrap_or_else(|screen| panic!("{shell}: {screen}"));
+    let again = run(&session, "echo \"again:${ATELIER_FIRST_PROMPT-gone}\"");
+    assert_eq!(again.exit, Some(0));
+    shows(&session, "again:gone").unwrap_or_else(|screen| panic!("{shell}: {screen}"));
+    let text = session.reader().lines().join("\n");
+    assert_eq!(text.matches("first:yes").count(), 1, "{shell}: once\n{text}");
+}
+
+#[test]
+fn zsh_runs_a_line_after_zshrc() {
+    runs_a_line_after_the_startup_files("/bin/zsh", (".zshrc", "export ATELIER_TEST_RC=yes\nPS1='$ '\n"));
+}
+
+#[test]
+fn bash_3_runs_a_line_after_its_profile() {
+    runs_a_line_after_the_startup_files("/bin/bash", (".bash_profile", "export ATELIER_TEST_RC=yes\nPS1='$ '\n"));
+}
+
+#[test]
+fn bash_5_runs_a_line_after_its_profile() {
+    let bash = "/opt/homebrew/bin/bash";
+    if !Path::new(bash).exists() {
+        assert!(env::var_os("CI").is_none(), "CI must have {bash}");
+        eprintln!("skipped: no {bash} (brew install bash)");
+        return;
+    }
+    runs_a_line_after_the_startup_files(bash, (".bash_profile", "export ATELIER_TEST_RC=yes\nPS1='$ '\n"));
 }
 
 #[test]

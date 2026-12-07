@@ -256,6 +256,9 @@ impl TerminalView {
     ) -> TerminalView {
         let title = header_title(program.as_ref().map(|(name, _)| name.as_str()));
         // Your shell starts with the integration when the app prepared it (`shell::prepare`).
+        // Whether it is your shell, reading Atelier's integration: a first line then waits for its
+        // first prompt, after your startup files.
+        let integrated = program.is_none() && cx.try_global::<ShellStart>().is_some_and(|start| start.integrated);
         let (program, mut env) = match (program, cx.try_global::<ShellStart>()) {
             (None, Some(start)) => (Some(start.program.clone()), start.env.clone()),
             // Tests never start your login shell: its startup files are yours, and slow to read.
@@ -264,7 +267,11 @@ impl TerminalView {
             (program, _) => (program, HashMap::new()),
         };
         let program = match (program, first) {
-            (Some(program), Some(line)) => Some(atelier_terminal::integration::before(&program, &line)),
+            (Some(program), Some(line)) => {
+                let (program, handed) = atelier_terminal::integration::first(&program, integrated, &line);
+                env.extend(handed);
+                Some(program)
+            }
             (program, _) => program,
         };
         // The task's own (`TASK_ID`, `TASK_DIR`, ...), for every program in its panes.
@@ -2060,11 +2067,29 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_integrated_shell_is_handed_the_first_line_to_run_after_its_startup_files(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        // A shell that reads the integration: here one that says what it was handed.
+        let program = (
+            "/bin/sh".to_string(),
+            vec!["-c".to_string(), "echo \"handed $ATELIER_FIRST_PROMPT\"; sleep 5".to_string()],
+        );
+        cx.update(|cx| cx.set_global(ShellStart { program, env: HashMap::new(), integrated: true }));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            TerminalView::restored(None, None, HashMap::new(), Vec::new(), Some("atl setup".into()), window, cx)
+        });
+        let handed = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| view.screen_text().contains("handed atl setup"))
+        };
+        assert!(wait_for(&view, cx, handed), "{}", view.read_with(cx, |view, _| view.screen_text()));
+    }
+
+    #[gpui::test]
     fn your_shell_starts_the_way_the_app_prepared_it(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let program = ("/bin/sh".to_string(), vec!["-c".to_string(), "echo \"started $HOW\"; sleep 5".to_string()]);
         let env = [("HOW".to_string(), "prepared".to_string())].into();
-        cx.update(|cx| cx.set_global(ShellStart { program, env }));
+        cx.update(|cx| cx.set_global(ShellStart { program, env, integrated: false }));
         let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(None, None, HashMap::new(), window, cx));
         let started = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
             view.read_with(cx, |view, _| view.screen_text().contains("started prepared"))

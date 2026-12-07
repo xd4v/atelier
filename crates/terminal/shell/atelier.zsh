@@ -3,7 +3,8 @@
 #
 # The hooks go in on the first prompt, after your .zshrc: precmd first, to read the status of
 # what ran before anything changes it, preexec last. The prompt mark says `atelier`: this shell
-# has the clear key bound.
+# has the clear key bound. A line Atelier hands over in ATELIER_FIRST_PROMPT (a new task's setup)
+# runs then, once, as if typed after your .zshrc: your PATH, your functions.
 
 # Sets _atelier_url to $1 percent-encoded, byte by byte.
 _atelier_urlencode() {
@@ -49,6 +50,12 @@ _atelier_first_prompt() {
     done
     precmd_functions=(_atelier_precmd ${precmd_functions:#(_atelier_first_prompt|_atelier_precmd)})
     preexec_functions=(${preexec_functions:#_atelier_preexec} _atelier_preexec)
+    if [[ -n ${ATELIER_FIRST_PROMPT-} ]]; then
+        # Gone from the environment first: a shell started from it never runs it again.
+        builtin local first=$ATELIER_FIRST_PROMPT
+        builtin unset ATELIER_FIRST_PROMPT
+        builtin eval "$first"
+    fi
     _atelier_precmd
     return ret
 }

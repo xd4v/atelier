@@ -43,8 +43,12 @@ github.com/me/b:
 ## When it runs, and how it looks
 
 - **When opening a task makes copies** (`Folder.added`): the first time it opens, or when a repo
-  was added to its `repos:`. Its first shell pane (never an agent's) runs `atl setup` in the same
-  login session before your shell takes over (`integration::before`). Reopening runs nothing.
+  was added to its `repos:`. Its first shell pane (never an agent's) runs `atl setup` at your
+  shell's first prompt, after your `.zshrc` or `.bashrc` (David, 7 December 2026: a Homebrew PATH
+  set in `.zshrc` left `direnv` unfound when it ran before the shell): the integration's scripts
+  run the line handed in `ATELIER_FIRST_PROMPT` once (`integration::first`). A shell without the
+  integration runs it before it starts (`integration::before`), with your login files only.
+  Reopening runs nothing.
 - **`atl setup`** runs it again, by hand or by an agent: after editing `repos.yml`, or for a task
   made before.
 - Each command is shown as if you had typed it, its output as it comes (colours, progress bars,

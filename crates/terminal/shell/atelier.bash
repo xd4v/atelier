@@ -133,3 +133,13 @@ if [[ ${ATELIER_SHELL_INTEGRATION-1} != 0 && -z ${_atelier_hooked-} ]]; then
         builtin unset _atelier_trap
     fi
 fi
+
+# A line Atelier hands over in ATELIER_FIRST_PROMPT (a new task's setup) runs once, now, after your
+# startup files: as if typed at the first prompt, with your PATH and functions. Gone from the
+# environment first, so a shell started from it never runs it again.
+if [ -n "${ATELIER_FIRST_PROMPT-}" ]; then
+    _atelier_first=$ATELIER_FIRST_PROMPT
+    builtin unset ATELIER_FIRST_PROMPT
+    builtin eval "$_atelier_first"
+    builtin unset _atelier_first
+fi
