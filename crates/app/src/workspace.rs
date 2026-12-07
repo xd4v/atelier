@@ -1600,8 +1600,8 @@ impl Workspace {
         .detach();
     }
 
-    /// Edit repos.yml, from the command palette: the vault's `repos.yml` in the window, in
-    /// Atelier's own editor, the board shown behind it; made first (off the UI thread) when it is
+    /// Edit repos.yml, from the command palette: the vault's `repos.yml` in Atelier's own editor,
+    /// as a tab in the pane you are in when in a space, else in the window, the board behind it; made first (off the UI thread) when it is
     /// not there, saying how a setup is written. One that cannot be made is said.
     fn edit_repos_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(board) = self.board.read(cx).board().map(String::from) else { return };
@@ -1609,11 +1609,16 @@ impl Workspace {
         let making = cx.background_executor().spawn(async move { atelier_core::repos_file::file_to_edit(&root) });
         cx.spawn_in(window, async move |this, cx| {
             let made = making.await;
-            let _ = this.update_in(cx, |workspace, window, cx| match made {
-                Ok(_) => workspace.go(Location::ReposFile(board), window, cx),
-                Err(why) => {
-                    workspace.note = Some(Note::Done { said: "repos.yml not opened".into(), failed: Some(why) });
-                    cx.notify();
+            let _ = this.update_in(cx, |workspace, window, cx| {
+                let space = workspace.current().task().and_then(|task| workspace.space(task).cloned());
+                match (made, space) {
+                    // In a space: a tab in the pane you are in, beside your work (David).
+                    (Ok(path), Some(space)) => space.update(cx, |space, cx| space.open_file_tab(path, window, cx)),
+                    (Ok(_), None) => workspace.go(Location::ReposFile(board), window, cx),
+                    (Err(why), _) => {
+                        workspace.note = Some(Note::Done { said: "repos.yml not opened".into(), failed: Some(why) });
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -3948,6 +3953,23 @@ mod tests {
         cx.simulate_keystrokes("cmd-w");
         settle(cx);
         assert_eq!(here(&workspace, cx), Location::Board("b".into()), "⌘W: back to the board");
+    }
+
+    #[gpui::test]
+    fn edit_repos_yml_in_a_space_opens_it_as_a_tab_in_the_pane_you_are_in(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let space = until_started(&workspace, cx, "drag-cards");
+        cx.dispatch_action(EditReposFile);
+        let file = vault.0.join("repos.yml");
+        let opened = (0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            space.read_with(cx, |space, cx| space.has_file_open(&file, cx))
+        });
+        assert!(opened, "a tab in its pane");
+        assert_eq!(here(&workspace, cx), Location::Space(task("drag-cards")), "the space stays");
+        assert!(file.exists(), "made, saying how a setup is written");
     }
 
     #[gpui::test]

@@ -690,7 +690,13 @@ impl SpaceView {
 
     /// Opens a file in a tab at the end of the focused pane's strip (⌘O), or goes to it if it is
     /// open.
-    fn open_file_tab(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether `path` is open in one of its tabs.
+    #[cfg(test)]
+    pub fn has_file_open(&self, path: &Path, cx: &App) -> bool {
+        self.open_already(path, cx).is_some()
+    }
+
+    pub fn open_file_tab(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         match self.open_already(&path, cx) {
             Some((tab, _)) => {
                 self.layout.focus(tab);
