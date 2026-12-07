@@ -333,8 +333,8 @@ mod tests {
         assert_eq!((drag.state, drag.meta.as_str()), (RowState::Working, "drag-cards"));
         assert_eq!(drag.doing, doing("2 agents, 1 needs you", "12m"), "its agents, and since when: no age");
         let layout = row("pane-layout");
-        assert_eq!((layout.state, layout.meta.as_str()), (RowState::Done, "pane-layout"));
-        assert_eq!(layout.doing, doing("done", "6m"), "a turn over lights no dot: said in its words until seen");
+        assert_eq!((layout.state, layout.meta.as_str()), (RowState::Waiting, "pane-layout"));
+        assert_eq!(layout.doing, doing("done", "6m"), "a turn over is blue until seen, and says so");
         let quiet = row("quiet");
         assert_eq!(
             (quiet.state, quiet.meta.as_str(), quiet.doing.clone()),

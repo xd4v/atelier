@@ -263,6 +263,18 @@ mod tests {
     }
 
     #[test]
+    fn a_task_whose_agent_stopped_is_blue_in_go_to_until_you_look() {
+        let mut agents = Agents::default();
+        agents.report(&id("rotate-secrets"), PaneId(0), Report::Done, SystemTime::now());
+        let dot = |agents: &Agents| {
+            sections(&vault(), agents, &|_, _| false, &[], &[id("rotate-secrets")], "")[0].rows[0].dot
+        };
+        assert_eq!(dot(&agents), Some(RowState::Waiting), "done, not seen: waiting on you");
+        agents.look(&id("rotate-secrets"), &[PaneId(0)]);
+        assert_eq!(dot(&agents), Some(RowState::Idle), "seen");
+    }
+
+    #[test]
     fn typing_finds_tasks_by_title_or_id_and_boards_best_first() {
         let agents = Agents::default();
         let found = sections(&vault(), &agents, &|_, _| false, &[], &[], "pane");

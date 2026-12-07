@@ -116,8 +116,7 @@ pub fn banners(vault: &Vault, agents: &Agents, card: impl Fn(&TaskId) -> Option<
 /// over and not yet seen (David, 6 December 2026: "whenever there's something done or needs an
 /// eye, I want to know").
 pub fn badge(agents: &Agents) -> usize {
-    let finished = agents.each().filter(|(_, _, agent)| agent.report == Report::Done && !agent.seen).count();
-    agents.counts().1 + finished
+    agents.counts().1
 }
 
 /// A change to the banners shown.
@@ -304,7 +303,7 @@ mod tests {
     #[test]
     fn the_badge_counts_what_is_stuck_on_you_and_what_finished_unseen() {
         let agents = agents();
-        let stuck = agents.counts().1;
+        let stuck = agents.each().filter(|(_, _, agent)| agent.report == Report::NeedsYou).count();
         let finished = agents.each().filter(|(_, _, agent)| agent.report == Report::Done && !agent.seen).count();
         assert!(stuck > 0 && finished > 0, "the fixture has both");
         assert_eq!(badge(&agents), stuck + finished);
