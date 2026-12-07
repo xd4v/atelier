@@ -513,6 +513,8 @@ pub mod layout {
     pub const VAULT_MENU_BELOW: f32 = 2.0;
     /// A vault's own menu (right-click its row).
     pub const VAULT_ROW_MENU_WIDTH: f32 = 240.0;
+    /// A board's menu (`docs/plans/board-menu.md`), as wide as a vault's.
+    pub const BOARD_MENU_WIDTH: f32 = VAULT_ROW_MENU_WIDTH;
     /// A vault's row: the gap between its name and what is at its right; between its dots, its
     /// key and its check.
     pub const VAULT_ROW_GAP: f32 = 12.0;

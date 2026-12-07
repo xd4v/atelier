@@ -319,6 +319,13 @@ impl VaultModel {
         }
     }
 
+    /// Files Atelier just changed itself (a board renamed): on screen at once, before the watcher
+    /// says so. `changes` are relative to the vault.
+    pub fn changed(&mut self, changes: Vec<atelier_core::vault::Change>, cx: &mut Context<Self>) {
+        let changes = changes.into_iter().map(Read::now).collect();
+        self.apply(Update::Files { changes, unreadable: Vec::new() }, cx);
+    }
+
     /// A task's file Atelier just sent to the Trash: off the board, and said gone, at once.
     /// `path` is relative to the vault.
     pub fn removed(&mut self, path: PathBuf, cx: &mut Context<Self>) {

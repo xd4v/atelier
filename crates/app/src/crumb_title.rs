@@ -1,8 +1,10 @@
-//! A task's title in the title bar's breadcrumb, renamed where it is said: a click makes it a
-//! field, Return or clicking away keeps what is typed, Escape leaves it as it was, as for a tab, a
-//! column or a vault. Nothing says it can be: you click a title to rename it.
+//! What the title bar's breadcrumb names, renamed where it is said: a task's title in its space, a
+//! board's name on the board (`docs/plans/board-menu.md`). A click makes it a field, Return or
+//! clicking away keeps what is typed, Escape leaves it as it was, as for a tab, a column or a vault.
+//! Nothing says it can be: you click a name to rename it.
 
 use atelier_core::task::{TaskId, retitled};
+use atelier_core::windows::Location;
 use gpui::prelude::*;
 use gpui::{
     Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, SharedString, Subscription, Window, div, px,
@@ -12,7 +14,7 @@ use gpui_base::input::{Input, InputEvent, InputState};
 use crate::theme::layout;
 use crate::workspace::Workspace;
 
-pub struct TaskTitle {
+pub struct CrumbTitle {
     workspace: Entity<Workspace>,
     renaming: Option<Renaming>,
     /// Where it was pressed, until let go: a move past the slop drags the window, a release
@@ -20,33 +22,55 @@ pub struct TaskTitle {
     pressed: Option<Point<Pixels>>,
 }
 
+/// What a breadcrumb title renames.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Named {
+    Task(TaskId),
+    Board(String),
+}
+
 /// A title being typed: whose, its field, and what had the keyboard before.
 struct Renaming {
-    task: TaskId,
+    named: Named,
     shown: String,
     field: Entity<InputState>,
     was: Option<FocusHandle>,
     _kept: Subscription,
 }
 
-impl TaskTitle {
-    pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> TaskTitle {
+/// A board's name in the title bar, right-clicked: its menu, at the pointer.
+pub struct BoardMenuAsked(pub String, pub Point<Pixels>);
+
+impl gpui::EventEmitter<BoardMenuAsked> for CrumbTitle {}
+
+impl CrumbTitle {
+    pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> CrumbTitle {
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
-        TaskTitle { workspace, renaming: None, pressed: None }
+        CrumbTitle { workspace, renaming: None, pressed: None }
     }
 
-    /// The task shown and its title as said: the title written, else its id.
-    fn shown(&self, cx: &gpui::App) -> Option<(TaskId, String)> {
-        let task = self.workspace.read(cx).current().task()?.clone();
-        let vault = self.workspace.read(cx).model().read(cx).vault();
+    /// What is shown and its name as said: in a space its task, its title written, else its id; on
+    /// a board, the board.
+    fn shown(&self, cx: &gpui::App) -> Option<(Named, String)> {
+        let workspace = self.workspace.read(cx);
+        if let Location::Board(board) = workspace.current() {
+            return Some((Named::Board(board.clone()), board.clone()));
+        }
+        let task = workspace.current().task()?.clone();
+        let vault = workspace.model().read(cx).vault();
         let title = vault.find(&task).ok().and_then(|(_, summary)| summary.title.clone());
         let title = title.unwrap_or_else(|| task.to_string());
-        Some((task, title))
+        Some((Named::Task(task), title))
+    }
+
+    /// Makes what is shown a field to rename it (a board's menu, Rename…).
+    pub fn start_renaming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.rename(window, cx);
     }
 
     /// The title becomes its field, all of it selected so typing replaces it.
     fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((task, shown)) = self.shown(cx) else { return };
+        let Some((named, shown)) = self.shown(cx) else { return };
         let field = cx.new(|cx| {
             let mut input = crate::form::input(InputState::new(window, cx));
             input.set_value(shown.clone(), window, cx);
@@ -60,7 +84,7 @@ impl TaskTitle {
         });
         let was = window.focused(cx);
         window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
-        self.renaming = Some(Renaming { task, shown, field, was, _kept: kept });
+        self.renaming = Some(Renaming { named, shown, field, was, _kept: kept });
         cx.notify();
     }
 
@@ -68,9 +92,20 @@ impl TaskTitle {
     /// was.
     fn finish(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(renaming) = self.renaming.take() else { return };
-        if keep && let Some(title) = retitled(&renaming.shown, &renaming.field.read(cx).value()) {
-            let model = self.workspace.read(cx).model().clone();
-            model.update(cx, |model, cx| model.retitle(&renaming.task, &title, cx));
+        if keep && let Some(typed) = retitled(&renaming.shown, &renaming.field.read(cx).value()) {
+            match renaming.named {
+                Named::Task(task) => {
+                    let model = self.workspace.read(cx).model().clone();
+                    model.update(cx, |model, cx| model.retitle(&task, &typed, cx));
+                }
+                // Read kindly as a board's name: `Engine Room` is `engine-room`.
+                Named::Board(board) => {
+                    let name = atelier_core::ops::board_name_from(&typed);
+                    if !name.is_empty() {
+                        self.workspace.update(cx, |w, cx| w.rename_board(board, name, window, cx));
+                    }
+                }
+            }
         }
         if let Some(was) = renaming.was {
             window.focus(&was, cx);
@@ -79,10 +114,10 @@ impl TaskTitle {
     }
 }
 
-impl Render for TaskTitle {
+impl Render for CrumbTitle {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some((task, title)) = self.shown(cx) else { return div().into_any_element() };
-        if let Some(renaming) = self.renaming.as_ref().filter(|renaming| renaming.task == task) {
+        let Some((named, title)) = self.shown(cx) else { return div().into_any_element() };
+        if let Some(renaming) = self.renaming.as_ref().filter(|renaming| renaming.named == named) {
             // Escape is the field's, before the space's keys see it.
             return div()
                 .debug_selector(|| "crumb-title-field".into())
@@ -97,9 +132,26 @@ impl Render for TaskTitle {
                 .child(Input::new(&renaming.field))
                 .into_any_element();
         }
-        let selector = format!("crumb-title-{task}");
+        let selector = match &named {
+            Named::Task(task) => format!("crumb-title-{task}"),
+            Named::Board(board) => format!("crumb-{board}"),
+        };
+        let board = match &named {
+            Named::Board(board) => Some(board.clone()),
+            Named::Task(_) => None,
+        };
         div()
             .id("crumb-title")
+            // A board's name: its menu (a task's title has none).
+            .when_some(board, |crumb, board| {
+                crumb.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |_, event: &gpui::MouseDownEvent, _, cx| {
+                        cx.emit(BoardMenuAsked(board.clone(), event.position));
+                        cx.stop_propagation();
+                    }),
+                )
+            })
             .debug_selector(move || selector)
             // Kept from the title bar, which would drag the window at once.
             .on_mouse_down(

@@ -1487,6 +1487,182 @@ impl Workspace {
         .detach();
     }
 
+    /// Renames board `from` to `to` (`docs/plans/board-menu.md`): its folder, its tasks' copies, the
+    /// hooks trusted on it, off the UI thread; then on screen at once, you with it, its open spaces
+    /// told. Said in the status bar; one that could not be, why, nothing changed.
+    pub fn rename_board(&mut self, from: String, to: String, window: &mut Window, cx: &mut Context<Self>) {
+        if from == to {
+            return;
+        }
+        let (root, work) = (self.model.read(cx).root().to_path_buf(), self.machine.work.clone());
+        let vault = self.model.read(cx).vault().clone();
+        let renaming = cx.background_executor().spawn({
+            let (from, to) = (from.clone(), to.clone());
+            async move {
+                let changes = ops::rename_board(&root, &vault, &from, &to).map_err(|e| e.to_string())?;
+                // The board renamed, what is left to follow it: said, never undone.
+                let copies = atelier_core::task_folder::move_board(&work, &from, &to)
+                    .err()
+                    .map(|why| format!("its tasks' folders stayed: {why}"));
+                let trust = atelier_core::hook_trust::rename_board(&root, &from, &to)
+                    .err()
+                    .map(|why| format!("the hooks you trusted on it are asked about again: {why}"));
+                Ok::<_, String>((changes, copies.or(trust)))
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let renamed = renaming.await;
+            let _ = this.update_in(cx, |workspace, window, cx| {
+                let said = format!("board {from} renamed {to}");
+                workspace.note = Some(match renamed {
+                    Err(why) => Note::Done { said: format!("board {from} not renamed"), failed: Some(why) },
+                    Ok((changes, failed)) => {
+                        workspace.model.update(cx, |model, cx| model.changed(changes, cx));
+                        workspace.history.rename_board(&from, &to);
+                        // Its open spaces: what their programs are told of where the task is.
+                        let root = workspace.model.read(cx).root().to_path_buf();
+                        let ids: Vec<TaskId> = workspace
+                            .model
+                            .read(cx)
+                            .vault()
+                            .board(&to)
+                            .map(|board| board.tasks().map(|task| task.id.clone()).collect())
+                            .unwrap_or_default();
+                        for id in ids {
+                            if let Some(space) = workspace.spaces.get(&id).cloned() {
+                                let work = workspace.machine.work.clone();
+                                space.update(cx, |space, _| space.set_board(&root, &work, &to));
+                            }
+                        }
+                        workspace.show(window, cx);
+                        workspace.save_location(cx);
+                        Note::Done { said, failed }
+                    }
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Deletes board `board` (`docs/plans/board-menu.md`): everything goes, asked first.
+    pub fn delete_board(&mut self, board: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(found) = self.model.read(cx).vault().board(board) else { return };
+        let tasks: Vec<TaskId> = found.tasks().map(|task| task.id.clone()).collect();
+        let (root, work, name) =
+            (self.model.read(cx).root().to_path_buf(), self.machine.work.clone(), board.to_string());
+        let planning = cx.background_executor().spawn(async move { delete::board_plan(&root, &work, &name, &tasks) });
+        cx.spawn_in(window, async move |this, cx| {
+            let plan = planning.await;
+            let _ = this.update_in(cx, |workspace, window, cx| match plan.tasks.is_empty() {
+                // Nothing on it to lose, and in the Trash anyway: no need to ask.
+                true => workspace.trash_board(plan, window, cx),
+                false => workspace.ask_to_delete_board(plan, window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The dialog for a board with tasks: what goes with it, the agents it stops.
+    fn ask_to_delete_board(&mut self, plan: delete::BoardPlan, window: &mut Window, cx: &mut Context<Self>) {
+        if self.delete_sheet.is_some() {
+            return;
+        }
+        let agents = self.model.read(cx).agents().read(cx).agents();
+        let harnesses: Vec<Option<&str>> = plan.tasks.iter().flat_map(|(task, _)| agents.in_task(task)).collect();
+        let working = plan.tasks.iter().any(|(task, _)| agents.of_task(task).working > 0);
+        let named = delete::agents_named(&harnesses).map(|named| (named, working));
+        let sheet = cx.new(|cx| DeleteSheet::for_board(named, &plan, cx));
+        let subscription = cx.subscribe_in(&sheet, window, move |workspace, _, choice: &DeleteChoice, window, cx| {
+            workspace.delete_sheet = None;
+            workspace.show(window, cx);
+            if *choice == DeleteChoice::Delete {
+                workspace.trash_board(plan.clone(), window, cx);
+            }
+            cx.notify();
+        });
+        window.focus(&sheet.focus_handle(cx), cx);
+        self.delete_sheet = Some((sheet, subscription));
+        cx.notify();
+    }
+
+    /// Sends a board to the Trash as planned: its folder first, off the UI thread; once it is
+    /// there, its tasks leave and their spaces go, ending their programs, and you go to another
+    /// board; then each task's state, folder and branch follow. A refusal leaves everything as it
+    /// was, and says why.
+    fn trash_board(&mut self, plan: delete::BoardPlan, window: &mut Window, cx: &mut Context<Self>) {
+        let trash = crate::trash::call(cx);
+        let first = cx.background_executor().spawn({
+            let trash = trash.clone();
+            async move {
+                let sent = delete::run(std::slice::from_ref(&plan.folder), |path| trash(path));
+                (plan, sent)
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (plan, sent) = first.await;
+            let rest = this.update_in(cx, |workspace, window, cx| {
+                if let Err(failed) = sent {
+                    let said = format!("board {} not deleted", plan.board);
+                    workspace.note = Some(Note::Done { said, failed: Some(delete::why(&failed.error)) });
+                    cx.notify();
+                    return None;
+                }
+                // Gone: its tasks off it in this frame, and their spaces with their programs.
+                for (task, _) in &plan.tasks {
+                    workspace.model.update(cx, |model, cx| model.removed(task_path(&plan.board, task), cx));
+                }
+                let folder = atelier_core::vault::Change::Removed { path: Path::new("boards").join(&plan.board) };
+                workspace.model.update(cx, |model, cx| model.changed(vec![folder], cx));
+                // Where you were was on it: another board, the first.
+                let on_it = match workspace.current() {
+                    Location::Board(board)
+                    | Location::BoardFile(board)
+                    | Location::Done(board)
+                    | Location::ReposFile(board) => *board == plan.board,
+                    Location::Space(task) => plan.tasks.iter().any(|(gone, _)| gone == task),
+                };
+                if on_it {
+                    workspace.open_nth(0, window, cx);
+                }
+                // What their shell panes showed goes for good, not to the Trash: it may hold secrets.
+                let histories: Vec<PathBuf> = cx
+                    .try_global::<crate::space_view::Histories>()
+                    .map(|histories| {
+                        let root = workspace.model.read(cx).root();
+                        plan.tasks
+                            .iter()
+                            .map(|(task, _)| atelier_core::histories::dir(&histories.0, root, task))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(cx.background_executor().spawn(async move {
+                    let forgot = histories.iter().find_map(|dir| atelier_core::histories::forget(dir).err());
+                    let sent = delete::run(&plan.rest(), |path| trash(path));
+                    // Their folders gone, their branches with them (David: everything goes).
+                    let unbranched = sent.is_ok().then(|| {
+                        plan.tasks.iter().find_map(|(task, task_plan)| {
+                            delete::drop_branches(&task_plan.facts.branches, &task.branch()).err()
+                        })
+                    });
+                    (sent, unbranched.flatten(), forgot, plan)
+                }))
+            });
+            let Ok(Some(rest)) = rest else { return };
+            let (sent, unbranched, forgot, plan) = rest.await;
+            let _ = this.update(cx, |workspace, cx| {
+                let failed = sent
+                    .err()
+                    .map(|failed| format!("{} stayed: {}", failed.path.display(), delete::why(&failed.error)))
+                    .or(unbranched.map(|why| format!("a branch stayed: {why}")))
+                    .or(forgot.map(|e| format!("a pane history stayed: {e}")));
+                workspace.note = Some(Note::Done { said: plan.done(), failed });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The board shown, as it is now: what a column's rename or delete works from.
     fn board_shown(&self, cx: &App) -> Option<atelier_core::vault::Board> {
         let name = self.board.read(cx).board()?;
@@ -4296,6 +4472,50 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_board_renamed_moves_its_tasks_spaces_and_trust_and_you_with_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let trusted =
+            atelier_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: "true".into() };
+        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let space = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned()).expect("started");
+        workspace.update_in(cx, |w, window, cx| w.open_board("b", window, cx));
+        workspace.update_in(cx, |w, window, cx| w.rename_board("b".into(), "engine".into(), window, cx));
+        let renamed = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, _| w.current() == &Location::Board("engine".into()))
+        };
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                renamed(cx)
+            }),
+            "{:?}",
+            workspace.read_with(cx, |w, _| w.note().cloned())
+        );
+        assert!(vault.0.join("boards/engine/drag-cards.md").is_file() && !vault.0.join("boards/b").exists());
+        let on_it =
+            workspace.read_with(cx, |w, cx| w.model().read(cx).vault().board("engine").map(|b| b.tasks().count()));
+        assert_eq!(on_it, Some(2), "its tasks with it, at once");
+        let env = space.read_with(cx, |space, _| space.env().clone());
+        assert_eq!(env.get("BOARD").map(String::as_str), Some("engine"), "its open space says so");
+        assert!(
+            env["TASK_FILE"].ends_with("boards/engine/drag-cards.md")
+                && env["TASK_DIR"].ends_with("work/engine/drag-cards")
+        );
+        let trust = atelier_core::hook_trust::load(&vault.0).unwrap();
+        assert!(trust.trusts("engine", "done", "true"), "its hooks still trusted");
+        let said = Note::Done { said: "board b renamed engine".into(), failed: None };
+        assert_eq!(workspace.read_with(cx, |w, _| w.note().cloned()), Some(said));
+        // A name a board cannot take: nothing changes, and why is said.
+        workspace.update_in(cx, |w, window, cx| w.rename_board("engine".into(), "other".into(), window, cx));
+        assert!((0..300).any(|_| {
+            settle(cx);
+            workspace.read_with(cx, |w, _| matches!(w.note(), Some(Note::Done { failed: Some(_), .. })))
+        }));
+        assert!(vault.0.join("boards/engine").is_dir(), "{:?}", workspace.read_with(cx, |w, _| w.note().cloned()));
+    }
+
+    #[gpui::test]
     fn an_image_a_pane_could_not_paste_is_said_in_the_status_bar(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
@@ -4435,6 +4655,64 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_board_deleted_takes_its_tasks_with_it_asked_first(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let layout = atelier_core::space_file::path(&vault.0, &task("drag-cards"));
+        std::fs::create_dir_all(layout.parent().unwrap()).unwrap();
+        std::fs::write(&layout, "{}").unwrap();
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Board("b".into())));
+        let sent = fake_trash(cx, vault.0.join(".test-trash"), Default::default());
+        workspace.update_in(cx, |w, window, cx| w.delete_board("b", window, cx));
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                workspace.read_with(cx, |w, _| w.delete_sheet.is_some())
+            }),
+            "it asks first: its tasks go with it"
+        );
+        let words = workspace.read_with(cx, |w, cx| w.delete_sheet.as_ref().unwrap().0.read(cx).words());
+        assert_eq!((words.0.as_str(), words.3), ("Delete board b?", "Delete board"));
+        assert!(sent.lock().unwrap().is_empty(), "nothing yet");
+        cx.simulate_keystrokes("cmd-backspace");
+        let said = Note::Done { said: "board b deleted".into(), failed: None };
+        assert!(
+            (0..300).any(|_| {
+                settle(cx);
+                note(&workspace, cx) == Some(said.clone())
+            }),
+            "{:?}",
+            note(&workspace, cx)
+        );
+        let sent = sent.lock().unwrap().clone();
+        assert!(
+            sent.contains(&vault.0.join("boards/b")) && sent.contains(&layout),
+            "its folder, then its tasks' state: {sent:?}"
+        );
+        let vault_now = workspace.read_with(cx, |w, cx| w.model.read(cx).vault().clone());
+        assert!(vault_now.board("b").is_none() && vault_now.find(&task("drag-cards")).is_err());
+        assert_eq!(
+            workspace.read_with(cx, |w, _| w.current().clone()),
+            Location::Board("other".into()),
+            "another board"
+        );
+    }
+
+    #[gpui::test]
+    fn a_board_without_tasks_goes_without_asking(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[FILES[0], FILES[1], FILES[2], ("boards/empty/board.yml", "columns: [todo, done]\n")]);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Board("empty".into())));
+        let sent = fake_trash(cx, vault.0.join(".test-trash"), Default::default());
+        workspace.update_in(cx, |w, window, cx| w.delete_board("empty", window, cx));
+        assert!((0..300).any(|_| {
+            settle(cx);
+            !sent.lock().unwrap().is_empty()
+        }));
+        assert!(workspace.read_with(cx, |w, _| w.delete_sheet.is_none()), "nothing to ask");
+        assert!(workspace.read_with(cx, |w, cx| w.model.read(cx).vault().board("empty").is_none()));
+    }
+
+    #[gpui::test]
     fn a_task_with_a_live_agent_asks_first_and_cancel_leaves_everything(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
@@ -4461,8 +4739,9 @@ mod tests {
             words,
             (
                 "Delete export-md?".to_string(),
-                "Claude Code is running in this task. Deleting stops them.".to_string(),
+                Some("Claude Code is running in this task. Deleting stops them.".to_string()),
                 "export-md.md".to_string(),
+                "Stop agents and delete",
             )
         );
         assert!(sent.lock().unwrap().is_empty(), "nothing yet");

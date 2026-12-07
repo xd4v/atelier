@@ -742,6 +742,16 @@ impl SpaceView {
         self.files.insert(pane, FilePane::Reader(view));
     }
 
+    /// Its task's board renamed `board`: what new panes are told of where the task is, its file and
+    /// its folder (`task_folder::env`'s names). Programs running keep what they were told.
+    pub fn set_board(&mut self, root: &Path, work: &Path, board: &str) {
+        let Some(task) = self.task.clone() else { return };
+        let file = root.join(atelier_core::vault::task_path(board, &task));
+        self.env.insert("TASK_FILE".into(), file.to_string_lossy().into_owned());
+        self.env.insert("TASK_DIR".into(), work.join(board).join(task.as_str()).to_string_lossy().into_owned());
+        self.env.insert("BOARD".into(), board.to_string());
+    }
+
     /// The task's environment, given to every program in the space.
     #[cfg(test)]
     pub fn env(&self) -> &HashMap<String, String> {

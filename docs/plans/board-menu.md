@@ -1,6 +1,6 @@
 # Renaming and deleting a board: plan
 
-- **Status:** building (David, 7 December 2026: "I need to be able to rename a board! Same UI
+- **Status:** built (David, 7 December 2026: "I need to be able to rename a board! Same UI
   component as renaming the task, click on the title bar, or right click with menu with items:
   rename, show in finder and delete").
 - **Spec:** decisions.md §6 Board. The patterns: the task's title renamed where it is said

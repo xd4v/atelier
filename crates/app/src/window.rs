@@ -105,8 +105,20 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         }
     })
     .detach();
+    // The task's title or the board's name in it, renamed where it is said; a board's menu.
+    let title = cx.new(|cx| crate::crumb_title::CrumbTitle::new(workspace.clone(), cx));
+    let board_menu = cx.new(|_| crate::board_menu::BoardMenu::new(workspace.clone(), title.clone()));
+    cx.subscribe(&title, {
+        // Weak: the menu holds the title, which holds this; a strong hold would keep the vault's
+        // workspace, and the programs in its spaces, alive past its removal.
+        let board_menu = board_menu.downgrade();
+        move |_, _, asked: &crate::crumb_title::BoardMenuAsked, cx| {
+            let _ = board_menu.update(cx, |menu, cx| menu.open(asked.0.clone(), asked.1, cx));
+        }
+    })
+    .detach();
     let sidebar: Slot = {
-        let (model, workspace) = (model.clone(), workspace.clone());
+        let (model, workspace, board_menu) = (model.clone(), workspace.clone(), board_menu.clone());
         Box::new(move |_, cx| {
             let shown = workspace.read(cx).board().read(cx).board().map(String::from);
             let names: Vec<String> = model.read(cx).vault().boards().map(|b| b.name().to_string()).collect();
@@ -127,6 +139,13 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .text_color(if selected { colour::TEXT } else { colour::TEXT_SECONDARY })
                     .when(selected, |entry| entry.bg(colour::SELECTED))
                     .on_click(move |_, window, cx| workspace.update(cx, |w, cx| w.open_board(&open, window, cx)))
+                    .on_mouse_down(gpui::MouseButton::Right, {
+                        let (board_menu, board) = (board_menu.clone(), name.clone());
+                        move |event: &gpui::MouseDownEvent, _, cx| {
+                            board_menu.update(cx, |menu, cx| menu.open(board.clone(), event.position, cx));
+                            cx.stop_propagation();
+                        }
+                    })
                     .flex()
                     .items_center()
                     .gap(px(layout::SIDEBAR_ITEM_GAP))
@@ -138,11 +157,16 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     )))
             });
             let boards = div().mt(px(layout::SWITCHER_BELOW)).flex().flex_col().children(entries);
-            div().flex().flex_col().text_size(px(text::BODY)).child(switcher.clone()).child(boards).into_any_element()
+            div()
+                .flex()
+                .flex_col()
+                .text_size(px(text::BODY))
+                .child(switcher.clone())
+                .child(boards)
+                .child(board_menu.clone())
+                .into_any_element()
         })
     };
-    // The task's title in it, renamed where it is said.
-    let title = cx.new(|cx| crate::task_title::TaskTitle::new(workspace.clone(), cx));
     let breadcrumb: Slot = {
         let workspace = workspace.clone();
         Box::new(move |_, cx| breadcrumb(&workspace, &title, cx))
@@ -594,7 +618,7 @@ fn repo_lines(workspace: &Entity<Workspace>, task: &TaskId, folder: &Folder) -> 
 /// title renamed with a click), and on its file `board / board.yml`, the board a way back to it.
 fn breadcrumb(
     workspace: &Entity<Workspace>,
-    title: &Entity<crate::task_title::TaskTitle>,
+    title: &Entity<crate::crumb_title::CrumbTitle>,
     cx: &mut gpui::App,
 ) -> gpui::AnyElement {
     let here = workspace.read(cx).current().clone();
@@ -604,11 +628,12 @@ fn breadcrumb(
         Location::Board(_) => {
             let count = board_view.task_count();
             let tasks = atelier_core::words::count(count, "task");
-            let (name_selector, count_selector) = (format!("crumb-{board}"), format!("crumb-count-{count}"));
+            let count_selector = format!("crumb-count-{count}");
+            // Its name, renamed where it is said, as a task's title is.
             div()
                 .flex()
                 .gap(px(layout::BREADCRUMB_GAP))
-                .child(div().debug_selector(move || name_selector).child(SharedString::from(board)))
+                .child(title.clone())
                 .child(
                     div()
                         .debug_selector(move || count_selector)
@@ -1233,6 +1258,69 @@ mod tests {
             on_disk() == "---\nstatus: todo\n---\n# One, renamed\n"
         });
         assert!(written, "{}", on_disk());
+    }
+
+    #[gpui::test]
+    fn a_board_is_renamed_where_the_title_bar_says_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        cx.update(gpui_base::init);
+        let cx = open(cx, &vault);
+        let workspace = shown_workspace(cx);
+        workspace.update_in(cx, |w, window, cx| w.open_board("alpha", window, cx));
+        redraw(cx);
+        let click_name = |cx: &mut VisualTestContext| {
+            let name = bounds(cx, "crumb-alpha").expect("the board's name");
+            cx.simulate_click(name.center(), Modifiers::default());
+            redraw(cx);
+        };
+        click_name(cx);
+        assert!(bounds(cx, "crumb-title-field").is_some(), "a click: its name a field, in place");
+        cx.simulate_input("nope");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-title-field").is_none() && vault.0.join("boards/alpha").is_dir(), "escape leaves it");
+        click_name(cx);
+        cx.simulate_input("Engine Room");
+        cx.simulate_keystrokes("enter");
+        let renamed = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            bounds(cx, "crumb-engine-room").is_some()
+        });
+        assert!(renamed, "read kindly as a name: engine-room");
+        assert!(vault.0.join("boards/engine-room").is_dir() && !vault.0.join("boards/alpha").exists());
+    }
+
+    #[gpui::test]
+    fn a_board_s_menu_opens_on_a_right_click_and_renames_where_the_title_bar_says_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        cx.update(gpui_base::init);
+        let cx = open(cx, &vault);
+        let workspace = shown_workspace(cx);
+        let one = TaskId::parse("one").unwrap();
+        workspace.update_in(cx, |w, window, cx| w.open_task(&one, window, cx));
+        redraw(cx);
+        let row = bounds(cx, "sidebar-alpha").expect("its row");
+        cx.simulate_mouse_down(row.center(), gpui::MouseButton::Right, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "board-menu").is_some(), "its menu, at the pointer");
+        for item in ["board-rename", "board-show", "board-delete"] {
+            assert!(bounds(cx, item).is_some(), "{item}");
+        }
+        let rename = bounds(cx, "board-rename").unwrap();
+        cx.simulate_click(rename.center(), Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "board-menu").is_none(), "chosen: closed");
+        let here = workspace.read_with(cx, |w, _| w.current().clone());
+        assert_eq!(here, Location::Board("alpha".into()), "on its board");
+        assert!(bounds(cx, "crumb-title-field").is_some(), "its name a field, in the title bar");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        // Its name in the title bar, right-clicked: the same menu.
+        let name = bounds(cx, "crumb-alpha").expect("its name");
+        cx.simulate_mouse_down(name.center(), gpui::MouseButton::Right, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "board-menu").is_some());
     }
 
     #[gpui::test]
