@@ -621,11 +621,6 @@ impl Agents {
         (count(Lit::Working), count(Lit::Waiting))
     }
 
-    /// Turns over that you have not seen yet: what the banners told you, its cards say.
-    pub fn unseen(&self) -> usize {
-        self.panes.values().filter(|agent| agent.report == Report::Done && !agent.seen).count()
-    }
-
     /// The task to go to next for what waits on you (⇧⌘U), and its pane that has waited longest:
     /// tasks by how long their longest-waiting agent has waited, longest first; from `current`,
     /// the one after it, round to the first.
@@ -1083,7 +1078,7 @@ mod tests {
         agents.report(&task("elsewhere"), PaneId(0), Report::Done, at(2));
         let over = agents.of_pane(&a, pane).unwrap();
         assert_eq!((over.lit(), over.words(), over.seen), (Some(Lit::Waiting), "done", false), "blue, said, unseen");
-        assert_eq!((agents.counts(), agents.unseen()), ((0, 2), 2), "both wait on you, unseen");
+        assert_eq!(agents.counts(), (0, 2), "both wait on you, unseen");
         assert_eq!(agents.of_task(&a).words().as_deref(), Some("done"), "its card says it");
         assert_eq!(agents.dots_by(|_| Some(()))[&()], [Lit::Waiting, Lit::Waiting], "blue in the sidebar");
         assert_eq!(agents.next_waiting(None), Some((a.clone(), pane)), "the one done longest");
@@ -1091,7 +1086,7 @@ mod tests {
         assert!(agents.look(&a, &[PaneId(1), pane]));
         assert!(agents.of_pane(&a, pane).unwrap().seen);
         assert_eq!(agents.of_pane(&a, pane).unwrap().lit(), None, "read: quiet");
-        assert_eq!(agents.unseen(), 1);
+        assert_eq!(agents.counts(), (0, 1), "the other still waits");
         assert_eq!(agents.of_task(&a).words(), None, "seen: its card goes quiet");
         assert!(!agents.look(&a, &[pane]), "seen once");
         agents.report(&a, pane, Report::Working, at(4));

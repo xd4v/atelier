@@ -1661,7 +1661,7 @@ mod tests {
                 }
             });
             redraw(cx);
-            agents.read_with(cx, |a, _| a.agents().unseen())
+            agents.read_with(cx, |a, _| a.agents().counts().1)
         };
         assert_eq!(turn(cx), 1, "just switched away: not seen");
         cx.deactivate_window();

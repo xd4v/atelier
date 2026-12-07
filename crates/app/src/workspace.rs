@@ -4259,7 +4259,7 @@ mod tests {
             });
             settle(cx);
         };
-        let waiting = |cx: &mut VisualTestContext| agents.read_with(cx, |agents, _| agents.agents().unseen());
+        let waiting = |cx: &mut VisualTestContext| agents.read_with(cx, |agents, _| agents.agents().counts().1);
         // In front, as a window you just opened is.
         cx.update(|window, _| window.activate_window());
         settle(cx);
