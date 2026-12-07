@@ -15,8 +15,8 @@ pub const NAME: &str = "atelier";
 pub const PASSED: [&str; 4] = ["TASK_ID", "ATELIER_VAULT", "ATELIER_PANE", "ATELIER_SOCKET"];
 
 /// Atelier's tools an agent may use without asking you (David: they change task files, which git
-/// keeps, or only read).
-pub const TRUSTED: [&str; 8] = [
+/// keeps, or only read or show: `open_file` opens a tab).
+pub const TRUSTED: [&str; 9] = [
     "list_boards",
     "create_board",
     "list_tasks",
@@ -25,6 +25,7 @@ pub const TRUSTED: [&str; 8] = [
     "update_task",
     "wait_for_exit",
     "read_pane",
+    "open_file",
 ];
 
 /// Atelier's tools an agent asks you for first, as for a shell command of its own: they run

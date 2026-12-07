@@ -634,3 +634,43 @@ fn link_links_a_file_of_your_checkout_into_this_copy_and_every_task_s() {
     }
     assert!(!world.vault().join("work/b/fix/outside").exists());
 }
+
+#[test]
+fn open_asks_the_app_to_show_a_file_beside_the_pane_it_runs_in() {
+    use atelier_core::protocol::{Reply, Request};
+    use atelier_core::socket;
+    use atelier_core::space::PaneId;
+
+    let dir = socket_dir("open");
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    std::fs::write(dir.join("docs/plan.md"), "# Plan\n").unwrap();
+    let run = |env: &[(&str, &str)], args: &[&str]| {
+        let mut atl = Command::new(env!("CARGO_BIN_EXE_atl"));
+        atl.args(args).current_dir(&dir).env("HOME", &dir).env_remove("TASK_ID").env_remove("ATELIER_PANE");
+        for (key, value) in env {
+            atl.env(key, value);
+        }
+        let out = atl.output().unwrap();
+        (out.status.code().unwrap(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (code, err) = run(&[], &["open", "docs/plan.md"]);
+    assert!(code == 1 && err.contains("task's pane"), "outside Atelier: {err}");
+
+    let path = dir.join("atelier.sock");
+    let listener = socket::listen(&path).unwrap();
+    let app = std::thread::spawn(move || {
+        let mut stream = listener.accept().unwrap();
+        let sent = socket::read_request(&mut stream).unwrap();
+        socket::answer(&mut stream, &Ok(Reply::Said { text: "opened".into() })).unwrap();
+        sent.request
+    });
+    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2"), ("ATELIER_SOCKET", path.to_str().unwrap())];
+    let (code, err) = run(&env, &["open", "nope.md"]);
+    assert!(code == 1 && err.contains("no file"), "{err}");
+    let (code, err) = run(&env, &["open", "docs/plan.md", "--line", "3"]);
+    assert_eq!(code, 0, "{err}");
+    let Request::OpenFile { caller, path: opened, line, .. } = app.join().unwrap() else { panic!("not an open") };
+    assert_eq!((caller, line), (Some(PaneId(2)), Some(3)));
+    assert_eq!(std::fs::canonicalize(&opened).unwrap(), std::fs::canonicalize(dir.join("docs/plan.md")).unwrap());
+    let _ = fs::remove_dir_all(dir);
+}

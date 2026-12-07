@@ -42,7 +42,7 @@ pub fn wrote(app: Option<&App>, here: Option<&str>, root: &std::path::Path, path
 /// How long a request waits for the app beyond what it asks to wait for: its UI answers within 5 s.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
-pub(crate) const TOOLS: [Tool; 6] = [
+pub(crate) const TOOLS: [Tool; 7] = [
     Tool {
         name: "run",
         description: "Runs a shell command in a pane the person can see, beside yours: use it for anything \
@@ -92,6 +92,16 @@ pub(crate) const TOOLS: [Tool; 6] = [
                       looks at, and lists its panes and what runs in each.",
         takes: &[TASK],
     },
+    Tool {
+        name: "open_file",
+        description: "Opens a file in a tab beside your pane, for the person to read or edit: when they ask to \
+                      see a file (a plan, a config). Markdown has a preview (Cmd-E). Their keyboard stays where \
+                      it was.",
+        takes: &[
+            ("path", "string", "The file: absolute, or from your folder.", true),
+            ("line", "integer", "The line to show.", false),
+        ],
+    },
 ];
 
 /// Calls a live tool: what the app said, or why it could not be done.
@@ -140,6 +150,13 @@ pub(crate) fn call(name: &str, arguments: &Json, here: Option<&str>, app: Option
                     Request::OpenPane { task, caller, down, cwd: arg(arguments, "cwd")? }
                 }
                 "close_pane" => Request::ClosePane { task, caller, pane: pane(arguments)? },
+                "open_file" => {
+                    let named = arg(arguments, "path")?.ok_or("`path` is required")?;
+                    // From the agent's folder, which the server runs in.
+                    let path = std::env::current_dir().map(|here| here.join(&named)).unwrap_or_else(|_| named.into());
+                    let line = number(arguments, "line")?;
+                    Request::OpenFile { task, caller, path: path.to_string_lossy().into_owned(), line }
+                }
                 _ => unreachable!("checked against TOOLS"),
             }
         }

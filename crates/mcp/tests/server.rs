@@ -132,7 +132,8 @@ fn it_lists_the_file_tools_each_with_what_it_takes() {
             "read_pane",
             "open_pane",
             "close_pane",
-            "open_space"
+            "open_space",
+            "open_file"
         ]
     );
     for tool in &tools {
@@ -475,4 +476,21 @@ fn every_tool_is_either_trusted_or_asks_and_none_is_both() {
     names.sort();
     said.sort();
     assert_eq!(names, said, "connect's trust names exactly the server's tools");
+}
+
+#[test]
+fn an_agent_opens_a_file_beside_its_pane() {
+    use atelier_core::protocol::{Reply, Request};
+    use atelier_core::space::PaneId;
+    let vault = Vault::new();
+    let (path, heard) = fake_app("open", vec![Ok(Reply::Said { text: "opened".into() })]);
+    let mut server = vault.server(Some("fix-auth")).with_app(path.clone(), Some(PaneId(0)));
+    let file = vault.0.join("boards/core/fix-auth.md");
+    let (failed, said) = call(&mut server, "open_file", &format!(r#"{{"path":"{}","line":4}}"#, file.display()));
+    assert!(!failed && said == "opened", "{said}");
+    done(&path);
+    let task = atelier_core::task::TaskId::parse("fix-auth").unwrap();
+    let opened =
+        Request::OpenFile { task, caller: Some(PaneId(0)), path: file.to_string_lossy().into_owned(), line: Some(4) };
+    assert_eq!(heard.join().unwrap(), [opened]);
 }

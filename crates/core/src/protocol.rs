@@ -43,6 +43,9 @@ pub enum Request {
     ClosePane { task: TaskId, caller: Option<PaneId>, pane: PaneId },
     /// Starts a task's space if it is not running (MCP `open_space`). Answered `Said`: its panes.
     OpenSpace { task: TaskId },
+    /// Opens the file at `path` (absolute) in a tab beside `caller`, at `line` if given, the
+    /// keyboard left where it was (`atl open`, MCP `open_file`). Answered `Said`.
+    OpenFile { task: TaskId, caller: Option<PaneId>, path: String, line: Option<u64> },
     /// An agent wrote `path` of the vault (relative to it) through its MCP tools, from `pane` of
     /// `task`: its edit, to be committed under its name (decisions.md §12). Answered `Noted`.
     Wrote { task: TaskId, pane: PaneId, path: String },
@@ -189,6 +192,12 @@ impl Request {
                 fields.extend([("kind", Json::str("wrote")), ("task", Json::str(task.as_str()))]);
                 fields.extend([("pane", pane_json(*pane)), ("path", Json::str(path))]);
             }
+            Request::OpenFile { task, caller, path, line } => {
+                fields.extend([("kind", Json::str("open_file")), ("task", Json::str(task.as_str()))]);
+                fields.extend(caller.map(|caller| ("caller", pane_json(caller))));
+                fields.extend([("path", Json::str(path))]);
+                fields.extend(line.map(|line| ("line", Json::Int(i64::try_from(line).unwrap_or(i64::MAX)))));
+            }
         }
         fields
     }
@@ -247,6 +256,12 @@ impl Request {
             }),
             "close_pane" => Ok(Request::ClosePane { task: task()?, caller: pane("caller").ok(), pane: pane("pane")? }),
             "open_space" => Ok(Request::OpenSpace { task: task()? }),
+            "open_file" => Ok(Request::OpenFile {
+                task: task()?,
+                caller: pane("caller").ok(),
+                path: text("path")?.to_string(),
+                line: number("line"),
+            }),
             "wrote" => Ok(Request::Wrote { task: task()?, pane: pane("pane")?, path: text("path")?.to_string() }),
             "status" => {
                 let task = TaskId::parse(text("task")?).map_err(|e| malformed(&e.to_string()))?;
@@ -413,6 +428,13 @@ mod tests {
             Request::ClosePane { task: task(), caller: Some(PaneId(0)), pane: PaneId(3) },
             Request::OpenSpace { task: task() },
             Request::Wrote { task: task(), pane: PaneId(2), path: "boards/core/fix-auth.md".into() },
+            Request::OpenFile {
+                task: task(),
+                caller: Some(PaneId(0)),
+                path: "/w/docs/sitemap.md".into(),
+                line: Some(12),
+            },
+            Request::OpenFile { task: task(), caller: None, path: "/w/a b.yml".into(), line: None },
         ];
         for request in requests {
             let line = request.to_line();

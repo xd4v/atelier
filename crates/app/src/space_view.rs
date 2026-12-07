@@ -698,6 +698,29 @@ impl SpaceView {
         cx.notify();
     }
 
+    /// Opens `path` beside pane `caller` (`atl open`, MCP `open_file`), at `line` if given; the
+    /// keyboard stays where it was, as for every agent's request. A file not there is refused.
+    pub fn open_for(
+        &mut self,
+        caller: Option<PaneId>,
+        path: PathBuf,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        // One stat, as a ⌘-click's: a file not there opens nothing.
+        if !path.is_file() {
+            return Err(Refusal::failed(format!("no file at {}", path.display())));
+        }
+        let was = self.layout.focused();
+        let from = caller.filter(|caller| self.panes.contains_key(caller)).unwrap_or(was);
+        let said = format!("opened {} beside pane {}", path.display(), from.0);
+        self.open_file(from, path, line, None, window, cx);
+        self.layout.focus(was);
+        self.focus_pane(window, cx);
+        Ok(Reply::Said { text: said })
+    }
+
     /// The tab a file is open in, if it is.
     fn open_already(&self, path: &Path, cx: &App) -> Option<(PaneId, Entity<ReaderView>)> {
         self.readers().find(|(_, reader)| reader.read(cx).path() == path).map(|(tab, reader)| (tab, reader.clone()))
@@ -3751,6 +3774,24 @@ mod tests {
         assert!(until_read(&space, cx, text));
         let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
         (space, reader, path, cx)
+    }
+
+    #[gpui::test]
+    fn a_file_opened_for_an_agent_opens_beside_it_and_leaves_the_keyboard_where_it_was(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        vault.write("docs/plan.md", "# Plan\n\none\ntwo\n");
+        let path = vault.0.join("docs/plan.md");
+        let (space, cx) = space(cx);
+        let opened =
+            space.update_in(cx, |space, window, cx| space.open_for(Some(PaneId(0)), path.clone(), Some(3), window, cx));
+        assert!(matches!(&opened, Ok(Reply::Said { text }) if text.contains("plan.md")), "{opened:?}");
+        settle(cx);
+        assert!(space.read_with(cx, |space, cx| space.has_file_open(&path, cx)), "in a tab");
+        assert_eq!(focused(&space, cx), 0, "the keyboard where it was: the agent's pane");
+        let missing = space.update_in(cx, |space, window, cx| {
+            space.open_for(Some(PaneId(0)), vault.0.join("nope.md"), None, window, cx)
+        });
+        assert!(missing.is_err_and(|refusal| refusal.message.contains("no file")));
     }
 
     #[gpui::test]

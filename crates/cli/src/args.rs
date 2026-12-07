@@ -24,6 +24,8 @@ usage: atl [--vault <path>] [--json] <command>
                                       they lack said; a new task's first pane runs it
   link <file>                         a file of your checkout linked into this copy, and into every
                                       task's (repos.yml), e.g. atl link .env
+  open <file> [--line <n>]            the file in a tab of this pane's space, beside it, e.g. atl
+                                      open docs/plan.md
   status working|waiting|done         an agent's state, from its hooks, in a task's pane
   mcp                                 the MCP server, for an agent (its MCP config runs it)
 
@@ -48,6 +50,11 @@ pub enum Command {
     Setup,
     /// Links a file from your checkout into this copy, and into every task's (`repos.yml`).
     Link(String),
+    /// Opens a file in a tab of this pane's space, at a line if given.
+    Open {
+        path: String,
+        line: Option<u32>,
+    },
 }
 
 /// A command line `atl` cannot run, and why.
@@ -107,6 +114,14 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
         ["link", file] => {
             options(&flags, "link", &[])?;
             Command::Link(file.to_string())
+        }
+        ["open"] => return usage("`open` needs a file, like `atl open docs/plan.md`"),
+        ["open", file] => {
+            let mut line = None;
+            for (_, value) in options(&flags, "open", &["--line"])? {
+                line = Some(value.parse().map_err(|_| Usage(format!("--line is a line number, not `{value}`")))?);
+            }
+            Command::Open { path: file.to_string(), line }
         }
         ["board"] => return usage("`board` needs a subcommand: board list, board new <name>"),
         ["board", "list"] => {
@@ -252,6 +267,10 @@ mod tests {
     fn setup_and_link_set_a_task_s_copies_up() {
         assert_eq!(command("setup"), Command::Setup);
         assert_eq!(command("link .env"), Command::Link(".env".into()));
+        assert_eq!(command("open docs/plan.md"), Command::Open { path: "docs/plan.md".into(), line: None });
+        assert_eq!(command("open a.yml --line 12"), Command::Open { path: "a.yml".into(), line: Some(12) });
+        assert!(usage("open").contains("a file"), "{}", usage("open"));
+        assert!(usage("open a --line x").contains("line number"));
         assert!(usage("link").contains("a file"), "{}", usage("link"));
         assert!(cli("setup now").is_err());
     }

@@ -46,6 +46,7 @@ fn main() -> ExitCode {
     let done = match &cli.command {
         Command::Setup => Some(setup(cli.vault.as_deref())),
         Command::Link(file) => Some(link(cli.vault.as_deref(), file)),
+        Command::Open { path, line } => Some(open(path, *line)),
         _ => None,
     };
     if let Some(done) = done {
@@ -237,6 +238,32 @@ fn link(vault: Option<&str>, file: &str) -> Result<ExitCode, String> {
     written(&mut out, &said)?;
     Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
+
+/// Opens `path` in a tab of this pane's space (`atl open`): read from where `atl` runs, refused if
+/// it is not there or outside a task's pane.
+fn open(path: &str, line: Option<u32>) -> Result<ExitCode, String> {
+    let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let outside = "atl open shows a file in a task's space: run it in a task's pane in Atelier";
+    let task = var("TASK_ID").and_then(|task| TaskId::parse(&task).ok()).ok_or(outside)?;
+    let caller = var(socket::PANE_ENV).and_then(|pane| pane.parse::<u64>().ok()).map(PaneId);
+    let here = std::env::current_dir().map_err(|e| format!("where atl runs cannot be read: {e}"))?;
+    let path = here.join(path);
+    if !path.is_file() {
+        return Err(format!("no file at {}", path.display()));
+    }
+    let request =
+        Request::OpenFile { task, caller, path: path.to_string_lossy().into_owned(), line: line.map(u64::from) };
+    let sent = Sent { vault: var("ATELIER_VAULT").map(PathBuf::from), request };
+    match socket::call(&app_socket(), &sent, OPEN_WAIT) {
+        Ok(Ok(_)) => Ok(ExitCode::SUCCESS),
+        Ok(Err(refused)) => Err(refused.message),
+        Err(ClientError::NotRunning) => Err("Atelier is not running: open it, then again".into()),
+        Err(failed) => Err(failed.to_string()),
+    }
+}
+
+/// How long `atl open` waits for the app to answer: it answers at once.
+const OPEN_WAIT: Duration = Duration::from_secs(5);
 
 /// Where the app that owns this pane listens: `ATELIER_SOCKET`, else where an app listens by
 /// default.

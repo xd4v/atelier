@@ -1226,6 +1226,7 @@ impl Workspace {
             | Request::ReadPane { task, .. }
             | Request::OpenPane { task, .. }
             | Request::ClosePane { task, .. }
+            | Request::OpenFile { task, .. }
             | Request::OpenSpace { task } => task.clone(),
             Request::Ping | Request::Status { .. } | Request::Wrote { .. } => {
                 return answer(Err(Refusal::new(Code::Unknown, "not a request of a task's space")));
@@ -1257,6 +1258,10 @@ impl Workspace {
                 answer(space.open_pane_beside(caller, down, cwd.map(PathBuf::from), window, cx))
             }
             Request::ClosePane { caller, pane, .. } => answer(space.close_pane_for(caller, pane, window, cx)),
+            Request::OpenFile { caller, path, line, .. } => {
+                let line = line.and_then(|line| u32::try_from(line).ok());
+                answer(space.open_for(caller, PathBuf::from(path), line, window, cx))
+            }
             Request::OpenSpace { .. } | Request::Ping | Request::Status { .. } | Request::Wrote { .. } => {
                 unreachable!("answered above")
             }
