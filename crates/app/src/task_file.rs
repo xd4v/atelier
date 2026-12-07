@@ -571,7 +571,12 @@ impl Render for TaskFileView {
         let header =
             (!self.in_strip).then(|| pane::header().child(self.title()).children(self.header_right_element(cx)));
         let body = match self.preview {
-            true => preview::pane("task-preview", &self.focus.clone(), &self.preview_blocks_now(cx)),
+            true => preview::pane(
+                "task-preview",
+                &self.focus.clone(),
+                &self.preview_blocks_now(cx),
+                preview::Headings::Labels,
+            ),
             false => div()
                 .debug_selector(|| "task-file-editor".into())
                 .flex_1()
@@ -700,7 +705,7 @@ mod tests {
             assert!(cx.debug_bounds("task-preview").is_some() && cx.debug_bounds("task-file-editor").is_none());
             let headings = |cx: &mut VisualTestContext| {
                 view.read_with(cx, |view, _| {
-                    view.preview_blocks().iter().filter(|block| matches!(block, Block::Heading(_))).count()
+                    view.preview_blocks().iter().filter(|block| matches!(block, Block::Heading { .. })).count()
                 })
             };
             assert_eq!(headings(cx), 1, "## Spec");

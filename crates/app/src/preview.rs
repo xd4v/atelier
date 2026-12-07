@@ -8,7 +8,7 @@ use std::ops::Range;
 use atelier_core::markdown::{Block, Item, Span, Style};
 use gpui::{
     AnyElement, FocusHandle, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, StyledText, div, px, relative,
+    StatefulInteractiveElement, Styled, StyledText, div, prelude::FluentBuilder, px, relative,
 };
 
 use crate::theme::{colour, layout, text};
@@ -26,7 +26,7 @@ pub fn is_markdown(path: &std::path::Path) -> bool {
 }
 
 /// The preview filling its pane, scrolling, its focus `focus` while the text's editor is not drawn.
-pub fn pane(selector: &'static str, focus: &FocusHandle, drawn: &[Block]) -> AnyElement {
+pub fn pane(selector: &'static str, focus: &FocusHandle, drawn: &[Block], headings: Headings) -> AnyElement {
     div()
         .id(selector)
         .debug_selector(move || selector.into())
@@ -40,7 +40,7 @@ pub fn pane(selector: &'static str, focus: &FocusHandle, drawn: &[Block]) -> Any
         .text_size(px(text::BODY))
         .line_height(relative(layout::PREVIEW_LINE_HEIGHT))
         .text_color(colour::TEXT)
-        .children(blocks(drawn))
+        .children(blocks(drawn, headings))
         .into_any_element()
 }
 
@@ -53,27 +53,65 @@ pub fn switch(previewing: bool, ids: (&'static str, &'static str)) -> Stateful<g
     crate::hints::hinted(switch, id, crate::keymap::Command::TogglePreview)
 }
 
+/// How a preview draws its headings: the task file's as the quiet labels of its mockup
+/// (`atelier-review`), any other markdown file's as a document's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Headings {
+    Labels,
+    Document,
+}
+
+/// How a heading is drawn: its size, the second weight, the secondary tone, a hairline under it,
+/// and the space over and under it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HeadingLook {
+    size: f32,
+    semibold: bool,
+    secondary: bool,
+    rule: bool,
+    space: (f32, f32),
+}
+
+/// A heading of `level` as `headings` draw it. A document's, by tone and weight within the two
+/// sizes (decisions.md §16): its title semibold over a hairline, a section semibold, what is deeper
+/// semibold and quieter.
+fn heading_look(level: u8, headings: Headings) -> HeadingLook {
+    let document = |secondary, rule, space| HeadingLook { size: text::BODY, semibold: true, secondary, rule, space };
+    match (headings, level) {
+        (Headings::Labels, _) => HeadingLook {
+            size: text::META,
+            semibold: false,
+            secondary: true,
+            rule: true,
+            space: (layout::PREVIEW_HEADING_BEFORE, layout::PREVIEW_HEADING_AFTER),
+        },
+        (Headings::Document, 1) => document(false, true, layout::PREVIEW_H1_SPACE),
+        (Headings::Document, 2) => document(false, false, layout::PREVIEW_H2_SPACE),
+        (Headings::Document, _) => document(true, false, layout::PREVIEW_H3_SPACE),
+    }
+}
+
 /// Every block, each spaced from the one before as the mockup's CSS spaces them: the larger of
 /// the space under the one and over the other (margins collapse), none over the first.
-pub fn blocks(blocks: &[Block]) -> Vec<AnyElement> {
+pub fn blocks(blocks: &[Block], headings: Headings) -> Vec<AnyElement> {
     let mut after = None;
     blocks
         .iter()
         .enumerate()
         .map(|(at, block)| {
-            let (before, under) = spacing(block, blocks.get(at + 1));
+            let (before, under) = spacing(block, blocks.get(at + 1), headings);
             let top = after.map_or(0.0, |after: f32| after.max(before));
             after = Some(under);
-            div().mt(px(top)).child(drawn(block)).into_any_element()
+            div().mt(px(top)).child(drawn(block, headings)).into_any_element()
         })
         .collect()
 }
 
 /// The space over a block and under it; the quiet line heading a list sits close over it.
-fn spacing(block: &Block, next: Option<&Block>) -> (f32, f32) {
+fn spacing(block: &Block, next: Option<&Block>, headings: Headings) -> (f32, f32) {
     match block {
         Block::Fields(_) => (0.0, layout::PREVIEW_FIELDS_AFTER),
-        Block::Heading(_) => (layout::PREVIEW_HEADING_BEFORE, layout::PREVIEW_HEADING_AFTER),
+        Block::Heading { level, .. } => heading_look(*level, headings).space,
         Block::Paragraph { quiet: true, .. } if matches!(next, Some(Block::List(_))) => {
             (0.0, layout::PREVIEW_LEAD_AFTER)
         }
@@ -82,7 +120,7 @@ fn spacing(block: &Block, next: Option<&Block>) -> (f32, f32) {
     }
 }
 
-fn drawn(block: &Block) -> AnyElement {
+fn drawn(block: &Block, headings: Headings) -> AnyElement {
     match block {
         Block::Fields(fields) => div()
             .flex()
@@ -92,14 +130,21 @@ fn drawn(block: &Block) -> AnyElement {
             .text_color(colour::TEXT_SECONDARY)
             .children(fields.iter().map(|(key, value)| div().child(format!("{key}: {value}"))))
             .into_any_element(),
-        Block::Heading(spans) => div()
-            .pb(px(layout::PREVIEW_HEADING_PAD))
-            .border_b(px(layout::HAIRLINE))
-            .border_color(colour::HAIRLINE)
-            .text_size(px(text::META))
-            .text_color(colour::TEXT_SECONDARY)
-            .child(styled(spans))
-            .into_any_element(),
+        Block::Heading { level, text: spans } => {
+            let look = heading_look(*level, headings);
+            div()
+                .when(look.rule, |heading| {
+                    heading
+                        .pb(px(layout::PREVIEW_HEADING_PAD))
+                        .border_b(px(layout::HAIRLINE))
+                        .border_color(colour::HAIRLINE)
+                })
+                .text_size(px(look.size))
+                .when(look.semibold, |heading| heading.font_weight(text::SEMIBOLD))
+                .text_color(if look.secondary { colour::TEXT_SECONDARY } else { colour::TEXT })
+                .child(styled(spans))
+                .into_any_element()
+        }
         Block::Paragraph { text: spans, quiet } => div()
             .max_w(px(layout::PREVIEW_MEASURE))
             .text_color(if *quiet { colour::TEXT_SECONDARY } else { colour::TEXT })
@@ -157,4 +202,29 @@ fn styled(spans: &[Span]) -> StyledText {
         highlights.push((at..joined.len(), style));
     }
     StyledText::new(joined).with_highlights(highlights)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_document_s_headings_follow_type_rules_the_task_file_s_stay_its_labels() {
+        let look = |level| heading_look(level, Headings::Document);
+        let (title, section, deeper) = (look(1), look(2), look(3));
+        for heading in [title, section, deeper, look(6)] {
+            assert_eq!(heading.size, text::BODY, "the text's size: two sizes only, hierarchy by tone and weight");
+            assert!(heading.semibold);
+            assert!(heading.space.0 > heading.space.1, "more over than under: it sits with what it heads");
+        }
+        assert!(title.rule && !section.rule && !deeper.rule, "the title over a hairline");
+        assert!(!title.secondary && !section.secondary && deeper.secondary, "what is deeper is quieter");
+        assert!(title.space.0 > section.space.0 && section.space.0 > deeper.space.0, "less room as they go deeper");
+        let label = heading_look(2, Headings::Labels);
+        assert_eq!(
+            (label.size, label.secondary, label.rule, label.semibold),
+            (text::META, true, true, false),
+            "as its mockup"
+        );
+    }
 }

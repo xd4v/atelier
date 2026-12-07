@@ -743,7 +743,7 @@ impl Render for ReaderView {
                 .into_any_element(),
             (None, None) if self.preview && self.previews() => {
                 let focus = self.preview_focus.clone();
-                preview::pane("file-preview-body", &focus, &self.preview_blocks_now(cx))
+                preview::pane("file-preview-body", &focus, &self.preview_blocks_now(cx), preview::Headings::Document)
             }
             (None, None) => div()
                 .flex_1()
@@ -872,7 +872,7 @@ mod tests {
         assert!(reader.read_with(cx, |reader, _| reader.previewing()));
         let headings = |reader: &Entity<ReaderView>, cx: &mut gpui::VisualTestContext| {
             let blocks = reader.read_with(cx, |reader, _| reader.preview_blocks());
-            blocks.iter().filter(|block| matches!(block, Block::Heading(_))).count()
+            blocks.iter().filter(|block| matches!(block, Block::Heading { .. })).count()
         };
         assert_eq!(headings(&reader, cx), 1, "drawn as the task file's preview is");
         // An agent's change on disk: the preview follows it.

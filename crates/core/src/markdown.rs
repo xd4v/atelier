@@ -33,7 +33,11 @@ pub struct Item {
 pub enum Block {
     /// The frontmatter's keys and values, in their order (`status: review`).
     Fields(Vec<(String, String)>),
-    Heading(Vec<Span>),
+    /// `level` 1 for `#`, 2 for `##`, and so on.
+    Heading {
+        level: u8,
+        text: Vec<Span>,
+    },
     /// A paragraph; quiet for a quote.
     Paragraph {
         text: Vec<Span>,
@@ -136,7 +140,7 @@ fn blocks(body: &str, untitled: bool) -> Vec<Block> {
             if level == 1 && !at.title_skipped {
                 at.title_skipped = true;
             } else {
-                at.blocks.push(Block::Heading(spans(text)));
+                at.blocks.push(Block::Heading { level: level as u8, text: spans(text) });
             }
         } else if rule(trimmed) {
             at.end();
@@ -297,9 +301,12 @@ mod tests {
     #[test]
     fn a_markdown_file_s_preview_keeps_its_title_the_task_file_s_does_not() {
         let raw = "# Notes\n\nSome text.\n\n## More\n";
-        let headings = |blocks: &[Block]| blocks.iter().filter(|block| matches!(block, Block::Heading(_))).count();
+        let headings = |blocks: &[Block]| blocks.iter().filter(|block| matches!(block, Block::Heading { .. })).count();
         assert_eq!(headings(&preview_file(raw)), 2, "{:?}", preview_file(raw));
-        assert!(matches!(preview_file(raw).first(), Some(Block::Heading(_))), "the title first");
+        assert!(
+            matches!(preview_file(raw).first(), Some(Block::Heading { level: 1, .. })),
+            "the title first, a level 1"
+        );
         assert_eq!(headings(&preview(raw)), 1, "the task's title is in the breadcrumb");
     }
 
@@ -320,10 +327,10 @@ mod tests {
             preview(raw),
             [
                 Block::Fields(vec![("status".into(), "review".into()), ("tags".into(), "a, b".into())]),
-                Block::Heading(vec![plain("Spec")]),
+                Block::Heading { level: 2, text: vec![plain("Spec")] },
                 paragraph("Reopening a task brings back its panes."),
-                Block::Heading(vec![plain("Implementation")]),
-                Block::Heading(vec![plain("Open questions")]),
+                Block::Heading { level: 2, text: vec![plain("Implementation")] },
+                Block::Heading { level: 2, text: vec![plain("Open questions")] },
             ],
             "lines of a paragraph join; the hint says nothing"
         );
@@ -404,7 +411,7 @@ mod tests {
                 Block::Code("fn a() {\n    # not a heading\n}".into()),
                 Block::Paragraph { text: vec![plain("a quote on two lines")], quiet: true },
                 Block::Rule,
-                Block::Heading(vec![plain("Deeper")]),
+                Block::Heading { level: 3, text: vec![plain("Deeper")] },
             ]
         );
         assert_eq!(preview("---\n---\n```\nnever closed\n"), [Block::Code("never closed".into())]);

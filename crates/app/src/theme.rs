@@ -297,6 +297,12 @@ pub mod layout {
     pub const PREVIEW_HEADING_BEFORE: f32 = S24;
     pub const PREVIEW_HEADING_AFTER: f32 = S8;
     pub const PREVIEW_HEADING_PAD: f32 = 6.0;
+    /// A markdown file's headings, as a document's (David, 7 December 2026: the task file's quiet
+    /// labels made a file's title look like a caption): the space over and under a title (`#`), a
+    /// section (`##`) and what is deeper. More over than under, so each sits with what it heads.
+    pub const PREVIEW_H1_SPACE: (f32, f32) = (S32, S16);
+    pub const PREVIEW_H2_SPACE: (f32, f32) = (S24, S8);
+    pub const PREVIEW_H3_SPACE: (f32, f32) = (S16, S4);
     /// Under a paragraph or a list; under the quiet line heading a reading list.
     pub const PREVIEW_BLOCK_AFTER: f32 = 10.0;
     pub const PREVIEW_LEAD_AFTER: f32 = S4;
