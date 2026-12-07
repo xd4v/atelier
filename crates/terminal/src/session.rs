@@ -790,9 +790,21 @@ impl Session {
 pub struct Reader(Arc<FairMutex<Term<Listener>>>);
 
 impl Reader {
-    /// Where a phrase is (`screen::find`).
+    /// Where a phrase is (`screen::find`), read a slice at a time (`screen::FIND_SLICE`): the
+    /// terminal let go between slices, so its reader and the frame are never kept waiting the
+    /// whole read. Lines scrolling meanwhile can shift what is found by as many, until the next
+    /// find; with no output meanwhile, it is exact.
     pub fn find(&self, phrase: &str) -> Vec<screen::Found> {
-        screen::find(&self.0.lock(), phrase)
+        use alacritty_terminal::grid::Dimensions;
+        let mut found = Vec::new();
+        let mut from = self.0.lock().grid().topmost_line();
+        loop {
+            let next = screen::find_from(&self.0.lock(), phrase, from, screen::FIND_SLICE, &mut found);
+            match next {
+                Some(next) => from = next,
+                None => return found,
+            }
+        }
     }
 
     /// All of it as lines of text, oldest first, a wrapped line as one: what search reads.

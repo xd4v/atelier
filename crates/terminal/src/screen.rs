@@ -279,16 +279,37 @@ fn take_frame<L: EventListener>(term: &mut Term<L>, palette: &Palette, all: bool
 /// Every place `phrase` is in the screen and its history, letters in any case, a line wrapped onto
 /// the next read as one, oldest first: at most `MAX_FOUND`. Nothing for an empty phrase.
 pub fn find<L: EventListener>(term: &Term<L>, phrase: &str) -> Vec<Found> {
-    let needle: Vec<char> = phrase.chars().map(fold).collect();
     let mut found = Vec::new();
-    if needle.is_empty() {
-        return found;
+    let mut from = term.grid().topmost_line();
+    while let Some(next) = find_from(term, phrase, from, usize::MAX, &mut found) {
+        from = next;
     }
+    found
+}
+
+/// The most rows a find reads with the terminal held: a slice, so its reader and the frame get in
+/// between (a full pane is a frame's worth to read; David's bar is no dropped frame).
+pub const FIND_SLICE: usize = 512;
+
+/// Finds `phrase` from line `from`, reading about `rows` rows (a wrapped line is never cut), into
+/// `found`: the line to go on from, none when it is done (or `found` is full). `find` in slices.
+pub fn find_from<L: EventListener>(
+    term: &Term<L>,
+    phrase: &str,
+    from: Line,
+    rows: usize,
+    found: &mut Vec<Found>,
+) -> Option<Line> {
+    let needle: Vec<char> = phrase.chars().map(fold).collect();
     let grid = term.grid();
     let (bottom, last) = (grid.bottommost_line(), Column(grid.columns() - 1));
-    let (mut text, mut cells) = (Vec::new(), Vec::new());
-    let mut line = grid.topmost_line();
-    while line <= bottom && found.len() < MAX_FOUND {
+    if needle.is_empty() || found.len() >= MAX_FOUND || from > bottom {
+        return None;
+    }
+    // Lines that scrolled away meanwhile: from the top of what is there.
+    let mut line = from.max(grid.topmost_line());
+    let (mut text, mut cells, mut read) = (Vec::new(), Vec::new(), 0);
+    while line <= bottom && read < rows && found.len() < MAX_FOUND {
         // A line, and the rows it wraps into: what reads as one.
         text.clear();
         cells.clear();
@@ -301,6 +322,7 @@ pub fn find<L: EventListener>(term: &Term<L>, phrase: &str) -> Vec<Found> {
                     cells.push((line.0, column));
                 }
             }
+            read += 1;
             let wraps = row[last].flags.contains(Flags::WRAPLINE);
             line = Line(line.0 + 1);
             if !wraps || line > bottom {
@@ -317,7 +339,7 @@ pub fn find<L: EventListener>(term: &Term<L>, phrase: &str) -> Vec<Found> {
             }
         }
     }
-    found
+    (line <= bottom && found.len() < MAX_FOUND).then_some(line)
 }
 
 /// Selects a place found, so a copy takes it, and brings it into view a third of the way down when
@@ -947,6 +969,29 @@ pub(crate) mod tests {
         let cleared = frame(&mut placed, &PALETTE);
         assert!(cleared.tiles.contains(&(1, vec![])), "its second row cleared: none left there");
         assert!(cleared.tiles.iter().all(|(line, tiles)| *line == 0 || tiles.is_empty()), "{:?}", cleared.tiles);
+    }
+
+    #[test]
+    fn a_find_in_slices_finds_what_one_find_does_a_wrapped_line_never_cut() {
+        // 10 columns: the phrase's line wraps over three rows, and rows slices of 2 cut through it.
+        let mut term = new_term(10, 3, 100, VoidListener);
+        let mut text = String::new();
+        for n in 0..30 {
+            text.push_str(&format!("{n} needle\r\n"));
+            if n % 7 == 0 {
+                text.push_str("xxxxxxxx needle yyyyy needle\r\n");
+            }
+        }
+        feed(&mut term, &text);
+        let whole = find(&term, "needle");
+        assert!(whole.len() > 30, "{}", whole.len());
+        for rows in [1, 2, 3, 5] {
+            let (mut found, mut from) = (Vec::new(), term.grid().topmost_line());
+            while let Some(next) = find_from(&term, "needle", from, rows, &mut found) {
+                from = next;
+            }
+            assert_eq!(found, whole, "{rows} rows at a time");
+        }
     }
 
     #[test]
