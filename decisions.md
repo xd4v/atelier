@@ -379,6 +379,7 @@ Minimum tool surface:
 - Boards: `list_boards`, `create_board`
 - Tasks: `list_tasks`, `get_task` (its path, fields, and each section of its file by its own heading, as `atl task show --json`), `create_task`, `update_task` (frontmatter/status). `append_log` and `add_decision` went with the work log (revamp item 3); the agent rewrites `## Implementation` in the file itself, as the server's instructions ask.
 - Spaces/panes: `open_space`, `open_pane` (split dir, cwd), `run` (send command to pane), `read_pane` (scrollback), `wait_for_exit` (uses OSC 133 to return the exit code), `close_pane`
+- **An agent reads its task's other terminals** (David, 7 December 2026: "something's broken, check the terminal"): `read_pane` without a pane reads the other terminal of its space, said first (`pane 2 · bash start.sh`), or, with several, says which there are and what runs in each, to name one; with none, that there is none.
 
 Rules:
 - File-only operations (tasks, boards) work **without the app running**; they act on files directly.

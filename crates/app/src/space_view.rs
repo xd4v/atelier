@@ -1068,8 +1068,24 @@ impl SpaceView {
         .detach();
     }
 
-    /// A pane's last `lines` lines, as text (MCP `read_pane`).
-    pub fn read_pane(&self, pane: PaneId, lines: u64, cx: &App) -> Response {
+    /// A pane's last `lines` lines, as text (MCP `read_pane`). No `pane`: the terminal of this
+    /// space that is not the `caller`'s, said first; with several, which there are.
+    pub fn read_pane(&self, caller: Option<PaneId>, pane: Option<PaneId>, lines: u64, cx: &App) -> Response {
+        let Some(pane) = pane else {
+            let mut others: Vec<PaneId> = self.panes.keys().copied().filter(|pane| Some(*pane) != caller).collect();
+            others.sort();
+            return match others[..] {
+                [] => Err(Refusal::failed(
+                    "there is no other terminal in this space: open_pane opens one, run runs a command in it",
+                )),
+                [other] => {
+                    let read = self.read_pane(caller, Some(other), lines, cx)?;
+                    let Reply::Said { text } = read else { return Ok(read) };
+                    Ok(Reply::Said { text: format!("{}\n{text}", self.pane_line(other, cx)) })
+                }
+                _ => Ok(Reply::Said { text: format!("{}\nname one with `pane`", self.describe(cx)) }),
+            };
+        };
         let terminal = self.panes.get(&pane).ok_or_else(|| no_pane(pane))?;
         let lines = lines.min(runs::MAX_READ_LINES);
         let text = terminal.read(cx).tail_text(usize::try_from(lines).unwrap_or(usize::MAX));
@@ -1133,25 +1149,25 @@ impl SpaceView {
         let out_of_view = self.runs.keys().filter(|pane| !self.layout.tabs().contains(pane)).copied();
         let mut panes: Vec<PaneId> = self.layout.tabs();
         panes.extend(out_of_view);
-        let lines: Vec<String> = panes
-            .into_iter()
-            .map(|pane| {
-                let said = match (self.panes.get(&pane), self.files.get(&pane)) {
-                    (Some(terminal), _) => {
-                        let (name, right) = terminal.read(cx).header_words();
-                        right.map_or(name.clone(), |right| format!("{name} \u{b7} {right}"))
-                    }
-                    (None, Some(FilePane::Task(_))) => "the task's file".to_string(),
-                    (None, Some(FilePane::Reader(_))) => "a file, read only".to_string(),
-                    (None, Some(FilePane::Diff(_))) => "the task's diff".to_string(),
-                    (None, Some(FilePane::Check(_))) => "a hook's output".to_string(),
-                    (None, None) => "empty".to_string(),
-                };
-                let seen = if self.layout.tabs().contains(&pane) { "" } else { " \u{b7} out of view" };
-                format!("pane {} \u{b7} {said}{seen}", pane.0)
-            })
-            .collect();
+        let lines: Vec<String> = panes.into_iter().map(|pane| self.pane_line(pane, cx)).collect();
         lines.join("\n")
+    }
+
+    /// How a pane is said to an agent: `pane 2 · bash start.sh`, `pane 3 · the task's diff`.
+    fn pane_line(&self, pane: PaneId, cx: &App) -> String {
+        let said = match (self.panes.get(&pane), self.files.get(&pane)) {
+            (Some(terminal), _) => {
+                let (name, right) = terminal.read(cx).header_words();
+                right.map_or(name.clone(), |right| format!("{name} \u{b7} {right}"))
+            }
+            (None, Some(FilePane::Task(_))) => "the task's file".to_string(),
+            (None, Some(FilePane::Reader(_))) => "a file, read only".to_string(),
+            (None, Some(FilePane::Diff(_))) => "the task's diff".to_string(),
+            (None, Some(FilePane::Check(_))) => "a hook's output".to_string(),
+            (None, None) => "empty".to_string(),
+        };
+        let seen = if self.layout.tabs().contains(&pane) { "" } else { " \u{b7} out of view" };
+        format!("pane {} \u{b7} {said}{seen}", pane.0)
     }
 
     /// A wait's time is up, its run still going: the agent hears so, with its last line.
@@ -4204,7 +4220,7 @@ mod tests {
         let ran = space.update_in(cx, |space, window, cx| space.run(None, Some(pane), "echo whole".into(), window, cx));
         assert_eq!(ran, Ok(Reply::Pane { pane }));
         assert!(said(&wait(&space, pane, cx), cx).starts_with("ok"));
-        let read = space.read_with(cx, |space, cx| space.read_pane(pane, 1, cx));
+        let read = space.read_with(cx, |space, cx| space.read_pane(None, Some(pane), 1, cx));
         assert_eq!(read, Ok(Reply::Said { text: "whole".into() }), "not `halfecho whole`");
         let several =
             space.update_in(cx, |space, window, cx| space.run(None, None, "true\nrm -r x".into(), window, cx));
@@ -4268,6 +4284,8 @@ mod tests {
     fn an_agent_opens_and_reads_panes_and_the_space_says_what_runs(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         let (space, _agents, cx) = marking_space(&vault, cx);
+        let alone = space.read_with(cx, |space, cx| space.read_pane(Some(PaneId(0)), None, 2, cx));
+        assert!(alone.is_err_and(|refusal| refusal.message.contains("no other terminal")), "only its own");
         let opened =
             space.update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), true, None, window, cx));
         let Ok(Reply::Pane { pane }) = opened else { panic!("{opened:?}") };
@@ -4277,14 +4295,26 @@ mod tests {
             .update_in(cx, |space, window, cx| space.run(None, Some(pane), "echo one; echo two".into(), window, cx));
         assert_eq!(ran, Ok(Reply::Pane { pane }), "typed into it");
         assert!(said(&wait(&space, pane, cx), cx).starts_with("ok"));
-        let read = space.read_with(cx, |space, cx| space.read_pane(pane, 2, cx));
+        let read = space.read_with(cx, |space, cx| space.read_pane(None, Some(pane), 2, cx));
         let Ok(Reply::Said { text }) = read else { panic!("{read:?}") };
         assert_eq!(text, "one\ntwo");
+        // "Check the terminal": no pane named, the agent's other one, said first.
+        let other = space.read_with(cx, |space, cx| space.read_pane(Some(PaneId(0)), None, 2, cx));
+        let Ok(Reply::Said { text }) = other else { panic!("{other:?}") };
+        assert!(text.starts_with(&format!("pane {} \u{b7} ", pane.0)) && text.ends_with("one\ntwo"), "{text}");
         let described = space.read_with(cx, |space, cx| space.describe(cx));
         assert!(described.contains("pane 0") && described.contains(&format!("pane {}", pane.0)), "{described}");
         assert!(described.contains("echo one; echo two"), "a run's pane by its command: {described}");
-        let missing = space.read_with(cx, |space, cx| space.read_pane(PaneId(99), 5, cx));
+        let missing = space.read_with(cx, |space, cx| space.read_pane(None, Some(PaneId(99)), 5, cx));
         assert!(missing.is_err_and(|refusal| refusal.message.contains("no pane 99")));
+        // Several others: which there are, to name one.
+        let third =
+            space.update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), false, None, window, cx));
+        assert!(third.is_ok(), "{third:?}");
+        let several = space.read_with(cx, |space, cx| space.read_pane(Some(PaneId(0)), None, 2, cx));
+        let Ok(Reply::Said { text }) = several else { panic!("{several:?}") };
+        assert!(text.contains(&format!("pane {}", pane.0)) && text.contains("`pane`"), "{text}");
+        assert!(!text.contains("one\ntwo"), "none read: {text}");
     }
 
     fn settle_quick(cx: &mut VisualTestContext) {

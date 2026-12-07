@@ -322,6 +322,7 @@ fn an_agent_runs_a_command_beside_its_pane_and_waits_for_it() {
             Ok(Reply::Pane { pane: PaneId(3) }),
             Ok(Reply::Said { text: "still running \u{b7} 1m 00s".into() }),
             Ok(Reply::Said { text: "test drag ... ok".into() }),
+            Ok(Reply::Said { text: "pane 1 \u{b7} bash start.sh\nTraceback".into() }),
         ],
     );
     let mut server = vault.server(Some("fix-auth")).with_app(path.clone(), Some(PaneId(0)));
@@ -331,6 +332,9 @@ fn an_agent_runs_a_command_beside_its_pane_and_waits_for_it() {
     assert!(!failed && said.starts_with("still running"), "{said}");
     let (_, said) = call(&mut server, "read_pane", r#"{"pane":3,"lines":20}"#);
     assert_eq!(said, "test drag ... ok");
+    // "Check the terminal": no pane named, the app picks the other one.
+    let (failed, said) = call(&mut server, "read_pane", "{}");
+    assert!(!failed && said.ends_with("Traceback"), "{said}");
     done(&path);
     let task = TaskId::parse("fix-auth").unwrap();
     assert_eq!(
@@ -338,7 +342,8 @@ fn an_agent_runs_a_command_beside_its_pane_and_waits_for_it() {
         [
             Request::Run { task: task.clone(), caller: Some(PaneId(0)), pane: None, command: "cargo test".into() },
             Request::WaitForExit { task: task.clone(), pane: PaneId(3), seconds: 60 },
-            Request::ReadPane { task, pane: PaneId(3), lines: 20 },
+            Request::ReadPane { task: task.clone(), caller: Some(PaneId(0)), pane: Some(PaneId(3)), lines: 20 },
+            Request::ReadPane { task, caller: Some(PaneId(0)), pane: None, lines: 100 },
         ],
         "its own pane and task, a minute at most, as asked"
     );

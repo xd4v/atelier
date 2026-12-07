@@ -1252,7 +1252,7 @@ impl Workspace {
         space.update(cx, |space, cx| match request {
             Request::Run { caller, pane, command, .. } => answer(space.run(caller, pane, command, window, cx)),
             Request::WaitForExit { pane, seconds, .. } => space.wait_for_exit(pane, seconds, answer, cx),
-            Request::ReadPane { pane, lines, .. } => answer(space.read_pane(pane, lines, cx)),
+            Request::ReadPane { caller, pane, lines, .. } => answer(space.read_pane(caller, pane, lines, cx)),
             Request::OpenPane { caller, down, cwd, .. } => {
                 answer(space.open_pane_beside(caller, down, cwd.map(PathBuf::from), window, cx))
             }
@@ -3154,8 +3154,11 @@ mod tests {
         use atelier_core::space::PaneId;
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
-        let not_open =
-            ask_live(&workspace, Request::ReadPane { task: task("drag-cards"), pane: PaneId(0), lines: 5 }, cx);
+        let not_open = ask_live(
+            &workspace,
+            Request::ReadPane { task: task("drag-cards"), caller: None, pane: Some(PaneId(0)), lines: 5 },
+            cx,
+        );
         let refused = not_open.borrow().clone().unwrap().unwrap_err();
         assert!(refused.message.contains("open_space"), "{}", refused.message);
         // Started for the agent, off screen: you stay on the board, and the agent hears its panes.

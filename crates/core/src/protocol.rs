@@ -34,8 +34,9 @@ pub enum Request {
     /// Waits for what runs in `pane` to end, at most `seconds` (MCP `wait_for_exit`). Answered
     /// `Said`: how it ended, or that it goes on.
     WaitForExit { task: TaskId, pane: PaneId, seconds: u64 },
-    /// A pane's last `lines` lines, scrollback included (MCP `read_pane`). Answered `Said`.
-    ReadPane { task: TaskId, pane: PaneId, lines: u64 },
+    /// A pane's last `lines` lines, scrollback included (MCP `read_pane`). Answered `Said`. No
+    /// `pane`: the caller's task's other pane, or, with several, which there are.
+    ReadPane { task: TaskId, caller: Option<PaneId>, pane: Option<PaneId>, lines: u64 },
     /// A shell pane beside the agent's own, right or `down` (MCP `open_pane`). Answered `Pane`.
     OpenPane { task: TaskId, caller: Option<PaneId>, down: bool, cwd: Option<String> },
     /// Closes `pane`, never the agent's own (MCP `close_pane`). Answered `Said`.
@@ -164,12 +165,12 @@ impl Request {
                 ("pane", pane_json(*pane)),
                 ("seconds", Json::Int(i64::try_from(*seconds).unwrap_or(i64::MAX))),
             ]),
-            Request::ReadPane { task, pane, lines } => fields.extend([
-                ("kind", Json::str("read_pane")),
-                ("task", Json::str(task.as_str())),
-                ("pane", pane_json(*pane)),
-                ("lines", Json::Int(i64::try_from(*lines).unwrap_or(i64::MAX))),
-            ]),
+            Request::ReadPane { task, caller, pane, lines } => {
+                fields.extend([("kind", Json::str("read_pane")), ("task", Json::str(task.as_str()))]);
+                fields.extend(caller.map(|caller| ("caller", pane_json(caller))));
+                fields.extend(pane.map(|pane| ("pane", pane_json(pane))));
+                fields.extend([("lines", Json::Int(i64::try_from(*lines).unwrap_or(i64::MAX)))]);
+            }
             Request::OpenPane { task, caller, down, cwd } => {
                 fields.extend([("kind", Json::str("open_pane")), ("task", Json::str(task.as_str()))]);
                 fields.extend(caller.map(|caller| ("caller", pane_json(caller))));
@@ -231,7 +232,8 @@ impl Request {
             }),
             "read_pane" => Ok(Request::ReadPane {
                 task: task()?,
-                pane: pane("pane")?,
+                caller: pane("caller").ok(),
+                pane: pane("pane").ok(),
                 lines: number("lines").ok_or_else(|| malformed("no lines"))?,
             }),
             "open_pane" => Ok(Request::OpenPane {
@@ -401,7 +403,8 @@ mod tests {
             Request::Run { task: task(), caller: Some(PaneId(0)), pane: None, command: "cargo test\n# \"x\"".into() },
             Request::Run { task: task(), caller: None, pane: Some(PaneId(4)), command: "ls".into() },
             Request::WaitForExit { task: task(), pane: PaneId(3), seconds: 60 },
-            Request::ReadPane { task: task(), pane: PaneId(3), lines: 100 },
+            Request::ReadPane { task: task(), caller: None, pane: Some(PaneId(3)), lines: 100 },
+            Request::ReadPane { task: task(), caller: Some(PaneId(0)), pane: None, lines: 100 },
             Request::OpenPane { task: task(), caller: Some(PaneId(0)), down: true, cwd: Some("/tmp/a b".into()) },
             Request::OpenPane { task: task(), caller: None, down: false, cwd: None },
             Request::ClosePane { task: task(), caller: Some(PaneId(0)), pane: PaneId(3) },

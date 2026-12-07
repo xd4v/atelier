@@ -65,9 +65,11 @@ pub(crate) const TOOLS: [Tool; 6] = [
     },
     Tool {
         name: "read_pane",
-        description: "A pane's last lines, as text, its scrollback included.",
+        description: "What a terminal of your task shows, its scrollback included: when the person says to \
+                      check the terminal, the server or the logs. Without a pane, the other one of your \
+                      task's panes, or, when there are several, which there are and what runs in each.",
         takes: &[
-            ("pane", "integer", "The pane.", true),
+            ("pane", "integer", "The pane; none for the other one.", false),
             ("lines", "integer", "How many, at most 1000 (100 by default).", false),
         ],
     },
@@ -127,7 +129,7 @@ pub(crate) fn call(name: &str, arguments: &Json, here: Option<&str>, app: Option
                     if lines > MAX_READ_LINES {
                         return Err(format!("read {MAX_READ_LINES} lines at most at once"));
                     }
-                    Request::ReadPane { task, pane: pane(arguments)?, lines }
+                    Request::ReadPane { task, caller, pane: number(arguments, "pane")?.map(PaneId), lines }
                 }
                 "open_pane" => {
                     let down = match arg(arguments, "direction")?.as_deref() {

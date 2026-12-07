@@ -14,7 +14,7 @@ agent in a pane calls them from that pane, which `atl mcp` knows from `ATELIER_P
 |---|---|---|
 | `run` | `command`, `pane`? | No `pane`: a new pane beside the agent's runs it in your login shell, in the agent's folder. With one: types it into that pane. Answers at once with the pane. |
 | `wait_for_exit` | `pane`, `seconds`? (at most 60) | Waits for the command to end: `ok · exit 0 · 2m 10s`, `failed · exit 101 · 6.2s`, `stopped by the user after 2m 14s`; else `still running · 2m 14s` with its last line. |
-| `read_pane` | `pane`, `lines`? (default 100, at most 1000) | The pane's last lines, scrollback included, as text. |
+| `read_pane` | `pane`?, `lines`? (default 100, at most 1000) | The pane's last lines, scrollback included, as text. No `pane`: the space's other terminal, named first, or the list of them when there are several. |
 | `open_pane` | `direction`? (right, down), `cwd`? | A shell pane beside the agent's. |
 | `close_pane` | `pane` | Closes it, stopping what runs; never the agent's own. |
 | `open_space` | `task`? | Starts that task's space if it is not running (its panes as saved), without changing what you look at; says its panes. |
