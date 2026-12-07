@@ -2,10 +2,11 @@
 //! made to fill their cell, whose glyph would stop short of a row taller than the text. Each is
 //! shapes the cell's size, in pixels from its top left.
 
-/// A cell to draw in: its size, the screen's scale (device pixels a pixel), and how thick a light
-/// line is.
+/// A cell to draw in: where it is in the window (a column's edge is rarely on a whole pixel), its
+/// size, the screen's scale (device pixels a pixel), and how thick a light line is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cell {
+    pub origin: (f32, f32),
     pub width: f32,
     pub height: f32,
     pub scale: f32,
@@ -32,13 +33,14 @@ pub enum Shape {
 
 /// Whether `c` is drawn as shapes rather than from a font.
 pub fn is_drawn(c: char) -> bool {
-    matches!(c, '\u{e0b0}'..='\u{e0bf}')
+    matches!(c, '\u{e0b0}'..='\u{e0bf}' | '\u{2500}'..='\u{257f}')
 }
 
 /// The shapes that draw `c` in `cell`; none for a character a font draws.
 pub fn shapes(c: char, cell: Cell) -> Vec<Shape> {
     match c {
         '\u{e0b0}'..='\u{e0bf}' => powerline(c, cell),
+        '\u{2500}'..='\u{257f}' => box_drawing(c, cell),
         _ => Vec::new(),
     }
 }
@@ -65,6 +67,322 @@ pub fn take_out(text: &str, column: usize, wide: bool) -> (String, Vec<(usize, c
         })
         .collect();
     (kept, drawn)
+}
+
+/// Each box drawing character's arms, from `U+2500`: up, right, down, left, each 0 (none), 1
+/// (light), 2 (heavy) or 3 (double). Made from the characters' Unicode names; the dashes, arcs and
+/// diagonals, all zeros here, are drawn apart.
+#[rustfmt::skip]
+const ARMS: [[u8; 4]; 128] = [
+    [0, 1, 0, 1], // 2500 light horizontal
+    [0, 2, 0, 2], // 2501 heavy horizontal
+    [1, 0, 1, 0], // 2502 light vertical
+    [2, 0, 2, 0], // 2503 heavy vertical
+    [0, 0, 0, 0], // 2504 light triple dash horizontal
+    [0, 0, 0, 0], // 2505 heavy triple dash horizontal
+    [0, 0, 0, 0], // 2506 light triple dash vertical
+    [0, 0, 0, 0], // 2507 heavy triple dash vertical
+    [0, 0, 0, 0], // 2508 light quadruple dash horizontal
+    [0, 0, 0, 0], // 2509 heavy quadruple dash horizontal
+    [0, 0, 0, 0], // 250A light quadruple dash vertical
+    [0, 0, 0, 0], // 250B heavy quadruple dash vertical
+    [0, 1, 1, 0], // 250C light down and right
+    [0, 2, 1, 0], // 250D down light and right heavy
+    [0, 1, 2, 0], // 250E down heavy and right light
+    [0, 2, 2, 0], // 250F heavy down and right
+    [0, 0, 1, 1], // 2510 light down and left
+    [0, 0, 1, 2], // 2511 down light and left heavy
+    [0, 0, 2, 1], // 2512 down heavy and left light
+    [0, 0, 2, 2], // 2513 heavy down and left
+    [1, 1, 0, 0], // 2514 light up and right
+    [1, 2, 0, 0], // 2515 up light and right heavy
+    [2, 1, 0, 0], // 2516 up heavy and right light
+    [2, 2, 0, 0], // 2517 heavy up and right
+    [1, 0, 0, 1], // 2518 light up and left
+    [1, 0, 0, 2], // 2519 up light and left heavy
+    [2, 0, 0, 1], // 251A up heavy and left light
+    [2, 0, 0, 2], // 251B heavy up and left
+    [1, 1, 1, 0], // 251C light vertical and right
+    [1, 2, 1, 0], // 251D vertical light and right heavy
+    [2, 1, 1, 0], // 251E up heavy and right down light
+    [1, 1, 2, 0], // 251F down heavy and right up light
+    [2, 1, 2, 0], // 2520 vertical heavy and right light
+    [2, 2, 1, 0], // 2521 down light and right up heavy
+    [1, 2, 2, 0], // 2522 up light and right down heavy
+    [2, 2, 2, 0], // 2523 heavy vertical and right
+    [1, 0, 1, 1], // 2524 light vertical and left
+    [1, 0, 1, 2], // 2525 vertical light and left heavy
+    [2, 0, 1, 1], // 2526 up heavy and left down light
+    [1, 0, 2, 1], // 2527 down heavy and left up light
+    [2, 0, 2, 1], // 2528 vertical heavy and left light
+    [2, 0, 1, 2], // 2529 down light and left up heavy
+    [1, 0, 2, 2], // 252A up light and left down heavy
+    [2, 0, 2, 2], // 252B heavy vertical and left
+    [0, 1, 1, 1], // 252C light down and horizontal
+    [0, 1, 1, 2], // 252D left heavy and right down light
+    [0, 2, 1, 1], // 252E right heavy and left down light
+    [0, 2, 1, 2], // 252F down light and horizontal heavy
+    [0, 1, 2, 1], // 2530 down heavy and horizontal light
+    [0, 1, 2, 2], // 2531 right light and left down heavy
+    [0, 2, 2, 1], // 2532 left light and right down heavy
+    [0, 2, 2, 2], // 2533 heavy down and horizontal
+    [1, 1, 0, 1], // 2534 light up and horizontal
+    [1, 1, 0, 2], // 2535 left heavy and right up light
+    [1, 2, 0, 1], // 2536 right heavy and left up light
+    [1, 2, 0, 2], // 2537 up light and horizontal heavy
+    [2, 1, 0, 1], // 2538 up heavy and horizontal light
+    [2, 1, 0, 2], // 2539 right light and left up heavy
+    [2, 2, 0, 1], // 253A left light and right up heavy
+    [2, 2, 0, 2], // 253B heavy up and horizontal
+    [1, 1, 1, 1], // 253C light vertical and horizontal
+    [1, 1, 1, 2], // 253D left heavy and right vertical light
+    [1, 2, 1, 1], // 253E right heavy and left vertical light
+    [1, 2, 1, 2], // 253F vertical light and horizontal heavy
+    [2, 1, 1, 1], // 2540 up heavy and down horizontal light
+    [1, 1, 2, 1], // 2541 down heavy and up horizontal light
+    [2, 1, 2, 1], // 2542 vertical heavy and horizontal light
+    [2, 1, 1, 2], // 2543 left up heavy and right down light
+    [2, 2, 1, 1], // 2544 right up heavy and left down light
+    [1, 1, 2, 2], // 2545 left down heavy and right up light
+    [1, 2, 2, 1], // 2546 right down heavy and left up light
+    [2, 2, 1, 2], // 2547 down light and up horizontal heavy
+    [1, 2, 2, 2], // 2548 up light and down horizontal heavy
+    [2, 1, 2, 2], // 2549 right light and left vertical heavy
+    [2, 2, 2, 1], // 254A left light and right vertical heavy
+    [2, 2, 2, 2], // 254B heavy vertical and horizontal
+    [0, 0, 0, 0], // 254C light double dash horizontal
+    [0, 0, 0, 0], // 254D heavy double dash horizontal
+    [0, 0, 0, 0], // 254E light double dash vertical
+    [0, 0, 0, 0], // 254F heavy double dash vertical
+    [0, 3, 0, 3], // 2550 double horizontal
+    [3, 0, 3, 0], // 2551 double vertical
+    [0, 3, 1, 0], // 2552 down single and right double
+    [0, 1, 3, 0], // 2553 down double and right single
+    [0, 3, 3, 0], // 2554 double down and right
+    [0, 0, 1, 3], // 2555 down single and left double
+    [0, 0, 3, 1], // 2556 down double and left single
+    [0, 0, 3, 3], // 2557 double down and left
+    [1, 3, 0, 0], // 2558 up single and right double
+    [3, 1, 0, 0], // 2559 up double and right single
+    [3, 3, 0, 0], // 255A double up and right
+    [1, 0, 0, 3], // 255B up single and left double
+    [3, 0, 0, 1], // 255C up double and left single
+    [3, 0, 0, 3], // 255D double up and left
+    [1, 3, 1, 0], // 255E vertical single and right double
+    [3, 1, 3, 0], // 255F vertical double and right single
+    [3, 3, 3, 0], // 2560 double vertical and right
+    [1, 0, 1, 3], // 2561 vertical single and left double
+    [3, 0, 3, 1], // 2562 vertical double and left single
+    [3, 0, 3, 3], // 2563 double vertical and left
+    [0, 3, 1, 3], // 2564 down single and horizontal double
+    [0, 1, 3, 1], // 2565 down double and horizontal single
+    [0, 3, 3, 3], // 2566 double down and horizontal
+    [1, 3, 0, 3], // 2567 up single and horizontal double
+    [3, 1, 0, 1], // 2568 up double and horizontal single
+    [3, 3, 0, 3], // 2569 double up and horizontal
+    [1, 3, 1, 3], // 256A vertical single and horizontal double
+    [3, 1, 3, 1], // 256B vertical double and horizontal single
+    [3, 3, 3, 3], // 256C double vertical and horizontal
+    [0, 0, 0, 0], // 256D light arc down and right
+    [0, 0, 0, 0], // 256E light arc down and left
+    [0, 0, 0, 0], // 256F light arc up and left
+    [0, 0, 0, 0], // 2570 light arc up and right
+    [0, 0, 0, 0], // 2571 light diagonal upper right to lower left
+    [0, 0, 0, 0], // 2572 light diagonal upper left to lower right
+    [0, 0, 0, 0], // 2573 light diagonal cross
+    [0, 0, 0, 1], // 2574 light left
+    [1, 0, 0, 0], // 2575 light up
+    [0, 1, 0, 0], // 2576 light right
+    [0, 0, 1, 0], // 2577 light down
+    [0, 0, 0, 2], // 2578 heavy left
+    [2, 0, 0, 0], // 2579 heavy up
+    [0, 2, 0, 0], // 257A heavy right
+    [0, 0, 2, 0], // 257B heavy down
+    [0, 2, 0, 1], // 257C light left and heavy right
+    [1, 0, 2, 0], // 257D light up and heavy down
+    [0, 1, 0, 2], // 257E heavy left and light right
+    [2, 0, 1, 0], // 257F heavy up and light down
+];
+
+/// Box drawing (`U+2500` to `U+257F`), the borders TUIs draw: lines from the cell's middle to its
+/// edges, so they meet the next cell's, each on whole device pixels across, so they stay crisp.
+fn box_drawing(c: char, cell: Cell) -> Vec<Shape> {
+    let (w, h, scale) = (cell.width, cell.height, cell.scale);
+    // On whole device pixels where the window has them: a cell's own edges are rarely.
+    let snap_x = |x: f32| ((cell.origin.0 + x) * scale).round() / scale - cell.origin.0;
+    let snap_y = |y: f32| ((cell.origin.1 + y) * scale).round() / scale - cell.origin.1;
+    let light = ((cell.line * scale).round() / scale).max(1.0 / scale);
+    let heavy = ((cell.line * 2.0 * scale).round() / scale).max(light);
+    let thick = |weight: u8| if weight == 2 { heavy } else { light };
+    // The left edge of a vertical line `t` thick in the middle, the top edge of a horizontal one.
+    let mid_x = |t: f32| snap_x((w - t) / 2.0);
+    let mid_y = |t: f32| snap_y((h - t) / 2.0);
+    let (centre_x, centre_y) = (snap_x(w / 2.0), snap_y(h / 2.0));
+    let rect = |x: f32, y: f32, width: f32, height: f32| Shape::Rect { x, y, width, height };
+    let code = c as u32;
+
+    // Dashed lines: 3, 4 or 2 dashes, light or heavy, across or down.
+    if let Some(base) = [0x2504, 0x2508, 0x254c].into_iter().find(|base| (*base..base + 4).contains(&code)) {
+        let count = match base {
+            0x2504 => 3,
+            0x2508 => 4,
+            _ => 2,
+        };
+        let t = if (code - base) % 2 == 1 { heavy } else { light };
+        let down = (code - base) / 2 == 1;
+        let length = if down { h } else { w };
+        let piece = length / count as f32;
+        return (0..count)
+            .map(|i| {
+                let (from, to) = (i as f32 * piece + piece / 4.0, (i + 1) as f32 * piece - piece / 4.0);
+                match down {
+                    true => rect(mid_x(t), snap_y(from), t, snap_y(to) - snap_y(from)),
+                    false => rect(snap_x(from), mid_y(t), snap_x(to) - snap_x(from), t),
+                }
+            })
+            .collect();
+    }
+    // Round corners: down or up from the edge, a quarter circle, out to the side.
+    if (0x256d..=0x2570).contains(&code) {
+        let (down, right) = match code {
+            0x256d => (true, true),
+            0x256e => (true, false),
+            0x256f => (false, false),
+            _ => (false, true),
+        };
+        let (cx, cy) = (mid_x(light) + light / 2.0, mid_y(light) + light / 2.0);
+        let radius = cx.min(w - cx).min(cy).min(h - cy);
+        let (v, s) = (if down { 1.0 } else { -1.0 }, if right { 1.0 } else { -1.0 });
+        let mut points = vec![(cx, if down { h } else { 0.0 })];
+        points.extend((0..=ROUND_PIECES / 2).map(|i| {
+            let angle = std::f32::consts::FRAC_PI_2 * i as f32 / (ROUND_PIECES / 2) as f32;
+            (cx + s * radius * (1.0 - angle.cos()), cy + v * radius * (1.0 - angle.sin()))
+        }));
+        points.push((if right { w } else { 0.0 }, cy));
+        return vec![Shape::Line { points, width: light }];
+    }
+    // Diagonals, corner to corner.
+    let rising = Shape::Line { points: vec![(w, 0.0), (0.0, h)], width: light };
+    let falling = Shape::Line { points: vec![(0.0, 0.0), (w, h)], width: light };
+    match code {
+        0x2571 => return vec![rising],
+        0x2572 => return vec![falling],
+        0x2573 => return vec![rising, falling],
+        _ => {}
+    }
+
+    let [up, right, down, left] = ARMS[(code - 0x2500) as usize];
+    let (vertical_double, horizontal_double) = (up == 3 || down == 3, left == 3 || right == 3);
+    // What the arms across span, top to bottom, and the arms up and down, left to right: an arm
+    // reaches past them, so a corner has no notch.
+    let across = match (horizontal_double, left.max(right)) {
+        (true, _) => (mid_y(light) - light, mid_y(light) + 2.0 * light),
+        (false, 0) => (centre_y, centre_y),
+        (false, weight) => (mid_y(thick(weight)), mid_y(thick(weight)) + thick(weight)),
+    };
+    let upright = match (vertical_double, up.max(down)) {
+        (true, _) => (mid_x(light) - light, mid_x(light) + 2.0 * light),
+        (false, 0) => (centre_x, centre_x),
+        (false, weight) => (mid_x(thick(weight)), mid_x(thick(weight)) + thick(weight)),
+    };
+    let mut shapes = Vec::new();
+    // Up and down. A single line meeting a double one stops at its near line; one crossing to a
+    // line of its own kind on the far side runs through the middle.
+    let through = matches!((up, down), (1 | 2, 1 | 2));
+    for (weight, is_up) in [(up, true), (down, false)] {
+        match weight {
+            0 => {}
+            3 => {
+                for (x, side, other) in [(mid_x(light) - light, left, right), (mid_x(light) + light, right, left)] {
+                    // Its own side doubled: the inner corner; the other: the outer; a single across: through it.
+                    let (stop, start) = match (side, other) {
+                        (3, _) => (mid_y(light), mid_y(light) + light),
+                        (_, 3) => (mid_y(light) + 2.0 * light, mid_y(light) - light),
+                        (1 | 2, _) | (_, 1 | 2) => (across.1, across.0),
+                        _ => (centre_y, centre_y),
+                    };
+                    shapes.push(match is_up {
+                        true => rect(x, 0.0, light, stop),
+                        false => rect(x, start, light, h - start),
+                    });
+                }
+            }
+            weight => {
+                let t = thick(weight);
+                let (mut stop, mut start) =
+                    if horizontal_double { (mid_y(light), mid_y(light) + light) } else { (across.1, across.0) };
+                if through {
+                    (stop, start) = (stop.max(centre_y), start.min(centre_y));
+                }
+                shapes.push(match is_up {
+                    true => rect(mid_x(t), 0.0, t, stop),
+                    false => rect(mid_x(t), start, t, h - start),
+                });
+            }
+        }
+    }
+    // Left and right, the same across.
+    let through = matches!((left, right), (1 | 2, 1 | 2));
+    for (weight, is_left) in [(left, true), (right, false)] {
+        match weight {
+            0 => {}
+            3 => {
+                for (y, side, other) in [(mid_y(light) - light, up, down), (mid_y(light) + light, down, up)] {
+                    let (stop, start) = match (side, other) {
+                        (3, _) => (mid_x(light), mid_x(light) + light),
+                        (_, 3) => (mid_x(light) + 2.0 * light, mid_x(light) - light),
+                        (1 | 2, _) | (_, 1 | 2) => (upright.1, upright.0),
+                        _ => (centre_x, centre_x),
+                    };
+                    shapes.push(match is_left {
+                        true => rect(0.0, y, stop, light),
+                        false => rect(start, y, w - start, light),
+                    });
+                }
+            }
+            weight => {
+                let t = thick(weight);
+                let (mut stop, mut start) =
+                    if vertical_double { (mid_x(light), mid_x(light) + light) } else { (upright.1, upright.0) };
+                if through {
+                    (stop, start) = (stop.max(centre_x), start.min(centre_x));
+                }
+                shapes.push(match is_left {
+                    true => rect(0.0, mid_y(t), stop, t),
+                    false => rect(start, mid_y(t), w - start, t),
+                });
+            }
+        }
+    }
+    merged(shapes)
+}
+
+/// Rectangles that are one line in two pieces (the same row or column, touching), as one.
+fn merged(shapes: Vec<Shape>) -> Vec<Shape> {
+    let mut out: Vec<Shape> = Vec::new();
+    for shape in shapes {
+        let Shape::Rect { x, y, width, height } = shape else {
+            out.push(shape);
+            continue;
+        };
+        let joins = out.iter_mut().find_map(|kept| match kept {
+            Shape::Rect { x: kx, y: ky, width: kw, height: kh } => {
+                let along_x = *ky == y && *kh == height && x <= *kx + *kw && *kx <= x + width;
+                let along_y = *kx == x && *kw == width && y <= *ky + *kh && *ky <= y + height;
+                (along_x || along_y).then_some((kx, ky, kw, kh))
+            }
+            _ => None,
+        });
+        match joins {
+            Some((kx, ky, kw, kh)) => {
+                let (right, foot) = ((*kx + *kw).max(x + width), (*ky + *kh).max(y + height));
+                (*kx, *ky) = (kx.min(x), ky.min(y));
+                (*kw, *kh) = (right - *kx, foot - *ky);
+            }
+            None => out.push(Shape::Rect { x, y, width, height }),
+        }
+    }
+    out
 }
 
 /// How many straight pieces a round end is drawn in: round at any size a pane takes.
@@ -114,7 +432,7 @@ mod tests {
     use super::*;
 
     /// A cell as a 12 px pane draws one on a Retina screen.
-    const CELL: Cell = Cell { width: 8.4, height: 20.0, scale: 2.0, line: 1.0 };
+    const CELL: Cell = Cell { origin: (0.0, 0.0), width: 8.4, height: 20.0, scale: 2.0, line: 1.0 };
 
     fn polygon(c: char) -> Vec<(f32, f32)> {
         match &shapes(c, CELL)[..] {
@@ -175,6 +493,109 @@ mod tests {
         assert_eq!(take_out("plain", 0, false), ("plain".to_string(), Vec::new()));
         let (text, drawn) = take_out("\u{e0b2}\u{e0b0}", 2, true);
         assert_eq!((text.as_str(), drawn), ("  ", vec![(2, '\u{e0b2}'), (4, '\u{e0b0}')]), "two columns each");
+    }
+
+    /// The rectangles a character is drawn with, as (x, y, width, height).
+    fn rects(c: char) -> Vec<(f32, f32, f32, f32)> {
+        shapes(c, CELL)
+            .into_iter()
+            .map(|shape| match shape {
+                Shape::Rect { x, y, width, height } => (x, y, width, height),
+                other => panic!("{c:?}: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// On whole device pixels, so a line is crisp and meets the next cell's.
+    fn on_pixels(v: f32) -> bool {
+        (v * CELL.scale - (v * CELL.scale).round()).abs() < 1e-3
+    }
+
+    #[test]
+    fn a_box_s_lines_reach_the_cell_s_edges_on_whole_pixels() {
+        let (w, h) = (CELL.width, CELL.height);
+        let [(x, y, width, height)] = rects('\u{2500}')[..] else { panic!("one line") };
+        assert_eq!((x, x + width, height), (0.0, w, 1.0), "─ end to end, a light line thick");
+        assert!(on_pixels(y) && (y - (h / 2.0 - 0.5)).abs() <= 0.5, "centred: {y}");
+        // │ runs from the top to the foot: it meets the rows above and below.
+        let vertical = rects('\u{2502}');
+        let top = vertical.iter().map(|r| r.1).fold(f32::MAX, f32::min);
+        let foot = vertical.iter().map(|r| r.1 + r.3).fold(0.0, f32::max);
+        assert_eq!((top, foot), (0.0, h));
+        assert!(vertical.iter().all(|r| r.0 == vertical[0].0 && on_pixels(r.0) && r.2 == 1.0));
+        // Its thickness, and where it sits across, on whole pixels; along, it reaches the cell's edges.
+        let crisp = |(x, y, width, height): (f32, f32, f32, f32), origin: (f32, f32)| match width > height {
+            true => on_pixels(origin.1 + y) && on_pixels(height),
+            false => on_pixels(origin.0 + x) && on_pixels(width),
+        };
+        for origin in [(0.0, 0.0), (16.8, 40.0), (25.2, 60.0)] {
+            for c in '\u{2500}'..='\u{2503}' {
+                let shapes = shapes(c, Cell { origin, ..CELL });
+                for shape in shapes {
+                    let Shape::Rect { x, y, width, height } = shape else { panic!() };
+                    assert!(crisp((x, y, width, height), origin), "{c:?} at {origin:?}: {x} {y} {width} {height}");
+                }
+            }
+        }
+        assert!(rects('\u{2503}').iter().all(|r| r.2 == 2.0), "┃ heavy: twice as thick");
+    }
+
+    #[test]
+    fn a_corner_s_arms_meet_without_a_notch() {
+        // ┌: down and right, each reaching past the other's line.
+        let corner = rects('\u{250c}');
+        let down = corner.iter().find(|r| r.3 > r.2).unwrap();
+        let right = corner.iter().find(|r| r.2 > r.3).unwrap();
+        assert!(down.1 <= right.1 && right.0 <= down.0, "{corner:?}");
+        assert_eq!((down.1 + down.3, right.0 + right.2), (CELL.height, CELL.width));
+        // ┼ covers the cell's full width and height.
+        let cross = rects('\u{253c}');
+        assert!(cross.iter().any(|r| r.1 == 0.0) && cross.iter().any(|r| r.1 + r.3 == CELL.height));
+        assert!(cross.iter().any(|r| r.0 == 0.0) && cross.iter().any(|r| r.0 + r.2 == CELL.width));
+    }
+
+    #[test]
+    fn a_double_line_is_two_light_ones_a_light_one_apart() {
+        let mut double = rects('\u{2550}');
+        double.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let [upper, lower] = double[..] else { panic!("{double:?}") };
+        assert_eq!((upper.3, lower.3, lower.1 - (upper.1 + upper.3)), (1.0, 1.0, 1.0));
+        assert!(upper.0 == 0.0 && upper.0 + upper.2 == CELL.width);
+        // ╔: the outer lines meet at the outer corner, the inner ones at the inner corner.
+        let corner = rects('\u{2554}');
+        let verticals: Vec<_> = corner.iter().filter(|r| r.3 > r.2).collect();
+        let horizontals: Vec<_> = corner.iter().filter(|r| r.2 > r.3).collect();
+        let (outer_v, inner_v) = (
+            verticals.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap(),
+            verticals.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap(),
+        );
+        let (outer_h, inner_h) = (
+            horizontals.iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap(),
+            horizontals.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap(),
+        );
+        assert_eq!((outer_v.1, outer_h.0), (outer_h.1, outer_v.0), "outer corner: {corner:?}");
+        assert_eq!((inner_v.1, inner_h.0), (inner_h.1, inner_v.0), "inner corner: {corner:?}");
+        // ╟: a single line joins a double one at its near line, never across its gap.
+        let joined = rects('\u{255f}');
+        let right_arm = joined.iter().find(|r| r.2 > r.3).unwrap();
+        let near = joined.iter().filter(|r| r.3 > r.2).map(|r| r.0).fold(0.0, f32::max);
+        assert_eq!(right_arm.0, near, "{joined:?}");
+    }
+
+    #[test]
+    fn round_corners_dashes_and_diagonals() {
+        let (w, h) = (CELL.width, CELL.height);
+        let [Shape::Line { points, width }] = &shapes('\u{256d}', CELL)[..] else { panic!() };
+        let (first, last) = (points[0], *points.last().unwrap());
+        assert_eq!((first.1, last.0, *width), (h, w, CELL.line), "╭ from the foot round to the right edge");
+        assert!((first.0 - w / 2.0).abs() <= 0.5 && (last.1 - h / 2.0).abs() <= 0.5);
+        let dashes = rects('\u{2504}');
+        assert_eq!(dashes.len(), 3, "┄ three dashes");
+        assert!(dashes.windows(2).all(|pair| pair[0].0 + pair[0].2 < pair[1].0), "with gaps: {dashes:?}");
+        assert_eq!(rects('\u{250a}').len(), 4, "┊ four");
+        assert_eq!(shapes('\u{2571}', CELL), [Shape::Line { points: vec![(w, 0.0), (0.0, h)], width: CELL.line }]);
+        assert_eq!(shapes('\u{2573}', CELL).len(), 2, "╳ both");
+        assert!(('\u{2500}'..='\u{257f}').all(|c| !shapes(c, CELL).is_empty()), "every box character draws");
     }
 
     #[test]

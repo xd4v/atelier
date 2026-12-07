@@ -1723,6 +1723,7 @@ impl Grid {
 fn paint_drawn(c: char, cell: Bounds<Pixels>, colour: Hsla, window: &mut Window) {
     use atelier_terminal::drawn::{self, Shape};
     let sized = drawn::Cell {
+        origin: (f32::from(cell.origin.x), f32::from(cell.origin.y)),
         width: f32::from(cell.size.width),
         height: f32::from(cell.size.height),
         scale: window.scale_factor(),
