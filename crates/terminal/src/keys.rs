@@ -49,6 +49,9 @@ pub struct Modes {
     pub alt_screen: bool,
     /// On the full screen without mouse reporting, the wheel sends arrow keys (1007).
     pub alternate_scroll: bool,
+    /// The program asked for the kitty keyboard protocol (`CSI > 1 u`, as pi, Claude Code and
+    /// Codex do): it tells Shift-Enter from Enter, Ctrl-I from Tab.
+    pub disambiguate: bool,
 }
 
 /// The mouse events a program asked to receive.
@@ -114,6 +117,26 @@ pub fn encode(key: Key, mods: Mods, modes: Modes) -> Option<Vec<u8>> {
         true => bytes(&format!("\x1b[{number};{modifier}~")),
         false => bytes(&format!("\x1b[{number}~")),
     };
+
+    // The kitty keyboard protocol, when asked for: Escape, and Enter, Tab, Backspace and Control
+    // combinations that xterm sends alike, as `CSI key ; modifier u`. Unmodified Enter, Tab and
+    // Backspace stay as xterm's, as the protocol says.
+    if modes.disambiguate {
+        let code = match key {
+            Key::Escape => Some(27),
+            Key::Enter if modified => Some(13),
+            Key::Tab if modified => Some(9),
+            Key::Backspace if modified => Some(127),
+            Key::Char(c) if mods.ctrl => Some(u32::from(c)),
+            _ => None,
+        };
+        if let Some(code) = code {
+            return match modified {
+                true => bytes(&format!("\x1b[{code};{modifier}u")),
+                false => bytes(&format!("\x1b[{code}u")),
+            };
+        }
+    }
 
     match key {
         Key::Char(c) if mods.ctrl => control(c).map(|byte| vec![byte]),
@@ -249,8 +272,40 @@ mod tests {
         utf8_mouse: false,
         alt_screen: false,
         alternate_scroll: false,
+        disambiguate: false,
     };
     const APP: Modes = Modes { app_cursor: true, ..NORMAL };
+    const KITTY: Modes = Modes { disambiguate: true, ..NORMAL };
+
+    #[test]
+    fn a_program_that_asks_for_kitty_keys_tells_modified_enter_tab_backspace_and_escape_apart() {
+        assert_eq!(sends(Key::Enter, SHIFT, KITTY).as_deref(), Some("\x1b[13;2u"), "pi's new line");
+        assert_eq!(sends(Key::Enter, ALT, KITTY).as_deref(), Some("\x1b[13;3u"));
+        assert_eq!(sends(Key::Enter, CTRL, KITTY).as_deref(), Some("\x1b[13;5u"));
+        assert_eq!(sends(Key::Tab, SHIFT, KITTY).as_deref(), Some("\x1b[9;2u"));
+        assert_eq!(sends(Key::Backspace, CTRL, KITTY).as_deref(), Some("\x1b[127;5u"));
+        assert_eq!(sends(Key::Backspace, ALT, KITTY).as_deref(), Some("\x1b[127;3u"));
+        assert_eq!(sends(Key::Escape, NONE, KITTY).as_deref(), Some("\x1b[27u"));
+        assert_eq!(sends(Key::Escape, SHIFT, KITTY).as_deref(), Some("\x1b[27;2u"));
+        // Unmodified, as ever: a shell left in the mode by a program that crashed still runs `reset`.
+        assert_eq!(sends(Key::Enter, NONE, KITTY).as_deref(), Some("\r"));
+        assert_eq!(sends(Key::Tab, NONE, KITTY).as_deref(), Some("\t"));
+        assert_eq!(sends(Key::Backspace, NONE, KITTY).as_deref(), Some("\x7f"));
+        assert_eq!(sends(Key::Enter, SHIFT, NORMAL).as_deref(), Some("\r"), "not asked: as xterm");
+    }
+
+    #[test]
+    fn a_program_that_asks_for_kitty_keys_has_control_combinations_by_their_key() {
+        assert_eq!(sends(Key::Char('c'), CTRL, KITTY).as_deref(), Some("\x1b[99;5u"));
+        assert_eq!(sends(Key::Char('a'), CTRL_SHIFT, KITTY).as_deref(), Some("\x1b[97;6u"));
+        assert_eq!(sends(Key::Char(' '), CTRL, KITTY).as_deref(), Some("\x1b[32;5u"));
+        let ctrl_alt = Mods { alt: true, ..CTRL };
+        assert_eq!(sends(Key::Char('x'), ctrl_alt, KITTY).as_deref(), Some("\x1b[120;7u"));
+        // Text, arrows and function keys are as they were.
+        assert_eq!(sends(Key::Char('a'), SHIFT, KITTY), None);
+        assert_eq!(sends(Key::Up, CTRL, KITTY).as_deref(), Some("\x1b[1;5A"));
+        assert_eq!(sends(Key::F(5), NONE, KITTY).as_deref(), Some("\x1b[15~"));
+    }
 
     fn sends(key: Key, mods: Mods, modes: Modes) -> Option<String> {
         encode(key, mods, modes).map(|bytes| String::from_utf8(bytes).unwrap())

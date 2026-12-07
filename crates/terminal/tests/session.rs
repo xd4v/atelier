@@ -196,6 +196,17 @@ fn output_reaches_the_grid_with_its_style() {
 }
 
 #[test]
+fn a_program_asking_for_the_kitty_keyboard_protocol_is_told_it_has_it() {
+    // As pi starts: push its flags, ask which are on, and read the answer.
+    let script = "stty raw -echo; printf '\\033[>7u\\033[?u'; \
+                  r=$(dd bs=1 count=5 2>/dev/null | od -An -c | tr -d ' \\n'); stty sane; printf 'reply:%s.' \"$r\"; sleep 5";
+    let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("reply:033[?7u.")), "{}", screen.text());
+    assert!(session.frame().modes.disambiguate);
+}
+
+#[test]
 fn typed_bytes_reach_the_program() {
     let session = Session::spawn(options("/bin/cat", &[])).unwrap();
     assert!(session.write(b"typed\r".as_slice()));

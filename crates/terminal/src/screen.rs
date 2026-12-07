@@ -131,6 +131,8 @@ pub fn new_term<L: EventListener>(columns: usize, lines: usize, scrollback: usiz
     let config = Config {
         scrolling_history: scrollback,
         default_cursor_style: CursorStyle { shape: VteCursorShape::Block, blinking: true },
+        // A program may ask for it (`CSI > 1 u`), and be told it has it (`CSI ? u`).
+        kitty_keyboard: true,
         ..Config::default()
     };
     Term::new(config, &TermSize::new(columns, lines), listener)
@@ -402,6 +404,7 @@ pub fn modes(mode: TermMode) -> Modes {
         utf8_mouse: mode.contains(TermMode::UTF8_MOUSE),
         alt_screen: mode.contains(TermMode::ALT_SCREEN),
         alternate_scroll: mode.contains(TermMode::ALTERNATE_SCROLL),
+        disambiguate: mode.contains(TermMode::DISAMBIGUATE_ESC_CODES),
     }
 }
 
@@ -1272,6 +1275,17 @@ pub(crate) mod tests {
         assert_eq!(modes.mouse, MouseMode::Drag);
         feed(&mut term, "\x1b[?1003h");
         assert_eq!(frame(&mut term, &PALETTE).modes.mouse, MouseMode::Motion);
+    }
+
+    #[test]
+    fn the_kitty_keyboard_protocol_is_on_while_a_program_pushes_it() {
+        let mut term = term("");
+        assert!(!frame(&mut term, &PALETTE).modes.disambiguate);
+        // pi pushes Disambiguate, event types and alternate keys (7); popped when it ends.
+        feed(&mut term, "\x1b[>7u");
+        assert!(frame(&mut term, &PALETTE).modes.disambiguate);
+        feed(&mut term, "\x1b[<u");
+        assert!(!frame(&mut term, &PALETTE).modes.disambiguate);
     }
 
     fn at(line: usize, column: usize) -> CellPoint {
