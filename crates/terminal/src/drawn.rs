@@ -58,7 +58,7 @@ impl Cache {
         if self.shapes.len() >= MAX_CACHED {
             self.shapes.clear();
         }
-        let worked_out: std::rc::Rc<[Shape]> = shapes(c, cell).into();
+        let worked_out: std::rc::Rc<[Shape]> = overlapped(shapes(c, cell), cell).into();
         self.shapes.insert(key, worked_out.clone());
         worked_out
     }
@@ -68,6 +68,40 @@ impl Cache {
     fn len(&self) -> usize {
         self.shapes.len()
     }
+}
+
+/// `shapes` as they are drawn: each filled one that reaches a side of its cell goes one device
+/// pixel past it. A column's edge is rarely on a whole pixel, and two shapes meeting there each
+/// cover the pixel in part, so the ground showed between them, a dark hairline; overlapping their
+/// neighbour, the same colour, nothing shows. Lines and shades are left as they are (a shade
+/// overlapped would be darker there).
+pub fn overlapped(shapes: Vec<Shape>, cell: Cell) -> Vec<Shape> {
+    let (w, past) = (cell.width, 1.0 / cell.scale);
+    // A side within a hundredth of a pixel is that side.
+    let out = |x: f32| match x {
+        x if x <= 0.01 => x - past,
+        x if x >= w - 0.01 => x + past,
+        x => x,
+    };
+    shapes
+        .into_iter()
+        .map(|shape| match shape {
+            Shape::Rect { x, y, width, height } => {
+                let (left, right) = (out(x), out(x + width));
+                Shape::Rect { x: left, y, width: right - left, height }
+            }
+            Shape::Polygon(corners) => Shape::Polygon(corners.into_iter().map(|(x, y)| (out(x), y)).collect()),
+            shape => shape,
+        })
+        .collect()
+}
+
+/// A background's span from `start` to `end` across the window, its sides on whole device pixels:
+/// two runs side by side then meet on a pixel's edge, each covering it whole, so no ground shows
+/// between them where a column's edge falls inside a pixel.
+pub fn pixel_span(start: f32, end: f32, scale: f32) -> (f32, f32) {
+    let snap = |x: f32| (x * scale).round() / scale;
+    (snap(start), snap(end))
 }
 
 /// Whether `c` is drawn as shapes rather than from a font.
@@ -726,7 +760,7 @@ mod tests {
                         })
                         .collect()
                 };
-                let (kept, direct) = (numbers(&cache.get(c, cell)), numbers(&shapes(c, cell)));
+                let (kept, direct) = (numbers(&cache.get(c, cell)), numbers(&overlapped(shapes(c, cell), cell)));
                 assert_eq!(kept.len(), direct.len());
                 assert!(kept.iter().zip(&direct).all(|(a, b)| (a - b).abs() < 1e-3), "{c:?} at {column}, {line}");
             }
@@ -737,6 +771,43 @@ mod tests {
             cache.get(char::from_u32(0x2500 + i % 0x80).unwrap(), at(i as f32 * 0.37, 0.0));
         }
         assert!(cache.len() <= MAX_CACHED);
+    }
+
+    #[test]
+    fn a_filled_shape_at_its_cell_s_side_reaches_a_device_pixel_past_it() {
+        let (w, h, past) = (CELL.width, CELL.height, 1.0 / CELL.scale);
+        let arrow = overlapped(shapes('\u{e0b0}', CELL), CELL);
+        assert_eq!(
+            arrow,
+            [Shape::Polygon(vec![(-past, 0.0), (w + past, h / 2.0), (-past, h)])],
+            "into the segment it ends"
+        );
+        let left = overlapped(shapes('\u{e0b2}', CELL), CELL);
+        assert_eq!(left, [Shape::Polygon(vec![(w + past, 0.0), (-past, h / 2.0), (w + past, h)])]);
+        let [Shape::Rect { x, width, .. }] = overlapped(shapes('\u{2500}', CELL), CELL)[..] else { panic!() };
+        assert_eq!((x, x + width), (-past, w + past), "─ into both neighbours");
+        let [Shape::Rect { x, width, .. }] = overlapped(shapes('\u{2502}', CELL), CELL)[..].to_vec()[..1] else {
+            panic!()
+        };
+        assert!(x > 0.0 && x + width < w, "│ is inside its cell: as it was");
+        let half = overlapped(shapes('\u{2590}', CELL), CELL);
+        assert_eq!(
+            half,
+            [Shape::Rect { x: 4.0, y: 0.0, width: w + past - 4.0, height: h }],
+            "▐ past its right side only"
+        );
+        assert_eq!(overlapped(shapes('\u{2591}', CELL), CELL), [Shape::Shade(0.25)], "a shade as it is");
+        assert_eq!(overlapped(shapes('\u{e0b1}', CELL), CELL), shapes('\u{e0b1}', CELL), "a line as it is");
+    }
+
+    #[test]
+    fn backgrounds_side_by_side_meet_on_a_pixel_s_edge() {
+        // Columns 2 to 3 and 3 to 5, 8.4 wide on a 2x screen: their shared side lands inside a pixel.
+        let (a, b) = (pixel_span(16.8, 25.2, 2.0), pixel_span(25.2, 42.0, 2.0));
+        assert_eq!(a.1, b.0, "the same side");
+        assert_eq!((a.0 * 2.0).fract(), 0.0);
+        assert_eq!((a.1 * 2.0).fract(), 0.0);
+        assert_eq!(a, (17.0, 25.0));
     }
 
     #[test]

@@ -1602,10 +1602,16 @@ impl Grid {
             )
         };
 
+        // Backgrounds on whole device pixels across: side by side, they meet on a pixel's edge,
+        // so no ground shows between them where a column's edge falls inside a pixel.
+        let scale = window.scale_factor();
         for (line, row) in rows.iter().enumerate() {
             for run in &row.runs {
                 if let Some(background) = run.background {
-                    window.paint_quad(fill(cell(line, run.column, run.columns), colour_of(background)));
+                    let at = cell(line, run.column, run.columns);
+                    let (left, right) = drawn::pixel_span(f32::from(at.origin.x), f32::from(at.right()), scale);
+                    let at = Bounds::new(point(px(left), at.origin.y), gpui_size(px(right - left), at.size.height));
+                    window.paint_quad(fill(at, colour_of(background)));
                 }
             }
         }
