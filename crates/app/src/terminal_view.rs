@@ -1078,7 +1078,7 @@ impl TerminalView {
     /// ⌘V: text as it is, copied files as their paths, an image as the path of a file holding it,
     /// saved off the UI thread (`crate::paste`).
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        match cx.read_from_clipboard().as_ref().and_then(crate::paste::of) {
+        match cx.read_from_clipboard().and_then(crate::paste::of) {
             Some(Pasted::Text(text)) => self.paste_text(&text),
             Some(Pasted::Image(image)) => {
                 let folder = self.pasted_folder.clone();
