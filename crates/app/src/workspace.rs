@@ -4188,6 +4188,18 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_long_title_in_go_to_is_cut_and_its_place_stays_whole(cx: &mut TestAppContext) {
+        let long = "Fix the Usage report broken by dim_item.created_channel and every other column it renamed";
+        let file = format!("---\nstatus: todo\n---\n# {long}\n");
+        let vault = TempDir::vault(&[("boards/b/usage.md", file.as_str())]);
+        let (_workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-p");
+        settle(cx);
+        let (row, place) = (cx.debug_bounds("palette-row-0").unwrap(), cx.debug_bounds("palette-detail-0").unwrap());
+        assert!(place.origin.x + place.size.width <= row.origin.x + row.size.width, "{place:?} in {row:?}");
+    }
+
+    #[gpui::test]
     fn search_is_its_own_key_and_sits_as_the_mockup_draws_it(cx: &mut TestAppContext) {
         let vault = TempDir::vault(WRITTEN);
         let (workspace, cx) = workspace(cx, &vault, None);

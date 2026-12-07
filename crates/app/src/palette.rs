@@ -468,9 +468,12 @@ impl Render for Palette {
                         item.dot
                             .map(|state| dot(state, SharedString::from(format!("palette-dot-{this}")), reduce_motion)),
                     )
-                    .child(SharedString::from(item.name.clone()))
+                    // A long name is cut, never its place: the board and column stay whole.
+                    .child(div().min_w_0().truncate().child(SharedString::from(item.name.clone())))
                     .child(
                         div()
+                            .debug_selector(move || format!("palette-detail-{this}"))
+                            .flex_none()
                             .ml_auto()
                             .text_size(px(text::META))
                             .text_color(colour::TEXT_SECONDARY)
