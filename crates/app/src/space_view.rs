@@ -1047,7 +1047,11 @@ impl SpaceView {
     fn folder_for_new(&self, cx: &App) -> Option<PathBuf> {
         let focused = self.layout.focused();
         let terminals = self.layout.tabs().into_iter().filter(|pane| self.panes.contains_key(pane));
-        let followed = std::iter::once(focused).chain(terminals).find_map(|pane| self.folder_of(pane, cx));
+        // Only a folder still there: a shell can be in one deleted under it, a new one cannot start
+        // there (a few stats, one per pane at most).
+        let followed = std::iter::once(focused)
+            .chain(terminals)
+            .find_map(|pane| self.folder_of(pane, cx).filter(|folder| folder.is_dir()));
         followed.or_else(|| self.env.get("TASK_DIR").map(PathBuf::from))
     }
 
@@ -2486,6 +2490,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(opened, Some(dir.clone()), "beside the focused terminal, in its folder");
         assert_eq!(fallback, Some(dir));
+    }
+
+    #[gpui::test]
+    fn a_folder_that_is_gone_is_not_followed(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = std::env::temp_dir().join(format!("atelier-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let script = format!("cd '{}' && exec sleep 5", dir.display());
+        let program = Some(("/bin/sh".to_string(), vec!["-c".to_string(), script]));
+        let (space, cx) = cx.add_window_view(|window, cx| SpaceView::new(program, window, cx));
+        space.update(cx, |space, _| space.env.insert("TASK_DIR".into(), "/w/core/fix-auth".into()));
+        assert!((0..300).any(|_| {
+            settle(cx);
+            space.read_with(cx, |space, cx| space.folder_for_new(cx)) == Some(dir.clone())
+        }));
+        // Deleted from another pane: its shell is still in it, but a new one cannot start there.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let folder = space.read_with(cx, |space, cx| space.folder_for_new(cx));
+        assert_eq!(folder, Some(PathBuf::from("/w/core/fix-auth")));
     }
 
     #[gpui::test]
