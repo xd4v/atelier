@@ -222,6 +222,9 @@ struct Row {
     runs: Vec<Run>,
     /// Each run shaped, with its x offset in the row; `None` until shaped.
     shaped: Option<Vec<(Pixels, ShapedLine)>>,
+    /// The characters drawn as shapes rather than from the font (`drawn`), each with its column and
+    /// colour: taken out of the shaped text when it is shaped.
+    drawn: Vec<(usize, char, u32)>,
     /// The image cells on it.
     tiles: Vec<Tile>,
 }
@@ -469,7 +472,7 @@ impl TerminalView {
         }
         for ((line, runs), (_, tiles)) in frame.rows.into_iter().zip(frame.tiles) {
             if let Some(row) = self.rows.get_mut(line) {
-                *row = Row { runs, shaped: None, tiles };
+                *row = Row { runs, shaped: None, drawn: Vec::new(), tiles };
             }
         }
         self.cursor = frame.cursor;
@@ -1532,7 +1535,15 @@ impl Element for Grid {
             for row in &mut view.rows {
                 if row.shaped.is_none() {
                     let text_size = view.text_size;
-                    row.shaped = Some(row.runs.iter().map(|run| shape(run, cell_width, text_size, window)).collect());
+                    // What fills its cell is drawn, not shaped: out of the text, kept with its colour.
+                    let mut drawn = Vec::new();
+                    let shaped = row.runs.iter().map(|run| {
+                        let (text, taken) = atelier_terminal::drawn::take_out(&run.text, run.column, run.wide);
+                        drawn.extend(taken.into_iter().map(|(column, c)| (column, c, run.foreground)));
+                        shape(run, text, cell_width, text_size, window)
+                    });
+                    row.shaped = Some(shaped.collect());
+                    row.drawn = drawn;
                 }
             }
             view.show_images(bounds, cell_width, cx);
@@ -1625,6 +1636,9 @@ impl Grid {
                 // A glyph the font cannot draw leaves its cell empty; nothing to report per frame.
                 let _ = shaped.paint(origin, row_height, TextAlign::Left, None, window, cx);
             }
+            for (column, c, foreground) in &row.drawn {
+                paint_drawn(*c, cell(line, *column, 1), colour_of(*foreground), window);
+            }
         }
 
         // ⌘ held over a link: a blue hairline at the foot of its text, on each line it covers.
@@ -1687,7 +1701,7 @@ impl Grid {
                 wide: false,
             };
             window.paint_quad(fill(cell(cursor.line, run.column, run.columns), colour::GROUND));
-            let (x, shaped) = shape(&run, cell_width, text_size, window);
+            let (x, shaped) = shape(&run, run.text.clone(), cell_width, text_size, window);
             let origin = point(bounds.origin.x + x, bounds.origin.y + row_height * cursor.line as f32);
             let _ = shaped.paint(origin, row_height, TextAlign::Left, None, window, cx);
         }
@@ -1705,12 +1719,47 @@ impl Grid {
     }
 }
 
-/// One run as shaped text, every glyph pinned to its cells.
-fn shape(run: &Run, cell_width: f32, text_size: f32, window: &mut Window) -> (Pixels, ShapedLine) {
+/// A character that fills its cell, drawn as its shapes (`atelier_terminal::drawn`) in `cell`.
+fn paint_drawn(c: char, cell: Bounds<Pixels>, colour: Hsla, window: &mut Window) {
+    use atelier_terminal::drawn::{self, Shape};
+    let sized = drawn::Cell {
+        width: f32::from(cell.size.width),
+        height: f32::from(cell.size.height),
+        scale: window.scale_factor(),
+        line: terminal::BOX_LINE,
+    };
+    let at = |(x, y): (f32, f32)| point(cell.origin.x + px(x), cell.origin.y + px(y));
+    for shape in drawn::shapes(c, sized) {
+        let path = match shape {
+            Shape::Rect { x, y, width, height } => {
+                window.paint_quad(fill(Bounds::new(at((x, y)), gpui_size(px(width), px(height))), colour));
+                continue;
+            }
+            Shape::Polygon(corners) => {
+                let mut path = gpui::PathBuilder::fill();
+                path.add_polygon(&corners.into_iter().map(at).collect::<Vec<_>>(), true);
+                path
+            }
+            Shape::Line { points, width } => {
+                let mut path = gpui::PathBuilder::stroke(px(width));
+                path.add_polygon(&points.into_iter().map(at).collect::<Vec<_>>(), false);
+                path
+            }
+        };
+        // A shape the path builder cannot take is left out of this frame; nothing to report.
+        if let Ok(path) = path.build() {
+            window.paint_path(path, colour);
+        }
+    }
+}
+
+/// One run as shaped text, every glyph pinned to its cells: `text`, the run's with its drawn
+/// characters taken out.
+fn shape(run: &Run, text: String, cell_width: f32, text_size: f32, window: &mut Window) -> (Pixels, ShapedLine) {
     let foreground = colour_of(run.foreground);
     let line = |thickness: f32| (px(thickness), Some(foreground));
     let text_run = TextRun {
-        len: run.text.len(),
+        len: text.len(),
         font: Font {
             weight: if run.bold { text::SEMIBOLD } else { text::REGULAR },
             style: if run.italic { FontStyle::Italic } else { FontStyle::Normal },
@@ -1728,12 +1777,8 @@ fn shape(run: &Run, cell_width: f32, text_size: f32, window: &mut Window) -> (Pi
         }),
     };
     let glyph_width = px(cell_width * if run.wide { 2.0 } else { 1.0 });
-    let shaped = window.text_system().shape_line(
-        SharedString::from(run.text.clone()),
-        px(text_size),
-        &[text_run],
-        Some(glyph_width),
-    );
+    let shaped =
+        window.text_system().shape_line(SharedString::from(text), px(text_size), &[text_run], Some(glyph_width));
     (px(cell_width * run.column as f32), shaped)
 }
 
@@ -2430,6 +2475,18 @@ mod tests {
         let told = wait_for(&view, cx, |_, _| said.borrow().is_some());
         let _ = std::fs::remove_file(&taken);
         assert!(told, "the failure reaches the status bar");
+    }
+
+    #[gpui::test]
+    fn a_powerline_arrow_is_drawn_the_row_s_height_not_shaped_from_a_font(cx: &mut TestAppContext) {
+        // p10k's segment end, U+E0B0, between two letters.
+        let (view, cx) = pane("printf 'ab\\356\\202\\260c'; exec cat", "ab", cx);
+        let row = view.read_with(cx, |view, _| {
+            let shaped: String = view.rows[0].shaped.iter().flatten().map(|(_, line)| line.text.to_string()).collect();
+            (shaped, view.rows[0].drawn.clone())
+        });
+        assert_eq!(row.0.trim_end(), "ab c", "a space where it was: c keeps its column");
+        assert_eq!(row.1.iter().map(|(column, c, _)| (*column, *c)).collect::<Vec<_>>(), [(2, '\u{e0b0}')]);
     }
 
     #[gpui::test]

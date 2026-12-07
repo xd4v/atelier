@@ -582,6 +582,9 @@ pub mod terminal {
     pub const LINE_HEIGHT: f32 = 1.7;
     /// 12 px at the mockup's 1.7 line height, rounded so every row sits on whole pixels.
     pub const ROW_HEIGHT: f32 = 20.0;
+    /// A light line's thickness where a pane draws a character itself (a box's `│`, powerline's
+    /// thin arrow); heavy is twice it (`docs/plans/cell-glyphs.md`, not in a mockup).
+    pub const BOX_LINE: f32 = 1.0;
     /// How far ⌃⌘= and ⌃⌘- take the text, 1 px a press (not in a mockup).
     pub const TEXT_SIZE_RANGE: (f32, f32) = (8.0, 32.0);
 
