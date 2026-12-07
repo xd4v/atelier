@@ -28,7 +28,7 @@ use crate::pane::Face;
 use crate::reader::ReaderView;
 use crate::task_file::{Previewed, TaskFileView};
 use crate::terminal_view::{
-    Answered, Bell, CommandEnded, Exited, Interrupted, OpenFile, Renamed, RunningChanged, TerminalView,
+    Answered, Bell, CommandEnded, Exited, Interrupted, NotPasted, OpenFile, Renamed, RunningChanged, TerminalView,
 };
 use crate::theme::{colour, layout, motion, text};
 use crate::vault_model::VaultModel;
@@ -307,6 +307,8 @@ pub type Answer = Box<dyn FnOnce(Response)>;
 pub struct Rang;
 
 impl gpui::EventEmitter<Rang> for SpaceView {}
+
+impl gpui::EventEmitter<NotPasted> for SpaceView {}
 
 /// Where a space is saved: a vault, and the space's task (`None` until tasks open, M2.3).
 #[derive(Clone, Debug)]
@@ -1278,6 +1280,7 @@ impl SpaceView {
                 space.close(pane, window, cx);
             }),
             cx.subscribe(&terminal, |_, _, _: &Bell, cx| cx.emit(Rang)),
+            cx.subscribe(&terminal, |_, _, failed: &NotPasted, cx| cx.emit(NotPasted(failed.0.clone()))),
             cx.subscribe(&terminal, move |space, _, ended: &CommandEnded, cx| {
                 space.command_ended(pane, ended.0.exit, cx);
                 // Its shell is back at its prompt: the agent it ran (`claude`, `pi`) has quit, and
@@ -3087,6 +3090,22 @@ mod tests {
     }
 
     const TASK: &str = "---\nstatus: todo\n---\n\n# Fix auth\n";
+
+    #[gpui::test]
+    fn an_image_a_pane_could_not_paste_is_the_space_s_to_say(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let program = Some(("/bin/sh".to_string(), vec!["-c".to_string(), "sleep 5".to_string()]));
+        let (space, cx) = cx.add_window_view(|window, cx| SpaceView::new(program, window, cx));
+        let said = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let heard = said.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&space, move |_, failed: &NotPasted, _| *heard.borrow_mut() = Some(failed.0.clone())).detach()
+        });
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
+        terminal.update(cx, |_, cx| cx.emit(NotPasted("disk full".into())));
+        settle(cx);
+        assert_eq!(said.borrow().as_deref(), Some("disk full"));
+    }
 
     #[gpui::test]
     fn a_pane_s_bell_is_the_space_s(cx: &mut TestAppContext) {

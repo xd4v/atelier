@@ -30,6 +30,7 @@ use gpui_base::input::{Input, InputEvent, InputState};
 
 use crate::dot::{DotState, dot};
 use crate::images::{self, Cache, Decoded};
+use crate::paste::Pasted;
 use crate::shell::ShellStart;
 use crate::socket_server::AppSocket;
 use crate::theme::motion::RESIZE_SETTLE;
@@ -73,6 +74,11 @@ pub struct OpenFile {
 
 impl EventEmitter<OpenFile> for TerminalView {}
 
+/// ⌘V held an image that could not be saved to paste its path: why, for the status bar.
+pub struct NotPasted(pub String);
+
+impl EventEmitter<NotPasted> for TerminalView {}
+
 /// A name typed for the pane (⌘R); empty clears it.
 pub struct Renamed(pub String);
 
@@ -83,6 +89,8 @@ pub struct Bell;
 /// A terminal pane: its session (or why it could not start), and what was last drawn.
 pub struct TerminalView {
     session: Result<Session, String>,
+    /// Where an image ⌘V pastes is saved (`atelier_core::pasted::folder`).
+    pasted_folder: PathBuf,
     focus: FocusHandle,
     /// One entry per line on screen: its runs, and their shaped text once shaped.
     rows: Vec<Row>,
@@ -356,6 +364,7 @@ impl TerminalView {
 
         TerminalView {
             session,
+            pasted_folder: atelier_core::pasted::folder(),
             focus,
             rows: Vec::new(),
             cursor: None,
@@ -1066,10 +1075,32 @@ impl TerminalView {
         }
     }
 
+    /// ⌘V: text as it is, copied files as their paths, an image as the path of a file holding it,
+    /// saved off the UI thread (`crate::paste`).
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
-        if let (Some(text), Ok(session)) = (text, &self.session) {
-            session.paste(&text);
+        match cx.read_from_clipboard().as_ref().and_then(crate::paste::of) {
+            Some(Pasted::Text(text)) => self.paste_text(&text),
+            Some(Pasted::Image(image)) => {
+                let folder = self.pasted_folder.clone();
+                let saving = cx.background_executor().spawn(async move {
+                    atelier_core::pasted::save(&image.bytes, image.format.extension(), image.id, &folder)
+                });
+                cx.spawn(async move |this, cx| {
+                    let saved = saving.await;
+                    this.update(cx, |view, cx| match saved {
+                        Ok(path) => view.paste_text(&atelier_core::pasted::line(&[path])),
+                        Err(why) => cx.emit(NotPasted(format!("could not save it: {why}"))),
+                    })
+                })
+                .detach();
+            }
+            None => {}
+        }
+    }
+
+    fn paste_text(&mut self, text: &str) {
+        if let Ok(session) = &self.session {
+            session.paste(text);
             self.blink_shown = true;
         }
     }
@@ -2364,6 +2395,41 @@ mod tests {
             "{}",
             screen(&view, cx)
         );
+    }
+
+    #[gpui::test]
+    fn command_v_pastes_an_image_as_the_path_of_its_file(cx: &mut TestAppContext) {
+        // The program reads the line it is given as a shell would, and shows the file it names.
+        let (view, cx) = pane("printf 'ready'; read -r line; eval \"set -- $line\"; cat \"$1\"", "ready", cx);
+        let folder = std::env::temp_dir().join(format!("atelier-paste-test-{}", std::process::id()));
+        view.update(cx, |view, _| view.pasted_folder = folder.join("pasted images"));
+        let image = gpui::Image { format: gpui::ImageFormat::Png, bytes: b"the image itself".to_vec(), id: 1 };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+        cx.dispatch_action(Paste);
+        assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains("pasted-")), "{}", screen(&view, cx));
+        view.read_with(cx, |view, _| view.session.as_ref().unwrap().write(b"\r".to_vec()));
+        let shown = wait_for(&view, cx, |view, cx| screen(view, cx).contains("the image itself"));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(shown, "{}", screen(&view, cx));
+    }
+
+    #[gpui::test]
+    fn an_image_that_cannot_be_saved_is_said(cx: &mut TestAppContext) {
+        let (view, cx) = pane("printf 'ready'; exec cat", "ready", cx);
+        let taken = std::env::temp_dir().join(format!("atelier-paste-taken-{}", std::process::id()));
+        std::fs::write(&taken, "a file").unwrap();
+        view.update(cx, |view, _| view.pasted_folder = taken.join("pasted"));
+        let said = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let heard = said.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event: &NotPasted, _| *heard.borrow_mut() = Some(event.0.clone())).detach()
+        });
+        let image = gpui::Image { format: gpui::ImageFormat::Png, bytes: b"x".to_vec(), id: 2 };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+        cx.dispatch_action(Paste);
+        let told = wait_for(&view, cx, |_, _| said.borrow().is_some());
+        let _ = std::fs::remove_file(&taken);
+        assert!(told, "the failure reaches the status bar");
     }
 
     #[gpui::test]

@@ -35,6 +35,7 @@ pub mod moving;
 pub mod notify;
 pub mod ops;
 pub mod output;
+pub mod pasted;
 pub mod paths;
 pub mod process;
 pub mod protocol;

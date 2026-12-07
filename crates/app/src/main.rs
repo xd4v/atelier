@@ -27,6 +27,7 @@ mod notifications;
 mod own_thread;
 mod palette;
 mod pane;
+mod paste;
 mod prefs;
 mod preview;
 mod reader;

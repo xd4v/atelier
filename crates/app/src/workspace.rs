@@ -31,6 +31,7 @@ use crate::palette::{Choice, Mode, Palette, PaletteEvent};
 use crate::reader::ReaderView;
 use crate::remove_vault::{RemoveChoice, RemoveVaultSheet};
 use crate::space_view::{CloseTab, Rang, Save, SpaceView, Store};
+use crate::terminal_view::NotPasted;
 use crate::theme::layout;
 use crate::vault_model::{Entered, TaskRemoved, VaultChanged, VaultModel};
 use atelier_core::goto::{self, Place};
@@ -1817,6 +1818,11 @@ impl Workspace {
                 // The status bar reads the space, and the agents what it shows: both follow it.
                 workspace._subscriptions.push(cx.observe_in(&space, window, |workspace, _, window, cx| {
                     workspace.look(window, cx);
+                    cx.notify();
+                }));
+                workspace._subscriptions.push(cx.subscribe(&space, |workspace, _, failed: &NotPasted, cx| {
+                    workspace.note =
+                        Some(Note::Done { said: "image not pasted".into(), failed: Some(failed.0.clone()) });
                     cx.notify();
                 }));
                 let rung = task.clone();
@@ -4272,6 +4278,17 @@ mod tests {
         cx.simulate_keystrokes("cmd-]");
         settle(cx);
         assert_eq!(waiting(cx), 0, "its space open again: seen");
+    }
+
+    #[gpui::test]
+    fn an_image_a_pane_could_not_paste_is_said_in_the_status_bar(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let space = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned()).expect("started");
+        space.update(cx, |_, cx| cx.emit(crate::terminal_view::NotPasted("disk full".into())));
+        settle(cx);
+        let said = Note::Done { said: "image not pasted".into(), failed: Some("disk full".into()) };
+        assert_eq!(workspace.read_with(cx, |w, _| w.note().cloned()), Some(said));
     }
 
     #[gpui::test]
