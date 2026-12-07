@@ -412,7 +412,8 @@ impl SpaceView {
             Err(e) => {
                 // Left as it is, to be repaired or kept: this space is not saved over it.
                 space.trouble = Some(format!("layout not restored: {e}").into());
-                space.open_first(space.layout.focused(), None, setup.take(), window, cx);
+                let folder = space.folder_for_new(cx);
+                space.open_first(space.layout.focused(), folder, setup.take(), window, cx);
             }
         }
         space
@@ -504,7 +505,8 @@ impl SpaceView {
             self.open_diff(tab, cx);
         }
         if let Some(tab) = made.shell {
-            self.open(tab, None, window, cx);
+            let folder = self.folder_for_new(cx);
+            self.open(tab, folder, window, cx);
         }
         self.focus_pane(window, cx);
         self.note_changes(cx);
@@ -1039,6 +1041,16 @@ impl SpaceView {
         cx.notify();
     }
 
+    /// Where a new pane opens (⌘D, ⌘T, an arrangement's shell): the focused terminal's folder; the
+    /// focused pane showing a file, the folder of the space's first terminal that has one; with
+    /// none, the task's folder (`TASK_DIR`), never the app's own (`/`).
+    fn folder_for_new(&self, cx: &App) -> Option<PathBuf> {
+        let focused = self.layout.focused();
+        let terminals = self.layout.tabs().into_iter().filter(|pane| self.panes.contains_key(pane));
+        let followed = std::iter::once(focused).chain(terminals).find_map(|pane| self.folder_of(pane, cx));
+        followed.or_else(|| self.env.get("TASK_DIR").map(PathBuf::from))
+    }
+
     /// The folder a pane works in now, else the one it opened in.
     fn folder_of(&self, pane: PaneId, cx: &App) -> Option<PathBuf> {
         let now = self.panes.get(&pane).and_then(|terminal| terminal.read(cx).folder());
@@ -1471,8 +1483,9 @@ impl SpaceView {
         if !self.fits_beside(self.layout.focused(), axis) {
             return;
         }
+        let folder = self.folder_for_new(cx);
         let pane = self.layout.split(axis);
-        self.open(pane, None, window, cx);
+        self.open(pane, folder, window, cx);
         self.focus_pane(window, cx);
         cx.notify();
     }
@@ -1554,7 +1567,7 @@ impl SpaceView {
 
     /// A shell tab at the end of the focused pane's strip, in the focused tab's folder.
     fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = self.folder_of(self.layout.focused(), cx);
+        let folder = self.folder_for_new(cx);
         let tab = self.layout.new_tab();
         self.open(tab, folder, window, cx);
         self.focus_pane(window, cx);
@@ -2440,6 +2453,50 @@ mod tests {
         cx.dispatch_action(SplitDown);
         settle_for_resizes(cx);
         assert_eq!(resizes(&space, cx), [2, 2, 1]);
+    }
+
+    #[gpui::test]
+    fn a_split_opens_in_the_focused_terminal_s_folder(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let dir = std::env::temp_dir().join(format!("atelier-split-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let script = format!("cd '{}' && exec sleep 5", dir.display());
+        let program = Some(("/bin/sh".to_string(), vec!["-c".to_string(), script]));
+        let (space, cx) = cx.add_window_view(|window, cx| SpaceView::new(program, window, cx));
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
+        cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
+        let shell_there = |cx: &mut VisualTestContext| {
+            space.read_with(cx, |space, cx| space.folder_of(PaneId(0), cx)) == Some(dir.clone())
+        };
+        assert!((0..300).any(|_| {
+            settle(cx);
+            shell_there(cx)
+        }));
+        cx.dispatch_action(SplitRight);
+        settle(cx);
+        let new = space.read_with(cx, |space, _| space.layout.focused());
+        let opened = space.read_with(cx, |space, _| space.opened_in.get(&new).cloned());
+        // A pane showing a file (here, one with nothing in it) has no folder: the space's terminal's.
+        let empty = space.update(cx, |space, _| space.layout.split(Axis::Row));
+        let fallback = space.read_with(cx, |space, cx| {
+            assert_eq!(space.layout.focused(), empty);
+            space.folder_for_new(cx)
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(opened, Some(dir.clone()), "beside the focused terminal, in its folder");
+        assert_eq!(fallback, Some(dir));
+    }
+
+    #[gpui::test]
+    fn with_no_terminal_to_follow_a_new_pane_opens_in_the_task_s_folder(cx: &mut TestAppContext) {
+        let (space, cx) = cx.add_window_view(|_, cx| {
+            let mut space = SpaceView::empty(None, cx);
+            space.env.insert("TASK_DIR".into(), "/w/core/fix-auth".into());
+            space
+        });
+        let folder = space.read_with(cx, |space, cx| space.folder_for_new(cx));
+        assert_eq!(folder, Some(PathBuf::from("/w/core/fix-auth")), "never the app's own folder, /");
     }
 
     #[gpui::test]
@@ -3990,7 +4047,9 @@ mod tests {
         let saved = space_file::load(&vault.0, &task()).unwrap().expect("saved");
         assert!(space.read_with(cx, |space, _| space.layout == saved.layout));
         let focused = space.read_with(cx, |space, _| space.layout.focused());
-        assert_eq!(saved.panes[&focused].cwd, std::env::current_dir().ok(), "where the pane's program works");
+        let split_from = space.read_with(cx, |space, cx| space.folder_of(PaneId(0), cx));
+        assert!(split_from.is_some());
+        assert_eq!(saved.panes[&focused].cwd, split_from, "where its program works: the folder it was split from");
     }
 
     #[gpui::test]
