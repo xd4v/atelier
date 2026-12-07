@@ -2840,7 +2840,7 @@ mod tests {
         known_clone(&vault, "api");
         let (workspace, cx) = workspace(cx, &vault, None);
         // What `atl setup` would do, here a mark in the folder the pane starts in.
-        cx.update(|_, cx| cx.set_global(crate::shell::Setup("touch set-up-here".into())));
+        cx.update(|_, cx| cx.set_global(crate::shell::SetupLine("touch set-up-here".into())));
         workspace.update_in(cx, |w, window, cx| w.open_task(&task("api-task"), window, cx));
         let space = until_started(&workspace, cx, "api-task");
         let mark = root_work(&vault).join("b/api-task/api/set-up-here");

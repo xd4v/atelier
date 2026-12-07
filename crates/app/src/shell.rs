@@ -19,9 +19,9 @@ impl Global for ShellStart {}
 
 /// The line a new task's first pane runs before your shell (`atl setup`, the `atl` beside this
 /// app): set at launch. None, nothing runs first.
-pub struct Setup(pub String);
+pub struct SetupLine(pub String);
 
-impl Global for Setup {}
+impl Global for SetupLine {}
 
 /// The `atl` beside this app: what panes find first on their `PATH`, connected hooks run, and a
 /// new task's first pane runs.

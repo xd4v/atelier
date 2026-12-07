@@ -114,7 +114,7 @@ pub struct Done {
 }
 
 /// The violet bar that starts each line Atelier writes, where a prompt would be.
-fn bar(ink: &Ink) -> String {
+pub fn bar(ink: &Ink) -> String {
     format!("{}\u{258d}{}", ink.automation, ink.reset)
 }
 

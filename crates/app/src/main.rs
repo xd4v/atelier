@@ -227,7 +227,7 @@ fn main() {
             cx.set_global(start);
         }
         // A new task's first pane sets its copies up before your shell: the `atl` beside this app.
-        cx.set_global(shell::Setup(format!(
+        cx.set_global(shell::SetupLine(format!(
             "{} setup",
             atelier_core::quote::shell_word(&shell::atl().to_string_lossy())
         )));

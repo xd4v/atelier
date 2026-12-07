@@ -214,7 +214,7 @@ pub struct Opened {
     /// What its shell panes showed when Atelier last quit, each with its `restored` line.
     pub histories: HashMap<PaneId, Vec<u8>>,
     /// Its folder just made copies of its repos: its first shell pane sets them up before your
-    /// shell (`shell::Setup`).
+    /// shell (`shell::SetupLine`).
     pub setup: bool,
 }
 
@@ -328,7 +328,7 @@ impl SpaceView {
     ) -> SpaceView {
         let Opened { loaded, env, diff, histories, setup } = opened;
         // What its first shell pane runs before your shell, when its copies were just made.
-        let mut setup = setup.then(|| cx.try_global::<crate::shell::Setup>().map(|line| line.0.clone())).flatten();
+        let mut setup = setup.then(|| cx.try_global::<crate::shell::SetupLine>().map(|line| line.0.clone())).flatten();
         let task = store.task.clone();
         let mut space = SpaceView::empty(program, cx);
         space.diff_source = diff;

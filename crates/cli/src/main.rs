@@ -148,7 +148,7 @@ fn setup(vault: Option<&str>) -> Result<ExitCode, String> {
         Default::default()
     });
     let ink = ink();
-    let bar = format!("{}\u{258d}{}", ink.automation, ink.reset);
+    let bar = setup::bar(&ink);
     let terminal = std::io::stdin().is_terminal();
     let ask = |copy: &Copy, hook: &Hook, out: &mut dyn Write| {
         let secondary = (&ink.secondary, &ink.reset);
@@ -232,7 +232,7 @@ fn link(vault: Option<&str>, file: &str) -> Result<ExitCode, String> {
     let (ended, ok) = setup::ended_line(&ink, &exec(&machine, copy, &hook));
     written(&mut out, &ended)?;
     let repos_file = atelier_core::paths::tilde(&root.join(atelier_core::repos_file::FILE), home().as_deref());
-    let (bar, secondary, reset) = (format!("{}\u{258d}{}", ink.automation, ink.reset), &ink.secondary, &ink.reset);
+    let (bar, secondary, reset) = (setup::bar(&ink), &ink.secondary, &ink.reset);
     let said = format!("{bar} {secondary}every new copy of {} links it:{reset} {repos_file}\n\n", copy.name);
     written(&mut out, &said)?;
     Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
