@@ -884,6 +884,11 @@ mod tests {
         assert_eq!(headings(&reader, cx), 2);
         cx.dispatch_action(crate::preview::TogglePreview);
         assert!(!reader.read_with(cx, |reader, _| reader.previewing()), "and back to its text");
+        // Your typing, previewed again.
+        cx.simulate_input("## Typed\n");
+        cx.dispatch_action(crate::preview::TogglePreview);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(headings(&reader, cx), 3, "{:?}", reader.read_with(cx, |reader, _| reader.preview_blocks()));
     }
 
     #[gpui::test]
