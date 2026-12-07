@@ -383,6 +383,28 @@ fn status_reaches_the_app_that_owns_the_pane() {
 }
 
 #[test]
+fn a_task_made_in_a_task_s_pane_works_in_its_repos_unless_named() {
+    let vault = Vault::new();
+    vault.ok(&["board", "new", "core"]);
+    vault.ok(&["task", "new", "Fix auth", "--board", "core", "--id", "fix", "--repo", "github.com/acme/api"]);
+    let in_pane = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+            .args(args)
+            .env("ATELIER_VAULT", &vault.0)
+            .env("TASK_ID", "fix")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    in_pane(&["task", "new", "Follow up", "--board", "core", "--id", "follow"]);
+    let follow = fs::read_to_string(vault.0.join("boards/core/follow.md")).unwrap();
+    assert!(follow.contains("repos: [github.com/acme/api]"), "{follow}");
+    in_pane(&["task", "new", "Site", "--board", "core", "--id", "site", "--repo", "github.com/acme/web"]);
+    let site = fs::read_to_string(vault.0.join("boards/core/site.md")).unwrap();
+    assert!(site.contains("repos: [github.com/acme/web]"), "{site}");
+}
+
+#[test]
 fn a_task_s_path_and_one_of_its_sections_for_its_agent_and_its_hooks() {
     let vault = Vault::new();
     vault.ok(&["board", "new", "core"]);

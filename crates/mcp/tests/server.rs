@@ -181,6 +181,28 @@ fn it_creates_boards_and_tasks() {
 }
 
 #[test]
+fn a_task_an_agent_creates_works_in_the_repos_it_names_else_those_of_its_own_task() {
+    let vault = Vault::new();
+    let with_repo = "---\nstatus: doing\nrepos: [github.com/acme/api]\n---\n\n# Fix auth\n";
+    fs::write(vault.0.join("boards/core/fix-auth.md"), with_repo).unwrap();
+    let mut server = vault.server(Some("fix-auth"));
+    let (failed, said) = call(&mut server, "create_task", r#"{"board":"core","title":"Follow up"}"#);
+    assert!(!failed, "{said}");
+    assert!(vault.read("boards/core/follow-up.md").contains("repos: [github.com/acme/api]"), "its own task's");
+    let named = r#"{"board":"core","title":"Marketing site","repos":["github.com/acme/web"]}"#;
+    let (failed, said) = call(&mut server, "create_task", named);
+    assert!(!failed, "{said}");
+    assert!(vault.read("boards/core/marketing-site.md").contains("repos: [github.com/acme/web]"), "those it names");
+    let listed = vault.read("repos.yml");
+    assert!(listed.contains("github.com/acme/api") && listed.contains("github.com/acme/web"), "{listed}");
+    // Outside a task's pane, naming none: none.
+    let mut outside = vault.server(None);
+    let (failed, said) = call(&mut outside, "create_task", r#"{"board":"core","title":"Loose"}"#);
+    assert!(!failed, "{said}");
+    assert!(!vault.read("boards/core/loose.md").contains("repos:"));
+}
+
+#[test]
 fn it_updates_a_task_and_moves_it_to_review_as_any_column() {
     let vault = Vault::new();
     let mut server = vault.server(Some("fix-auth"));

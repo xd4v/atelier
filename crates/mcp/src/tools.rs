@@ -53,6 +53,13 @@ const TOOLS: [Tool; 6] = [
                 true,
             ),
             ("spec", "string", "What it asks, in markdown.", false),
+            (
+                "repos",
+                "array",
+                "The repos it works in, by address (github.com/owner/name); those of the task you work in if \
+                 omitted.",
+                false,
+            ),
             ("status", "string", "Its column; the board's first if omitted.", false),
             ("id", "string", "Its id, a slug; made from the title if omitted.", false),
         ],
@@ -188,6 +195,11 @@ fn action(name: &str, arguments: &Json, here: Option<&str>) -> Result<Action, St
             status: optional("status")?,
             id: optional("id")?,
             spec: optional("spec")?,
+            repos: match arguments.get("repos") {
+                None | Some(Json::Null) => None,
+                Some(repos) => Some(strings(repos).ok_or("`repos` is a list of strings")?),
+            },
+            from: here.map(String::from),
         }),
         "update_task" => update(arguments, task()?),
         _ => unreachable!("checked against TOOLS"),

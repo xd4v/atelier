@@ -27,6 +27,10 @@ pub enum Action {
         status: Option<String>,
         id: Option<String>,
         spec: Option<String>,
+        /// The repos it works in, by address; `None`: those of the task `from` names.
+        repos: Option<Vec<String>>,
+        /// The task it is created from (`here`, resolved by the caller), if any.
+        from: Option<String>,
     },
     /// `None`: the one `here` says, resolved by the caller, which knows where it runs; so too
     /// for its path and its sections.
@@ -108,7 +112,14 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
         }
         Action::TaskList { board, status } => output::tasks(&vault, board.as_deref(), status.as_deref(), json)
             .ok_or_else(|| format!("no board `{}` in this vault", board.unwrap_or_default()))?,
-        Action::TaskNew { title, board, status, id, spec } => {
+        Action::TaskNew { title, board, status, id, spec, repos, from } => {
+            // Named, else the repos of the task it is created from: a follow-up works where its
+            // source did. A source that cannot be read gives none.
+            let repos: Vec<String> = repos.unwrap_or_else(|| {
+                let source = locate(root, &vault, from.as_deref()).ok().and_then(|(_, _, path)| Task::load(&path).ok());
+                source.map(|task| task.repos().into_iter().map(String::from).collect()).unwrap_or_default()
+            });
+            let repos: Vec<&str> = repos.iter().map(|repo| repo.trim()).filter(|repo| !repo.is_empty()).collect();
             let template = crate::template::load(root)
                 .map_err(|e| format!("{} could not be read: {e}", crate::template::FILE))?
                 .unwrap_or_else(|| crate::template::DEFAULT.to_string());
@@ -120,12 +131,16 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                 id: id.as_deref(),
                 spec: spec.as_deref().unwrap_or_default(),
                 created: today,
-                repos: &[],
+                repos: &repos,
             };
             let (id, path) = ops::create_task(root, &vault, &new).map_err(|e| e.to_string())?;
             wrote = Some(path.clone());
             let task = Task::load(&path).map_err(|e| e.to_string())?;
-            let note = output::long_title(&title);
+            // Its repos are the vault's to know, as the new task sheet's are (repos.yml).
+            let unlisted = repos.iter().find_map(|repo| crate::repos_file::add_repo(root, repo).err());
+            let unlisted = unlisted.map(|why| format!("its repos could not be listed in repos.yml: {why}"));
+            let notes: Vec<String> = output::long_title(&title).into_iter().chain(unlisted).collect();
+            let note = (!notes.is_empty()).then(|| notes.join("\n"));
             output::created_task(&board, &id, task.status().unwrap_or_default(), &path, note.as_deref(), json)
         }
         Action::TaskShow { task } => {

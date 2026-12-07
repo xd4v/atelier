@@ -12,7 +12,8 @@ usage: atl [--vault <path>] [--json] <command>
   board list                          boards, with their tasks per column
   board new <name> [--columns a,b,c]  a new board (columns default to todo, in-progress, review, done)
   task list [--board <b>] [--status <s>]
-  task new <title> --board <b> [--status <s>] [--id <id>] [--spec <text>]
+  task new <title> --board <b> [--status <s>] [--id <id>] [--spec <text>] [--repo <address>]...
+                                      in a task's pane, its repos unless --repo names some
   task show [<task>]                  the task file; <task> is an id, board/id or a branch (task/<id>);
                                       none: this pane's task, else this branch's
   task path [<task>]                  the task file's path
@@ -139,17 +140,19 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
             if title.trim().is_empty() {
                 return usage("`task new` needs a title");
             }
-            let (mut board, mut status, mut id, mut spec) = (None, None, None, None);
-            for (flag, value) in options(&flags, "task new", &["--board", "--status", "--id", "--spec"])? {
+            let (mut board, mut status, mut id, mut spec, mut repos) = (None, None, None, None, Vec::new());
+            for (flag, value) in options(&flags, "task new", &["--board", "--status", "--id", "--spec", "--repo"])? {
                 match flag.as_str() {
                     "--board" => board = Some(value),
                     "--status" => status = Some(value),
                     "--id" => id = Some(value),
+                    "--repo" => repos.push(value),
                     _ => spec = Some(value),
                 }
             }
             let Some(board) = board else { return usage("`task new` needs --board <board>") };
-            Command::Act(Action::TaskNew { title, board, status, id, spec })
+            let repos = (!repos.is_empty()).then_some(repos);
+            Command::Act(Action::TaskNew { title, board, status, id, spec, repos, from: None })
         }
         ["task", "show"] => {
             options(&flags, "task show", &[])?;
@@ -283,8 +286,15 @@ mod tests {
                 status: Some("todo".into()),
                 id: Some("undo".into()),
                 spec: Some("Moves".into()),
+                repos: None,
+                from: None,
             })
         );
+        let Command::Act(Action::TaskNew { repos, .. }) = command("task new Site --board web --repo a/b --repo c/d")
+        else {
+            panic!()
+        };
+        assert_eq!(repos, Some(vec!["a/b".to_string(), "c/d".to_string()]), "--repo, as often as it works in");
     }
 
     #[test]
