@@ -756,7 +756,8 @@ impl Render for ReaderView {
                 .into_any_element(),
             (None, None) if self.preview && self.previews() => {
                 let focus = self.focus.clone();
-                preview::pane("file-preview-body", &focus, &self.preview_blocks_now(cx), preview::Headings::Document)
+                let blocks = self.preview_blocks_now(cx);
+                preview::pane("file-preview-body", &focus, &blocks, preview::Headings::Document)
             }
             (None, None) => div()
                 .flex_1()
@@ -902,6 +903,47 @@ mod tests {
         cx.dispatch_action(crate::preview::TogglePreview);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(headings(&reader, cx), 3, "{:?}", reader.read_with(cx, |reader, _| reader.preview_blocks()));
+    }
+
+    /// A window as the app's: the selection layer first, then the reader.
+    struct Windowed(Entity<ReaderView>);
+
+    impl Render for Windowed {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(gpui_base::TextSelectionLayer).child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn a_preview_s_text_is_selected_with_the_mouse_and_copied(cx: &mut gpui::TestAppContext) {
+        use gpui::{Modifiers, MouseButton, point};
+        let dir = TempDir::new();
+        dir.write("notes.md", "# Notes\n\nSome text to copy.\n\n- one item\n");
+        let path = dir.0.join("notes.md");
+        cx.update(gpui_base::init);
+        let (windowed, cx) = cx.add_window_view(|window, cx| {
+            let reader = cx.new(|cx| ReaderView::new(path.clone(), "notes.md".into(), None, None, window, cx));
+            Windowed(reader)
+        });
+        let reader = windowed.read_with(cx, |windowed, _| windowed.0.clone());
+        reader.update_in(cx, |reader, window, cx| {
+            reader.apply(&path, read(&path), window, cx);
+            reader.set_preview(true, window, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let paragraph = cx.debug_bounds("preview-block-1").expect("the paragraph");
+        let list = cx.debug_bounds("preview-block-2").expect("the list");
+        // From the paragraph's start to past the item's text: across blocks, as one document.
+        let from = point(paragraph.left() + px(1.), paragraph.center().y);
+        let to = point(list.right() - px(1.), list.center().y);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.dispatch_action(crate::terminal_view::Copy);
+        let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+        assert!(copied.starts_with("Some text to copy.") && copied.contains("one item"), "{copied:?}");
+        assert!(!copied.contains("Notes"), "not the heading over where it began");
     }
 
     #[gpui::test]

@@ -82,6 +82,9 @@ impl Render for Chrome {
             // what it reaches.
             .capture_any_mouse_down(|_, _, cx| crate::hints::dismiss(cx))
             .capture_key_down(|_, _, cx| crate::hints::dismiss(cx))
+            // The window's text selection (a preview's text, selected and copied): first, as it
+            // asks to be.
+            .child(gpui_base::TextSelectionLayer)
             .child(hint)
             .on_action(|_: &crate::FullScreen, window, _| window.toggle_fullscreen())
             // A mouse's back and forward buttons (and three-finger swipes, when macOS sends them

@@ -1704,6 +1704,59 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_task_file_s_preview_is_selected_and_copied_with_command_c(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, point, px};
+        let vault = TempDir::vault(&[("boards/alpha/one.md", "---\nstatus: todo\n---\n# One\n\nCopy this line.\n")]);
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        let cx = open(cx, &vault);
+        let workspace = cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[0].workspace.clone().unwrap().1);
+        let one = TaskId::parse("one").unwrap();
+        workspace.update_in(cx, |w, window, cx| w.open_task(&one, window, cx));
+        let space = (0..300).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            redraw(cx);
+            workspace.read_with(cx, |w, _| w.space(&one).cloned())
+        });
+        let space = space.expect("its space");
+        let view = match space.read_with(cx, |space, _| space.task_file().cloned()) {
+            Some(view) => view,
+            None => {
+                cx.simulate_keystrokes("cmd-shift-e");
+                redraw(cx);
+                space.read_with(cx, |space, _| space.task_file().cloned()).expect("the task file")
+            }
+        };
+        view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle(cx), cx));
+        if !view.read_with(cx, |view, _| view.previewing()) {
+            cx.simulate_keystrokes("cmd-e");
+        }
+        redraw(cx);
+        let preview = bounds(cx, "task-preview").expect("its preview");
+        let first = bounds(cx, "preview-block-0").expect("its first block");
+        let from = point(first.left() + px(1.), first.center().y);
+        let to = point(preview.right() - px(1.), preview.bottom() - px(1.));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        redraw(cx);
+        let selected = cx.update(gpui_base::TextSelection::selected_text);
+        assert!(selected.contains("Copy this line."), "the drag selects: {selected:?}");
+        cx.simulate_keystrokes("cmd-c");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+        assert!(copied.contains("Copy this line."), "{copied:?}");
+        // Its text again: ⌘C is the editor's own.
+        cx.simulate_keystrokes("cmd-e");
+        redraw(cx);
+        cx.simulate_keystrokes("cmd-a cmd-c");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+        assert!(copied.contains("status: todo"), "the file's text, as written: {copied:?}");
+    }
+
+    #[gpui::test]
     fn ctrl_cmd_digits_switch_vaults_and_a_vault_comes_back_as_it_was(cx: &mut TestAppContext) {
         use atelier_core::agents::Report;
         use atelier_core::settings::KnownVault;

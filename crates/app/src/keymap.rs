@@ -273,6 +273,8 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::TextReset, "ctrl-cmd-0", Scope::Space),
     // terminal
     bind(Command::Copy, "cmd-c", Scope::Terminal),
+    // A preview's selected text (in its text, the editor's own ⌘C).
+    bind(Command::Copy, "cmd-c", Scope::Markdown),
     bind(Command::Paste, "cmd-v", Scope::Terminal),
     bind(Command::ClearPane, "cmd-k", Scope::Terminal),
     bind(Command::Find, "cmd-f", Scope::Terminal),
@@ -994,10 +996,13 @@ mod tests {
         for (command, keys_, scope) in expected {
             assert_eq!(keys(command), Some((keys_, scope)), "{command:?}");
         }
-        // ⇧⌘] and ⇧⌘[ step through tabs too: a second key for the same command.
-        let also = [(NextTab, "cmd-}"), (PreviousTab, "cmd-{")];
-        for (command, keys_) in also {
-            assert!(DEFAULTS.iter().any(|b| b.command == command && b.keys == keys_), "{command:?}");
+        // ⇧⌘] and ⇧⌘[ step through tabs too: a second key for the same command; ⌘C copies a
+        // preview's selection as a terminal's.
+        let also =
+            [(NextTab, "cmd-}", Scope::Space), (PreviousTab, "cmd-{", Scope::Space), (Copy, "cmd-c", Scope::Markdown)];
+        for (command, keys_, scope) in also {
+            let found = DEFAULTS.iter().any(|b| b.command == command && b.keys == keys_ && b.scope == scope);
+            assert!(found, "{command:?}");
         }
         assert_eq!(DEFAULTS.len(), expected.len() + also.len(), "every binding is in §6");
     }

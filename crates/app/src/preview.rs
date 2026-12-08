@@ -7,8 +7,8 @@ use std::ops::Range;
 
 use atelier_core::markdown::{Block, Item, Span, Style};
 use gpui::{
-    AnyElement, FocusHandle, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, StyledText, div, prelude::FluentBuilder, px, relative,
+    AnyElement, App, FocusHandle, HighlightStyle, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
 };
 
 use crate::theme::{colour, layout, text};
@@ -26,11 +26,15 @@ pub fn is_markdown(path: &std::path::Path) -> bool {
 }
 
 /// The preview filling its pane, scrolling, its focus `focus` while the text's editor is not drawn.
+/// Its text is selected as a document's (David, 8 December 2026: selectable and copyable): a drag
+/// selects across headings, paragraphs and lists, in reading order; ⌘C copies it.
 pub fn pane(selector: &'static str, focus: &FocusHandle, drawn: &[Block], headings: Headings) -> AnyElement {
+    let mut runs = Runs { selector, next: 0 };
     div()
         .id(selector)
         .debug_selector(move || selector.into())
         .track_focus(focus)
+        .on_action(|_: &crate::terminal_view::Copy, window, cx| copy(window, cx))
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -40,8 +44,52 @@ pub fn pane(selector: &'static str, focus: &FocusHandle, drawn: &[Block], headin
         .text_size(px(text::BODY))
         .line_height(relative(layout::PREVIEW_LINE_HEIGHT))
         .text_color(colour::TEXT)
-        .children(blocks(drawn, headings))
+        .children(blocks(drawn, headings, &mut runs))
         .into_any_element()
+}
+
+/// What is selected, to the clipboard; nothing selected, the clipboard as it was.
+fn copy(window: &mut Window, cx: &mut App) {
+    let selected = gpui_base::TextSelection::selected_text(window, cx);
+    if !selected.is_empty() {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(selected));
+    }
+}
+
+/// The preview's runs of text as they are drawn, each a part of the window's selection, in
+/// reading order. Each keeps its own selection, by its place: a run is one participant.
+struct Runs {
+    selector: &'static str,
+    next: u64,
+}
+
+impl Runs {
+    /// A run of `spans`, selectable: code in the text's own tone (`.md code`), strong text heavier.
+    fn styled(&mut self, spans: &[Span]) -> gpui_base::SelectableText {
+        let mut joined = String::new();
+        let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+        for span in spans {
+            let at = joined.len();
+            joined.push_str(&span.text);
+            let style = match span.style {
+                Style::Plain => continue,
+                Style::Code => HighlightStyle { color: Some(colour::TEXT.into()), ..HighlightStyle::default() },
+                Style::Strong => HighlightStyle { font_weight: Some(text::SEMIBOLD), ..HighlightStyle::default() },
+            };
+            highlights.push((at..joined.len(), style));
+        }
+        self.plain(joined).highlights(highlights)
+    }
+
+    /// A run of plain text, selectable.
+    fn plain(&mut self, text: impl Into<SharedString>) -> gpui_base::SelectableText {
+        let order = self.next;
+        self.next += 1;
+        let id = gpui::ElementId::NamedInteger(self.selector.into(), order);
+        gpui_base::SelectableText::new(id, text)
+            .document_order(order)
+            .selection_color(crate::theme::terminal::SELECTION.into())
+    }
 }
 
 /// The one icon to the other mode (David, 5 December 2026): the eye while editing, the pencil while
@@ -93,18 +141,22 @@ fn heading_look(level: u8, headings: Headings) -> HeadingLook {
 
 /// Every block, each spaced from the one before as the mockup's CSS spaces them: the larger of
 /// the space under the one and over the other (margins collapse), none over the first.
-pub fn blocks(blocks: &[Block], headings: Headings) -> Vec<AnyElement> {
+fn blocks(blocks: &[Block], headings: Headings, runs: &mut Runs) -> Vec<AnyElement> {
     let mut after = None;
-    blocks
-        .iter()
-        .enumerate()
-        .map(|(at, block)| {
-            let (before, under) = spacing(block, blocks.get(at + 1), headings);
-            let top = after.map_or(0.0, |after: f32| after.max(before));
-            after = Some(under);
-            div().mt(px(top)).child(drawn(block, headings)).into_any_element()
-        })
-        .collect()
+    let mut drawn_blocks = Vec::with_capacity(blocks.len());
+    for (at, block) in blocks.iter().enumerate() {
+        let (before, under) = spacing(block, blocks.get(at + 1), headings);
+        let top = after.map_or(0.0, |after: f32| after.max(before));
+        after = Some(under);
+        drawn_blocks.push(
+            div()
+                .debug_selector(move || format!("preview-block-{at}"))
+                .mt(px(top))
+                .child(drawn(block, headings, runs))
+                .into_any_element(),
+        );
+    }
+    drawn_blocks
 }
 
 /// The space over a block and under it; the quiet line heading a list sits close over it.
@@ -120,7 +172,7 @@ fn spacing(block: &Block, next: Option<&Block>, headings: Headings) -> (f32, f32
     }
 }
 
-fn drawn(block: &Block, headings: Headings) -> AnyElement {
+fn drawn(block: &Block, headings: Headings, runs: &mut Runs) -> AnyElement {
     match block {
         Block::Fields(fields) => div()
             .flex()
@@ -128,7 +180,7 @@ fn drawn(block: &Block, headings: Headings) -> AnyElement {
             .gap_x(px(layout::PREVIEW_FIELDS_GAP))
             .text_size(px(text::META))
             .text_color(colour::TEXT_SECONDARY)
-            .children(fields.iter().map(|(key, value)| div().child(format!("{key}: {value}"))))
+            .children(fields.iter().map(|(key, value)| div().child(runs.plain(format!("{key}: {value}")))))
             .into_any_element(),
         Block::Heading { level, text: spans } => {
             let look = heading_look(*level, headings);
@@ -142,26 +194,30 @@ fn drawn(block: &Block, headings: Headings) -> AnyElement {
                 .text_size(px(look.size))
                 .when(look.semibold, |heading| heading.font_weight(text::SEMIBOLD))
                 .text_color(if look.secondary { colour::TEXT_SECONDARY } else { colour::TEXT })
-                .child(styled(spans))
+                .child(runs.styled(spans))
                 .into_any_element()
         }
         Block::Paragraph { text: spans, quiet } => div()
             .max_w(px(layout::PREVIEW_MEASURE))
             .text_color(if *quiet { colour::TEXT_SECONDARY } else { colour::TEXT })
-            .child(styled(spans))
+            .child(runs.styled(spans))
             .into_any_element(),
         Block::List(items) => div()
             .flex()
             .flex_col()
             .gap(px(layout::PREVIEW_ITEM_GAP))
-            .children(items.iter().map(item))
+            .children(items.iter().map(|it| item(it, runs)).collect::<Vec<_>>())
             .into_any_element(),
         Block::Code(code) => div()
             .pl(px(layout::PREVIEW_CODE_INSET))
             .text_size(px(text::META))
             // A blank line keeps its height.
             .children(code.split('\n').map(|line| {
-                div().whitespace_nowrap().overflow_hidden().child(if line.is_empty() { " " } else { line }.to_string())
+                div().whitespace_nowrap().overflow_hidden().child(runs.plain(if line.is_empty() {
+                    " ".to_string()
+                } else {
+                    line.to_string()
+                }))
             }))
             .into_any_element(),
         Block::Rule => div().h(px(layout::HAIRLINE)).bg(colour::HAIRLINE).into_any_element(),
@@ -169,7 +225,7 @@ fn drawn(block: &Block, headings: Headings) -> AnyElement {
 }
 
 /// An item: its marker at the end of the indent, a gap before its text.
-fn item(item: &Item) -> impl IntoElement {
+fn item(item: &Item, runs: &mut Runs) -> AnyElement {
     let indent = layout::PREVIEW_LIST_INDENT;
     div()
         .flex()
@@ -184,24 +240,8 @@ fn item(item: &Item) -> impl IntoElement {
                 .whitespace_nowrap()
                 .child(item.marker.clone()),
         )
-        .child(div().flex_1().min_w_0().max_w(px(layout::PREVIEW_MEASURE)).child(styled(&item.text)))
-}
-
-/// Spans as one run of text: code in the text's own tone (`.md code`), strong text heavier.
-fn styled(spans: &[Span]) -> StyledText {
-    let mut joined = String::new();
-    let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
-    for span in spans {
-        let at = joined.len();
-        joined.push_str(&span.text);
-        let style = match span.style {
-            Style::Plain => continue,
-            Style::Code => HighlightStyle { color: Some(colour::TEXT.into()), ..HighlightStyle::default() },
-            Style::Strong => HighlightStyle { font_weight: Some(text::SEMIBOLD), ..HighlightStyle::default() },
-        };
-        highlights.push((at..joined.len(), style));
-    }
-    StyledText::new(joined).with_highlights(highlights)
+        .child(div().flex_1().min_w_0().max_w(px(layout::PREVIEW_MEASURE)).child(runs.styled(&item.text)))
+        .into_any_element()
 }
 
 #[cfg(test)]
