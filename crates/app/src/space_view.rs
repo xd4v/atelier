@@ -3983,6 +3983,18 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_closed_file_tab_lets_go_of_its_reader_and_its_watcher(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        let (space, reader, _path, cx) = a_file_open(cx, &vault, "plan.md", "# Plan\n");
+        let weak = reader.downgrade();
+        drop(reader);
+        let file = space.read_with(cx, |space, _| space.file_pane(true)).unwrap();
+        space.update_in(cx, |space, window, cx| space.close_by_you(file, window, cx));
+        settle(cx);
+        assert!(weak.upgrade().is_none(), "the reader, and the watcher it holds, gone");
+    }
+
+    #[gpui::test]
     fn a_file_gone_from_disk_is_closed_as_any_tab(cx: &mut TestAppContext) {
         let vault = TempDir::new();
         let (space, _reader, path, cx) = a_file_open(cx, &vault, "plan.md", "# Plan\n");
