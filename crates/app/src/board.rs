@@ -16,7 +16,7 @@ use atelier_core::vault::NO_STATUS;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
     InteractiveElement, IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, actions, canvas, div, list,
+    StatefulInteractiveElement, Styled, StyledText, Subscription, Task, WeakEntity, Window, actions, canvas, div, list,
     prelude::FluentBuilder, px, relative,
 };
 use gpui_base::input::{Input, InputEvent, InputState};
@@ -1290,18 +1290,20 @@ fn row_body(row: &RowView, face: Face, avatar: Option<Avatar>, reduce_motion: bo
                     ))
                 })
                 .child(
-                    div()
+                    row_title(StyledText::new(SharedString::from(row.title.clone())))
                         .debug_selector(move || title_selector)
-                        .flex_1()
-                        .min_w_0()
-                        .line_clamp(2)
                         .font_weight(if face.quiet { text::REGULAR } else { text::SEMIBOLD })
-                        .text_color(title_colour)
-                        .child(SharedString::from(row.title.clone())),
+                        .text_color(title_colour),
                 )
                 .children(avatar.map(|avatar| avatar_circle(avatar, &id))),
         )
         .children(meta)
+}
+
+/// A task's title on its row: two lines at most, the second cut with `…`. GPUI's clamp alone
+/// keeps two lines and lets the second run on, clipped mid-letter at the row's edge.
+fn row_title(title: StyledText) -> gpui::Div {
+    div().flex_1().min_w_0().line_clamp(2).text_ellipsis().child(title)
 }
 
 /// How a card is drawn beyond its task: on a ground (under the pointer, or selected), and in the
@@ -1332,6 +1334,29 @@ fn rest(index: usize, more: usize, board: WeakEntity<BoardView>) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A long title, drawn 240 px wide.
+    struct LongTitle(StyledText);
+
+    impl Render for LongTitle {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let title = std::mem::replace(&mut self.0, StyledText::new(""));
+            div().w(px(240.)).flex().child(row_title(title))
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_title_is_two_lines_its_second_cut_with_an_ellipsis(cx: &mut TestAppContext) {
+        let long = "M5.7 Board settings, new board, empty states, full log, diff, General, light theme";
+        let text = StyledText::new(long);
+        let layout = text.layout().clone();
+        let (_, cx) = cx.add_window_view(|_, _| LongTitle(text));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let drawn = layout.text();
+        assert!(drawn.ends_with('\u{2026}') && drawn.len() < long.len(), "cut with an ellipsis: {drawn:?}");
+        let lines = layout.line_layouts().iter().map(|line| line.wrap_boundaries.len() + 1).sum::<usize>();
+        assert!(lines <= 2, "two lines at most: {lines}");
+    }
     use crate::test_support::TempDir;
     use atelier_core::vault::Vault;
     use gpui::{AppContext, Bounds, Pixels, TestAppContext, VisualTestContext, size};

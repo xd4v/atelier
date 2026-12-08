@@ -113,9 +113,11 @@ pub fn columns(
             None => (None, None),
         };
         let state = state(working.lit(), failed_check.is_some(), index == last);
-        let age = match doing {
-            Some(_) => None,
-            None => task.modified.map(|since| {
+        // What is happening now (what it is doing, a check that failed) says more than its age,
+        // and in its place a narrow column cuts neither.
+        let age = match (&doing, &failed_check) {
+            (Some(_), _) | (_, Some(_)) => None,
+            (None, None) => task.modified.map(|since| {
                 let ago = date::ago(now.duration_since(since).unwrap_or_default());
                 // Done, and when (`done 2d ago`).
                 if index == last { format!("done {ago}") } else { ago }
@@ -387,7 +389,8 @@ mod tests {
         let failed = row("failed");
         assert_eq!(
             (failed.meta.as_str(), failed.failed_check.as_deref()),
-            ("failed \u{b7} done 2m ago", Some("\u{d7} cargo test failed"))
+            ("failed", Some("\u{d7} cargo test failed")),
+            "what failed in place of its age, as what it is doing is: a narrow column cut neither"
         );
     }
 
