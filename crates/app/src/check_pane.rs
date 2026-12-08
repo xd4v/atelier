@@ -88,7 +88,7 @@ impl Focusable for CheckPane {
 
 impl Render for CheckPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header = (!self.in_strip).then(|| pane::header().child(self.title.clone()));
+        let header = (!self.in_strip).then(|| pane::header().child(pane::name(self.title.clone())));
         let lines =
             self.output.lines().map(|line| div().whitespace_nowrap().child(SharedString::from(line.to_string())));
         let (pad_y, pad_x) = layout::CHECK_PAD;

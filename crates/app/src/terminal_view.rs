@@ -1417,7 +1417,7 @@ impl Render for TerminalView {
             match self.rename_field(cx) {
                 Some(field) => header.child(field),
                 // At the right: what its agent is doing, else the command running at the prompt.
-                None => header.child(self.header_name()).children(self.header_right_element()),
+                None => header.child(crate::pane::name(self.header_name())).children(self.header_right_element()),
             }
         });
         let body = div()

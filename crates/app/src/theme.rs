@@ -443,6 +443,9 @@ pub mod layout {
     pub const TAB_DROP_EDGE: f32 = 0.25;
     /// The field a tab's name is typed into (⌘R) in a strip (not in a mockup).
     pub const TAB_RENAME_WIDTH: f32 = 160.0;
+    /// The most a pane's name takes, in its tab or its header, about 33 characters; the rest is
+    /// cut with an ellipsis (David, 8 December 2026: a command as a tab's name ran across the pane).
+    pub const TAB_LABEL_MOST: f32 = 240.0;
     /// A menu (a task's, a column's, the vaults'): its padding, corners, how far below what opened
     /// it, the space between an item and what it says at the right, its shadow (`0 16px 40px
     /// rgba(0,0,0,.45)`: offset down, blur, strength) and the margin around its rule.

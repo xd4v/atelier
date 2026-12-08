@@ -2064,7 +2064,7 @@ impl SpaceView {
             Some(field) => div().w(px(layout::TAB_RENAME_WIDTH)).child(field).into_any_element(),
             None => {
                 let unsaved = if face.unsaved { "*" } else { "" };
-                div().min_w_0().truncate().child(format!("{}{unsaved}", face.label)).into_any_element()
+                crate::pane::name(format!("{}{unsaved}", face.label)).into_any_element()
             }
         };
         let dragged = self.dragging_tab == Some(tab);
@@ -2776,6 +2776,25 @@ mod tests {
         assert_eq!(sizes(&space, cx), [14.0, 14.0, 14.0], "a new pane takes the window's size");
         cx.simulate_keystrokes("ctrl-cmd-0");
         assert_eq!(sizes(&space, cx), [12.0, 12.0, 12.0]);
+    }
+
+    #[gpui::test]
+    fn a_long_name_is_cut_in_its_header_and_its_tab(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        let long = "cd ~/whimsicalreviews.com/docs/mockups && python3 -m http.server 8787 --bind 127.0.0.1";
+        cx.simulate_keystrokes("cmd-r");
+        cx.simulate_input(long);
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        let most = px(layout::TAB_LABEL_MOST);
+        let name = cx.debug_bounds("pane-name").expect("its header's name");
+        assert!(name.size.width <= most && name.size.width > most - px(20.), "cut at the most: {name:?}");
+        cx.simulate_keystrokes("cmd-t");
+        settle(cx);
+        let [first, _] = strips(&space, cx)[0][..] else { panic!("two tabs") };
+        let tab = found(cx, format!("tab-{first}")).unwrap();
+        let padding = px(2.0 * layout::TAB_PAD_X + layout::HAIRLINE);
+        assert!(tab.size.width <= most + padding, "its tab no wider: {tab:?}");
     }
 
     #[gpui::test]

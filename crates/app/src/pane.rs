@@ -1,7 +1,7 @@
 //! What every pane shares (decisions.md §6 Space): its header, one line of meta text over a
 //! hairline, a terminal's or a file's; and how a file pane's editor draws.
 
-use gpui::{Div, SharedString, Styled, div, px, relative};
+use gpui::{Div, InteractiveElement, ParentElement, SharedString, Styled, div, px, relative};
 
 use crate::dot::DotState;
 use crate::theme::{colour, layout, space, text};
@@ -29,6 +29,16 @@ pub fn header() -> Div {
         .text_size(px(text::META))
         .line_height(relative(text::LINE_HEIGHT))
         .text_color(colour::TEXT_SECONDARY)
+}
+
+/// A pane's name, in its tab or its header: at most `TAB_LABEL_MOST` wide, cut with an ellipsis.
+pub fn name(label: impl Into<SharedString>) -> Div {
+    div()
+        .debug_selector(|| "pane-name".into())
+        .min_w_0()
+        .max_w(px(layout::TAB_LABEL_MOST))
+        .truncate()
+        .child(label.into())
 }
 
 /// How a pane's text editor draws (the task file, the file reader): the theme's text and ground,

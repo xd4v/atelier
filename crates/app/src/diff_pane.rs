@@ -505,8 +505,8 @@ impl Focusable for DiffPane {
 
 impl Render for DiffPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let header =
-            (!self.in_strip).then(|| pane::header().child(self.face().label).children(self.header_right_element()));
+        let header = (!self.in_strip)
+            .then(|| pane::header().child(pane::name(self.face().label)).children(self.header_right_element()));
         let files: Vec<Shown> = self
             .files()
             .iter()

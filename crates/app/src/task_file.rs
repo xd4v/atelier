@@ -568,8 +568,8 @@ impl Focusable for TaskFileView {
 impl Render for TaskFileView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // In a strip of tabs, the strip says all this.
-        let header =
-            (!self.in_strip).then(|| pane::header().child(self.title()).children(self.header_right_element(cx)));
+        let header = (!self.in_strip)
+            .then(|| pane::header().child(pane::name(self.title())).children(self.header_right_element(cx)));
         let body = match self.preview {
             true => preview::pane(
                 "task-preview",

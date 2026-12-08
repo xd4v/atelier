@@ -700,8 +700,8 @@ impl Focusable for ReaderView {
 impl Render for ReaderView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // In a strip of tabs, the strip says all this.
-        let header =
-            (!self.in_strip).then(|| pane::header().child(self.title.clone()).children(self.header_right_element(cx)));
+        let header = (!self.in_strip)
+            .then(|| pane::header().child(pane::name(self.title.clone())).children(self.header_right_element(cx)));
         let name = self.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         // What cannot be shown is said, with Finder to take it from there.
         let said = match &self.content {
