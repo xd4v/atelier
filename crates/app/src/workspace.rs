@@ -88,7 +88,9 @@ pub struct Workspace {
     /// it) shows its place, and asks what waited, the first time it is.
     ever_shown: bool,
     /// Where the keyboard was when another vault was shown: given back when this one is again.
-    keyboard: Option<FocusHandle>,
+    /// Weak: a pane closed meanwhile (its spaces run behind) lets it go, and the keyboard comes
+    /// back on the workspace rather than on nothing drawn.
+    keyboard: Option<gpui::WeakFocusHandle>,
     model: Entity<VaultModel>,
     board: Entity<BoardView>,
     spaces: HashMap<TaskId, Entity<SpaceView>>,
@@ -1009,20 +1011,24 @@ impl Workspace {
     }
 
     /// The window shows this vault: the first time, its place; again, the keyboard where it was
-    /// (else on the workspace, so its keys still reach it); and what waited to ask, asked.
+    /// (else on what its place shows, so its keys still reach it); and what waited to ask, asked.
     pub fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.ever_shown, true) {
             self.show(window, cx);
         } else {
-            let keyboard = self.keyboard.take().unwrap_or_else(|| self.focus.clone());
-            window.focus(&keyboard, cx);
+            self.tell_spaces(true, cx);
+            match self.keyboard.take().and_then(|keyboard| keyboard.upgrade()) {
+                Some(keyboard) => window.focus(&keyboard, cx),
+                None => self.focus_place(window, cx),
+            }
         }
         self.ask_waiting(window, cx);
     }
 
     /// Another vault is shown in its place; `keyboard`, where the keyboard was, kept for its return.
-    pub fn hidden(&mut self, keyboard: Option<FocusHandle>) {
-        self.keyboard = keyboard;
+    pub fn hidden(&mut self, keyboard: Option<FocusHandle>, cx: &mut App) {
+        self.keyboard = keyboard.map(|keyboard| keyboard.downgrade());
+        self.tell_spaces(false, cx);
     }
 
     /// Whether another vault is shown: what would ask here waits until this one is.
@@ -1917,25 +1923,20 @@ impl Workspace {
                     }
                 };
                 timeline.update(cx, |timeline, cx| timeline.show_board(&board, cx));
-                window.focus(&timeline.focus_handle(cx), cx);
             }
             Location::ReposFile(board) => {
                 self.board.update(cx, |view, cx| view.open(&board, cx));
                 let path = self.model.read(cx).root().join(atelier_core::repos_file::FILE);
                 let name = atelier_core::repos_file::FILE;
-                let reader = self
-                    .repos_file
+                self.repos_file
                     .get_or_insert_with(|| cx.new(|cx| ReaderView::new(path, name.into(), None, None, window, cx)));
-                window.focus(&reader.focus_handle(cx), cx);
             }
             Location::BoardFile(board) => {
                 self.board.update(cx, |view, cx| view.open(&board, cx));
                 let path = self.model.read(cx).root().join(atelier_core::vault::config_path(&board));
-                let reader = self
-                    .board_files
+                self.board_files
                     .entry(board)
                     .or_insert_with(|| cx.new(|cx| ReaderView::new(path, "board.yml".into(), None, None, window, cx)));
-                window.focus(&reader.focus_handle(cx), cx);
             }
             Location::Space(task) => {
                 self.remember(&task, cx);
@@ -1948,12 +1949,15 @@ impl Workspace {
                 if let Some(board) = board {
                     self.board.update(cx, |view, cx| view.open(&board, cx));
                 }
-                match self.spaces.get(&task) {
-                    Some(space) => focus_space(space, window, cx),
-                    None => self.start_space(task, window, cx),
+                // Not started yet, it takes the keyboard once its panes are.
+                if !self.spaces.contains_key(&task) {
+                    self.start_space(task, window, cx);
                 }
             }
         }
+        let visible = !self.behind_another(cx);
+        self.tell_spaces(visible, cx);
+        self.focus_place(window, cx);
         self.look(window, cx);
         cx.notify();
     }
@@ -2044,6 +2048,8 @@ impl Workspace {
                 for answer in workspace.opening.remove(&task).unwrap_or_default() {
                     answer(Ok(atelier_core::protocol::Reply::Said { text: described.clone() }));
                 }
+                let shown = workspace.current() == &Location::Space(task.clone()) && !workspace.behind_another(cx);
+                space.update(cx, |space, _| space.set_shown(shown));
                 workspace.spaces.insert(task.clone(), space);
                 // A move a hook stopped while it was closed: its output, now.
                 workspace.show_check(&task, window, cx);
@@ -2160,6 +2166,31 @@ fn read_removal(sheet: &Entity<RemoveVaultSheet>, root: PathBuf, cx: &mut App) {
 }
 
 /// Gives the keyboard to a space's focused pane.
+impl Workspace {
+    /// Tells each space whether the window shows it: its place, while its vault is `visible`. One
+    /// not shown never moves the window's keyboard.
+    fn tell_spaces(&self, visible: bool, cx: &mut App) {
+        let current = self.current().task();
+        for (task, space) in &self.spaces {
+            let shown = visible && current == Some(task);
+            space.update(cx, |space, _| space.set_shown(shown));
+        }
+    }
+
+    /// The keyboard on what its place shows: the board, the timeline, a file, a space's focused
+    /// pane; else the workspace itself, so its keys still reach it.
+    fn focus_place(&self, window: &mut Window, cx: &mut App) {
+        let handle = match self.current() {
+            Location::Board(_) => Some(self.board.focus_handle(cx)),
+            Location::Done(_) => self.timeline.as_ref().map(|(timeline, _)| timeline.focus_handle(cx)),
+            Location::ReposFile(_) => self.repos_file.as_ref().map(|reader| reader.focus_handle(cx)),
+            Location::BoardFile(board) => self.board_files.get(board).map(|reader| reader.focus_handle(cx)),
+            Location::Space(task) => self.spaces.get(task).and_then(|space| space.read(cx).focused_handle(cx)),
+        };
+        window.focus(&handle.unwrap_or_else(|| self.focus.clone()), cx);
+    }
+}
+
 fn focus_space(space: &Entity<SpaceView>, window: &mut Window, cx: &mut App) {
     if let Some(handle) = space.read(cx).focused_handle(cx) {
         window.focus(&handle, cx);

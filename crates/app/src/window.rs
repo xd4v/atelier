@@ -1775,11 +1775,31 @@ mod tests {
             assert!(bounds(cx, board).is_some(), "{keys}: {board}");
         }
         // Left with the keyboard on nothing, it comes back on the workspace, its keys working.
-        first.update(cx, |workspace, _| workspace.hidden(None));
+        first.update(cx, |workspace, cx| workspace.hidden(None, cx));
         for (keys, board) in [("ctrl-cmd-1", "crumb-alpha"), ("ctrl-cmd-2", "crumb-team")] {
             cx.simulate_keystrokes(keys);
             redraw(cx);
             assert!(bounds(cx, board).is_some(), "{keys}: {board}, from nothing focused");
+        }
+        // Left on a pane an agent closes meanwhile (its spaces run behind), the same.
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        first.update_in(cx, |w, window, cx| w.open_task(&one, window, cx));
+        redraw(cx);
+        cx.simulate_keystrokes("cmd-d");
+        redraw(cx);
+        let panes = first.read_with(cx, |w, cx| w.space(&one).unwrap().read(cx).shown_panes().len());
+        assert_eq!(panes, 2, "split in the space shown again");
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        let space = first.read_with(cx, |w, _| w.space(&one).cloned()).unwrap();
+        let closed = space.update_in(cx, |space, window, cx| space.close_pane_for(None, PaneId(1), window, cx));
+        assert!(closed.is_ok(), "{closed:?}");
+        redraw(cx);
+        for (keys, board) in [("ctrl-cmd-1", "crumb-alpha"), ("ctrl-cmd-2", "crumb-team")] {
+            cx.simulate_keystrokes(keys);
+            redraw(cx);
+            assert!(bounds(cx, board).is_some(), "{keys}: {board}, from a pane gone");
         }
     }
 

@@ -435,7 +435,7 @@ fn show(index: usize, path: &Path, window: &mut Window, cx: &mut App) {
     // Once what asked for it is done (a workspace, Go to's): the window's root is what draws it.
     window.defer(cx, move |window, cx| {
         if let Some(leaving) = leaving {
-            leaving.update(cx, |workspace, _| workspace.hidden(keyboard));
+            leaving.update(cx, |workspace, cx| workspace.hidden(keyboard, cx));
         }
         window.replace_root(cx, |window, cx| crate::window::board_window(&root, None, window, cx));
     });

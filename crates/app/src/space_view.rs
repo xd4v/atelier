@@ -178,6 +178,9 @@ pub struct SpaceView {
     tab_menu: Option<(PaneId, gpui::Point<Pixels>)>,
     /// The tab being dragged, veiled where it was, and where it would land if let go now.
     dragging_tab: Option<PaneId>,
+    /// Whether the window shows it (its workspace's place, its vault shown): one not shown keeps
+    /// its focused pane but never moves the window's keyboard.
+    shown: bool,
     drop: Option<Drop>,
 }
 
@@ -841,6 +844,7 @@ impl SpaceView {
             hovered_tab: None,
             tab_menu: None,
             dragging_tab: None,
+            shown: true,
             drop: None,
             diff_source: None,
         }
@@ -1524,7 +1528,15 @@ impl SpaceView {
     }
 
     /// Gives the keyboard to the focused pane.
+    /// Whether the window shows it: told by its workspace as its place or vault changes.
+    pub fn set_shown(&mut self, shown: bool) {
+        self.shown = shown;
+    }
+
     fn focus_pane(&self, window: &mut Window, cx: &mut App) {
+        if !self.shown {
+            return;
+        }
         if let Some(handle) = self.focused_handle(cx) {
             window.focus(&handle, cx);
         }
@@ -3929,6 +3941,26 @@ mod tests {
             space.open_for(Some(PaneId(0)), vault.0.join("nope.md"), None, window, cx)
         });
         assert!(missing.is_err_and(|refusal| refusal.message.contains("no file")));
+    }
+
+    #[gpui::test]
+    fn a_space_not_shown_never_takes_the_keyboard(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        cx.simulate_keystrokes("cmd-d");
+        settle(cx);
+        assert_eq!(focused(&space, cx), 1);
+        // Another place shown, the keyboard there; an agent closes the space's focused pane.
+        space.update(cx, |space, _| space.set_shown(false));
+        let elsewhere = cx.update(|window, cx| {
+            let handle = cx.focus_handle();
+            window.focus(&handle, cx);
+            handle
+        });
+        let closed = space.update_in(cx, |space, window, cx| space.close_pane_for(None, PaneId(1), window, cx));
+        assert!(closed.is_ok());
+        settle(cx);
+        assert_eq!(cx.update(|window, cx| window.focused(cx)), Some(elsewhere), "the keyboard stays");
+        assert_eq!(focused(&space, cx), 0, "its own focus moves on, for when it is shown");
     }
 
     #[gpui::test]
