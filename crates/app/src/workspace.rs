@@ -1753,10 +1753,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let written = writing.await;
             let _ = this.update_in(cx, |workspace, window, cx| match written {
-                Ok(path) => match workspace.current().task().and_then(|task| workspace.space(task).cloned()) {
-                    Some(space) => space.update(cx, |space, cx| space.open_file_tab(path, window, cx)),
-                    None => workspace.go(Location::BoardFile(name), window, cx),
-                },
+                Ok(path) => workspace.show_vault_file(path, Location::BoardFile(name), window, cx),
                 Err(why) => {
                     workspace.note =
                         Some(Note::Done { said: "board.yml not opened".into(), failed: Some(why.to_string()) });
@@ -1814,6 +1811,15 @@ impl Workspace {
         .detach();
     }
 
+    /// A vault file to edit (repos.yml, a board.yml) shown: in a space, a tab in the pane you are in,
+    /// beside your work (David); else the window goes to `place`, which shows it.
+    fn show_vault_file(&mut self, path: PathBuf, place: Location, window: &mut Window, cx: &mut Context<Self>) {
+        match self.current().task().and_then(|task| self.space(task).cloned()) {
+            Some(space) => space.update(cx, |space, cx| space.open_file_tab(path, window, cx)),
+            None => self.go(place, window, cx),
+        }
+    }
+
     /// Edit repos.yml, from the command palette: the vault's `repos.yml` in Atelier's own editor,
     /// as a tab in the pane you are in when in a space, else in the window, the board behind it; made first (off the UI thread) when it is
     /// not there, saying how a setup is written. One that cannot be made is said.
@@ -1823,16 +1829,11 @@ impl Workspace {
         let making = cx.background_executor().spawn(async move { atelier_core::repos_file::file_to_edit(&root) });
         cx.spawn_in(window, async move |this, cx| {
             let made = making.await;
-            let _ = this.update_in(cx, |workspace, window, cx| {
-                let space = workspace.current().task().and_then(|task| workspace.space(task).cloned());
-                match (made, space) {
-                    // In a space: a tab in the pane you are in, beside your work (David).
-                    (Ok(path), Some(space)) => space.update(cx, |space, cx| space.open_file_tab(path, window, cx)),
-                    (Ok(_), None) => workspace.go(Location::ReposFile(board), window, cx),
-                    (Err(why), _) => {
-                        workspace.note = Some(Note::Done { said: "repos.yml not opened".into(), failed: Some(why) });
-                        cx.notify();
-                    }
+            let _ = this.update_in(cx, |workspace, window, cx| match made {
+                Ok(path) => workspace.show_vault_file(path, Location::ReposFile(board), window, cx),
+                Err(why) => {
+                    workspace.note = Some(Note::Done { said: "repos.yml not opened".into(), failed: Some(why) });
+                    cx.notify();
                 }
             });
         })
