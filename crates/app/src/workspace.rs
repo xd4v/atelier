@@ -45,6 +45,7 @@ actions!(
         SearchVault,
         DoneTimeline,
         EditReposFile,
+        EditBoardYml,
         SwitchVault1,
         SwitchVault2,
         SwitchVault3,
@@ -1740,9 +1741,10 @@ impl Workspace {
         .detach();
     }
 
-    /// Edit board.yml…: the window shows the board's file in Atelier's editor, as opening a task
-    /// shows its space. A board on the defaults gets its file written first, off the UI thread;
-    /// one that cannot be is said.
+    /// Edit board.yml (a column's menu, the command palette): the board's file in Atelier's editor,
+    /// the board shown's, or in a space its task's, as a tab in the pane you are in (as Edit
+    /// repos.yml); else the window shows it, as opening a task shows its space. A board on the
+    /// defaults gets its file written first, off the UI thread; one that cannot be is said.
     fn edit_board_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(board) = self.board_shown(cx) else { return };
         let root = self.model.read(cx).root().to_path_buf();
@@ -1751,7 +1753,10 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let written = writing.await;
             let _ = this.update_in(cx, |workspace, window, cx| match written {
-                Ok(_) => workspace.go(Location::BoardFile(name), window, cx),
+                Ok(path) => match workspace.current().task().and_then(|task| workspace.space(task).cloned()) {
+                    Some(space) => space.update(cx, |space, cx| space.open_file_tab(path, window, cx)),
+                    None => workspace.go(Location::BoardFile(name), window, cx),
+                },
                 Err(why) => {
                     workspace.note =
                         Some(Note::Done { said: "board.yml not opened".into(), failed: Some(why.to_string()) });
@@ -2274,6 +2279,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &SearchVault, window, cx| w.open_palette(Mode::Search, window, cx)))
             .on_action(cx.listener(|w, _: &DoneTimeline, window, cx| w.open_timeline(window, cx)))
             .on_action(cx.listener(|w, _: &EditReposFile, window, cx| w.edit_repos_file(window, cx)))
+            .on_action(cx.listener(|w, _: &EditBoardYml, window, cx| w.edit_board_file(window, cx)))
             .on_action(cx.listener(|w, _: &GoBack, window, cx| w.step(false, window, cx)))
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
             .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
@@ -4195,6 +4201,38 @@ mod tests {
         cx.simulate_keystrokes("cmd-w");
         settle(cx);
         assert_eq!(here(&workspace, cx), Location::Board("b".into()), "⌘W: back to the board");
+    }
+
+    #[gpui::test]
+    fn edit_board_yml_from_the_palette_opens_the_board_s_file(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-shift-p");
+        settle(cx);
+        cx.simulate_input("board.yml");
+        cx.simulate_keystrokes("enter");
+        let opened = (0..300).any(|_| {
+            settle(cx);
+            here(&workspace, cx) == Location::BoardFile("b".into())
+        });
+        assert!(opened, "the board shown's board.yml, in the window: {:?}", here(&workspace, cx));
+        assert!(vault.0.join("boards/b/board.yml").exists());
+    }
+
+    #[gpui::test]
+    fn edit_board_yml_in_a_space_opens_its_board_s_file_as_a_tab(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let space = until_started(&workspace, cx, "drag-cards");
+        cx.dispatch_action(EditBoardYml);
+        let file = vault.0.join("boards/b/board.yml");
+        let opened = (0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            space.read_with(cx, |space, cx| space.has_file_open(&file, cx))
+        });
+        assert!(opened, "a tab in its pane, the task's board's");
+        assert_eq!(here(&workspace, cx), Location::Space(task("drag-cards")), "the space stays");
     }
 
     #[gpui::test]

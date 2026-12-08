@@ -170,6 +170,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         SyncNow => Box::new(vault_git::SyncNow),
         DoneTimeline => Box::new(workspace::DoneTimeline),
         EditReposFile => Box::new(workspace::EditReposFile),
+        EditBoardFile => Box::new(workspace::EditBoardYml),
         ShowTaskFile => Box::new(space_view::ShowTaskFile),
         TogglePreview => Box::new(crate::preview::TogglePreview),
         PaletteUp => Box::new(palette::Up),
