@@ -381,9 +381,9 @@ mod tests {
 
     #[gpui::test]
     fn a_commit_is_pushed_and_what_a_teammate_pushed_arrives_on_focus_and_is_said(cx: &mut TestAppContext) {
-        let (vault, _model, committer) = committed_vault(cx, true);
+        let (vault, model, committer) = committed_vault(cx, true);
         let (remote, sam) = with_remote(&vault);
-        std::fs::write(vault.0.join("boards/b/old.md"), "---\nstatus: doing\n---\n# Old\n").unwrap();
+        write_heard(cx, &model, &vault, "boards/b/old.md", "---\nstatus: doing\n---\n# Old\n");
         pass(cx, SETTLE.as_secs() + 2);
         let pushed = |_: &mut TestAppContext| git(&remote.0, &["rev-list", "--count", "HEAD"]).trim() == "2";
         assert!(until(cx, pushed), "pushed once committed");
@@ -423,11 +423,11 @@ mod tests {
     #[gpui::test]
     fn a_clash_while_you_are_away_keeps_yours_and_is_said_until_you_have_seen_it(cx: &mut TestAppContext) {
         use atelier_core::sync::{Clash, ClashKind};
-        let (vault, _model, committer) = committed_vault(cx, true);
+        let (vault, model, committer) = committed_vault(cx, true);
         let (_remote, sam) = with_remote(&vault);
         committer.update(cx, |committer, cx| committer.activated(false, cx));
         pushed_by(&sam, "boards/b/old.md", "---\nstatus: done\n---\n# Old\n");
-        std::fs::write(vault.0.join("boards/b/old.md"), "---\nstatus: doing\n---\n# Old\n").unwrap();
+        write_heard(cx, &model, &vault, "boards/b/old.md", "---\nstatus: doing\n---\n# Old\n");
         pass(cx, SETTLE.as_secs() + 2);
         assert!(until(cx, |cx| said(&committer, cx).is_some()));
         let clash = Clash { file: "boards/b/old.md".into(), who: "Sam".into(), kind: ClashKind::BothChanged };
@@ -442,6 +442,23 @@ mod tests {
         cx.executor().advance_clock(atelier_core::sync::PULLED_FADE);
         cx.run_until_parked();
         assert!(until(cx, |cx| said(&committer, cx).is_none()), "seen: it goes");
+    }
+
+    /// Writes `contents` to `path` in the vault and waits, the test clock still, until its model has
+    /// heard it: the clock then runs from when the change reached the committer, however late the
+    /// system told of it.
+    fn write_heard(cx: &mut TestAppContext, model: &Entity<VaultModel>, vault: &TempDir, path: &str, contents: &str) {
+        let heard = std::rc::Rc::new(std::cell::Cell::new(false));
+        let (files, repos) = (heard.clone(), heard.clone());
+        let listening = cx.update(|cx| {
+            [
+                cx.subscribe(model, move |_, _: &VaultChanged, _| files.set(true)),
+                cx.subscribe(model, move |_, _: &ReposChanged, _| repos.set(true)),
+            ]
+        });
+        std::fs::write(vault.0.join(path), contents).unwrap();
+        assert!(until(cx, |_| heard.get()), "the vault's model hears {path}");
+        drop(listening);
     }
 
     /// Lets real time and the test clock run, `seconds` of the clock, in small steps.
@@ -474,8 +491,8 @@ mod tests {
 
     #[gpui::test]
     fn a_change_to_repos_yml_is_committed_as_a_board_s_file_is(cx: &mut TestAppContext) {
-        let (vault, _model, _committer) = committed_vault(cx, true);
-        std::fs::write(vault.0.join("repos.yml"), "github.com/me/b:\n").unwrap();
+        let (vault, model, _committer) = committed_vault(cx, true);
+        write_heard(cx, &model, &vault, "repos.yml", "github.com/me/b:\n");
         pass(cx, SETTLE.as_secs() + 2);
         assert_eq!(commits(&vault), 2, "versioned, so it reaches your other Macs");
         let message = git(&vault.0, &["log", "-1", "--format=%B"]);
@@ -507,7 +524,7 @@ mod tests {
                 .answer(&Request::Wrote { task: task.clone(), pane: PaneId(0), path: "boards/b/old.md".into() }, cx)
                 .unwrap();
         });
-        std::fs::write(vault.0.join("boards/b/old.md"), "---\nstatus: doing\n---\n# Old\n").unwrap();
+        write_heard(cx, &model, &vault, "boards/b/old.md", "---\nstatus: doing\n---\n# Old\n");
         pass(cx, SETTLE.as_secs() + 3);
         assert_eq!(git(&vault.0, &["log", "-1", "--format=%an | %s"]).trim(), "Claude Code | old: todo \u{2192} doing");
         assert!(agents.read_with(cx, |agents, _| agents.writes().is_empty()), "committed: forgotten");
@@ -515,8 +532,8 @@ mod tests {
 
     #[gpui::test]
     fn what_cannot_be_committed_is_said(cx: &mut TestAppContext) {
-        let (vault, _model, committer) = committed_vault(cx, false);
-        std::fs::write(vault.0.join("boards/b/old.md"), "---\nstatus: doing\n---\n# Old\n").unwrap();
+        let (vault, model, committer) = committed_vault(cx, false);
+        write_heard(cx, &model, &vault, "boards/b/old.md", "---\nstatus: doing\n---\n# Old\n");
         pass(cx, SETTLE.as_secs() + 3);
         let said = committer.read_with(cx, |committer, _| committer.trouble()).expect("said");
         assert!(said.contains("not a git repository"), "{said}");
