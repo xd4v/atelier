@@ -10,6 +10,8 @@ use crate::task::{Task, Value};
 pub struct Span {
     pub text: String,
     pub style: Style,
+    /// What `[text](address)` points at: ⌘-click opens it (David, 9 December 2026).
+    pub link: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -302,7 +304,7 @@ fn spans(text: &str) -> Vec<Span> {
     let word = |at: Option<&char>| at.is_some_and(|c| c.is_alphanumeric());
     let push = |spans: &mut Vec<Span>, plain: &mut String, span: Option<Span>| {
         if !plain.is_empty() {
-            spans.push(Span { text: std::mem::take(plain), style: Style::Plain });
+            spans.push(Span { text: std::mem::take(plain), style: Style::Plain, link: None });
         }
         spans.extend(span);
     };
@@ -319,7 +321,7 @@ fn spans(text: &str) -> Vec<Span> {
             && let Some(end) = marks.next(&['`'], at + 1)
         {
             let code: String = chars[at + 1..end].iter().collect();
-            push(&mut spans, &mut plain, Some(Span { text: code, style: Style::Code }));
+            push(&mut spans, &mut plain, Some(Span { text: code, style: Style::Code, link: None }));
             at = end + 1;
             continue;
         }
@@ -328,7 +330,7 @@ fn spans(text: &str) -> Vec<Span> {
             && let Some(end) = marks.next(mark, at + 2).filter(|end| *end > at + 2)
         {
             let strong: String = chars[at + 2..end].iter().collect();
-            push(&mut spans, &mut plain, Some(Span { text: strong, style: Style::Strong }));
+            push(&mut spans, &mut plain, Some(Span { text: strong, style: Style::Strong, link: None }));
             at = end + 2;
             continue;
         }
@@ -338,7 +340,10 @@ fn spans(text: &str) -> Vec<Span> {
             && chars.get(close + 1) == Some(&'(')
             && let Some(end) = marks.next(&[')'], close + 2)
         {
-            plain.extend(&chars[at + 1..close]);
+            let text: String = chars[at + 1..close].iter().collect();
+            let address: String = chars[close + 2..end].iter().collect();
+            let link = Some(address.trim().to_string()).filter(|address| !address.is_empty());
+            push(&mut spans, &mut plain, Some(Span { text, style: Style::Plain, link }));
             at = end + 1;
             continue;
         }
@@ -366,6 +371,25 @@ fn spans(text: &str) -> Vec<Span> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_link_keeps_where_it_points() {
+        use super::*;
+        let blocks = preview_file("See [the guide](https://whimsical.com/learn) and [notes](docs/plan.md).\n");
+        let Block::Paragraph { text, .. } = &blocks[0] else { panic!("{blocks:?}") };
+        let links: Vec<(&str, Option<&str>)> =
+            text.iter().map(|span| (span.text.as_str(), span.link.as_deref())).collect();
+        assert_eq!(
+            links,
+            [
+                ("See ", None),
+                ("the guide", Some("https://whimsical.com/learn")),
+                (" and ", None),
+                ("notes", Some("docs/plan.md")),
+                (".", None)
+            ]
+        );
+    }
+
     #[test]
     fn a_table_is_read_as_its_header_and_rows() {
         use super::*;
@@ -401,7 +425,7 @@ mod tests {
     use super::*;
 
     fn plain(text: &str) -> Span {
-        Span { text: text.into(), style: Style::Plain }
+        Span { text: text.into(), style: Style::Plain, link: None }
     }
 
     fn paragraph(text: &str) -> Block {
@@ -432,9 +456,9 @@ mod tests {
             [Block::Paragraph {
                 text: vec![
                     plain("Saves to "),
-                    Span { text: ".atelier/x.json".into(), style: Style::Code },
+                    Span { text: ".atelier/x.json".into(), style: Style::Code, link: None },
                     plain(" on "),
-                    Span { text: "every".into(), style: Style::Strong },
+                    Span { text: "every".into(), style: Style::Strong, link: None },
                     plain(" change, a_b_c kept."),
                 ],
                 quiet: false,
@@ -442,14 +466,21 @@ mod tests {
             "emphasis reads plain: two weights, no italic (§16)"
         );
         assert_eq!(preview("---\n---\na `b\n"), [paragraph("a `b")], "a tick never closed is text");
-        assert_eq!(preview("---\n---\n[the plan](docs/plan.md) and <!-- x --> on\n"), [paragraph("the plan and  on")]);
+        let link =
+            |text: &str, address: &str| Span { text: text.into(), style: Style::Plain, link: Some(address.into()) };
+        assert_eq!(
+            preview("---\n---\n[the plan](docs/plan.md) and <!-- x --> on\n"),
+            [Block::Paragraph { text: vec![link("the plan", "docs/plan.md"), plain(" and  on")], quiet: false }],
+            "a link its text, keeping where it points"
+        );
     }
 
     #[test]
     fn a_bracket_is_a_link_only_when_its_own_closing_one_says_so() {
+        let link = Span { text: "the plan".into(), style: Style::Plain, link: Some("p.md".into()) };
         assert_eq!(
             preview("---\n---\n[INFO] start, see [the plan](p.md) [x]\n"),
-            [paragraph("[INFO] start, see the plan [x]")],
+            [Block::Paragraph { text: vec![plain("[INFO] start, see "), link, plain(" [x]")], quiet: false }],
             "never a link from one bracket to another's address"
         );
     }
@@ -476,7 +507,7 @@ mod tests {
                     Item {
                         marker: "1.".into(),
                         depth: 0,
-                        text: vec![Span { text: "a.rs".into(), style: Style::Code }, plain(": the tree")],
+                        text: vec![Span { text: "a.rs".into(), style: Style::Code, link: None }, plain(": the tree")],
                     },
                     Item { marker: "2.".into(), depth: 0, text: vec![plain("b.rs and more")] },
                 ]),

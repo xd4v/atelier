@@ -107,21 +107,52 @@ pub fn find(
     home: Option<&Path>,
     kind_of: impl Fn(&Path) -> Option<Kind>,
 ) -> Option<Link> {
-    // A file is opened as a path, wherever its URL came from, and only if it is there.
-    let open_url = |url: &str| match file_url(url) {
-        Some(path) => opens_path(path, None, None, &kind_of),
-        None => Some(Opens::Url(url.to_string())),
-    };
     if let Some((url, chars)) = line.link_at(index) {
-        return open_url(url).map(|opens| Link { opens, chars });
+        return open_url(url, &kind_of).map(|opens| Link { opens, chars });
     }
-    candidates(&line.text, index).into_iter().find_map(|candidate| {
+    find_in_text(&line.text, index, folder, home, kind_of)
+}
+
+/// The link at character `index` of plain `text` (a file's line, a preview's run), if any: as
+/// `find` reads a terminal's row, without the links a program printed.
+pub fn find_in_text(
+    text: &str,
+    index: usize,
+    folder: Option<&Path>,
+    home: Option<&Path>,
+    kind_of: impl Fn(&Path) -> Option<Kind>,
+) -> Option<Link> {
+    candidates(text, index).into_iter().find_map(|candidate| {
         let opens = match candidate.target {
-            Target::Url(url) => open_url(&url)?,
+            Target::Url(url) => open_url(&url, &kind_of)?,
             Target::Path { path, line, column } => opens_path(resolve(&path, folder, home)?, line, column, &kind_of)?,
         };
         Some(Link { opens, chars: candidate.columns })
     })
+}
+
+/// A URL opened: a file's as its path, wherever it came from, and only if it is there.
+fn open_url(url: &str, kind_of: &impl Fn(&Path) -> Option<Kind>) -> Option<Opens> {
+    match file_url(url) {
+        Some(path) => opens_path(path, None, None, kind_of),
+        None => Some(Opens::Url(url.to_string())),
+    }
+}
+
+/// What a link's address opens (a markdown file's `[text](address)`): a URL, else a path (`~/`,
+/// absolute, or under `folder`), if it is there; a `#place` in a file left out.
+pub fn opens_address(
+    address: &str,
+    folder: Option<&Path>,
+    home: Option<&Path>,
+    kind_of: impl Fn(&Path) -> Option<Kind>,
+) -> Option<Opens> {
+    let address = address.trim();
+    if is_url(&address.chars().collect::<Vec<_>>()) {
+        return open_url(address, &kind_of);
+    }
+    let path = address.split('#').next().filter(|path| !path.is_empty())?;
+    opens_path(resolve(path, folder, home)?, None, None, &kind_of)
 }
 
 /// What a path opens as, if it is there.
@@ -265,6 +296,29 @@ fn path_at(chars: &[char], range: Range<usize>) -> Option<Candidate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_is_found_in_plain_text_and_an_address_opens() {
+        let there = |path: &Path| (path == Path::new("/notes/docs/plan.md")).then_some(Kind::File);
+        let folder = Some(Path::new("/notes"));
+        let text = "see docs/plan.md or https://whimsical.com/learn";
+        let link = find_in_text(text, 6, folder, None, there).expect("the path");
+        assert_eq!(link.opens, Opens::File { path: "/notes/docs/plan.md".into(), line: None, column: None });
+        assert_eq!(link.chars, 4..16);
+        let url = find_in_text(text, 30, folder, None, there).expect("the URL");
+        assert_eq!(url.opens, Opens::Url("https://whimsical.com/learn".into()));
+        assert_eq!(find_in_text(text, 1, folder, None, there), None, "a word that is no path");
+        assert_eq!(
+            opens_address("https://whimsical.com", folder, None, there),
+            Some(Opens::Url("https://whimsical.com".into()))
+        );
+        assert_eq!(
+            opens_address("docs/plan.md#spec", folder, None, there),
+            Some(Opens::File { path: "/notes/docs/plan.md".into(), line: None, column: None }),
+            "under its file's folder, its place left out"
+        );
+        assert_eq!(opens_address("missing.md", folder, None, there), None, "not there: nothing");
+    }
 
     fn path(path: &str, line: Option<u32>, column: Option<u32>) -> Target {
         Target::Path { path: path.into(), line, column }

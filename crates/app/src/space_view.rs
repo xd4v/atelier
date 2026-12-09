@@ -672,6 +672,10 @@ impl SpaceView {
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe(&view, |space, _, _: &Previewed, cx| space.note_changes(cx)),
+            // A link ⌘-clicked in it: beside it, as a terminal's.
+            cx.subscribe_in(&view, window, move |space, _, open: &OpenFile, window, cx| {
+                space.open_file(pane, open.path.clone(), open.line, open.column, window, cx)
+            }),
         ];
         self._subscriptions.insert(pane, subscriptions);
         self.files.insert(pane, FilePane::Task(view));
@@ -791,7 +795,11 @@ impl SpaceView {
         let title = title.unwrap_or_else(|| atelier_core::paths::tilde(&path, std::env::home_dir().as_deref()));
         let view = cx.new(|cx| ReaderView::new(path, title, line, column, window, cx));
         let previewed = cx.subscribe(&view, |space, _, _: &Previewed, cx| space.note_changes(cx));
-        self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify()), previewed]);
+        // A link ⌘-clicked in it: beside it, as a terminal's.
+        let linked = cx.subscribe_in(&view, window, move |space, _, open: &OpenFile, window, cx| {
+            space.open_file(pane, open.path.clone(), open.line, open.column, window, cx)
+        });
+        self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify()), previewed, linked]);
         self.files.insert(pane, FilePane::Reader(view));
     }
 
@@ -4050,6 +4058,17 @@ mod tests {
         space.update_in(cx, |space, window, cx| space.close_by_you(file, window, cx));
         settle(cx);
         assert!(weak.upgrade().is_none(), "the reader, and the watcher it holds, gone");
+    }
+
+    #[gpui::test]
+    fn a_link_command_clicked_in_a_file_opens_beside_it(cx: &mut TestAppContext) {
+        let vault = TempDir::new();
+        vault.write("docs/plan.md", "# Plan\n");
+        let (space, reader, _path, cx) = a_file_open(cx, &vault, "notes.md", "see docs/plan.md\n");
+        let plan = vault.0.join("docs/plan.md");
+        reader.update(cx, |_, cx| cx.emit(OpenFile { path: plan.clone(), line: None, column: None }));
+        settle(cx);
+        assert!(space.read_with(cx, |space, cx| space.has_file_open(&plan, cx)), "in a tab beside");
     }
 
     #[gpui::test]

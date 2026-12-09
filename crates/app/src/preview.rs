@@ -4,11 +4,13 @@
 //! the second weight. ⌘E goes between it and the text.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use atelier_core::markdown::{Block, Item, Span, Style};
+use atelier_terminal::links::{self, Opens};
 use gpui::{
-    AnyElement, App, FocusHandle, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
+    AnyElement, App, FocusHandle, HighlightStyle, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
 };
 
 use crate::theme::{colour, layout, text};
@@ -36,9 +38,19 @@ pub fn pane(
     drawn: &[Block],
     finding: Option<&Finding>,
     scroll: &gpui::ScrollHandle,
-    copied: impl Fn(&mut Window, &mut App) + 'static,
+    owner: Owner,
 ) -> AnyElement {
-    let mut runs = Runs { selector, next: 0, found: Found::of(drawn, finding), scroll: scroll.clone() };
+    let hits: Hits = Rc::default();
+    let mut runs = Runs {
+        selector,
+        next: 0,
+        found: Found::of(drawn, finding),
+        scroll: scroll.clone(),
+        hits: hits.clone(),
+        size: text::BODY,
+        links: Vec::new(),
+    };
+    let Owner { folder, copied, opened } = owner;
 
     div()
         .id(selector)
@@ -51,6 +63,14 @@ pub fn pane(
         .on_mouse_up(gpui::MouseButton::Left, move |_, window, cx| {
             if copy(window, cx) {
                 copied(window, cx);
+            }
+        })
+        // ⌘-click, as in a terminal: a link's address, else the URL or path under the pointer.
+        .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+            if event.modifiers.platform
+                && let Some((text, index, address)) = link_at(&hits.borrow(), event.position, window)
+            {
+                open_link(text, index, address, folder.clone(), opened.clone(), cx);
             }
         })
         .flex_1()
@@ -78,6 +98,87 @@ fn copy(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
+/// What a preview asks of its owner (a file's reader, the task file): its file's folder, for a
+/// relative path; what to do once a selection is copied (say so), and once a link ⌘-clicked opens
+/// (`file_links::open`, as a terminal's).
+pub struct Owner {
+    pub folder: Option<std::path::PathBuf>,
+    pub copied: Copied,
+    pub opened: Opened,
+}
+
+/// Said by a preview once a selection is copied.
+pub type Copied = Box<dyn Fn(&mut Window, &mut App)>;
+
+/// Asked by a preview to open what a ⌘-clicked link names.
+pub type Opened = Rc<dyn Fn(Opens, &mut App)>;
+
+/// A run as last drawn: where, its text, its size, and its links (`[text](address)`) by where
+/// they are in its text. What a ⌘-click is read against.
+struct DrawnRun {
+    bounds: gpui::Bounds<gpui::Pixels>,
+    text: SharedString,
+    size: f32,
+    links: Vec<(Range<usize>, String)>,
+}
+
+/// The runs drawn in the last frame, filled as they paint.
+type Hits = Rc<std::cell::RefCell<Vec<DrawnRun>>>;
+
+/// The run under `position`, and the character of its text there (laid out again, as it was
+/// drawn: the family is one, monospaced), with the address of a link that holds it.
+fn link_at(
+    hits: &[DrawnRun],
+    position: gpui::Point<gpui::Pixels>,
+    window: &mut Window,
+) -> Option<(SharedString, usize, Option<String>)> {
+    let run = hits.iter().find(|run| run.bounds.contains(&position))?;
+    let style = gpui::TextRun {
+        len: run.text.len(),
+        font: gpui::font(text::FAMILY),
+        color: gpui::Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line_height = px(run.size * layout::PREVIEW_LINE_HEIGHT);
+    let lines = window
+        .text_system()
+        .shape_text(run.text.clone(), px(run.size), &[style], Some(run.bounds.size.width), None)
+        .ok()?;
+    let line = lines.first()?;
+    let local = position - run.bounds.origin;
+    let at = line.index_for_position(local, line_height).ok()?;
+    let address = run.links.iter().find(|(range, _)| range.contains(&at)).map(|(_, address)| address.clone());
+    Some((run.text.clone(), run.text[..at].chars().count(), address))
+}
+
+/// Opens what is at character `index` of `text`: `address` if a link holds it, else the URL or
+/// path there; the disk asked off the UI thread, as a terminal's ⌘-click.
+fn open_link(
+    text: SharedString,
+    index: usize,
+    address: Option<String>,
+    folder: Option<std::path::PathBuf>,
+    opened: Opened,
+    cx: &mut App,
+) {
+    let finding = cx.background_executor().spawn(async move {
+        let home = std::env::home_dir();
+        let (folder, home) = (folder.as_deref(), home.as_deref());
+        match address {
+            Some(address) => links::opens_address(&address, folder, home, links::kind_on_disk),
+            None => links::find_in_text(&text, index, folder, home, links::kind_on_disk).map(|link| link.opens),
+        }
+    });
+    cx.spawn(async move |cx| {
+        if let Some(opens) = finding.await {
+            cx.update(|cx| opened(opens, cx));
+        }
+    })
+    .detach();
+}
+
 /// The preview's runs of text as they are drawn, each a part of the window's selection, in
 /// reading order. Each keeps its own selection, by its place: a run is one participant.
 struct Runs {
@@ -86,6 +187,11 @@ struct Runs {
     found: Found,
     /// The preview's scroll, which the place find shows is brought into.
     scroll: gpui::ScrollHandle,
+    /// Where each run is drawn, for ⌘-click; the size of the block drawing now, and the links of
+    /// the run drawing next.
+    hits: Hits,
+    size: f32,
+    links: Vec<(Range<usize>, String)>,
 }
 
 /// What find asks of a preview: its phrase, and which of its places is the one shown (from 0).
@@ -119,12 +225,15 @@ impl Found {
 
 impl Runs {
     /// A run of `spans`, selectable: code in the text's own tone (`.md code`), strong text heavier.
-    fn styled(&mut self, spans: &[Span]) -> gpui_base::SelectableText {
+    fn styled(&mut self, spans: &[Span]) -> AnyElement {
         let mut joined = String::new();
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
         for span in spans {
             let at = joined.len();
             joined.push_str(&span.text);
+            if let Some(address) = &span.link {
+                self.links.push((at..joined.len(), address.clone()));
+            }
             let style = match span.style {
                 Style::Plain => continue,
                 Style::Code => HighlightStyle { color: Some(colour::TEXT.into()), ..HighlightStyle::default() },
@@ -136,13 +245,27 @@ impl Runs {
     }
 
     /// A run of plain text, selectable.
-    fn plain(&mut self, text: String) -> gpui_base::SelectableText {
+    fn plain(&mut self, text: String) -> AnyElement {
         self.run(text, &[])
     }
 
     /// A run of `text`, selectable, its `styles` with find's places washed over them (the shown one
     /// as a selection is, and brought into view), as a terminal's find lights them.
-    fn run(&mut self, text: String, styles: &[(Range<usize>, HighlightStyle)]) -> gpui_base::SelectableText {
+    fn run(&mut self, text: String, styles: &[(Range<usize>, HighlightStyle)]) -> AnyElement {
+        // Where it is drawn, its text, size and links: what a ⌘-click is read against.
+        let (hits, shared, size) = (self.hits.clone(), SharedString::from(text.clone()), self.size);
+        let links = std::mem::take(&mut self.links);
+        let drawn = gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), _, _| {
+                let run = DrawnRun { bounds, text: shared.clone(), size, links: links.clone() };
+                hits.borrow_mut().push(run);
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         let order = self.next;
         self.next += 1;
         let run = order as usize;
@@ -167,14 +290,23 @@ impl Runs {
             .document_order(order)
             .selection_color(crate::theme::terminal::SELECTION.into())
             .highlights(washed(styles, &washes));
-        let Some(range) = current else { return text };
-        let scroll = self.scroll.clone();
-        text.reveal_range(range).on_reveal(move |line, _, _| {
-            let (view, offset) = (scroll.bounds(), scroll.offset());
-            let span = |top: gpui::Pixels, bottom: gpui::Pixels| (f32::from(top), f32::from(bottom));
-            let y = revealing(f32::from(offset.y), span(view.top(), view.bottom()), span(line.top(), line.bottom()));
-            scroll.set_offset(gpui::point(offset.x, px(y)));
-        })
+        let text = match current {
+            None => text,
+            Some(range) => {
+                let scroll = self.scroll.clone();
+                text.reveal_range(range).on_reveal(move |line, _, _| {
+                    let (view, offset) = (scroll.bounds(), scroll.offset());
+                    let span = |top: gpui::Pixels, bottom: gpui::Pixels| (f32::from(top), f32::from(bottom));
+                    let y = revealing(
+                        f32::from(offset.y),
+                        span(view.top(), view.bottom()),
+                        span(line.top(), line.bottom()),
+                    );
+                    scroll.set_offset(gpui::point(offset.x, px(y)));
+                })
+            }
+        };
+        div().relative().child(text).child(drawn).into_any_element()
     }
 }
 
@@ -356,6 +488,11 @@ fn spacing(block: &Block, next: Option<&Block>) -> (f32, f32) {
 }
 
 fn drawn(block: &Block, runs: &mut Runs) -> AnyElement {
+    // The size its runs are drawn at, for what a ⌘-click lays out again.
+    runs.size = match block {
+        Block::Fields(_) | Block::Code(_) | Block::Table { .. } => text::META,
+        _ => text::BODY,
+    };
     match block {
         Block::Fields(fields) => div()
             .flex()
@@ -461,7 +598,7 @@ mod tests {
     use atelier_core::markdown::Item;
 
     fn plain(text: &str) -> Vec<Span> {
-        vec![Span { text: text.into(), style: Style::Plain }]
+        vec![Span { text: text.into(), style: Style::Plain, link: None }]
     }
 
     #[test]

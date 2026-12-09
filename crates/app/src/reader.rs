@@ -756,6 +756,8 @@ impl EditorLineNumberRenderer for Gutter {
 }
 
 impl gpui::EventEmitter<Previewed> for ReaderView {}
+/// ⌘-click on a file's path in it: the space opens it beside, as a terminal's.
+impl gpui::EventEmitter<crate::terminal_view::OpenFile> for ReaderView {}
 
 impl Focusable for ReaderView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -825,16 +827,33 @@ impl Render for ReaderView {
             (None, None) if self.preview && self.previews() => {
                 let focus = self.focus.clone();
                 let blocks = self.preview_blocks_now(cx);
-                let this = cx.entity().downgrade();
-                let copied = move |_: &mut Window, cx: &mut App| {
-                    let _ = this
-                        .update(cx, |reader, cx| reader.copied.now(|reader: &mut ReaderView| &mut reader.copied, cx));
+                let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
+                let owner = preview::Owner {
+                    folder: self.path.parent().map(Path::to_path_buf),
+                    copied: Box::new(move |_, cx| {
+                        let _ = this.update(cx, |reader, cx| {
+                            reader.copied.now(|reader: &mut ReaderView| &mut reader.copied, cx)
+                        });
+                    }),
+                    opened: Rc::new(move |opens, cx| {
+                        let _ = linked.update(cx, |_, cx| crate::file_links::open(&opens, cx));
+                    }),
                 };
                 let finding = self.find.as_ref().map(|finder| finder.finding(cx));
                 let scroll = &self.preview_scroll;
-                preview::pane("file-preview-body", &focus, &blocks, finding.as_ref(), scroll, copied)
+                preview::pane("file-preview-body", &focus, &blocks, finding.as_ref(), scroll, owner)
             }
             (None, None) => div()
+                .debug_selector(|| "file-reader-text".into())
+                // ⌘-click, as in a terminal: the link where the click put the cursor (a click,
+                // not a drag selecting text).
+                .on_mouse_up(
+                    gpui::MouseButton::Left,
+                    cx.listener(|reader, event: &gpui::MouseUpEvent, _, cx| {
+                        let folder = reader.path.parent().map(Path::to_path_buf);
+                        crate::file_links::command_released(event, &reader.editor, folder, cx);
+                    }),
+                )
                 .flex_1()
                 .min_h_0()
                 .font_family(text::FAMILY)
@@ -1127,6 +1146,78 @@ mod tests {
         );
         assert!(cell(1, 0, cx).size.width < first.size.width, "the longer column the wider");
         assert!(first.size.height > cell(2, 1, cx).size.height, "a long cell wraps in its column");
+    }
+
+    #[gpui::test]
+    fn command_click_in_a_file_s_text_opens_the_path_there(cx: &mut gpui::TestAppContext) {
+        use gpui::{Modifiers, MouseButton};
+        cx.executor().allow_parking();
+        let dir = TempDir::new();
+        dir.write("docs/plan.md", "# Plan\n");
+        dir.write("notes.txt", "first\nsee docs/plan.md here\n");
+        let (reader, cx) = opened(&dir, "notes.txt", cx);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let told = heard.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&reader, move |_, open: &crate::terminal_view::OpenFile, _| {
+                *told.borrow_mut() = Some(open.path.clone())
+            })
+            .detach()
+        });
+        // Its press put the cursor on `plan`; ⌘ held as it is let go.
+        let editor = reader.read_with(cx, |reader, _| reader.editor().clone());
+        editor.update(cx, |editor, cx| editor.set_selected_range(15..15, cx));
+        let text = cx.debug_bounds("file-reader-text").expect("its text");
+        cx.simulate_mouse_up(text.center(), MouseButton::Left, Modifiers::command());
+        let opened = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+            heard.borrow().is_some()
+        });
+        assert!(opened, "the file asked for, beside");
+        let path = heard.borrow().clone().unwrap();
+        assert!(path.ends_with("docs/plan.md"), "{path:?}");
+        // Without ⌘, a click is a click.
+        *heard.borrow_mut() = None;
+        cx.simulate_mouse_up(text.center(), MouseButton::Left, Modifiers::default());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+        assert!(heard.borrow().is_none());
+    }
+
+    #[gpui::test]
+    fn command_click_on_a_link_in_a_preview_opens_where_it_points(cx: &mut gpui::TestAppContext) {
+        use gpui::{Modifiers, MouseButton, point};
+        cx.executor().allow_parking();
+        let dir = TempDir::new();
+        dir.write("docs/plan.md", "# Plan\n");
+        dir.write("notes.md", "See [the plan](docs/plan.md) now.\n");
+        let (reader, cx) = opened(&dir, "notes.md", cx);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let told = heard.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&reader, move |_, open: &crate::terminal_view::OpenFile, _| {
+                *told.borrow_mut() = Some(open.path.clone())
+            })
+            .detach()
+        });
+        cx.dispatch_action(crate::preview::TogglePreview);
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        // `See the plan now.`: on the `p` of `plan`, its eighth character.
+        let line = cx.debug_bounds("preview-block-0").expect("its paragraph");
+        let advance = text::ADVANCE * text::BODY;
+        let on_plan = point(line.left() + px(advance * 8.5), line.center().y);
+        cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
+        cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
+        let opened = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+            heard.borrow().is_some()
+        });
+        assert!(opened, "the file it points at, asked for beside");
+        assert!(heard.borrow().clone().unwrap().ends_with("docs/plan.md"));
     }
 
     #[gpui::test]

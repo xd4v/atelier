@@ -30,6 +30,8 @@ use crate::{pane, preview};
 use crate::preview::{Previewed, TogglePreview};
 
 impl gpui::EventEmitter<Previewed> for TaskFileView {}
+/// ⌘-click on a file's path in it: the space opens it beside, as a terminal's.
+impl gpui::EventEmitter<crate::terminal_view::OpenFile> for TaskFileView {}
 
 /// How a stretch of the file is drawn: like any text, or quieter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -634,9 +636,16 @@ impl Render for TaskFileView {
             .then(|| pane::header().child(pane::name(self.title())).children(self.header_right_element(cx)));
         let body = match self.preview {
             true => {
-                let this = cx.entity().downgrade();
-                let copied = move |_: &mut Window, cx: &mut App| {
-                    let _ = this.update(cx, |view, cx| view.copied.now(|view: &mut TaskFileView| &mut view.copied, cx));
+                let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
+                let owner = preview::Owner {
+                    folder: self.path.parent().map(Path::to_path_buf),
+                    copied: Box::new(move |_, cx| {
+                        let _ =
+                            this.update(cx, |view, cx| view.copied.now(|view: &mut TaskFileView| &mut view.copied, cx));
+                    }),
+                    opened: Rc::new(move |opens, cx| {
+                        let _ = linked.update(cx, |_, cx| crate::file_links::open(&opens, cx));
+                    }),
                 };
                 preview::pane(
                     "task-preview",
@@ -644,11 +653,20 @@ impl Render for TaskFileView {
                     &self.preview_blocks_now(cx),
                     self.find.as_ref().map(|finder| finder.finding(cx)).as_ref(),
                     &self.preview_scroll,
-                    copied,
+                    owner,
                 )
             }
             false => div()
                 .debug_selector(|| "task-file-editor".into())
+                // ⌘-click, as in a terminal: the link where the click put the cursor; a relative path
+                // under the task file's folder.
+                .on_mouse_up(
+                    gpui::MouseButton::Left,
+                    cx.listener(|view, event: &gpui::MouseUpEvent, _, cx| {
+                        let folder = view.path.parent().map(Path::to_path_buf);
+                        crate::file_links::command_released(event, &view.editor, folder, cx);
+                    }),
+                )
                 .flex_1()
                 .min_h_0()
                 .font_family(text::FAMILY)
