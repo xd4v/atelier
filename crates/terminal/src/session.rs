@@ -506,8 +506,11 @@ impl Session {
         env.insert("TERM".into(), "xterm-256color".into());
         env.insert("COLORTERM".into(), "truecolor".into());
         env.insert("TERM_PROGRAM".into(), "Atelier".into());
-        // pi learns what a terminal draws from its environment only; a pane draws its images.
+        // pi learns what a terminal draws from its environment only, and knows no `Atelier`: a pane
+        // draws its images and opens its hyperlinks (OSC 8, on a ⌘-click), so a markdown link is
+        // its text, not `text (url)`.
         env.insert("PI_IMAGE_PROTOCOL".into(), "kitty".into());
+        env.insert("PI_HYPERLINKS".into(), "1".into());
         let tty_options = tty::Options {
             shell: options.program.map(|(program, args)| Shell::new(program, args)),
             working_directory: options.working_directory,

@@ -321,10 +321,12 @@ fn a_pane_starts_with_what_it_showed_before_its_program_s_output_below() {
 }
 
 #[test]
-fn pi_is_told_a_pane_draws_kitty_images() {
-    let session = Session::spawn(options("/bin/sh", &["-c", "printf '<%s>' \"$PI_IMAGE_PROTOCOL\"; sleep 5"])).unwrap();
+fn pi_is_told_a_pane_draws_kitty_images_and_opens_hyperlinks() {
+    // Hyperlinks (David, 9 December 2026): told none, pi writes `text (url)` and the text opens nothing.
+    let said = "printf '<%s %s>' \"$PI_IMAGE_PROTOCOL\" \"$PI_HYPERLINKS\"; sleep 5";
+    let session = Session::spawn(options("/bin/sh", &["-c", said])).unwrap();
     let mut screen = Screen::default();
-    assert!(wait_for(&session, &mut screen, |s| s.text().contains("<kitty>")), "{}", screen.text());
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains("<kitty 1>")), "{}", screen.text());
 }
 
 #[test]
