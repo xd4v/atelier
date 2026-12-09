@@ -331,6 +331,17 @@ impl NewTaskSheet {
         if self.creating {
             return;
         }
+        // An address still being typed is the repo, as Return would take it; one that is none is
+        // said, nothing made.
+        if let Some((field, _)) = &self.address {
+            let typed = field.read(cx).value().trim().to_string();
+            if !typed.is_empty() {
+                self.take_address(typed, window, cx);
+                if self.address.is_some() {
+                    return;
+                }
+            }
+        }
         match self.check(cx) {
             Ok(ready) => {
                 self.creating = true;

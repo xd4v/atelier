@@ -2896,6 +2896,39 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_address_typed_is_the_repo_created_with_no_return_first(cx: &mut TestAppContext) {
+        // David, 9 December 2026: typed, then Create and open; the board's last repo was written.
+        let vault =
+            TempDir::vault(&[("boards/b/api.md", "---\nstatus: todo\nrepos: [github.com/org/api]\n---\n# Api\n")]);
+        let (_workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_input("Plugin listing");
+        settle(cx);
+        click_on(cx, "select-repo");
+        click_on(cx, "select-repo-action-1");
+        cx.simulate_input("github.com/org/plugin");
+        cx.simulate_keystrokes("cmd-enter");
+        assert!(written_task(&vault, "plugin-listing", cx).contains("repos: [github.com/org/plugin]"));
+    }
+
+    #[gpui::test]
+    fn an_address_typed_that_is_none_is_said_on_create(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_input("Plugin listing");
+        settle(cx);
+        click_on(cx, "select-repo");
+        click_on(cx, "select-repo-action-1");
+        cx.simulate_input("plugin");
+        cx.simulate_keystrokes("cmd-enter");
+        settle(cx);
+        let said = workspace.read_with(cx, |w, cx| w.sheet().unwrap().read(cx).error());
+        assert_eq!(said.as_deref(), Some("`plugin` is not a repo's address, like github.com/org/repo"));
+        assert!(!vault.0.join("boards/b/plugin-listing.md").exists(), "not made");
+    }
+
+    #[gpui::test]
     fn the_repo_chosen_is_written_in_repos(cx: &mut TestAppContext) {
         let vault =
             TempDir::vault(&[("boards/b/api.md", "---\nstatus: todo\nrepos: [github.com/org/api]\n---\n# Api\n")]);
