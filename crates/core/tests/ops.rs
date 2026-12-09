@@ -483,6 +483,20 @@ fn a_task_moved_to_another_board_with_edits_lands_in_one_write_or_not_at_all() {
 }
 
 #[test]
+fn a_task_whose_file_cannot_leave_its_board_stays_on_it_alone_and_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = two_boards();
+    let core = dir.0.join("boards/core");
+    let vault = Vault::load(&dir.0).unwrap();
+    fs::set_permissions(&core, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = ops::move_to_board(&dir.0, &vault, &dir.0.join("work"), "undo-task-moves", "web", None, &[]);
+    fs::set_permissions(&core, fs::Permissions::from_mode(0o755)).unwrap();
+    let said = result.unwrap_err().to_string();
+    assert!(said.contains("could not leave core") && said.contains("nothing moved"), "{said}");
+    assert!(core.join("undo-task-moves.md").exists() && !dir.0.join("boards/web/undo-task-moves.md").exists());
+}
+
+#[test]
 fn a_task_is_never_moved_over_another_or_to_no_board() {
     let dir = two_boards();
     let work = dir.0.join("work");

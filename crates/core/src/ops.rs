@@ -497,9 +497,15 @@ pub fn write_board_move(planned: &BoardMove, edits: &[Edit]) -> Result<MovedToBo
         _ => OpError::Io(e),
     })?;
     if let Err(e) = std::fs::remove_file(old) {
-        // Never on two boards: the copy written goes back.
-        let _ = std::fs::remove_file(new);
-        return Err(OpError::Io(e));
+        // Never on two boards: the copy written goes back; one that will not is said.
+        let said = match std::fs::remove_file(new) {
+            Ok(()) => format!("{} could not leave {from}: {e}: nothing moved", id.name()),
+            Err(back) => format!(
+                "{} could not leave {from}: {e}; its copy on {to} could not be taken back ({back}): it is on both",
+                id.name()
+            ),
+        };
+        return Err(OpError::Io(io::Error::new(e.kind(), said)));
     }
     let relative = |board: &str| crate::vault::task_path(board, id);
     let changes = vec![
