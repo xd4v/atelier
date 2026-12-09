@@ -82,12 +82,14 @@ pub enum Kind {
     File,
 }
 
-/// What ⌘-click opens: a folder (in Finder), a file (at a line), or a URL (in the browser).
+/// What ⌘-click opens: a folder (in Finder), a file (at a line), a URL (in the browser), or a task
+/// (its space), by its id as the vault says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Opens {
     Folder(PathBuf),
     File { path: PathBuf, line: Option<u32>, column: Option<u32> },
     Url(String),
+    Task(String),
 }
 
 /// A link found on a line: what it opens, and the characters of the line it covers.
@@ -106,11 +108,12 @@ pub fn find(
     folder: Option<&Path>,
     home: Option<&Path>,
     kind_of: impl Fn(&Path) -> Option<Kind>,
+    task: impl Fn(&str) -> Option<String>,
 ) -> Option<Link> {
     if let Some((url, chars)) = line.link_at(index) {
         return open_url(url, &kind_of).map(|opens| Link { opens, chars });
     }
-    find_in_text(&line.text, index, folder, home, kind_of)
+    find_in_text(&line.text, index, folder, home, kind_of, task)
 }
 
 /// The link at character `index` of plain `text` (a file's line, a preview's run), if any: as
@@ -121,24 +124,37 @@ pub fn find_in_text(
     folder: Option<&Path>,
     home: Option<&Path>,
     kind_of: impl Fn(&Path) -> Option<Kind>,
+    task: impl Fn(&str) -> Option<String>,
 ) -> Option<Link> {
-    candidates(text, index).into_iter().find_map(|candidate| {
-        let opens = match candidate.target {
-            Target::Url(url) => open_url(&url, &kind_of)?,
-            Target::Path { path, line, column } => opens_path(resolve(&path, folder, home)?, line, column, &kind_of)?,
+    let candidates = candidates(text, index);
+    let there = candidates.iter().find_map(|candidate| {
+        let opens = match &candidate.target {
+            Target::Url(url) => open_url(url, &kind_of)?,
+            Target::Path { path, line, column } => opens_path(resolve(path, folder, home)?, *line, *column, &kind_of)?,
         };
-        Some(Link { opens, chars: candidate.columns })
+        Some(Link { opens, chars: candidate.columns.clone() })
+    });
+    // A task only once no candidate is a path that is there: a path is what it says.
+    there.or_else(|| {
+        candidates.into_iter().find_map(|candidate| match candidate.target {
+            Target::Path { path, line: None, column: None } => {
+                Some(Link { opens: Opens::Task(task(&path)?), chars: candidate.columns })
+            }
+            _ => None,
+        })
     })
 }
 
 /// Every link written in `text` that looks like one, for text read as a document (a markdown
-/// preview), where no pointer says which word yet: a URL, or a word that looks like a path (a
-/// `/`, an extension, a leading `~`) and is there, looked for in `folders` in turn.
+/// preview), where no pointer says which word yet: a URL, a word that looks like a path (a `/`, an
+/// extension, a leading `~`) or names a task and is there, looked for in `folders` in turn, else a
+/// word that names a task.
 pub fn all_in_text(
     text: &str,
     folders: &[Option<&Path>],
     home: Option<&Path>,
     kind_of: impl Fn(&Path) -> Option<Kind>,
+    task: impl Fn(&str) -> Option<String>,
 ) -> Vec<Link> {
     let chars: Vec<char> = text.chars().collect();
     let mut links = Vec::new();
@@ -152,7 +168,9 @@ pub fn all_in_text(
             links.extend(open_url(&written, &kind_of).map(|opens| Link { opens, chars: word }));
             continue;
         }
-        if !looks_like_path(&written) {
+        // A task is asked of the disk too, as any word in a pane: a path there wins.
+        let named = task(&written);
+        if !looks_like_path(&written) && named.is_none() {
             continue;
         }
         let Some(Candidate { target: Target::Path { path, line, column }, columns }) = path_at(&chars, word) else {
@@ -160,6 +178,7 @@ pub fn all_in_text(
         };
         let opens =
             folders.iter().find_map(|folder| opens_path(resolve(&path, *folder, home)?, line, column, &kind_of));
+        let opens = opens.or(named.map(Opens::Task));
         links.extend(opens.map(|opens| Link { opens, chars: columns }));
     }
     links
@@ -351,13 +370,13 @@ mod tests {
         };
         let folders = [Some(Path::new("/notes")), Some(Path::new("/repo"))];
         let text = "See docs/plan.md, (src/lib.rs:12) and https://a.b/c; docs/ e.g. gone.md README the";
-        let found: Vec<(String, Range<usize>)> = all_in_text(text, &folders, None, there)
+        let found: Vec<(String, Range<usize>)> = all_in_text(text, &folders, None, there, no_task)
             .into_iter()
             .map(|link| (text.chars().skip(link.chars.start).take(link.chars.len()).collect(), link.chars))
             .collect();
         let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["docs/plan.md", "src/lib.rs:12", "https://a.b/c", "docs/"], "{found:?}");
-        let line = all_in_text("at src/lib.rs:12", &folders, None, there);
+        let line = all_in_text("at src/lib.rs:12", &folders, None, there, no_task);
         assert_eq!(line[0].opens, Opens::File { path: "/repo/src/lib.rs".into(), line: Some(12), column: None });
         // README is there, but a word with no `/` and no extension is read as a word.
     }
@@ -367,12 +386,12 @@ mod tests {
         let there = |path: &Path| (path == Path::new("/notes/docs/plan.md")).then_some(Kind::File);
         let folder = Some(Path::new("/notes"));
         let text = "see docs/plan.md or https://whimsical.com/learn";
-        let link = find_in_text(text, 6, folder, None, there).expect("the path");
+        let link = find_in_text(text, 6, folder, None, there, no_task).expect("the path");
         assert_eq!(link.opens, Opens::File { path: "/notes/docs/plan.md".into(), line: None, column: None });
         assert_eq!(link.chars, 4..16);
-        let url = find_in_text(text, 30, folder, None, there).expect("the URL");
+        let url = find_in_text(text, 30, folder, None, there, no_task).expect("the URL");
         assert_eq!(url.opens, Opens::Url("https://whimsical.com/learn".into()));
-        assert_eq!(find_in_text(text, 1, folder, None, there), None, "a word that is no path");
+        assert_eq!(find_in_text(text, 1, folder, None, there, no_task), None, "a word that is no path");
         assert_eq!(
             opens_address("https://whimsical.com", folder, None, there),
             Some(Opens::Url("https://whimsical.com".into()))
@@ -383,6 +402,60 @@ mod tests {
             "under its file's folder, its place left out"
         );
         assert_eq!(opens_address("missing.md", folder, None, there), None, "not there: nothing");
+    }
+
+    /// A vault with no task.
+    fn no_task(_: &str) -> Option<String> {
+        None
+    }
+
+    /// A vault with `fix-auth` (on board `atelier`) and `crates`.
+    fn tasks(written: &str) -> Option<String> {
+        match written {
+            "fix-auth" | "atelier/fix-auth" | "task/fix-auth" => Some("fix-auth".into()),
+            "crates" => Some("crates".into()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_task_named_on_a_row_is_a_link_after_any_path() {
+        let folder = Some(Path::new("/w"));
+        let task = |row: &str, pointer: &str, there: &[&str]| {
+            let at = pointer.find('^').expect("a ^ marks the column");
+            find_in_text(row, at, folder, None, disk(there, &[]), tasks)
+        };
+        let fix_auth = |chars: Range<usize>| Some(Link { opens: Opens::Task("fix-auth".into()), chars });
+        assert_eq!(task("moved atelier/fix-auth to review", "        ^", &[]), fix_auth(6..22));
+        assert_eq!(task("on task/fix-auth", "   ^", &[]), fix_auth(3..16));
+        assert_eq!(task("see fix-auth.", "    ^", &[]), fix_auth(4..12), "its trailing `.` left out");
+        assert_eq!(task("(fix-auth): done", " ^", &[]), fix_auth(1..9));
+        assert_eq!(task("fix-auth: done", "^", &[]), fix_auth(0..8));
+        assert_eq!(task("open `atelier/fix-auth` now", "       ^", &[]), fix_auth(6..22));
+        assert_eq!(task("see staff here", "    ^", &[]), None, "a word that is no task");
+        let folder_first = task("ls crates", "   ^", &["/w/crates"]).map(|link| link.opens);
+        assert_eq!(folder_first, Some(Opens::Folder("/w/crates".into())), "a path that is there wins");
+        let url = task("https://fix-auth", "^", &[]).map(|link| link.opens);
+        assert_eq!(url, Some(Opens::Url("https://fix-auth".into())), "a URL first");
+        assert_eq!(task("at fix-auth:12", "   ^", &[]), None, "a place in a file is no task");
+    }
+
+    #[test]
+    fn every_task_named_in_a_document_s_text_is_found() {
+        let there = |path: &Path| (path == Path::new("/notes/crates")).then_some(Kind::Folder);
+        let text = "After `atelier/fix-auth`, see crates and fix-auth. Not staff.";
+        let found: Vec<(Opens, Range<usize>)> = all_in_text(text, &[Some(Path::new("/notes"))], None, there, tasks)
+            .into_iter()
+            .map(|link| (link.opens, link.chars))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (Opens::Task("fix-auth".into()), 7..23),
+                (Opens::Folder("/notes/crates".into()), 30..36),
+                (Opens::Task("fix-auth".into()), 41..49),
+            ]
+        );
     }
 
     fn path(path: &str, line: Option<u32>, column: Option<u32>) -> Target {
@@ -503,34 +576,38 @@ mod tests {
     fn the_first_candidate_that_exists_is_the_link() {
         let (folder, home) = (Some(Path::new("/w")), Some(Path::new("/Users/me")));
         let ls = line("drwxr-xr-x  3 me  staff   96 Dec  3 17:41 crates", &[]);
-        let crates = find(&ls, 44, folder, home, disk(&["/w/crates"], &[]));
+        let crates = find(&ls, 44, folder, home, disk(&["/w/crates"], &[]), no_task);
         assert_eq!(crates, Some(Link { opens: Opens::Folder("/w/crates".into()), chars: 42..48 }));
-        assert_eq!(find(&ls, 19, folder, home, disk(&["/w/crates"], &[])), None, "`staff` is not there");
+        assert_eq!(find(&ls, 19, folder, home, disk(&["/w/crates"], &[]), no_task), None, "`staff` is not there");
 
         let error = line("  --> src/main.rs:42:5", &[]);
-        let opens = find(&error, 8, folder, home, disk(&[], &["/w/src/main.rs"])).map(|link| link.opens);
+        let opens = find(&error, 8, folder, home, disk(&[], &["/w/src/main.rs"]), no_task).map(|link| link.opens);
         assert_eq!(opens, Some(Opens::File { path: "/w/src/main.rs".into(), line: Some(42), column: Some(5) }));
 
         let spaced = line("My Project Plan.md", &[]);
         let both = disk(&[], &["/w/Project", "/w/My Project Plan.md"]);
-        assert_eq!(find(&spaced, 5, folder, home, both).map(|link| link.chars), Some(0..18), "the longest there");
+        assert_eq!(
+            find(&spaced, 5, folder, home, both, no_task).map(|link| link.chars),
+            Some(0..18),
+            "the longest there"
+        );
     }
 
     #[test]
     fn a_url_needs_no_disk_and_a_program_s_link_comes_first() {
         let (folder, home) = (Some(Path::new("/w")), None);
         let url = line("see https://e.com/a now", &[]);
-        let opens = find(&url, 6, folder, home, disk(&[], &[])).map(|link| link.opens);
+        let opens = find(&url, 6, folder, home, disk(&[], &[]), no_task).map(|link| link.opens);
         assert_eq!(opens, Some(Opens::Url("https://e.com/a".into())));
 
         let printed = line("build log", &[("https://ci.example/run/7", 0..5)]);
-        let link = find(&printed, 2, folder, home, disk(&[], &["/w/build"]));
+        let link = find(&printed, 2, folder, home, disk(&[], &["/w/build"]), no_task);
         assert_eq!(link, Some(Link { opens: Opens::Url("https://ci.example/run/7".into()), chars: 0..5 }));
 
         let file = line("notes", &[("file:///tmp/my%20notes.md", 0..5)]);
-        let opens = find(&file, 1, folder, home, disk(&[], &["/tmp/my notes.md"])).map(|link| link.opens);
+        let opens = find(&file, 1, folder, home, disk(&[], &["/tmp/my notes.md"]), no_task).map(|link| link.opens);
         assert_eq!(opens, Some(Opens::File { path: "/tmp/my notes.md".into(), line: None, column: None }));
-        assert_eq!(find(&file, 1, folder, home, disk(&[], &[])), None, "a file link to nothing is no link");
+        assert_eq!(find(&file, 1, folder, home, disk(&[], &[]), no_task), None, "a file link to nothing is no link");
     }
 
     #[test]

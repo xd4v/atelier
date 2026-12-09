@@ -9,6 +9,7 @@ use std::time::SystemTime;
 
 use atelier_core::checks::Checks;
 use atelier_core::task::{Task as TaskFile, TaskId};
+use atelier_core::task_names::TaskNames;
 use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for, task_path};
 use atelier_core::watch::{Event, Watcher};
 use atelier_terminal::wakeup::Wakeup;
@@ -59,6 +60,8 @@ pub struct VaultModel {
     /// (said until one is).
     checks_unread: Option<SharedString>,
     checks_unkept: Option<SharedString>,
+    /// The names its tasks are written by, taken when first asked after a task came or went.
+    task_names: std::cell::OnceCell<Arc<TaskNames>>,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -151,6 +154,7 @@ impl VaultModel {
             checks: HashMap::new(),
             checks_unread: None,
             checks_unkept: None,
+            task_names: Default::default(),
             _watcher: watcher,
             _follow: follow,
         }
@@ -231,6 +235,8 @@ impl VaultModel {
                 // Each task's column before its file is read again, to tell one that moved.
                 let columns_before: Vec<Option<String>> =
                     changes.iter().map(|read| self.vault.column_at(read.path()).map(|(_, _, column)| column)).collect();
+                // A file that held no task (one made, or a board's own) may name one now.
+                let new_names = columns_before.iter().any(Option::is_none);
                 let paths: Vec<PathBuf> = changes.iter().map(|read| read.path().to_path_buf()).collect();
                 let removed: Vec<TaskId> = changes
                     .iter()
@@ -253,6 +259,9 @@ impl VaultModel {
                     }
                 }
                 boards.dedup();
+                if new_names || !removed.is_empty() {
+                    self.task_names.take();
+                }
                 self.gone_unless_back(removed, cx);
                 self.trouble = unreadable.first().map(|why| why.clone().into());
                 for board in boards {
@@ -261,6 +270,7 @@ impl VaultModel {
             }
             Update::Reload(Ok(vault), seq) => {
                 self.reloaded = seq;
+                self.task_names.take();
                 let before = std::mem::replace(&mut self.vault, vault);
                 // Read again whole (the watcher lost count): tasks no longer there may be gone.
                 let removed = before
@@ -308,6 +318,12 @@ impl VaultModel {
 
     pub fn vault(&self) -> &Vault {
         &self.vault
+    }
+
+    /// The names its tasks are written by, for text read off the UI thread (⌘-click a task's
+    /// id): taken once after a task came or went, when first asked.
+    pub fn task_names(&self) -> Arc<TaskNames> {
+        self.task_names.get_or_init(|| Arc::new(TaskNames::of(&self.vault))).clone()
     }
 
     pub fn root(&self) -> &std::path::Path {
@@ -688,6 +704,30 @@ pub mod tests {
         model.read_with(cx, |model, _| {
             model.vault().find(&TaskId::parse(id).unwrap()).ok().and_then(|(_, task)| task.status.clone())
         })
+    }
+
+    #[gpui::test]
+    fn its_task_names_follow_its_tasks(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/one.md", "# One\n")]);
+        let model = model(cx, &vault);
+        let found = |name: &str, cx: &mut TestAppContext| {
+            model.read_with(cx, |model, _| model.task_names().find(name, None).map(|id| id.to_string()))
+        };
+        assert_eq!(found("b/one", cx).as_deref(), Some("one"));
+        assert_eq!(found("two", cx), None);
+        model.update(cx, |model, cx| model.created("boards/b/two.md".into(), "# Two\n".into(), cx));
+        assert_eq!(found("two", cx).as_deref(), Some("two"), "a task just made is named");
+        // A task's file written again names nothing new: the names are not walked again.
+        let before = model.read_with(cx, |model, _| model.task_names());
+        let moved = Change::Written {
+            path: "boards/b/one.md".into(),
+            contents: "---\nstatus: done\n---\n# One\n".into(),
+            modified: None,
+        };
+        model.update(cx, |model, cx| model.changed(vec![moved], cx));
+        assert!(Arc::ptr_eq(&before, &model.read_with(cx, |model, _| model.task_names())), "a status moved");
+        model.update(cx, |model, cx| model.removed("boards/b/two.md".into(), cx));
+        assert_eq!(found("two", cx), None, "a task gone is no longer named");
     }
 
     const TASK: &str = "---\nstatus: todo # where it is\nassignee: david\ntags: [a, b]\n---\n\n# One\n\nBody.\n";

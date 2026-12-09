@@ -22,6 +22,7 @@ use gpui::{
 };
 
 use crate::agents_model::AgentsModel;
+use crate::board::OpenTask;
 use crate::check_pane::{CheckEvent, CheckPane};
 use crate::diff_pane::{DiffEvent, DiffPane};
 use crate::dot::{DotState, dot};
@@ -340,6 +341,9 @@ pub struct Rang;
 impl gpui::EventEmitter<Rang> for SpaceView {}
 
 impl gpui::EventEmitter<NotPasted> for SpaceView {}
+
+/// A task's id ⌘-clicked in one of its panes: the window goes to that task's space.
+impl gpui::EventEmitter<OpenTask> for SpaceView {}
 
 /// Where a space is saved: a vault, and the space's task (`None` until tasks open, M2.3).
 #[derive(Clone, Debug)]
@@ -676,6 +680,7 @@ impl SpaceView {
             cx.subscribe_in(&view, window, move |space, _, open: &OpenFile, window, cx| {
                 space.open_file(pane, open.path.clone(), open.line, open.column, window, cx)
             }),
+            cx.subscribe(&view, |_, _, open: &OpenTask, cx| cx.emit(OpenTask(open.0.clone()))),
         ];
         self._subscriptions.insert(pane, subscriptions);
         self.files.insert(pane, FilePane::Task(view));
@@ -793,14 +798,28 @@ impl SpaceView {
         cx: &mut Context<Self>,
     ) {
         let title = title.unwrap_or_else(|| atelier_core::paths::tilde(&path, std::env::home_dir().as_deref()));
-        let view = cx.new(|cx| ReaderView::new(path, title, line, column, window, cx));
+        let tasks = self.task_scope();
+        let view = cx.new(|cx| {
+            let mut reader = ReaderView::new(path, title, line, column, window, cx);
+            if let Some(tasks) = tasks {
+                reader.set_tasks(tasks);
+            }
+            reader
+        });
         let previewed = cx.subscribe(&view, |space, _, _: &Previewed, cx| space.note_changes(cx));
-        // A link ⌘-clicked in it: beside it, as a terminal's.
+        // A link ⌘-clicked in it: beside it, as a terminal's; a task's, its space.
         let linked = cx.subscribe_in(&view, window, move |space, _, open: &OpenFile, window, cx| {
             space.open_file(pane, open.path.clone(), open.line, open.column, window, cx)
         });
-        self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify()), previewed, linked]);
+        let tasked = cx.subscribe(&view, |_, _, open: &OpenTask, cx| cx.emit(OpenTask(open.0.clone())));
+        self._subscriptions.insert(pane, vec![cx.observe(&view, |_, _, cx| cx.notify()), previewed, linked, tasked]);
         self.files.insert(pane, FilePane::Reader(view));
+    }
+
+    /// Where a task named in its panes is found: its vault, a bare id read from its task's board.
+    fn task_scope(&self) -> Option<crate::file_links::TaskScope> {
+        let model = self.model.clone()?;
+        Some(crate::file_links::TaskScope { model, task: self.task.clone() })
     }
 
     /// Its task's board renamed `board`: what new panes are told of where the task is, its file and
@@ -1419,10 +1438,14 @@ impl SpaceView {
             self.opened_in.insert(pane, cwd.clone());
         }
         let restore = self.restoring.remove(&pane).unwrap_or_default();
+        let tasks = self.task_scope();
         let terminal = cx.new(|cx| {
             let mut terminal = TerminalView::restored(program, cwd, env, restore, first, window, cx);
             terminal.set_text_size(text_size, cx);
             terminal.set_name(name, cx);
+            if let Some(tasks) = tasks {
+                terminal.set_tasks(tasks);
+            }
             terminal
         });
         let subscriptions = vec![
@@ -1456,6 +1479,7 @@ impl SpaceView {
             cx.subscribe_in(&terminal, window, move |space, _, open: &OpenFile, window, cx| {
                 space.open_file(pane, open.path.clone(), open.line, open.column, window, cx);
             }),
+            cx.subscribe(&terminal, |_, _, open: &OpenTask, cx| cx.emit(OpenTask(open.0.clone()))),
             cx.subscribe_in(&terminal, window, move |space, terminal, renamed: &Renamed, _, cx| {
                 space.layout.rename(pane, &renamed.0);
                 let name = space.layout.name(pane).map(String::from);
@@ -4408,6 +4432,49 @@ mod tests {
         let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
         let at = reader.read_with(cx, |reader, cx| reader.editor().read(cx).cursor_position());
         assert_eq!((at.line, at.character), (2, 4), "at 3:5");
+    }
+
+    #[gpui::test]
+    fn command_clicking_a_task_s_id_in_a_pane_asks_for_its_space(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK), ("boards/b/export-md.md", "# Export\n")]);
+        let script = "printf 'next: b/export-md, then staff'; exec cat";
+        let program = with_keymap(cx).map(|_| ("/bin/sh".to_string(), vec!["-c".to_string(), script.to_string()]));
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
+        let model = model(cx, &vault.0);
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
+        });
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = asked.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&space, move |_, open: &crate::board::OpenTask, _| heard.borrow_mut().push(open.0.to_string()))
+                .detach()
+        });
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
+        for _ in 0..300 {
+            settle_quick(cx);
+            if terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("staff")) {
+                break;
+            }
+        }
+        let over = terminal.read_with(cx, |terminal, _| terminal.cell_point(0, 9));
+        cx.simulate_modifiers_change(gpui::Modifiers::command());
+        cx.simulate_mouse_move(over, None, gpui::Modifiers::command());
+        for _ in 0..300 {
+            settle_quick(cx);
+            if !terminal.read_with(cx, |terminal, _| terminal.link_spans()).is_empty() {
+                break;
+            }
+        }
+        assert_eq!(
+            terminal.read_with(cx, |terminal, _| terminal.link_spans()),
+            [(0, 6..17)],
+            "`b/export-md`, its comma out"
+        );
+        cx.simulate_click(over, gpui::Modifiers::command());
+        settle_quick(cx);
+        assert_eq!(*asked.borrow(), ["export-md"]);
     }
 
     #[gpui::test]

@@ -2056,6 +2056,12 @@ impl Workspace {
                     workspace.look(window, cx);
                     cx.notify();
                 }));
+                // A task's id ⌘-clicked in it: that task's space, in the window, as Go to opens it.
+                workspace._subscriptions.push(cx.subscribe_in(
+                    &space,
+                    window,
+                    |workspace, _, open: &OpenTask, window, cx| workspace.open_task(&open.0, window, cx),
+                ));
                 workspace._subscriptions.push(cx.subscribe(&space, |workspace, _, failed: &NotPasted, cx| {
                     workspace.note =
                         Some(Note::Done { said: "image not pasted".into(), failed: Some(failed.0.clone()) });
@@ -4048,6 +4054,25 @@ mod tests {
         assert_eq!(here(&workspace, cx), Location::Space(task("drag-cards")));
         let again = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned()).unwrap();
         assert_eq!(space.entity_id(), again.entity_id(), "the same space: its shells kept running");
+    }
+
+    #[gpui::test]
+    fn a_task_s_id_command_clicked_in_a_space_opens_its_space_and_back_returns(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("drag-cards"), window, cx));
+        let space = until_started(&workspace, cx, "drag-cards");
+        // Its own id: you are there, nothing moves.
+        space.update(cx, |_, cx| cx.emit(OpenTask(task("drag-cards"))));
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("drag-cards")));
+        space.update(cx, |_, cx| cx.emit(OpenTask(task("export-md"))));
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("export-md")), "the window, not a tab beside");
+        until_started(&workspace, cx, "export-md");
+        cx.simulate_keystrokes("cmd-[");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("drag-cards")), "back where you were");
     }
 
     #[gpui::test]
