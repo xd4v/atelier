@@ -213,7 +213,8 @@ pub fn text_button(id: &'static str, label: &'static str) -> Stateful<Div> {
 
 /// A choice among a few options, in a field's box with a `▾`; its list opens under it, drawn as a
 /// menu, with what can be done beside choosing (`actions`) below a hairline. With the keyboard: ↑
-/// and ↓ change the choice, Space or Return opens and closes the list, Escape closes it.
+/// and ↓ change the choice, Space or Return opens and closes the list, Escape closes it; what is
+/// typed narrows the list to the options holding it (David, 9 December 2026), Return picking.
 pub struct Select {
     /// Its name, for tests: `select-<name>`, its list, each option and action.
     name: SharedString,
@@ -221,6 +222,8 @@ pub struct Select {
     actions: Vec<SharedString>,
     selected: usize,
     open: bool,
+    /// What is typed while its list is open: it shows only the options holding it.
+    typed: String,
     focus: FocusHandle,
 }
 
@@ -237,6 +240,7 @@ impl Select {
             options,
             actions: Vec::new(),
             open: false,
+            typed: String::new(),
             focus: cx.focus_handle().tab_stop(true),
         }
     }
@@ -260,28 +264,94 @@ impl Select {
     pub fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.options.len() {
             self.selected = index;
-            self.open = false;
-            cx.notify();
+            self.set_open(false, cx);
         }
     }
 
+    /// Its list opened or closed; either way, what was typed is let go.
+    fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.open = open;
+        self.typed.clear();
+        cx.notify();
+    }
+
+    /// The options its list shows now.
+    fn shown(&self) -> Vec<usize> {
+        matching(&self.options, &self.typed)
+    }
+
+    /// `typed` changed: the choice moves to the first option shown, unless it is one.
+    fn narrow(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown();
+        if !shown.contains(&self.selected)
+            && let Some(first) = shown.first()
+        {
+            self.selected = *first;
+        }
+        cx.notify();
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let last = self.options.len().saturating_sub(1);
-        match event.keystroke.key.as_str() {
-            "up" if event.keystroke.modifiers.number_of_modifiers() == 0 => {
-                self.choose(self.selected.saturating_sub(1), cx);
-            }
-            "down" if event.keystroke.modifiers.number_of_modifiers() == 0 => {
-                self.choose((self.selected + 1).min(last), cx);
-            }
-            "space" | "enter" if event.keystroke.modifiers.number_of_modifiers() == 0 => {
-                self.open = !self.open;
+        let keystroke = &event.keystroke;
+        let plain = keystroke.modifiers.number_of_modifiers() == 0;
+        // ↑ and ↓ among the options shown.
+        let shown = self.shown();
+        let at = shown.iter().position(|option| *option == self.selected);
+        match keystroke.key.as_str() {
+            "up" if plain => {
+                if let Some(&before) = at.and_then(|at| shown.get(at.saturating_sub(1))) {
+                    self.selected = before;
+                }
+                if !self.open {
+                    self.choose(self.selected, cx);
+                }
                 cx.notify();
             }
-            _ => return,
+            "down" if plain => {
+                let next = at.map_or(0, |at| (at + 1).min(shown.len().saturating_sub(1)));
+                if let Some(&next) = shown.get(next) {
+                    self.selected = next;
+                }
+                if !self.open {
+                    self.choose(self.selected, cx);
+                }
+                cx.notify();
+            }
+            "backspace" if self.open && !self.typed.is_empty() => {
+                self.typed.pop();
+                self.narrow(cx);
+            }
+            // Return picks what is lit, if anything is shown.
+            "enter" if plain && self.open => {
+                if !shown.is_empty() {
+                    self.choose(self.selected, cx);
+                }
+            }
+            "space" if plain && self.typed.is_empty() => self.set_open(!self.open, cx),
+            "enter" if plain => self.set_open(true, cx),
+            // A letter typed (shift allowed, no command): the list open, narrowed to it.
+            _ => match keystroke
+                .key_char
+                .as_deref()
+                .filter(|_| !keystroke.modifiers.platform && !keystroke.modifiers.control)
+            {
+                Some(typed) if !typed.chars().any(char::is_control) => {
+                    self.open = true;
+                    self.typed.push_str(typed);
+                    self.narrow(cx);
+                }
+                _ => return,
+            },
         }
         cx.stop_propagation();
     }
+}
+
+/// The options a select's list shows for what is typed: those holding it, letters in any case;
+/// nothing typed, all of them.
+fn matching(options: &[SharedString], typed: &str) -> Vec<usize> {
+    let typed = typed.to_lowercase();
+    (0..options.len()).filter(|&at| options[at].to_lowercase().contains(&typed)).collect()
 }
 
 /// An action of a select's list chosen, by its place among them.
@@ -298,27 +368,46 @@ impl Focusable for Select {
 impl Render for Select {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window) || self.open;
-        let current = self.options.get(self.selected).cloned().unwrap_or_default();
+        // While typing, what is typed in place of the choice.
+        let current = match self.typed.is_empty() {
+            true => self.options.get(self.selected).cloned().unwrap_or_default(),
+            false => self.typed.clone().into(),
+        };
         let name = self.name.clone();
         let list = self.open.then(|| {
             // Drawn as every menu is (`menu::panel`), the choice marked as Move to marks a task's
             // own column: lit, and `current`.
-            let items = self.options.iter().enumerate().map(|(index, option)| {
+            let shown = self.shown();
+            let items = shown.iter().map(|&index| {
                 let chosen = index == self.selected;
-                crate::menu::item(format!("select-{name}-{index}"), option.clone(), "", true, chosen)
+                crate::menu::item(format!("select-{name}-{index}"), self.options[index].clone(), "", true, chosen)
                     .on_click(cx.listener(move |select, _, _, cx| select.choose(index, cx)))
+            });
+            let items: Vec<_> = items.collect();
+            // Typed past every option: said, nothing to pick.
+            let none = items.is_empty().then(|| {
+                div()
+                    .debug_selector(|| "select-no-match".into())
+                    .px(px(layout::MENU_ITEM_PAD.1))
+                    .py(px(layout::MENU_ITEM_PAD.0))
+                    .text_color(colour::TEXT_SECONDARY)
+                    .child("no match")
             });
             let actions = self.actions.iter().enumerate().map(|(index, action)| {
                 crate::menu::item(format!("select-{name}-action-{index}"), action.clone(), "", true, false).on_click(
                     cx.listener(move |select, _, _, cx| {
-                        select.open = false;
+                        select.set_open(false, cx);
                         cx.emit(SelectAction(index));
-                        cx.notify();
                     }),
                 )
             });
             let actions: Vec<_> = actions.collect();
             let list_name = format!("select-{name}-list");
+            // Its longest line, the family monospaced, with an item's and the panel's padding.
+            let longest = self.options.iter().chain(&self.actions).map(|line| line.chars().count()).max().unwrap_or(0);
+            let list_width = longest as f32 * text::ADVANCE * text::BODY
+                + 2.0 * (layout::MENU_ITEM_PAD.1 + layout::MENU_PAD)
+                + 2.0 * layout::HAIRLINE;
             deferred(
                 crate::menu::panel(0.0)
                     .id("options")
@@ -326,14 +415,15 @@ impl Render for Select {
                     .absolute()
                     .top(px(layout::FIELD_HEIGHT + space::S4))
                     .left_0()
-                    .w_full()
+                    // As wide as its longest option, its box's width at least: a name is never cut.
+                    .min_w_full()
+                    .w(px(list_width))
+                    .whitespace_nowrap()
                     .max_h(px(layout::MENU_MAX_HEIGHT))
                     .overflow_y_scroll()
-                    .on_mouse_down_out(cx.listener(|select, _, _, cx| {
-                        select.open = false;
-                        cx.notify();
-                    }))
+                    .on_mouse_down_out(cx.listener(|select, _, _, cx| select.set_open(false, cx)))
                     .children(items)
+                    .children(none)
                     .when(!actions.is_empty(), |list| list.child(crate::menu::rule()).children(actions)),
             )
             .with_priority(2)
@@ -348,8 +438,7 @@ impl Render for Select {
             // Escape closes the list; with it closed, the form's.
             .on_action(cx.listener(|select, _: &Cancel, _, cx| {
                 if select.open {
-                    select.open = false;
-                    cx.notify();
+                    select.set_open(false, cx);
                 } else {
                     cx.propagate();
                 }
@@ -358,8 +447,7 @@ impl Render for Select {
                 MouseButton::Left,
                 cx.listener(|select, _, window, cx| {
                     window.focus(&select.focus, cx);
-                    select.open = !select.open;
-                    cx.notify();
+                    select.set_open(!select.open, cx);
                 }),
             )
             .child(
@@ -369,5 +457,66 @@ impl Render for Select {
                     .child(div().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child("\u{25BE}")),
             )
             .children(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_narrows_a_select_to_the_options_holding_it() {
+        let options: Vec<SharedString> =
+            ["no repo", "github.com/WhimsicalCode/data", "github.com/WhimsicalCode/website"].map(Into::into).to_vec();
+        assert_eq!(matching(&options, ""), [0, 1, 2], "nothing typed: all");
+        assert_eq!(matching(&options, "data"), [1]);
+        assert_eq!(matching(&options, "WHIMSICAL"), [1, 2], "letters in any case");
+        assert!(matching(&options, "zzz").is_empty());
+    }
+
+    #[gpui::test]
+    fn typing_in_a_select_narrows_its_list_and_return_picks(cx: &mut gpui::TestAppContext) {
+        // David, 9 December 2026: typing data shows the repo, Return takes it.
+        let options: Vec<SharedString> =
+            ["no repo", "github.com/WhimsicalCode/data", "github.com/WhimsicalCode/website"].map(Into::into).to_vec();
+        let (select, cx) = cx.add_window_view(|_, cx| Select::new("repo", options, 0, cx));
+        cx.update(|window, cx| window.focus(&select.read(cx).focus.clone(), cx));
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            (0..3)
+                .filter(|at| cx.debug_bounds(Box::leak(format!("select-repo-{at}").into_boxed_str())).is_some())
+                .collect::<Vec<_>>()
+        };
+        cx.simulate_keystrokes("d a t a");
+        assert_eq!(shown(cx), [1], "typed, its list opens narrowed");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(select.read_with(cx, |select, _| (select.selected(), select.open)), (1, false), "picked, closed");
+        // Opened again, all of them: what was typed is let go.
+        cx.simulate_keystrokes("space");
+        assert_eq!(shown(cx), [0, 1, 2]);
+        cx.simulate_keystrokes("w e b backspace backspace backspace");
+        assert_eq!(shown(cx), [0, 1, 2], "typed away, all again");
+        cx.simulate_keystrokes("escape");
+    }
+
+    #[gpui::test]
+    fn a_select_s_list_is_as_wide_as_its_longest_option(cx: &mut gpui::TestAppContext) {
+        // David, 9 December 2026: repos were cut mid-letter at the list's edge.
+        use gpui::{AppContext as _, Entity};
+        struct Narrow(Entity<Select>);
+        impl Render for Narrow {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().w(px(160.)).child(self.0.clone())
+            }
+        }
+        let options: Vec<SharedString> = ["no repo", "github.com/WhimsicalCode/mcp-server"].map(Into::into).to_vec();
+        let (narrow, cx) = cx.add_window_view(|_, cx| Narrow(cx.new(|cx| Select::new("repo", options, 0, cx))));
+        let select = narrow.read_with(cx, |narrow, _| narrow.0.clone());
+        select.update(cx, |select, cx| select.set_open(true, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let field = cx.debug_bounds("select-repo").unwrap();
+        let list = cx.debug_bounds("select-repo-list").unwrap();
+        assert!(list.size.width > field.size.width, "wider than its box: {list:?} {field:?}");
+        assert!(list.left() == field.left(), "under it");
     }
 }
