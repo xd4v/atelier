@@ -49,8 +49,11 @@ pub fn pane(
         hits: hits.clone(),
         size: text::BODY,
         links: Vec::new(),
+        hovered: owner.hovered.clone(),
     };
-    let Owner { folders, copied, opened } = owner;
+    let Owner { folders, copied, opened, hovered, hover } = owner;
+    let hits_moved = hits.clone();
+    let (left, left_hovered) = (hover.clone(), hovered.is_some());
 
     div()
         .id(selector)
@@ -68,9 +71,24 @@ pub fn pane(
         // ⌘-click, as in a terminal: a link's address, else the URL or path under the pointer.
         .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
             if event.modifiers.platform
-                && let Some((text, index, address)) = link_at(&hits.borrow(), event.position, window)
+                && let Some(hit) = link_at(&hits.borrow(), event.position, window)
             {
-                open_link(text, index, address, folders.clone(), opened.clone(), cx);
+                let address = hit.link.map(|(_, address)| address);
+                open_link(hit.text, hit.index, address, folders.clone(), opened.clone(), cx);
+            }
+        })
+        // The link under the pointer, its owner told when it changes.
+        .on_mouse_move(move |event, window, cx| {
+            let now =
+                link_at(&hits_moved.borrow(), event.position, window).and_then(|hit| Some((hit.order, hit.link?.0)));
+            if now != hovered {
+                hover(now, cx);
+            }
+        })
+        // Left with the pointer on a link, it is drawn as any again.
+        .on_hover(move |inside, _, cx| {
+            if !inside && left_hovered {
+                left(None, cx);
             }
         })
         .flex_1()
@@ -105,7 +123,16 @@ pub struct Owner {
     pub folders: crate::file_links::Folders,
     pub copied: Copied,
     pub opened: Opened,
+    /// The link under the pointer as last told, and how to tell a new one.
+    pub hovered: Hovered,
+    pub hover: Hover,
 }
+
+/// Tells a preview's owner the link under the pointer, to draw it so.
+pub type Hover = Rc<dyn Fn(Hovered, &mut App)>;
+
+/// The link under the pointer: the run it is in (in drawing order), and where it is in its text.
+pub type Hovered = Option<(usize, Range<usize>)>;
 
 /// Said by a preview once a selection is copied.
 pub type Copied = Box<dyn Fn(&mut Window, &mut App)>;
@@ -116,6 +143,7 @@ pub type Opened = Rc<dyn Fn(Opens, &mut App)>;
 /// A run as last drawn: where, its text, its size, and its links (`[text](address)`) by where
 /// they are in its text. What a ⌘-click is read against.
 struct DrawnRun {
+    order: usize,
     bounds: gpui::Bounds<gpui::Pixels>,
     text: SharedString,
     size: f32,
@@ -127,11 +155,7 @@ type Hits = Rc<std::cell::RefCell<Vec<DrawnRun>>>;
 
 /// The run under `position`, and the character of its text there (laid out again, as it was
 /// drawn: the family is one, monospaced), with the address of a link that holds it.
-fn link_at(
-    hits: &[DrawnRun],
-    position: gpui::Point<gpui::Pixels>,
-    window: &mut Window,
-) -> Option<(SharedString, usize, Option<String>)> {
+fn link_at(hits: &[DrawnRun], position: gpui::Point<gpui::Pixels>, window: &mut Window) -> Option<Hit> {
     let run = hits.iter().find(|run| run.bounds.contains(&position))?;
     let style = gpui::TextRun {
         len: run.text.len(),
@@ -149,8 +173,17 @@ fn link_at(
     let line = lines.first()?;
     let local = position - run.bounds.origin;
     let at = line.index_for_position(local, line_height).ok()?;
-    let address = run.links.iter().find(|(range, _)| range.contains(&at)).map(|(_, address)| address.clone());
-    Some((run.text.clone(), run.text[..at].chars().count(), address))
+    let link = run.links.iter().find(|(range, _)| range.contains(&at)).cloned();
+    Some(Hit { order: run.order, text: run.text.clone(), index: run.text[..at].chars().count(), link })
+}
+
+/// What is under the pointer: its run (in drawing order) and its text, the character there, and
+/// the link holding it, by where it is in the text.
+struct Hit {
+    order: usize,
+    text: SharedString,
+    index: usize,
+    link: Option<(Range<usize>, String)>,
 }
 
 /// Opens what is at character `index` of `text`: `address` if a link holds it, else the URL or
@@ -187,6 +220,8 @@ struct Runs {
     hits: Hits,
     size: f32,
     links: Vec<(Range<usize>, String)>,
+    /// The link under the pointer, drawn without its underline.
+    hovered: Hovered,
 }
 
 /// What find asks of a preview: its phrase, and which of its places is the one shown (from 0).
@@ -226,10 +261,12 @@ impl Runs {
         for span in spans {
             let at = joined.len();
             joined.push_str(&span.text);
+            let range = at..joined.len();
             if let Some(address) = &span.link {
-                self.links.push((at..joined.len(), address.clone()));
+                self.links.push((range.clone(), address.clone()));
             }
-            if let Some(look) = span_look(span.style) {
+            let under_pointer = self.hovered.as_ref() == Some(&(self.next as usize, range));
+            if let Some(look) = span_look(span.style, span.link.as_ref().map(|_| under_pointer)) {
                 highlights.push((at..joined.len(), look));
             }
         }
@@ -247,10 +284,11 @@ impl Runs {
         // Where it is drawn, its text, size and links: what a ⌘-click is read against.
         let (hits, shared, size) = (self.hits.clone(), SharedString::from(text.clone()), self.size);
         let links = std::mem::take(&mut self.links);
+        let drawn_order = self.next as usize;
         let drawn = gpui::canvas(
             |_, _, _| (),
             move |bounds, (), _, _| {
-                let run = DrawnRun { bounds, text: shared.clone(), size, links: links.clone() };
+                let run = DrawnRun { order: drawn_order, bounds, text: shared.clone(), size, links: links.clone() };
                 hits.borrow_mut().push(run);
             },
         )
@@ -387,13 +425,13 @@ pub fn count(blocks: &[Block], phrase: &str) -> usize {
     run_texts(blocks).iter().map(|text| places(text, phrase).len()).sum()
 }
 
-/// A run's own styles (code, strong) with find's washes over them, as the ranges a styled text
-/// takes: in order, none overlapping, a wash keeping the style it falls on.
 /// How a span stands out from the text around it, if it does: code on a wash, strong text heavier
-/// and bright (in a quiet line too: tone first, §16), emphasis in italic.
-fn span_look(style: Style) -> Option<HighlightStyle> {
-    let look = match style {
-        Style::Plain => return None,
+/// and bright (in a quiet line too: tone first, §16), emphasis in italic. A link (`link`: whether
+/// the pointer is on it) is blue, something to act on, and underlined as a hyperlink is, until the
+/// pointer is on it (David, 9 December 2026).
+fn span_look(style: Style, link: Option<bool>) -> Option<HighlightStyle> {
+    let mut look = match style {
+        Style::Plain => HighlightStyle::default(),
         Style::Code => HighlightStyle { background_color: Some(colour::CODE.into()), ..HighlightStyle::default() },
         Style::Strong => HighlightStyle {
             font_weight: Some(text::SEMIBOLD),
@@ -402,9 +440,19 @@ fn span_look(style: Style) -> Option<HighlightStyle> {
         },
         Style::Emphasis => HighlightStyle { font_style: Some(gpui::FontStyle::Italic), ..HighlightStyle::default() },
     };
-    Some(look)
+    if let Some(under_pointer) = link {
+        look.color = Some(colour::YOU.into());
+        look.underline = (!under_pointer).then(|| gpui::UnderlineStyle {
+            thickness: px(layout::HAIRLINE),
+            color: Some(colour::YOU.into()),
+            wavy: false,
+        });
+    }
+    (look != HighlightStyle::default()).then_some(look)
 }
 
+/// A run's own styles (code, strong) with find's washes over them, as the ranges a styled text
+/// takes: in order, none overlapping, a wash keeping the style it falls on.
 fn washed(
     styles: &[(Range<usize>, HighlightStyle)],
     washes: &[(Range<usize>, gpui::Hsla)],
@@ -608,16 +656,30 @@ mod tests {
     #[test]
     fn code_bold_and_italic_each_stand_out() {
         // David, 9 December 2026: none of them showed. Code was the text's own colour, in its font.
-        assert_eq!(span_look(Style::Plain), None);
-        let code = span_look(Style::Code).unwrap();
+        assert_eq!(span_look(Style::Plain, None), None);
+        let code = span_look(Style::Code, None).unwrap();
         assert_eq!(code.background_color, Some(colour::CODE.into()), "a wash, the text's own font");
-        let strong = span_look(Style::Strong).unwrap();
+        let strong = span_look(Style::Strong, None).unwrap();
         assert_eq!(
             (strong.font_weight, strong.color),
             (Some(text::SEMIBOLD), Some(colour::TEXT.into())),
             "heavier and bright, a quiet line's too"
         );
-        assert_eq!(span_look(Style::Emphasis).unwrap().font_style, Some(gpui::FontStyle::Italic));
+        assert_eq!(span_look(Style::Emphasis, None).unwrap().font_style, Some(gpui::FontStyle::Italic));
+    }
+
+    #[test]
+    fn a_link_is_blue_and_underlined_until_the_pointer_is_on_it() {
+        // David, 9 December 2026: as a hyperlink is; blue, being something to act on (§16).
+        let link = span_look(Style::Plain, Some(false)).unwrap();
+        assert_eq!(link.color, Some(colour::YOU.into()));
+        let underline = link.underline.expect("underlined");
+        assert_eq!((underline.thickness, underline.color), (px(layout::HAIRLINE), Some(colour::YOU.into())));
+        let under_pointer = span_look(Style::Plain, Some(true)).unwrap();
+        assert_eq!((under_pointer.color, under_pointer.underline), (Some(colour::YOU.into()), None));
+        // A link in code or bold keeps their look, in its blue.
+        let strong = span_look(Style::Strong, Some(false)).unwrap();
+        assert_eq!((strong.font_weight, strong.color), (Some(text::SEMIBOLD), Some(colour::YOU.into())));
     }
 
     fn plain(text: &str) -> Vec<Span> {

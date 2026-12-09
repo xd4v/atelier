@@ -140,6 +140,8 @@ impl gpui::Global for DraftsDir {}
 /// A file in a pane, read-only.
 pub struct ReaderView {
     path: PathBuf,
+    /// The preview's link under the pointer, drawn without its underline.
+    link_hovered: crate::preview::Hovered,
     title: SharedString,
     editor: Entity<EditorState>,
     /// What the last read found; `None` until the first answers.
@@ -218,6 +220,7 @@ impl ReaderView {
             }
         });
         let mut reader = ReaderView {
+            link_hovered: None,
             path: PathBuf::new(),
             title: SharedString::default(),
             editor,
@@ -835,8 +838,16 @@ impl Render for ReaderView {
                 let focus = self.focus.clone();
                 let blocks = self.preview_blocks_now(cx);
                 let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
+                let hovering = cx.entity().downgrade();
                 let owner = preview::Owner {
                     folders: crate::file_links::Folders::of(&self.path),
+                    hovered: self.link_hovered.clone(),
+                    hover: Rc::new(move |now, cx| {
+                        let _ = hovering.update(cx, |reader, cx| {
+                            reader.link_hovered = now;
+                            cx.notify();
+                        });
+                    }),
                     copied: Box::new(move |_, cx| {
                         let _ = this.update(cx, |reader, cx| {
                             reader.copied.now(|reader: &mut ReaderView| &mut reader.copied, cx)
@@ -1332,6 +1343,36 @@ mod tests {
         });
         assert!(opened, "the file it points at, asked for beside");
         assert!(heard.borrow().clone().unwrap().ends_with("docs/plan.md"));
+    }
+
+    #[gpui::test]
+    fn a_link_in_a_preview_loses_its_underline_under_the_pointer(cx: &mut gpui::TestAppContext) {
+        // David, 9 December 2026: underlined, as a hyperlink is, and not under the pointer.
+        use gpui::{Modifiers, point};
+        cx.executor().allow_parking();
+        let dir = TempDir::new();
+        dir.write("notes.md", "See [the plan](docs/plan.md) now.\n");
+        let (reader, cx) = opened(&dir, "notes.md", cx);
+        cx.dispatch_action(crate::preview::TogglePreview);
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let line = cx.debug_bounds("preview-block-0").expect("its paragraph");
+        let advance = text::ADVANCE * text::BODY;
+        let at = |character: f32| point(line.left() + px(advance * character), line.center().y);
+        let hovered = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.link_hovered.clone());
+        cx.simulate_mouse_move(at(8.5), None, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(hovered(cx), Some((0, 4..12)), "`the plan`, in its first run");
+        cx.simulate_mouse_move(at(1.5), None, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(hovered(cx), None, "on `See`, no link");
+        // Out of the preview from the link: no longer under the pointer.
+        cx.simulate_mouse_move(at(8.5), None, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_mouse_move(point(px(-50.), px(-50.)), None, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(hovered(cx), None, "left from the link");
     }
 
     #[gpui::test]

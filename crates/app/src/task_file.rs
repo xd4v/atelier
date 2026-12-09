@@ -152,6 +152,8 @@ fn write_draft(root: &Path, task: &TaskId, text: &str) -> std::io::Result<()> {
 
 /// The task file in a pane.
 pub struct TaskFileView {
+    /// The preview's link under the pointer, drawn without its underline.
+    link_hovered: crate::preview::Hovered,
     root: PathBuf,
     path: PathBuf,
     task: TaskId,
@@ -232,6 +234,7 @@ impl TaskFileView {
             cx.on_app_quit(|view, cx| view.save_in_background(cx)),
         ];
         let mut view = TaskFileView {
+            link_hovered: None,
             root,
             path,
             task,
@@ -653,8 +656,16 @@ impl Render for TaskFileView {
         let body = match self.preview {
             true => {
                 let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
+                let hovering = cx.entity().downgrade();
                 let owner = preview::Owner {
                     folders: self.link_folders(),
+                    hovered: self.link_hovered.clone(),
+                    hover: Rc::new(move |now, cx| {
+                        let _ = hovering.update(cx, |view, cx| {
+                            view.link_hovered = now;
+                            cx.notify();
+                        });
+                    }),
                     copied: Box::new(move |_, cx| {
                         let _ =
                             this.update(cx, |view, cx| view.copied.now(|view: &mut TaskFileView| &mut view.copied, cx));
