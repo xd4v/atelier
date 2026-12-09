@@ -24,8 +24,10 @@ Atelier is a fast, native desktop workspace for developers running coding agents
 - **Vocabulary stays plain:** boards, tasks, panes. The brand carries the theme; nouns are not themed.
 - **Direction:** a craft studio. Dieter Rams, "less, but better", Swiss grid. Draft lines: "The master composes. The atelier paints. You sign." / "Your atelier."
 - **Flattery lives in the product:** possessive copy ("your atelier"), and a **sign-off** moment when a task is completed (since the revamp, moving it on: §9).
-- **Logotype:** the word `atelier`, lowercase, JetBrains Mono. No mark in the UI.
-- **App icon:** "Grille", a dark body with a 5 × 5 speaker grille whose top-right hole is a lens, lit lime. The icon never changes with agents' state (David, 4 December 2026); an icon that does is in `docs/ideas.md`. The files and their grid live in `crates/app/icon/` (see its README).
+- **Identity: "Cell"** (David, 9 December 2026): a braille cell whose one raised dot, dot 1, is the letter a. Bone `#ECE8DF` on night `#0E0F13`. The files are in `brand/` (see its README): the mark, the wordmark, the lockups, the landing hero, social cards, README headers, favicons and the terminal banner.
+- **Logotype:** outside the app, the wordmark redrawn from Archivo, never retyped (`brand/logo/`). In the UI, the word `atelier`, lowercase, JetBrains Mono, and no mark.
+- **App icon:** the Cell, its raised dot in bone, never lime. The icon never changes with agents' state (David, 4 December 2026). The app's files and grid live in `crates/app/icon/` (see its README), the masters in `brand/icon/`.
+- **Terminal:** `atl --help` and `atl --version` open with `⠁ atelier <version>`; nothing else in the CLI is branded. The rules, spinner included, are in `brand/launch/terminal/README.md`.
 - Visual system: see §16.
 
 ### Open
@@ -569,7 +571,7 @@ Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (done dot), `#2
 - **A pane draws images** (David, 6 December 2026, `docs/plans/terminal-images.md`): the Kitty graphics protocol as pi sends it, PNG sent in the command, placed (`a=T`, `a=p`), queried and deleted, so an agent reading a screenshot shows it where it works. pi is told through `PI_IMAGE_PROTOCOL=kitty` in a pane, never changed; `CSI 16 t` answers the cell's size in device pixels. Each image holds its place in the grid as a placeholder at the start of each of its rows, so it scrolls, clears and leaves with its text; it is drawn over its cells, decoded once off the UI thread, a pane keeping at most 64 MB of PNG, 4,096 placements and 64 MB decoded. Copy, `read_pane` and ⌘-click read its cells as blanks. One that cannot be decoded says `image could not be shown`. Raw pixels, compression, files and the protocol's own placeholders are not taken; a program asking is told so. Launched from another terminal, Atelier drops that terminal's variables at start, so a program in a pane never mistakes it for one.
 
 ### Logotype
-- The word `atelier`, lowercase, JetBrains Mono. No mark in the UI; the app icon is in §2.
+- The word `atelier`, lowercase, JetBrains Mono. No mark in the UI; the brand's wordmark and the app icon are in §2.
 
 ### Open
 - [ ] ~~The light theme's palette~~: not for now (David, 6 December 2026: dark only). Kept for when it comes: A candidate: paper `#F2F1EC`, ink `#1D1D1B`, grey `#8C8B86`, rule `#DDDBD4`, agent `#7FA800`, you `#3A5BD9` (from `~/mockups/atelier-brand/quiet.html`).
