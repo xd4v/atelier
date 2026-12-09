@@ -114,6 +114,7 @@ fn machine(dir: &TempDir) -> atelier_core::machine::Machine {
         clones: dir.0.join("repos.json"),
         hooks_shell: vec!["/bin/sh".into(), "-c".into()],
         hook_defaults: dir.0.join("hooks.yml"),
+        found_in: None,
     }
 }
 

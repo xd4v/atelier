@@ -102,6 +102,70 @@ fn a_task_made_again_after_its_folder_went_to_the_trash_gets_its_worktree_back()
 }
 
 #[test]
+fn clones_in_the_home_folder_are_found_by_their_origin() {
+    let dir = TempDir::new();
+    let home = dir.0.join("src");
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    // Two of one repo: the one named after it; a worktree is not a clone.
+    let web = clone(&dir.0, "web", "https://github.com/org/web.git");
+    clone(&dir.0, "old-web", "https://github.com/org/web.git");
+    git(&api, &["worktree", "add", "-q", home.join("api-fix").to_str().unwrap()]);
+    // No origin, no git, hidden, or a folder macOS asks before reading: not looked in.
+    clone(&dir.0, "notes", "/tmp/somewhere");
+    git(&home.join("notes"), &["remote", "remove", "origin"]);
+    std::fs::create_dir_all(home.join("plain")).unwrap();
+    clone(&dir.0, ".hidden", "https://github.com/org/hidden.git");
+    clone(&dir.0, "Documents", "https://github.com/org/private.git");
+    assert_eq!(
+        task_folder::found_clones(&home),
+        Clones::from([("github.com/org/api".to_string(), api), ("github.com/org/web".to_string(), web)])
+    );
+}
+
+#[test]
+fn a_clone_found_is_known_from_then_on_and_one_linked_kept_while_there() {
+    let dir = TempDir::new();
+    let home = dir.0.join("src");
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    let web = clone(&dir.0, "web", "https://github.com/org/web.git");
+    let path = dir.0.join("repos.json");
+    let linked = dir.0.join("elsewhere/api");
+    std::fs::create_dir_all(&linked).unwrap();
+    let gone = dir.0.join("gone/web");
+    save_clones(
+        &path,
+        &Clones::from([("github.com/org/api".into(), linked.clone()), ("github.com/org/web".into(), gone)]),
+    )
+    .unwrap();
+    let known = task_folder::known_clones(&path, Some(&home)).unwrap();
+    let expected = Clones::from([("github.com/org/api".to_string(), linked), ("github.com/org/web".to_string(), web)]);
+    assert_eq!(known, expected, "yours kept; one whose folder went, found again");
+    assert_eq!(load_clones(&path).unwrap(), expected, "remembered");
+    assert_eq!(task_folder::known_clones(&path, None).unwrap(), expected, "no home: what is remembered");
+    let _ = api;
+}
+
+#[test]
+fn a_task_s_repo_not_linked_is_found_in_the_home_folder() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    let vault = dir.0.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let machine = atelier_core::machine::Machine {
+        work: dir.0.join("work"),
+        clones: dir.0.join("repos.json"),
+        hooks_shell: vec!["/bin/sh".into(), "-c".into()],
+        hook_defaults: dir.0.join("hooks.yml"),
+        found_in: Some(dir.0.join("src")),
+    };
+    let repos = ["github.com/org/api".to_string()];
+    let (plan, folder, _) = task_folder::make(&vault, &machine, "core", &task(), &repos);
+    assert_eq!(folder.missing, Vec::<String>::new(), "not to link: found");
+    assert_eq!(folder.added, [plan.dir.join("api")]);
+    assert_eq!(load_clones(&machine.clones).unwrap(), Clones::from([("github.com/org/api".to_string(), api)]));
+}
+
+#[test]
 fn making_a_task_s_folder_says_the_copies_it_just_made_and_only_then() {
     let dir = TempDir::new();
     let api = clone(&dir.0, "api", "git@github.com:org/api.git");
@@ -112,6 +176,7 @@ fn making_a_task_s_folder_says_the_copies_it_just_made_and_only_then() {
         clones: dir.0.join("repos.json"),
         hooks_shell: vec!["/bin/sh".into(), "-c".into()],
         hook_defaults: dir.0.join("hooks.yml"),
+        found_in: None,
     };
     save_clones(&machine.clones, &Clones::from([("github.com/org/api".to_string(), api)])).unwrap();
     let repos = ["github.com/org/api".to_string()];

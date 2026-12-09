@@ -25,7 +25,7 @@ pub fn normalize(url: &str) -> Option<String> {
 
 /// `normalize`, an SSH remote's host first passed through `resolve`: an alias in `~/.ssh/config`
 /// (`github.com-work`, one per account) names the host it stands for.
-pub fn normalize_with(url: &str, resolve: impl Fn(&str) -> Option<String>) -> Option<String> {
+pub fn normalize_with(url: &str, mut resolve: impl FnMut(&str) -> Option<String>) -> Option<String> {
     let url = url.trim();
     let (host, path, ssh) = match url.split_once("://") {
         Some((scheme, rest)) => {
@@ -89,6 +89,85 @@ pub fn origin_of(folder: &Path) -> Result<String, String> {
 
 /// Where each repo's clone is on this machine, by normalized URL.
 pub type Clones = BTreeMap<String, PathBuf>;
+
+/// The clones in `home`: each folder there whose git `origin` names a repo, the one named after
+/// it when several are of one repo. Worktrees, hidden folders and those macOS asks before reading
+/// are not looked in.
+pub fn found_clones(home: &Path) -> Clones {
+    // Each alias asked of ssh once, however many clones go through it.
+    let mut aliases: HashMap<String, Option<String>> = HashMap::new();
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    for entry in std::fs::read_dir(home).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') || ASKED_BEFORE_READING.contains(&name.as_ref()) {
+            continue;
+        }
+        // Its config read, not git run: a home folder holds dozens. A worktree's `.git` is a file.
+        let folder = entry.path();
+        let Some(url) = std::fs::read_to_string(folder.join(".git/config")).ok().and_then(|c| origin_in(&c)) else {
+            continue;
+        };
+        let resolve = |host: &str| aliases.entry(host.to_string()).or_insert_with(|| ssh_alias(host)).clone();
+        if let Some(repo) = normalize_with(&url, resolve) {
+            found.push((repo, folder));
+        }
+    }
+    one_each(found)
+}
+
+/// The folders in a home folder macOS asks before an app reads them: never looked in.
+const ASKED_BEFORE_READING: [&str; 9] =
+    ["Applications", "Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public"];
+
+/// The `origin` remote's URL in a git config file.
+fn origin_in(config: &str) -> Option<String> {
+    let mut in_origin = false;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_origin = line == "[remote \"origin\"]";
+        } else if in_origin
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "url"
+        {
+            return Some(value.trim().trim_matches('"').to_string());
+        }
+    }
+    None
+}
+
+/// One clone per repo: the folder named after it, else the first by name.
+fn one_each(mut found: Vec<(String, PathBuf)>) -> Clones {
+    found.sort_by(|a, b| a.1.cmp(&b.1));
+    let named =
+        |repo: &str, folder: &Path| folder.file_name().is_some_and(|name| repo.rsplit('/').next() == name.to_str());
+    let mut clones = Clones::new();
+    for (repo, folder) in found {
+        let replace = clones.get(&repo).is_none_or(|had| !named(&repo, had) && named(&repo, &folder));
+        if replace {
+            clones.insert(repo, folder);
+        }
+    }
+    clones
+}
+
+/// The clones this machine knows (`repos.json`) and those found in `home` it did not, found ones
+/// remembered: a clone you linked is kept while its folder is there.
+pub fn known_clones(path: &Path, home: Option<&Path>) -> Result<Clones, StateFileError> {
+    let mut clones = load_clones(path)?;
+    let Some(home) = home else { return Ok(clones) };
+    let mut learned = false;
+    for (repo, folder) in found_clones(home) {
+        if clones.get(&repo).is_none_or(|had| !had.exists()) {
+            clones.insert(repo, folder);
+            learned = true;
+        }
+    }
+    if learned {
+        save_clones(path, &clones)?;
+    }
+    Ok(clones)
+}
 
 /// One worktree to have.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -353,12 +432,24 @@ pub struct Folder {
 /// the plan, how the folder stands, and where its panes open.
 pub fn make(root: &Path, machine: &Machine, board: &str, task: &TaskId, repos: &[String]) -> (Plan, Folder, PathBuf) {
     let mut folder = Folder::default();
-    let clones = load_clones(&machine.clones).unwrap_or_else(|e| {
-        folder.errors.push(format!("the clones this Mac knows are unreadable: {e}"));
+    let unreadable = |e: StateFileError| format!("the clones this Mac knows are unreadable: {e}");
+    let mut clones = load_clones(&machine.clones).unwrap_or_else(|e| {
+        folder.errors.push(unreadable(e));
         Clones::new()
     });
     let repos: Vec<&str> = repos.iter().map(String::as_str).collect();
-    let plan = plan(&machine.work, board, task, &repos, &clones);
+    let mut plan = plan(&machine.work, board, task, &repos, &clones);
+    // A repo not linked is looked for in the home folder before you are asked where it is.
+    if !plan.missing.is_empty()
+        && folder.errors.is_empty()
+        && let Some(home) = &machine.found_in
+    {
+        match known_clones(&machine.clones, Some(home)) {
+            Ok(known) => clones = known,
+            Err(e) => folder.errors.push(unreadable(e)),
+        }
+        plan = self::plan(&machine.work, board, task, &repos, &clones);
+    }
     folder.missing = plan.missing.clone();
     folder.errors.extend(plan.invalid.iter().map(|repo| format!("`{repo}` in repos: names no repo")));
     let fallback = match check_work_root(&machine.work, root) {
@@ -437,6 +528,14 @@ pub fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clone_s_origin_is_read_from_its_config_whatever_comes_before() {
+        let config = "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = git@github.com:up/api.git\n\
+                      [remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\turl = \"git@github.com-me:org/api.git\"\n";
+        assert_eq!(origin_in(config).as_deref(), Some("git@github.com-me:org/api.git"));
+        assert_eq!(origin_in("[remote \"upstream\"]\n\turl = x\n"), None);
+    }
 
     #[test]
     fn an_ssh_alias_names_the_host_it_stands_for() {

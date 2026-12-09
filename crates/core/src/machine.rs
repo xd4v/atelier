@@ -17,6 +17,8 @@ pub struct Machine {
     pub hooks_shell: Vec<String>,
     /// The app's default hooks (`hooks.yml` in Atelier's folder).
     pub hook_defaults: PathBuf,
+    /// Where clones are found without being linked: your home folder.
+    pub found_in: Option<PathBuf>,
 }
 
 impl Machine {
@@ -26,8 +28,8 @@ impl Machine {
         let work = task_folder::work_root(vault, std::env::var("ATELIER_WORK").ok().as_deref(), home.as_deref());
         // With no home folder, the vault's own state folder: never a path relative to wherever
         // the app was started.
-        let support = match home {
-            Some(home) => crate::settings::support_dir(&home),
+        let support = match &home {
+            Some(home) => crate::settings::support_dir(home),
             None => vault.join(crate::state::STATE_DIR),
         };
         let shell = std::env::var("SHELL").ok().filter(|shell| !shell.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
@@ -36,6 +38,7 @@ impl Machine {
             clones: support.join("repos.json"),
             hooks_shell: vec![shell, "-l".into(), "-c".into()],
             hook_defaults: support.join("hooks.yml"),
+            found_in: home,
         }
     }
 }

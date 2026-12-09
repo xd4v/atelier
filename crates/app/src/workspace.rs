@@ -682,11 +682,13 @@ impl Workspace {
                 }
             }
         });
-        // This machine's clones, and the repos repos.yml lists, join the repos offered once read,
-        // off the UI thread.
-        let (clones, root) = (self.machine.clones.clone(), self.model.read(cx).root().to_path_buf());
+        // This machine's clones, those found in the home folder too, and the repos repos.yml lists,
+        // join the repos offered once read, off the UI thread.
+        let (clones, home) = (self.machine.clones.clone(), self.machine.found_in.clone());
+        let root = self.model.read(cx).root().to_path_buf();
         let reading = cx.background_executor().spawn(async move {
-            let clones = task_folder::load_clones(&clones).map(|clones| clones.into_keys().collect::<Vec<_>>());
+            let clones = task_folder::known_clones(&clones, home.as_deref())
+                .map(|clones| clones.into_keys().collect::<Vec<_>>());
             let listed = atelier_core::repos_file::load(&root)
                 .map(|listed| listed.repos.into_iter().map(|(repo, _)| repo).collect::<Vec<_>>());
             (clones, listed)
@@ -2398,6 +2400,7 @@ mod tests {
             clones: vault.0.join("clones.json"),
             hooks_shell: vec!["/bin/sh".into(), "-c".into()],
             hook_defaults: vault.0.join("hooks.yml"),
+            found_in: None,
         };
         let (workspace, cx) = cx.add_window_view(|window, cx| Workspace::new(model, machine, start, window, cx));
         settle(cx);
@@ -2893,6 +2896,28 @@ mod tests {
         assert!(cx.debug_bounds("repo-address").is_none(), "the picker again");
         cx.simulate_keystrokes("cmd-enter");
         assert!(written_task(&vault, "web-side", cx).contains("repos: [github.com/org/web]"));
+    }
+
+    #[gpui::test]
+    fn a_clone_in_the_home_folder_is_offered_with_no_linking(cx: &mut TestAppContext) {
+        // David, 9 December 2026: several repos at once, smoothly; his home folder holds them.
+        let vault = TempDir::vault(FILES);
+        let home = vault.0.join("home");
+        let plugin = home.join("obsidian-plugin");
+        std::fs::create_dir_all(&plugin).unwrap();
+        git(&plugin, &["init", "-q"]);
+        git(&plugin, &["remote", "add", "origin", "git@github.com:org/obsidian-plugin.git"]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        workspace.update(cx, |w, _| w.machine.found_in = Some(home));
+        cx.simulate_keystrokes("cmd-n");
+        let offered = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.sheet().unwrap().read(cx).offered().to_vec())
+        };
+        assert!((0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            offered(cx).contains(&"github.com/org/obsidian-plugin".to_string())
+        }));
     }
 
     #[gpui::test]
