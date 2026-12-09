@@ -1,0 +1,108 @@
+/* Atelier — generated from tokens.json */
+:root, [data-theme="dark"] {
+  --surface: #141518; /* Brand grounds: social cards, README headers, slides. Dark first; light only for print and the weekly card. */
+  --surface-raised: #1e1f23; /* A panel on surface: a code block, a quote, a card. */
+  --ink: #ece8df; /* Words and the wordmark on surface. 14.9:1 in both themes. */
+  --ink-muted: #b7b8b2; /* Secondary words on surface: taglines, captions. 9.1:1 dark, 5.9:1 light. */
+  --hairline: #26272c; /* Rules instead of boxes, on surface. */
+  --mark-dot: #ece8df; /* The raised dot of the cell, always the same as ink. Never lime in the mark or the icon. */
+  --mark-pit: #2c2d33; /* The five quiet positions of the cell. Deliberately low contrast: they are felt, not read. */
+  --ground: #0e0f13; /* The product's ground, and the landing page. Not for brand grounds, which use surface. */
+  --graphite: #2b2c31; /* The app icon body (top of its gradient). */
+  --graphite-deep: #1e1f23; /* The app icon body (bottom of its gradient). */
+  --bone: #ece8df; /* The raised dot and words on dark. Named for the material, not the meaning. */
+  --aluminium: #b7b8b2; /* Secondary words on dark brand grounds. */
+  --product-primary: #e6e6ea; /* Primary text inside the product, and on the landing page around product screens. */
+  --product-secondary: #8b8d98; /* Secondary text inside the product; meta, terminal dims. */
+  --product-hairline: #1d1e24; /* Product hairlines, and the landing page's. */
+  --lime: #c9ff3b; /* An agent is working, and only that. Dots, breathing, spinners. Never text on light, never a fill, never in the mark. */
+  --blue: #7c9cff; /* You can act: an agent waiting on you, a button, a link. One per screen on marketing pages: the download button. Dark text on it. */
+  --coral: #ff7a6b; /* Failure, danger, something destructive. Text and dots, never fills. */
+  --violet: #ae88ba; /* Automation: something your own files run for you (hooks, checks). */
+}
+[data-theme="light"] {
+  --surface: #ece8df;
+  --surface-raised: #e2ddd1;
+  --ink: #141518;
+  --ink-muted: #55575e;
+  --hairline: #cbc5b8;
+  --mark-dot: #141518;
+  --mark-pit: #d2cec4;
+}
+:root {
+  --space-1: 4px; /* Inside a line: a dot and its label. */
+  --space-2: 8px; /* Between related items. */
+  --space-3: 16px; /* Card padding. */
+  --space-4: 24px; /* Between groups. */
+  --space-5: 32px; /* Between blocks. */
+  --space-6: 48px; /* Between sections; the clear space unit at most sizes. */
+  --radius-none: 0px; /* Hairline layouts: the default. A hairline before a box. */
+  --radius-md: 12px; /* Windows and product frames on the site. */
+  --radius-pill: 999px; /* The download button, and nothing else. */
+  --font-brand: Archivo, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --text-display: 520 96px/1.02 var(--font-brand); /* One headline per page or card. Sentence case, ends with a full stop. */
+  --text-headline: 520 64px/1.05 var(--font-brand); /* Section headings on the landing page, social cards. */
+  --text-title: 600 32px/1.2 var(--font-brand); /* Small headings, card titles. */
+  --text-body: 400 17px/1.55 var(--font-brand); /* Running text on the site and in documents. Under 70 characters a line. */
+  --text-caption: 400 14px/1.45 var(--font-brand); /* Taglines under a lockup, captions. */
+  --text-ui: 400 14px/1.5 var(--font-mono); /* Inside the product only: task titles, body. The product's type is fixed. */
+  --text-ui-strong: 600 12px/1.45 var(--font-mono); /* Task titles on cards. */
+  --text-ui-small: 400 12px/1.45 var(--font-mono); /* Meta, terminals, the status line, and every command on the site (brew install --cask atelier). */
+}
+.display {
+  font-family: var(--font-brand);
+  font-size: 96px;
+  line-height: 1.02;
+  font-weight: 520;
+  letter-spacing: -0.035em;
+}
+.headline {
+  font-family: var(--font-brand);
+  font-size: 64px;
+  line-height: 1.05;
+  font-weight: 520;
+  letter-spacing: -0.03em;
+}
+.title {
+  font-family: var(--font-brand);
+  font-size: 32px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.body {
+  font-family: var(--font-brand);
+  font-size: 17px;
+  line-height: 1.55;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.caption {
+  font-family: var(--font-brand);
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.ui {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.ui-strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.ui-small {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 400;
+  letter-spacing: 0;
+}
