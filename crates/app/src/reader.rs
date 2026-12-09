@@ -176,7 +176,7 @@ pub struct ReaderView {
     blocks: Option<Rc<Vec<atelier_core::markdown::Block>>>,
     focus: FocusHandle,
     /// Its preview's selection copied: said for a moment.
-    copied: preview::Copied,
+    copied: crate::pane::Copied,
     _edits: Subscription,
     _quit: Subscription,
     _release: Subscription,
@@ -234,7 +234,7 @@ impl ReaderView {
             preview: false,
             blocks: None,
             focus: cx.focus_handle(),
-            copied: preview::Copied::default(),
+            copied: crate::pane::Copied::default(),
             _edits: edits,
             _quit: cx.on_app_quit(|reader, cx| reader.keep_at_quit(cx)),
             // A reader gone frees its image from every window's atlas.
@@ -960,11 +960,11 @@ mod tests {
         let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
         assert!(copied.starts_with("Some text to copy.") && copied.contains("one item"), "{copied:?}");
         assert!(!copied.contains("Notes"), "not the heading over where it began");
-        assert!(cx.debug_bounds("preview-copied").is_some(), "said in its header");
+        assert!(cx.debug_bounds("pane-copied").is_some(), "said in its header");
         cx.executor().advance_clock(crate::theme::motion::COPIED_SAID * 2);
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("preview-copied").is_none(), "for a moment");
+        assert!(cx.debug_bounds("pane-copied").is_none(), "for a moment");
         // A click, selecting nothing, leaves the clipboard as it was.
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".into()));
         cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());

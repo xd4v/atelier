@@ -172,7 +172,7 @@ pub struct TaskFileView {
     blocks: Option<Rc<Vec<Block>>>,
     focus: FocusHandle,
     /// Its preview's selection copied: said for a moment.
-    copied: preview::Copied,
+    copied: crate::pane::Copied,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -223,7 +223,7 @@ impl TaskFileView {
             preview: false,
             blocks: None,
             focus: cx.focus_handle(),
-            copied: preview::Copied::default(),
+            copied: crate::pane::Copied::default(),
             _subscriptions: subscriptions,
         };
         view.read_disk(window, cx);

@@ -76,32 +76,6 @@ fn copy(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// A preview's `copied`, said in its pane's header for a moment (`COPIED_SAID`) once a selection
-/// let go of is copied.
-#[derive(Default)]
-pub struct Copied(Option<gpui::Task<()>>);
-
-impl Copied {
-    /// Said from now, for a moment; `slot` finds it again in its owner, to end it.
-    pub fn now<T: 'static>(&mut self, slot: fn(&mut T) -> &mut Copied, cx: &mut gpui::Context<T>) {
-        self.0 = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(crate::theme::motion::COPIED_SAID).await;
-            let _ = this.update(cx, |owner, cx| {
-                slot(owner).0 = None;
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    /// The word, quiet, while it is said.
-    pub fn element(&self) -> Option<gpui::Div> {
-        self.0.as_ref().map(|_| {
-            div().debug_selector(|| "preview-copied".into()).text_color(colour::TEXT_SECONDARY).child("copied")
-        })
-    }
-}
-
 /// The preview's runs of text as they are drawn, each a part of the window's selection, in
 /// reading order. Each keeps its own selection, by its place: a run is one participant.
 struct Runs {

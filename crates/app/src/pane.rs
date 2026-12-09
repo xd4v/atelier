@@ -41,6 +41,37 @@ pub fn name(label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 
+/// A pane's `copied`, said in its header for a moment (`COPIED_SAID`) once a selection let go of
+/// is copied: a terminal's, a preview's.
+#[derive(Default)]
+pub struct Copied(Option<gpui::Task<()>>);
+
+impl Copied {
+    /// Said from now, for a moment; `slot` finds it again in its owner, to end it.
+    pub fn now<T: 'static>(&mut self, slot: fn(&mut T) -> &mut Copied, cx: &mut gpui::Context<T>) {
+        self.0 = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(crate::theme::motion::COPIED_SAID).await;
+            let _ = this.update(cx, |owner, cx| {
+                slot(owner).0 = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Whether it is said now.
+    pub fn is_said(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// The word, quiet, while it is said.
+    pub fn element(&self) -> Option<gpui::Div> {
+        self.0
+            .as_ref()
+            .map(|_| div().debug_selector(|| "pane-copied".into()).text_color(colour::TEXT_SECONDARY).child("copied"))
+    }
+}
+
 /// How a pane's text editor draws (the task file, the file reader): the theme's text and ground,
 /// the terminal's selection, the blue caret.
 pub fn editor_style() -> gpui_base::input::InputEditorStyle {
