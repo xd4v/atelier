@@ -62,6 +62,7 @@ pub mod vault;
 pub mod watch;
 pub mod windows;
 pub mod words;
+pub mod you;
 
 mod text;
 mod yaml;
