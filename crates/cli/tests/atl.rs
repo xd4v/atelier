@@ -457,10 +457,11 @@ fn a_task_s_path_and_one_of_its_sections_for_its_agent_and_its_hooks() {
     vault.ok(&["board", "new", "core"]);
     vault.ok(&["task", "new", "Undo", "--board", "core", "--id", "undo", "--spec", "Moves can be undone."]);
     let path = vault.0.join("boards/core/undo.md");
-    let written = fs::read_to_string(&path).unwrap().replace(
-        "<!-- the agent moves the task as its work goes, without asking: to ongoing when it starts the work, to review with its summary of the work here (rewritten each time), to done when the person says it is merged -->",
-        "Moves undo with ⌘Z.\n\nRead in this order:\n1. `src/undo.rs`",
-    );
+    // The template's own note, whatever it says, replaced by the agent's summary.
+    let note = atelier_core::template::DEFAULT.lines().find(|line| line.starts_with("<!--")).unwrap();
+    let written = fs::read_to_string(&path)
+        .unwrap()
+        .replace(note, "Moves undo with ⌘Z.\n\nRead in this order:\n1. `src/undo.rs`");
     fs::write(&path, written).unwrap();
 
     // In the task's pane, no task named: its own.

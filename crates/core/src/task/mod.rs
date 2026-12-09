@@ -382,11 +382,14 @@ Requirements.
             "Moves can be undone.\n",
         )
         .unwrap();
+        // The template's own note, whatever it says.
+        let note = crate::template::DEFAULT.lines().find(|line| line.starts_with("<!--")).unwrap();
         assert_eq!(
             raw,
-            "---\nstatus: todo\ncreated: 2026-12-02\n---\n\n# Undo for task moves\n\n## Spec\nMoves can be undone.\n\n\
-             ## Implementation\n<!-- the agent moves the task as its work goes, without asking: to ongoing when it starts the work, to review with its summary of the work here (rewritten each time), to done when the person says it is merged -->\n\n\
-             ## Open questions\n"
+            format!(
+                "---\nstatus: todo\ncreated: 2026-12-02\n---\n\n# Undo for task moves\n\n## Spec\nMoves can be undone.\n\n\
+                 ## Implementation\n{note}\n\n## Open questions\n"
+            )
         );
         let task = Task::from_raw(&raw);
         assert_eq!(
