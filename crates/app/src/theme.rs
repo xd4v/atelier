@@ -650,6 +650,8 @@ pub mod motion {
     /// How long the `+` menu stays once the pointer has left it and its button: long enough to
     /// cross the gap between them. A feel dial.
     pub const NEW_MENU_GRACE: Duration = Duration::from_millis(250);
+    /// How long a pane says `copied` once a selection let go of is copied. A feel dial.
+    pub const COPIED_SAID: Duration = Duration::from_millis(1500);
     /// With find open, how often output finds again at most: a flood is searched a few times a
     /// second, not once per batch, and the pane's reader is not kept waiting for its grid.
     pub const REFIND: Duration = Duration::from_millis(150);

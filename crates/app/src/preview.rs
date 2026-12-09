@@ -27,14 +27,31 @@ pub fn is_markdown(path: &std::path::Path) -> bool {
 
 /// The preview filling its pane, scrolling, its focus `focus` while the text's editor is not drawn.
 /// Its text is selected as a document's (David, 8 December 2026: selectable and copyable): a drag
-/// selects across headings, paragraphs and lists, in reading order; ⌘C copies it.
-pub fn pane(selector: &'static str, focus: &FocusHandle, drawn: &[Block], headings: Headings) -> AnyElement {
+/// selects across headings, paragraphs and lists, in reading order, and is copied once let go of
+/// in the pane, as a terminal's is (David, 9 December 2026), `copied` told to its owner; ⌘C copies
+/// it too.
+pub fn pane(
+    selector: &'static str,
+    focus: &FocusHandle,
+    drawn: &[Block],
+    headings: Headings,
+    copied: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
     let mut runs = Runs { selector, next: 0 };
+
     div()
         .id(selector)
         .debug_selector(move || selector.into())
         .track_focus(focus)
-        .on_action(|_: &crate::terminal_view::Copy, window, cx| copy(window, cx))
+        .on_action(|_: &crate::terminal_view::Copy, window, cx| {
+            copy(window, cx);
+        })
+        // Let go of in the pane: past it is another pane's release, a terminal's selection its own.
+        .on_mouse_up(gpui::MouseButton::Left, move |_, window, cx| {
+            if copy(window, cx) {
+                copied(window, cx);
+            }
+        })
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -48,11 +65,40 @@ pub fn pane(selector: &'static str, focus: &FocusHandle, drawn: &[Block], headin
         .into_any_element()
 }
 
-/// What is selected, to the clipboard; nothing selected, the clipboard as it was.
-fn copy(window: &mut Window, cx: &mut App) {
+/// What is selected, to the clipboard, and whether there was any; nothing selected, the clipboard
+/// as it was.
+fn copy(window: &mut Window, cx: &mut App) -> bool {
     let selected = gpui_base::TextSelection::selected_text(window, cx);
-    if !selected.is_empty() {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(selected));
+    if selected.is_empty() {
+        return false;
+    }
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(selected));
+    true
+}
+
+/// A preview's `copied`, said in its pane's header for a moment (`COPIED_SAID`) once a selection
+/// let go of is copied.
+#[derive(Default)]
+pub struct Copied(Option<gpui::Task<()>>);
+
+impl Copied {
+    /// Said from now, for a moment; `slot` finds it again in its owner, to end it.
+    pub fn now<T: 'static>(&mut self, slot: fn(&mut T) -> &mut Copied, cx: &mut gpui::Context<T>) {
+        self.0 = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(crate::theme::motion::COPIED_SAID).await;
+            let _ = this.update(cx, |owner, cx| {
+                slot(owner).0 = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// The word, quiet, while it is said.
+    pub fn element(&self) -> Option<gpui::Div> {
+        self.0.as_ref().map(|_| {
+            div().debug_selector(|| "preview-copied".into()).text_color(colour::TEXT_SECONDARY).child("copied")
+        })
     }
 }
 

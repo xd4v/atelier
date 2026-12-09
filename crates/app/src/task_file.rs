@@ -171,6 +171,8 @@ pub struct TaskFileView {
     preview: bool,
     blocks: Option<Rc<Vec<Block>>>,
     focus: FocusHandle,
+    /// Its preview's selection copied: said for a moment.
+    copied: preview::Copied,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -221,6 +223,7 @@ impl TaskFileView {
             preview: false,
             blocks: None,
             focus: cx.focus_handle(),
+            copied: preview::Copied::default(),
             _subscriptions: subscriptions,
         };
         view.read_disk(window, cx);
@@ -283,6 +286,7 @@ impl TaskFileView {
             .items_center()
             .gap(px(layout::PANE_ICON_GAP))
             .children(self.clashing().then_some(clash))
+            .children(self.copied.element())
             .child(switch);
         Some(right.into_any_element())
     }
@@ -571,12 +575,19 @@ impl Render for TaskFileView {
         let header = (!self.in_strip)
             .then(|| pane::header().child(pane::name(self.title())).children(self.header_right_element(cx)));
         let body = match self.preview {
-            true => preview::pane(
-                "task-preview",
-                &self.focus.clone(),
-                &self.preview_blocks_now(cx),
-                preview::Headings::Labels,
-            ),
+            true => {
+                let this = cx.entity().downgrade();
+                let copied = move |_: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |view, cx| view.copied.now(|view: &mut TaskFileView| &mut view.copied, cx));
+                };
+                preview::pane(
+                    "task-preview",
+                    &self.focus.clone(),
+                    &self.preview_blocks_now(cx),
+                    preview::Headings::Labels,
+                    copied,
+                )
+            }
             false => div()
                 .debug_selector(|| "task-file-editor".into())
                 .flex_1()

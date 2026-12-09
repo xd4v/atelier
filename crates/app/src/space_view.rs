@@ -4258,6 +4258,31 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_tab_s_copied_selection_is_said_at_the_right_of_its_strip(cx: &mut TestAppContext) {
+        let (space, cx) = space(cx);
+        let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
+        cx.simulate_input("copy this");
+        for _ in 0..300 {
+            settle_quick(cx);
+            if screen_of(&terminal, cx).contains("copy this") {
+                break;
+            }
+        }
+        // A second tab, then the first shown again: two tabs, a strip.
+        cx.simulate_keystrokes("cmd-t");
+        settle(cx);
+        cx.simulate_keystrokes("ctrl-1");
+        settle(cx);
+        assert!(found(cx, "tab-strip".to_string()).is_some());
+        let (from, to) = terminal.read_with(cx, |terminal, _| (terminal.cell_point(0, 0), terminal.cell_point(0, 3)));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(point(to.x + px(5.), to.y), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(point(to.x + px(5.), to.y), MouseButton::Left, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(found(cx, "pane-copied".to_string()).is_some(), "said at the right of the strip");
+    }
+
+    #[gpui::test]
     fn command_clicking_a_compiler_s_place_opens_it_at_its_line(cx: &mut TestAppContext) {
         let dir = TempDir::new();
         dir.write("src/main.rs", &numbered(5));

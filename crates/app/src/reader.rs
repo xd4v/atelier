@@ -175,6 +175,8 @@ pub struct ReaderView {
     preview: bool,
     blocks: Option<Rc<Vec<atelier_core::markdown::Block>>>,
     focus: FocusHandle,
+    /// Its preview's selection copied: said for a moment.
+    copied: preview::Copied,
     _edits: Subscription,
     _quit: Subscription,
     _release: Subscription,
@@ -232,6 +234,7 @@ impl ReaderView {
             preview: false,
             blocks: None,
             focus: cx.focus_handle(),
+            copied: preview::Copied::default(),
             _edits: edits,
             _quit: cx.on_app_quit(|reader, cx| reader.keep_at_quit(cx)),
             // A reader gone frees its image from every window's atlas.
@@ -305,11 +308,19 @@ impl ReaderView {
             preview::switch(self.preview, ("file-preview", "file-edit"))
                 .on_click(cx.listener(|reader, _, window, cx| reader.set_preview(!reader.preview, window, cx)))
         });
-        if switch.is_none() && said.is_none() {
+        // Its preview's selection copied, quiet, while nothing is wrong.
+        let copied = said.is_none().then(|| self.copied.element()).flatten();
+        if switch.is_none() && said.is_none() && copied.is_none() {
             return None;
         }
-        let right =
-            div().ml_auto().flex().items_center().gap(px(layout::PANE_ICON_GAP)).children(said).children(switch);
+        let right = div()
+            .ml_auto()
+            .flex()
+            .items_center()
+            .gap(px(layout::PANE_ICON_GAP))
+            .children(said)
+            .children(copied)
+            .children(switch);
         Some(right.into_any_element())
     }
 
@@ -757,7 +768,12 @@ impl Render for ReaderView {
             (None, None) if self.preview && self.previews() => {
                 let focus = self.focus.clone();
                 let blocks = self.preview_blocks_now(cx);
-                preview::pane("file-preview-body", &focus, &blocks, preview::Headings::Document)
+                let this = cx.entity().downgrade();
+                let copied = move |_: &mut Window, cx: &mut App| {
+                    let _ = this
+                        .update(cx, |reader, cx| reader.copied.now(|reader: &mut ReaderView| &mut reader.copied, cx));
+                };
+                preview::pane("file-preview-body", &focus, &blocks, preview::Headings::Document, copied)
             }
             (None, None) => div()
                 .flex_1()
@@ -940,10 +956,23 @@ mod tests {
         cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.dispatch_action(crate::terminal_view::Copy);
+        // Let go of: copied, no ⌘C (David, 9 December 2026), and said in its header.
         let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
         assert!(copied.starts_with("Some text to copy.") && copied.contains("one item"), "{copied:?}");
         assert!(!copied.contains("Notes"), "not the heading over where it began");
+        assert!(cx.debug_bounds("preview-copied").is_some(), "said in its header");
+        cx.executor().advance_clock(crate::theme::motion::COPIED_SAID * 2);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("preview-copied").is_none(), "for a moment");
+        // A click, selecting nothing, leaves the clipboard as it was.
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".into()));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(from, MouseButton::Left, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("kept"));
+        // ⌘C still copies what is selected.
+        cx.dispatch_action(crate::terminal_view::Copy);
     }
 
     #[gpui::test]

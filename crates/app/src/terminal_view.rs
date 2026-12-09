@@ -136,6 +136,9 @@ pub struct TerminalView {
     running: Option<(Instant, Instant, Running)>,
     /// Draws the header again when the running command's label next reads differently.
     _running_tick: Option<Task<()>>,
+    /// A selection let go of was copied: its header says so for a moment (`COPIED_SAID`), until
+    /// this ends.
+    copied: Option<Task<()>>,
     /// How many times it has, for tests.
     #[cfg(test)]
     running_ticks: usize,
@@ -396,6 +399,7 @@ impl TerminalView {
             _run_tick: None,
             running: None,
             _running_tick: None,
+            copied: None,
             #[cfg(test)]
             running_ticks: 0,
             title,
@@ -618,7 +622,11 @@ impl TerminalView {
         let failed = self.run_words().is_some_and(|(_, tone)| tone == atelier_core::runs::Tone::Failed);
         self.header_right().map(|(words, running)| {
             let right = div().ml_auto().when(failed, |right| right.text_color(colour::FAILED)).child(words);
-            let right = if running { right.debug_selector(|| "pane-running".into()) } else { right };
+            let right = match (running, self.copied.is_some()) {
+                (true, _) => right.debug_selector(|| "pane-running".into()),
+                (false, true) => right.debug_selector(|| "pane-copied".into()),
+                (false, false) => right,
+            };
             right.into_any_element()
         })
     }
@@ -789,6 +797,9 @@ impl TerminalView {
     /// command (`running cargo test · 1m 04s`), else what it said (`needs permission`), else the
     /// command running at the prompt (`cargo test · 4m`).
     fn header_right(&self) -> Option<(String, bool)> {
+        if self.copied.is_some() {
+            return Some(("copied".into(), false));
+        }
         if let Some((words, _)) = self.run_words() {
             return Some((words, self.run.as_ref().is_some_and(|run| run.ended.is_none())));
         }
@@ -1050,10 +1061,26 @@ impl TerminalView {
             if let Some(bytes) = keys::mouse(release, self.modes) {
                 session.write(bytes);
             }
-        } else if session.selected_text().is_none() {
-            // A click without a drag selects nothing: it clears what was selected.
-            session.clear_selection();
-            cx.notify();
+        } else {
+            match session.selected_text() {
+                // A selection let go of is copied, as in pi (David, 9 December 2026): no ⌘C.
+                Some(text) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    self.copied = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(crate::theme::motion::COPIED_SAID).await;
+                        let _ = this.update(cx, |view, cx| {
+                            view.copied = None;
+                            cx.notify();
+                        });
+                    }));
+                    cx.notify();
+                }
+                // A click without a drag selects nothing: it clears what was selected.
+                None => {
+                    session.clear_selection();
+                    cx.notify();
+                }
+            }
         }
     }
 
@@ -2445,6 +2472,34 @@ mod tests {
         cx.simulate_mouse_up(point(to.x + px(5.), to.y), MouseButton::Left, Modifiers::default());
         cx.dispatch_action(Copy);
         assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("copy"));
+    }
+
+    #[gpui::test]
+    fn a_selection_let_go_of_is_copied_and_said(cx: &mut TestAppContext) {
+        let (view, cx) = pane("printf 'copy this'; exec cat", "copy this", cx);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+        // A click selects nothing: the clipboard stays.
+        let from = cell_position(&view, cx, 0, 0);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(from, MouseButton::Left, Modifiers::default());
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("before"));
+        // A drag let go of: copied, no ⌘C (David, 9 December 2026), and said where the header says.
+        let to = cell_position(&view, cx, 0, 3);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(point(to.x + px(5.), to.y), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(point(to.x + px(5.), to.y), MouseButton::Left, Modifiers::default());
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("copy"));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.header_right()).map(|(words, _)| words).as_deref(),
+            Some("copied")
+        );
+        // A while later, the header says what it said before.
+        cx.executor().advance_clock(crate::theme::motion::COPIED_SAID * 2);
+        cx.run_until_parked();
+        assert_ne!(
+            view.read_with(cx, |view, _| view.header_right()).map(|(words, _)| words).as_deref(),
+            Some("copied")
+        );
     }
 
     #[gpui::test]
