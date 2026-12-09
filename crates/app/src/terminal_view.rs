@@ -967,18 +967,6 @@ impl TerminalView {
         }));
     }
 
-    /// Opens what a link names: a folder in Finder, a URL in the browser, a file in the reader
-    /// beside the pane (the space opens it).
-    fn open_link(&self, opens: &Opens, cx: &mut Context<Self>) {
-        match opens {
-            Opens::Folder(path) => cx.open_with_system(path),
-            Opens::Url(url) => cx.open_url(url),
-            Opens::File { path, line, column } => {
-                cx.emit(OpenFile { path: path.clone(), line: *line, column: *column })
-            }
-        }
-    }
-
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.button == MouseButton::Left {
             window.focus(&self.focus, cx);
@@ -990,7 +978,7 @@ impl TerminalView {
             && self.link.covers(at)
             && let Some((_, opens)) = &self.link.found
         {
-            self.open_link(opens, cx);
+            crate::file_links::open(opens, cx);
             return;
         }
         let (Some(at), Some(button)) = (self.cell(event.position), term_button(event.button)) else { return };
