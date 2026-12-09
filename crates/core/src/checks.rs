@@ -37,27 +37,39 @@ pub struct Check {
     pub said: Option<String>,
 }
 
+/// What a card says of its checks (`atelier-task-states`, `atelier-board`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Card {
+    /// After its code, quiet: `✓ 2 checks`, `1 of 2 checks ran`.
+    Said(String),
+    /// A hook running, and since when: said as what the task is doing (`push 3s`), its dot violet.
+    Running { hook: String, since: SystemTime },
+    /// One failed: in coral (`× cargo test failed`), its dot coral.
+    Failed(String),
+}
+
 /// A task's column's hooks as they last ran: the column, when it landed there, each hook.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checks {
     pub column: String,
     pub at: SystemTime,
     pub checks: Vec<Check>,
-    /// A move made here a hook stopped: the column the task stayed in, whose card says so.
-    pub stayed_in: Option<String>,
+    /// When the hook running now started: this run's, never kept.
+    pub since: Option<SystemTime>,
 }
 
 impl Checks {
     /// A run starting: each hook waiting its turn.
     pub fn started(column: &str, at: SystemTime, titles: &[String]) -> Checks {
         let check = |title: &String| Check { title: title.clone(), state: State::Waiting, said: None };
-        Checks { column: column.to_string(), at, checks: titles.iter().map(check).collect(), stayed_in: None }
+        Checks { column: column.to_string(), at, checks: titles.iter().map(check).collect(), since: None }
     }
 
-    /// Hook `at` runs now.
-    pub fn running(&mut self, at: usize) {
+    /// Hook `at` runs now, since `since`.
+    pub fn running(&mut self, at: usize, since: SystemTime) {
         if let Some(check) = self.checks.get_mut(at) {
             check.state = State::Running;
+            self.since = Some(since);
         }
     }
 
@@ -65,6 +77,7 @@ impl Checks {
     /// failed run's, else the first that said).
     pub fn ran(&mut self, at: usize, ran: &[Ran]) {
         let Some(check) = self.checks.get_mut(at) else { return };
+        self.since = None;
         let failed = ran.iter().find(|ran| !matches!(ran.outcome, Outcome::Ok | Outcome::NotRun));
         check.state = if failed.is_some() { State::Failed } else { State::Passed };
         let said = |ran: &Ran| crate::results::summary(&ran.tail);
@@ -72,10 +85,6 @@ impl Checks {
             Some(failed) => said(failed),
             None => ran.iter().find_map(said),
         };
-        // Every one passed: the move goes on, it no longer stopped where it was.
-        if self.checks.iter().all(|check| check.state == State::Passed) {
-            self.stayed_in = None;
-        }
     }
 
     /// Retried from hook `at`: it and those after it wait their turn again.
@@ -87,6 +96,7 @@ impl Checks {
 
     /// The run stopped (a failure, a cancel): what had not run, not run.
     pub fn stopped(&mut self) {
+        self.since = None;
         for check in self.checks.iter_mut().filter(|check| matches!(check.state, State::Waiting | State::Running)) {
             check.state = State::NotRun;
         }
@@ -94,43 +104,32 @@ impl Checks {
 
     /// Whether one failed, said on a card in `column` (its dot coral).
     pub fn failed_in(&self, column: &str) -> bool {
-        self.theirs(column) && self.checks.iter().any(|check| check.state == State::Failed)
+        self.column == column && self.checks.iter().any(|check| check.state == State::Failed)
     }
 
-    /// Whether a card in `column` says them: the column they ran for, or the one a stopped move
-    /// left the task in.
-    fn theirs(&self, column: &str) -> bool {
-        self.column == column || self.stayed_in.as_deref() == Some(column)
-    }
-
-    /// The task landed in `column`: elsewhere than where its stopped move left it, that is over.
-    /// Whether that changed them.
-    pub fn landed(&mut self, column: &str) -> bool {
-        let over = self.stayed_in.as_deref().is_some_and(|stayed_in| stayed_in != column);
-        if over {
-            self.stayed_in = None;
-        }
-        over
-    }
-
-    /// What a card in `column` says of them, and whether it is a failure: `✓ 2 checks`,
-    /// `× cargo test failed`, `checks running`; nothing for a run of another column, or of none.
-    pub fn card_words(&self, column: &str) -> Option<(String, bool)> {
-        if !self.theirs(column) || self.checks.is_empty() {
+    /// What a card in `column` says of them: `✓ 2 checks`, `× cargo test failed`, the hook
+    /// running; nothing for a run of another column, or of none, or while none runs yet (one
+    /// waiting on its confirmation).
+    pub fn card(&self, column: &str) -> Option<Card> {
+        if self.column != column || self.checks.is_empty() {
             return None;
         }
         if let Some(failed) = self.checks.iter().find(|check| check.state == State::Failed) {
-            return Some((format!("\u{d7} {} failed", failed.title), true));
+            return Some(Card::Failed(format!("\u{d7} {} failed", failed.title)));
         }
-        if self.checks.iter().any(|check| matches!(check.state, State::Waiting | State::Running)) {
-            return Some(("checks running".into(), false));
+        if let Some(running) = self.checks.iter().find(|check| check.state == State::Running) {
+            let since = self.since.unwrap_or(self.at);
+            return Some(Card::Running { hook: running.title.clone(), since });
+        }
+        if self.checks.iter().any(|check| check.state == State::Waiting) {
+            return None;
         }
         let (passed, all) =
             (self.checks.iter().filter(|check| check.state == State::Passed).count(), self.checks.len());
-        Some(match passed == all {
-            true => (format!("\u{2713} {}", crate::words::count(all, "check")), false),
-            false => (format!("{passed} of {all} checks ran"), false),
-        })
+        Some(Card::Said(match passed == all {
+            true => format!("\u{2713} {}", crate::words::count(all, "check")),
+            false => format!("{passed} of {all} checks ran"),
+        }))
     }
 
     /// Each hook's line, and whether it is a failure: `✓ cargo test · 41 passed`,
@@ -173,7 +172,6 @@ impl Checks {
             ("column", Json::str(&self.column)),
             ("at", Json::Int(i64::try_from(at).unwrap_or(i64::MAX))),
             ("checks", Json::Array(checks.collect())),
-            ("stayed_in", self.stayed_in.as_deref().map_or(Json::Null, Json::str)),
         ])
     }
 
@@ -196,8 +194,7 @@ impl Checks {
         };
         let checks = json.get("checks").and_then(Json::as_array).unwrap_or_default().iter().filter_map(check).collect();
         let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(at);
-        let stayed_in = json.get("stayed_in").and_then(Json::as_str).map(String::from);
-        Ok(Checks { column, at, checks, stayed_in })
+        Ok(Checks { column, at, checks, since: None })
     }
 }
 
@@ -308,25 +305,29 @@ mod tests {
             checks.lines(),
             [("cargo test \u{b7} waiting".to_string(), false), ("cargo clippy \u{b7} waiting".into(), false)]
         );
-        assert_eq!(checks.card_words("review"), Some(("checks running".into(), false)));
-        checks.running(0);
+        assert_eq!(checks.card("review"), None, "waiting (on a confirmation): nothing runs, nothing said");
+        checks.running(0, at(3));
         assert_eq!(checks.lines()[0], ("cargo test \u{b7} running".into(), false));
+        let running = |hook: &str, since| Some(Card::Running { hook: hook.into(), since });
+        assert_eq!(checks.card("review"), running("cargo test", at(3)), "the hook running, and since when");
         checks.ran(0, &[ran(Outcome::Ok, PASSED)]);
-        checks.running(1);
+        assert_eq!(checks.card("review"), None, "between two hooks, nothing runs");
+        checks.running(1, at(9));
+        assert_eq!(checks.card("review"), running("cargo clippy", at(9)));
         checks.ran(1, &[ran(Outcome::Ok, "Finished\n")]);
         assert_eq!(
             checks.lines(),
             [("\u{2713} cargo test \u{b7} 41 passed".to_string(), false), ("\u{2713} cargo clippy".into(), false)],
             "its tool's counts, and nothing for one without"
         );
-        assert_eq!(checks.card_words("review"), Some(("\u{2713} 2 checks".into(), false)));
-        assert_eq!(checks.card_words("done"), None, "of another column: its card says nothing");
+        assert_eq!(checks.card("review"), Some(Card::Said("\u{2713} 2 checks".into())));
+        assert_eq!(checks.card("done"), None, "of another column: its card says nothing");
     }
 
     #[test]
     fn a_failure_is_said_in_coral_and_what_did_not_run_as_such() {
         let mut checks = Checks::started("done", at(0), &titles(&["cargo test", "gh pr create", "git push"]));
-        checks.running(0);
+        checks.running(0, at(1));
         // In two repos: one failed, so it failed.
         checks.ran(0, &[ran(Outcome::Ok, PASSED), ran(Outcome::Failed(Some(101)), FAILED)]);
         checks.stopped();
@@ -338,14 +339,15 @@ mod tests {
                 ("git push \u{b7} not run".into(), false),
             ]
         );
-        assert_eq!(checks.card_words("done"), Some(("\u{d7} cargo test failed".into(), true)));
+        assert_eq!(checks.card("done"), Some(Card::Failed("\u{d7} cargo test failed".into())));
+        assert!(checks.failed_in("done") && !checks.failed_in("review"), "where they ran, only");
         let mut cancelled = Checks::started("done", at(0), &titles(&["a", "b"]));
         cancelled.ran(0, &[ran(Outcome::Ok, "")]);
         cancelled.stopped();
-        assert_eq!(cancelled.card_words("done"), Some(("1 of 2 checks ran".into(), false)));
+        assert_eq!(cancelled.card("done"), Some(Card::Said("1 of 2 checks ran".into())));
         let mut one = Checks::started("done", at(0), &titles(&["a"]));
         one.ran(0, &[ran(Outcome::Ok, "")]);
-        assert_eq!(one.card_words("done"), Some(("\u{2713} 1 check".into(), false)));
+        assert_eq!(one.card("done"), Some(Card::Said("\u{2713} 1 check".into())));
     }
 
     #[test]
@@ -358,37 +360,17 @@ mod tests {
         let states: Vec<State> = checks.checks.iter().map(|check| check.state).collect();
         assert_eq!(states, [State::Passed, State::Waiting, State::Waiting]);
         assert_eq!(checks.checks[1].said, None, "what it said before is gone");
+        assert_eq!(checks.card("done"), None, "no longer failed, nothing running yet");
+        checks.running(1, at(40));
+        assert_eq!(checks.card("done"), Some(Card::Running { hook: "test".into(), since: at(40) }));
     }
 
     #[test]
-    fn a_move_a_hook_stopped_says_so_on_the_card_of_the_column_it_stayed_in() {
-        let mut checks = Checks::started("done", at(0), &titles(&["cargo test"]));
-        checks.ran(0, &[ran(Outcome::Failed(Some(1)), "")]);
+    fn a_run_stopped_mid_hook_runs_no_longer() {
+        let mut checks = Checks::started("done", at(0), &titles(&["push"]));
+        checks.running(0, at(2));
         checks.stopped();
-        checks.stayed_in = Some("review".into());
-        assert_eq!(checks.card_words("review"), Some(("\u{d7} cargo test failed".into(), true)), "where it stayed");
-        assert_eq!(checks.card_words("todo"), None);
-        let back = Checks::from_json(&Json::parse(&checks.to_json().to_string()).unwrap()).unwrap();
-        assert_eq!(back.stayed_in.as_deref(), Some("review"), "kept");
-        checks.retrying(0);
-        assert_eq!(checks.card_words("review"), Some(("checks running".into(), false)), "retried where it stayed");
-        checks.ran(0, &[ran(Outcome::Ok, "")]);
-        assert_eq!(checks.card_words("review"), None, "passed: it moves on, no longer stopped there");
-        assert_eq!(checks.card_words("done"), Some(("\u{2713} 1 check".into(), false)));
-    }
-
-    #[test]
-    fn a_task_that_lands_anywhere_no_longer_stopped_where_it_was() {
-        let mut checks = Checks::started("done", at(0), &titles(&["cargo test"]));
-        checks.ran(0, &[ran(Outcome::Failed(Some(1)), "")]);
-        checks.stopped();
-        checks.stayed_in = Some("review".into());
-        assert!(checks.failed_in("review") && checks.failed_in("done") && !checks.failed_in("todo"));
-        assert!(!checks.landed("review"), "landing where it stayed changes nothing");
-        assert!(checks.landed("done"), "moved anyway: changed, to be kept");
-        assert!(!checks.failed_in("review"), "back in review later, the old failure is not said again");
-        assert!(checks.failed_in("done"), "where they ran, still");
-        assert!(!checks.landed("todo"), "once only");
+        assert_eq!(checks.card("done"), Some(Card::Said("0 of 1 checks ran".into())));
     }
 
     #[test]
@@ -396,6 +378,15 @@ mod tests {
         let checks = Checks::started("review", at(0), &[]);
         assert_eq!(checks.when_words(at(6 * 60)), "ran when the task landed in review \u{b7} 6m ago");
         assert_eq!(checks.when_words(at(20)), "ran when the task landed in review \u{b7} now");
+    }
+
+    #[test]
+    fn a_file_from_when_a_stopped_move_stayed_behind_is_read() {
+        let old =
+            r#"{"schema":1,"column":"done","at":5,"checks":[{"title":"push","state":"failed"}],"stayed_in":"review"}"#;
+        let checks = Checks::from_json(&Json::parse(old).unwrap()).unwrap();
+        assert_eq!(checks.card("done"), Some(Card::Failed("\u{d7} push failed".into())), "said where they ran");
+        assert_eq!(checks.card("review"), None);
     }
 
     #[test]
@@ -427,7 +418,7 @@ mod tests {
         let mut interrupted = checks.clone();
         interrupted.stopped();
         assert_eq!(all.get(&task), Some(&interrupted), "never running forever");
-        assert_eq!(all[&task].card_words("review"), Some(("0 of 1 checks ran".into(), false)));
+        assert_eq!(all[&task].card("review"), Some(Card::Said("0 of 1 checks ran".into())));
         assert!(all.contains_key(&readme), "read from its board's folder");
         assert_eq!(said.len(), 1, "the broken one said: {said:?}");
         assert!(path(&dir, &task).is_file());

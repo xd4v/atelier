@@ -1,8 +1,7 @@
 //! Moving a task on (revamp item 6, `mockups/atelier-move-confirm.html`; decisions.md §9): a
-//! column's hooks run hook by hook as a task lands in it, each asked about first until you trust it
-//! (David: per hook, asked again once its command changes). A move made here is written once its
-//! hooks ran; one made elsewhere (an agent, `atl`, a pull, an editor) has happened already, and its
-//! hooks run after it.
+//! column's hooks run hook by hook once a task has landed in it, each asked about first until you
+//! trust it (David: per hook, asked again once its command changes). Whoever moved it (you, an
+//! agent, `atl`, a pull, an editor), the move is written first and its hooks run after.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -22,14 +21,14 @@ use crate::theme::{colour, layout, text};
 
 /// A move whose hooks are running, or about to.
 pub struct Moving {
-    /// Which move of its task this is: what comes back for an older one (overtaken) is not its.
+    /// Which move of its task this is: what comes back for an older one is not its.
     pub id: u64,
     pub board: String,
     pub task: TaskId,
     /// The task's title, as the confirmation says it.
     pub title: String,
-    /// The column it is in while it waits for its hooks; `None`: it has moved already.
-    pub from: Option<String>,
+    /// Made here (a drag, the menu, ⌥← →): you are expecting its confirmation, which takes the keys.
+    pub yours: bool,
     pub to: String,
     /// Whether the hooks are the board's own (`board.yml`) or this Mac's defaults.
     pub from_board: bool,
@@ -60,7 +59,7 @@ impl Moving {
     }
 }
 
-/// A move a hook stopped: what it was, and how the hook ended.
+/// A move whose hook failed: what it was, and how the hook ended.
 pub struct Stopped {
     pub moving: Moving,
     pub ran: Ran,
@@ -100,18 +99,9 @@ pub struct ConfirmHook {
 impl ConfirmHook {
     pub fn new(moving: &Moving, cx: &mut Context<Self>) -> ConfirmHook {
         let count = moving.prepared.as_ref().map_or(0, |prepared| prepared.hooks.len());
-        let (heading, line, after) = match &moving.from {
-            Some(from) => (
-                format!("Move to {}", moving.to),
-                format!("{} \u{b7} {from} \u{2192} {}", moving.title, moving.to),
-                format!("If it fails, the task stays in {from} and the rest don\u{2019}t run."),
-            ),
-            None => (
-                format!("{} landed in {}", moving.task, moving.to),
-                format!("{} \u{b7} now in {}", moving.title, moving.to),
-                "If it fails, the rest don\u{2019}t run.".to_string(),
-            ),
-        };
+        let heading = format!("Moved to {}", moving.to);
+        let line = format!("{} \u{b7} {}", moving.title, moving.task);
+        let after = format!("If it fails, the task stays in {} and the rest don\u{2019}t run.", moving.to);
         ConfirmHook {
             heading,
             line,

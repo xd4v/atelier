@@ -26,9 +26,9 @@ use crate::vault_model::VaultModel;
 
 gpui::actions!(palette, [Up, Down, Run, Close]);
 
-/// Whether a task's check failed in `column`: its dot is coral here as on its card.
-fn check_failed(model: &VaultModel, task: &TaskId, column: &str) -> bool {
-    model.checks(task).is_some_and(|checks| checks.failed_in(column))
+/// What a task's card in `column` says of its checks: its dot is violet or coral here as there.
+fn card_checks(model: &VaultModel, task: &TaskId, column: &str) -> Option<atelier_core::checks::Card> {
+    model.checks(task).and_then(|checks| checks.card(column))
 }
 
 /// Which list it shows.
@@ -178,13 +178,14 @@ impl Palette {
         let typed = !self.field.read(cx).value().trim().is_empty();
         *counted = typed.then(|| search::counted(&results));
         let agents = model.read(cx).agents().read(cx).agents();
-        let failed = |found: &search::Found| check_failed(model.read(cx), &found.card.id, &found.card.column);
+        let checks = |found: &search::Found| card_checks(model.read(cx), &found.card.id, &found.card.column);
         let items: Vec<Item> = results
             .found
             .into_iter()
             .map(|found| Item {
                 dot: Some(
-                    board_view::state(agents.of_task(&found.card.id).lit(), failed(&found), found.card.done).into(),
+                    board_view::state(agents.of_task(&found.card.id).lit(), checks(&found).as_ref(), found.card.done)
+                        .into(),
                 ),
                 detail: format!("{} \u{b7} {}", found.card.board, found.card.column),
                 // Found in a terminal: opened on that pane, its first place there shown.
@@ -242,9 +243,9 @@ impl Palette {
         self.groups = match &mut self.source {
             Source::GoTo { model, recent } => {
                 let model = model.read(cx);
-                let failed = |task: &TaskId, column: &str| check_failed(model, task, column);
+                let checks = |task: &TaskId, column: &str| card_checks(model, task, column);
                 let others = crate::vaults::others(cx);
-                goto::sections(model.vault(), model.agents().read(cx).agents(), &failed, &others, recent, &query)
+                goto::sections(model.vault(), model.agents().read(cx).agents(), &checks, &others, recent, &query)
                     .into_iter()
                     .map(|section| Group {
                         title: section.title,

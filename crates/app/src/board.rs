@@ -1,7 +1,7 @@
 //! A board on screen (decisions.md §6 Board, `mockups/atelier-board.html`): its columns side by
 //! side, each a list that only lays out the rows in view. The columns come from
-//! `atelier_core::board_view`, rebuilt when the board's files change and once a minute for the
-//! ages; nothing is read from disk here.
+//! `atelier_core::board_view`, rebuilt when the board's files change, once a minute for the ages
+//! and once a second while a hook runs on a card; nothing is read from disk here.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -68,9 +68,6 @@ pub struct BoardView {
     column_menu: Option<usize>,
     /// The column menu's layouts shown beside it (Layout for tasks here ▸).
     column_layouts: bool,
-    /// Moves go through a window's workspace, which runs their hooks first (`MoveTask`); alone
-    /// (in tests), they are written at once.
-    routes_moves: bool,
     /// The column whose name is a field (Rename…), by index.
     renaming: Option<(usize, Entity<InputState>, Subscription)>,
     /// A rename asked and not yet in the files: its header says the new name meanwhile.
@@ -99,6 +96,8 @@ pub struct BoardView {
     _agents: Option<Subscription>,
     _code: Option<Subscription>,
     _ages: Task<()>,
+    /// A hook runs on one of its cards: drawn again each second, its time said (`push 3s`).
+    ticking: bool,
 }
 
 impl BoardView {
@@ -140,7 +139,6 @@ impl BoardView {
             menu: None,
             column_menu: None,
             column_layouts: false,
-            routes_moves: false,
             renaming: None,
             renamed: None,
             whole_last: false,
@@ -156,6 +154,7 @@ impl BoardView {
             _agents: agents,
             _code: code,
             _ages: ages,
+            ticking: false,
         };
         view.refresh(cx);
         view
@@ -504,17 +503,10 @@ impl BoardView {
         }
     }
 
-    /// From now, its moves go to its window's workspace (`MoveTask`), which runs their hooks first.
-    pub fn route_moves(&mut self) {
-        self.routes_moves = true;
-    }
-
-    /// A task moved on the board (a drag, the menu, ⌥← →): asked of the workspace, else written.
+    /// A task moved on the board (a drag, the menu, ⌥← →): written at once; its column's hooks
+    /// run once it is, as for a move made anywhere (the workspace, on `Entered`).
     fn move_to(&mut self, task: &TaskId, to: &str, cx: &mut Context<Self>) {
-        match self.routes_moves {
-            true => cx.emit(MoveTask { task: task.clone(), to: to.to_string() }),
-            false => self.model.update(cx, |model, cx| model.move_task(task, to, cx)),
-        }
+        self.model.update(cx, |model, cx| model.move_task(task, to, cx));
     }
 
     /// A task dropped on column `index`: moved there, unless it came from it.
@@ -535,11 +527,30 @@ impl BoardView {
         let code = code.as_ref().map(|code| code.read(cx));
         let code_words = |task: &TaskId| code.and_then(|code| code_state::card_words(code.of(task)));
         let model = self.model.read(cx);
-        let check_words = |task: &TaskId, column: &str| model.checks(task).and_then(|checks| checks.card_words(column));
+        let check_words = |task: &TaskId, column: &str| model.checks(task).and_then(|checks| checks.card(column));
         self.empty = shown.and_then(|board| board_view::empty(board, vault));
         let columns: Vec<ColumnView> = shown.map_or(Vec::new(), |board| {
             board_view::columns(board, SystemTime::now(), &self.rang, agents, &code_words, &check_words)
         });
+        // A hook running says how long it has run (`push 3s`): one tick a second while one does.
+        if automating(columns.iter()) && !self.ticking {
+            self.ticking = true;
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(motion::RUN_TICK).await;
+                    // The last tick lets go once none runs; one starts again with the next.
+                    let go_on = this.update(cx, |view, cx| {
+                        view.refresh(cx);
+                        view.ticking = automating(view.columns.iter().map(|column| column.as_ref()));
+                        view.ticking
+                    });
+                    if !matches!(go_on, Ok(true)) {
+                        return;
+                    }
+                }
+            })
+            .detach();
+        }
         // A rename asked has landed once its old name is gone from the board.
         if self.renamed.as_ref().is_some_and(|(from, _)| !columns.iter().any(|column| column.name == *from)) {
             self.renamed = None;
@@ -584,6 +595,11 @@ impl BoardView {
         self.columns = columns.into_iter().map(Rc::new).collect();
         cx.notify();
     }
+}
+
+/// Whether a hook runs on any of these columns' cards.
+fn automating<'a>(mut columns: impl Iterator<Item = &'a ColumnView>) -> bool {
+    columns.any(|column| column.rows.iter().any(|row| row.state == RowState::Automating))
 }
 
 /// What an empty board says under its first column's header (`atelier-empty-first-run`,
@@ -877,15 +893,6 @@ impl EventEmitter<RenameColumn> for BoardView {}
 pub struct EditBoardFile(pub String);
 
 impl EventEmitter<EditBoardFile> for BoardView {}
-
-/// A task moved on the board, for the workspace to run its column's hooks before it is written.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MoveTask {
-    pub task: TaskId,
-    pub to: String,
-}
-
-impl EventEmitter<MoveTask> for BoardView {}
 
 /// Layout for tasks here: a column's layout chosen (`None`: none).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1443,6 +1450,37 @@ mod tests {
         assert!(avatar.top() <= title.top() + gpui::px(2.), "at its top: {avatar:?} {title:?}");
         assert_eq!(avatar.size.width, gpui::px(layout::AVATAR));
         assert_eq!(*asked.lock().unwrap(), ["https://github.com/xd4v.png?size=64"], "fetched once");
+    }
+
+    #[gpui::test]
+    fn a_hook_running_says_its_seconds_as_they_go_and_the_board_rests_once_it_ends(cx: &mut TestAppContext) {
+        use atelier_core::checks::Checks;
+        let vault = TempDir::vault(FILES);
+        let (view, cx) = board(cx, &vault, 1000.);
+        let model = view.read_with(cx, |view, _| view.model.clone());
+        let task = TaskId::parse("pane-layout").unwrap();
+        let mut checks = Checks::started("review", SystemTime::now(), &["push".to_string()]);
+        checks.running(0, SystemTime::now() - std::time::Duration::from_secs(3));
+        model.update(cx, |model, cx| model.set_checks(&task, checks.clone(), cx));
+        cx.run_until_parked();
+        let doing = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| {
+                let row = view.columns.iter().flat_map(|c| c.rows.iter()).find(|r| r.id == task).unwrap();
+                row.doing.as_ref().map(|doing| format!("{} {}", doing.word, doing.time))
+            })
+        };
+        assert_eq!(doing(cx).as_deref(), Some("push 3s"));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        cx.executor().advance_clock(motion::RUN_TICK);
+        cx.run_until_parked();
+        assert_eq!(doing(cx).as_deref(), Some("push 4s"), "drawn again a second on");
+        assert!(view.read_with(cx, |view, _| view.ticking), "ticking while it runs");
+        checks.ran(0, &[]);
+        model.update(cx, |model, cx| model.set_checks(&task, checks, cx));
+        cx.executor().advance_clock(motion::RUN_TICK);
+        cx.run_until_parked();
+        assert_eq!(doing(cx), None);
+        assert!(!view.read_with(cx, |view, _| view.ticking), "nothing runs: no tick");
     }
 
     #[gpui::test]

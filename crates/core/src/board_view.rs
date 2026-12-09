@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use crate::agents::{Agents, Lit};
+use crate::checks::Card;
 use crate::date;
 use crate::task::TaskId;
 use crate::vault::{Board, NO_STATUS};
@@ -17,8 +18,8 @@ pub struct ColumnView {
 }
 
 /// How a task's dot reads (`atelier-task-states`): its agents' state while any shows (working,
-/// waiting on you), else a check that failed (coral), else quiet: idle, or done in the last
-/// column. One rule for every column.
+/// waiting on you), else its column's hooks running (violet), else a check that failed (coral),
+/// else quiet: idle, or done in the last column. One rule for every column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowState {
     Idle,
@@ -28,8 +29,10 @@ pub enum RowState {
     Waiting,
     /// In the last column: done, it goes quiet.
     Done,
-    /// A check failed in its column: a hook stopped a move (coral).
+    /// A check failed in its column (coral).
     Failed,
+    /// Its column's hooks are running (violet).
+    Automating,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,12 +110,20 @@ pub fn columns(
         };
         // Its checks in the column it is in: passing ones said with its code, a failure apart, in
         // coral.
-        let (checked, failed_check) = match checks(&task.id, column) {
-            Some((words, true)) => (None, Some(words)),
-            Some((words, false)) => (Some(words), None),
-            None => (None, None),
+        let card = checks(&task.id, column);
+        let (checked, failed_check) = match &card {
+            Some(Card::Failed(words)) => (None, Some(words.clone())),
+            Some(Card::Said(words)) => (Some(words.clone()), None),
+            Some(Card::Running { .. }) | None => (None, None),
         };
-        let state = state(working.lit(), failed_check.is_some(), index == last);
+        let state = state(working.lit(), card.as_ref(), index == last);
+        // A hook running says itself as a command does (`push 3s`), unless an agent says first.
+        let doing = match &card {
+            Some(Card::Running { hook, since }) if working.lit().is_none() => {
+                Some(Doing { word: hook.clone(), time: for_how_long(*since) })
+            }
+            _ => doing,
+        };
         // What is happening now (what it is doing, a check that failed) says more than its age,
         // and in its place a narrow column cuts neither.
         let age = match (&doing, &failed_check) {
@@ -148,7 +159,7 @@ pub fn columns(
 
 /// What a task's card says of its checks in a column, and whether it is a failure
 /// (`Checks::card_words`).
-pub type CheckWords<'a> = dyn Fn(&TaskId, &str) -> Option<(String, bool)> + 'a;
+pub type CheckWords<'a> = dyn Fn(&TaskId, &str) -> Option<Card> + 'a;
 
 /// What a board with no task says, in its first column: the vault's first (`atelier-empty-first-run`)
 /// says what a task is, with New task as its main action; another empty board, how to fill it.
@@ -189,15 +200,19 @@ pub fn empty(board: &crate::vault::Board, vault: &crate::vault::Vault) -> Option
     Some(if anywhere { Empty::Board(board.name().to_string()) } else { Empty::Vault })
 }
 
-/// A task's dot, wherever it shows (its row, go to): its agents' while any shows; else coral while
-/// a check failed in its column; else quiet, done in the last column.
-pub fn state(lit: Option<Lit>, check_failed: bool, in_last_column: bool) -> RowState {
+/// A task's dot, wherever it shows (its row, go to, search): its agents' while any shows; else
+/// violet while its column's hooks run; else coral while a check failed in its column; else quiet,
+/// done in the last column.
+pub fn state(lit: Option<Lit>, checks: Option<&Card>, in_last_column: bool) -> RowState {
     match lit {
         Some(Lit::Working) => RowState::Working,
         Some(Lit::Waiting) => RowState::Waiting,
-        None if check_failed => RowState::Failed,
-        None if in_last_column => RowState::Done,
-        None => RowState::Idle,
+        None => match checks {
+            Some(Card::Running { .. }) => RowState::Automating,
+            Some(Card::Failed(_)) => RowState::Failed,
+            _ if in_last_column => RowState::Done,
+            _ => RowState::Idle,
+        },
     }
 }
 
@@ -304,13 +319,41 @@ mod tests {
             ("boards/b/stopped.md", "---\nstatus: review\n---\n# Stopped\n", 1),
             ("boards/b/fixing.md", "---\nstatus: review\n---\n# Fixing\n", 1),
         ]);
-        let failed = |_: &TaskId, _: &str| Some(("\u{d7} cargo test failed".to_string(), true));
+        let failed = |_: &TaskId, _: &str| Some(Card::Failed("\u{d7} cargo test failed".to_string()));
         let mut agents = Agents::default();
         agents.report(&TaskId::parse("fixing").unwrap(), PaneId(0), Report::Working, now);
         let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None, &failed);
         let row = |id: &str| columns.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == id).unwrap().clone();
         assert_eq!(row("stopped").state, RowState::Failed, "check failed: coral");
         assert_eq!(row("fixing").state, RowState::Working, "an agent at it says so first");
+    }
+
+    #[test]
+    fn a_hook_running_breathes_violet_and_says_itself_unless_an_agent_is_at_it() {
+        use crate::agents::Report;
+        use crate::space::PaneId;
+        let (vault, now) = board(&[
+            ("boards/b/pushing.md", "---\nstatus: review\n---\n# Pushing\n", 1),
+            ("boards/b/fixing.md", "---\nstatus: review\n---\n# Fixing\n", 1),
+            ("boards/b/asking.md", "---\nstatus: review\n---\n# Asking\n", 1),
+        ]);
+        let since = now - Duration::from_secs(3);
+        let running = |_: &TaskId, _: &str| Some(Card::Running { hook: "push".into(), since });
+        let mut agents = Agents::default();
+        agents.report(&TaskId::parse("fixing").unwrap(), PaneId(0), Report::Working, now);
+        agents.report(&TaskId::parse("asking").unwrap(), PaneId(0), Report::NeedsYou, now);
+        let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &agents, &|_| None, &running);
+        let row = |id: &str| columns.iter().flat_map(|c| &c.rows).find(|row| row.id.as_str() == id).unwrap().clone();
+        let pushing = row("pushing");
+        assert_eq!(pushing.state, RowState::Automating, "its hooks at work: violet");
+        assert_eq!(pushing.doing, Some(Doing { word: "push".into(), time: "3s".into() }), "the hook, as `testing 16s`");
+        assert_eq!(pushing.meta, "pushing", "what it is doing in place of its age");
+        assert_eq!(row("fixing").state, RowState::Working, "an agent at work says so first");
+        assert_eq!(row("fixing").doing.unwrap().word, "thinking");
+        assert_eq!(row("asking").state, RowState::Waiting);
+        assert_eq!(state(None, Some(&Card::Running { hook: "push".into(), since }), true), RowState::Automating);
+        assert_eq!(state(None, Some(&Card::Failed("x".into())), false), RowState::Failed);
+        assert_eq!(state(None, Some(&Card::Said("\u{2713} 1 check".into())), true), RowState::Done);
     }
 
     #[test]
@@ -378,8 +421,8 @@ mod tests {
             ("boards/b/early.md", &format!("---\nstatus: todo\n---\n# Early\n\n{implementation}"), 1),
         ]);
         let checks = |task: &TaskId, column: &str| match (task.as_str(), column) {
-            ("passed", "review") => Some(("\u{2713} 2 checks".to_string(), false)),
-            ("failed", "done") => Some(("\u{d7} cargo test failed".to_string(), true)),
+            ("passed", "review") => Some(Card::Said("\u{2713} 2 checks".to_string())),
+            ("failed", "done") => Some(Card::Failed("\u{d7} cargo test failed".to_string())),
             _ => None,
         };
         let columns = columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &|_| None, &checks);

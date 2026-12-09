@@ -1,6 +1,6 @@
-//! A hook's output when it stopped a move (`mockups/atelier-check-failed.html`, revamp item 6): a
-//! tab beside the agent, its last lines, how it ended, and `send to <agent> ⌘L`, which types what
-//! failed and its output into the agent's pane.
+//! A hook's output when it failed after a move (`mockups/atelier-check-failed.html`, revamp item
+//! 6): a tab beside the agent, its last lines, how it ended, and `send to <agent> ⌘L`, which types
+//! what failed and its output into the agent's pane.
 
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render,

@@ -31,7 +31,7 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | Mockup | Picture | Screen | Milestone |
 |---|---|---|---|
 | [`atelier-type-and-colour`](../../mockups/atelier-type-and-colour.html) | [png](../../screenshots/atelier-type-and-colour.png) | the type and colour sheet | M1.1 |
-| [`atelier-task-states`](../../mockups/atelier-task-states.html) | [png](../../screenshots/atelier-task-states.png) | the four dots | M1.1 |
+| [`atelier-task-states`](../../mockups/atelier-task-states.html) | [png](../../screenshots/atelier-task-states.png) | the six dots, and a card as its hooks run | M1.1 |
 | [`atelier-tabs`](../../mockups/atelier-tabs.html) | [png](../../screenshots/atelier-tabs.png) | tabs in a pane: the strip, its menu, dragging | M1.8 |
 | [`atelier-board`](../../mockups/atelier-board.html) | [png](../../screenshots/atelier-board.png) | the board, the vault switcher on top of the sidebar | M2.1, M4.5 |
 | [`atelier-space`](../../mockups/atelier-space.html) | [png](../../screenshots/atelier-space.png) | a space: panes of tabs, agents, the task file, a file | M2.3, M1.8 |
@@ -59,7 +59,7 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | [`atelier-review`](../../mockups/atelier-review.html) | [png](../../screenshots/atelier-review.png) | review: the task file, the agent, the diff pane | revamp 4, 5 |
 | [`atelier-review-comment`](../../mockups/atelier-review-comment.html) | [png](../../screenshots/atelier-review-comment.png) | a note to the agent from lines of the diff (⌘L) | revamp 5 |
 | [`atelier-move-confirm`](../../mockups/atelier-move-confirm.html) | [png](../../screenshots/atelier-move-confirm.png) | before a hook runs, one hook at a time | revamp 6 |
-| [`atelier-check-failed`](../../mockups/atelier-check-failed.html) | [png](../../screenshots/atelier-check-failed.png) | a move a hook stopped: its output, retry, move anyway | revamp 6 |
+| [`atelier-check-failed`](../../mockups/atelier-check-failed.html) | [png](../../screenshots/atelier-check-failed.png) | a hook that failed after a move: its output, retry | revamp 6 |
 | ~~`atelier-diff-all`, `-file`, `-split`, `-palette`~~ | | replaced by the diff pane (revamp item 5, [plan](simplify-revamp.md)) | M5.8 |
 | [`atelier-sync-states`](../../mockups/atelier-sync-states.html) | [png](../../screenshots/atelier-sync-states.png) | the status bar's sync states | M4.2 |
 | [`atelier-sync-resolve`](../../mockups/atelier-sync-resolve.html) | [png](../../screenshots/atelier-sync-resolve.png) | settling a sync conflict, piece by piece | Later: multiplayer |
