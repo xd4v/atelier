@@ -641,6 +641,13 @@ impl ReaderView {
         if path != self.path {
             return;
         }
+        // The keyboard in its text, which this content will not draw (the file gone, an image): on
+        // what is drawn instead, or its keys, ⌘W included, reach nothing.
+        let typing = self.editor.read(cx).focus_handle(cx).is_focused(window);
+        let drawn_as_text = matches!(content, Content::Text(_));
+        if typing && !drawn_as_text {
+            window.focus(&self.focus, cx);
+        }
         // Under your edit, the text stays yours: a change that is not yours is said, one that is
         // (your own save, read back) makes it saved.
         if let (Content::Text(text), true) = (&content, self.unsaved()) {

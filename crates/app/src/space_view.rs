@@ -4072,6 +4072,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_file_going_while_its_text_has_the_keyboard_leaves_its_keys_working(cx: &mut TestAppContext) {
+        // Found with ⌘↑ (9 December 2026): its editor no longer drawn, the keyboard pointed at it.
+        let vault = TempDir::new();
+        let (space, _reader, path, cx) = a_file_open(cx, &vault, "plan.md", "# Plan\n");
+        let file = space.read_with(cx, |space, _| space.file_pane(true)).unwrap();
+        let pane = found(cx, format!("pane-{}", file.0)).unwrap();
+        cx.simulate_click(pane.center(), Modifiers::default());
+        settle(cx);
+        std::fs::remove_file(&path).unwrap();
+        assert!((0..300).any(|_| {
+            settle_quick(cx);
+            std::thread::sleep(Duration::from_millis(10));
+            found(cx, "reader-said".to_string()).is_some()
+        }));
+        // No click: ⌘W reaches the space as before.
+        cx.simulate_keystrokes("cmd-w");
+        settle(cx);
+        assert!(space.read_with(cx, |space, _| space.file_pane(true).is_none()), "closed");
+    }
+
+    #[gpui::test]
     fn a_file_gone_from_disk_is_closed_as_any_tab(cx: &mut TestAppContext) {
         let vault = TempDir::new();
         let (space, _reader, path, cx) = a_file_open(cx, &vault, "plan.md", "# Plan\n");
