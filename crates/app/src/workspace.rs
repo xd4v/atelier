@@ -766,9 +766,8 @@ impl Workspace {
         .detach();
     }
 
-    /// A task landed in a column, its file saying so: laid out as the column says, and, moved
-    /// elsewhere (an agent, `atl`, a pull, an editor), its hooks run after it. A move made here
-    /// ran them before it was written.
+    /// A task landed in a column, its file saying so: laid out as the column says, and its hooks
+    /// run after it, whoever moved it (you, an agent, `atl`, a pull, an editor).
     pub fn entered(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
         self.lay_out_arrived(entered, window, cx);
         // Moved on: its last move's failure is no longer to retry, its output no longer shown.
