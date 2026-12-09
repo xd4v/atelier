@@ -63,6 +63,14 @@ pub fn plan(changed: &[&str], packages: &[Package]) -> Vec<Run> {
         }
     }
     let mut runs = Vec::new();
+    // Every feature on, as the app builds them (`watch`): a test file that needs one runs, and a
+    // crate is built once as the app has it, not again without.
+    let words = |args: &[&str]| {
+        let mut run = words(&args[..2]);
+        run.args.push("--all-features".to_string());
+        run.args.extend(args[2..].iter().map(|arg| arg.to_string()));
+        run
+    };
     for (name, want) in wants {
         let lib = packages.iter().any(|package| package.name == name && package.lib);
         if want.whole {
@@ -132,29 +140,37 @@ mod tests {
 
     #[test]
     fn a_module_changed_runs_its_tests_and_a_crate_s_modules_run_together() {
-        assert_eq!(runs(&["crates/app/src/space_view.rs"]), ["-p atelier-app --bins -- space_view::"]);
+        assert_eq!(runs(&["crates/app/src/space_view.rs"]), ["-p atelier-app --all-features --bins -- space_view::"]);
         assert_eq!(
             runs(&["crates/core/src/vault.rs", "crates/core/src/task/frontmatter.rs", "crates/core/src/task/mod.rs"]),
-            ["-p atelier-core --lib -- task:: task::frontmatter:: vault::"],
+            ["-p atelier-core --all-features --lib -- task:: task::frontmatter:: vault::"],
             "one run a crate, its filters in order, once each"
         );
         assert_eq!(
             runs(&["crates/core/src/goto.rs", "crates/app/src/palette.rs"]),
-            ["-p atelier-app --bins -- palette::", "-p atelier-core --lib -- goto::"]
+            ["-p atelier-app --all-features --bins -- palette::", "-p atelier-core --all-features --lib -- goto::"]
         );
     }
 
     #[test]
     fn a_test_file_runs_itself_and_a_crate_s_root_runs_the_crate() {
-        assert_eq!(runs(&["crates/core/tests/ops.rs"]), ["-p atelier-core --test ops"]);
+        assert_eq!(runs(&["crates/core/tests/ops.rs"]), ["-p atelier-core --all-features --test ops"]);
         assert_eq!(
             runs(&["crates/core/tests/common/mod.rs"]),
-            ["-p atelier-core --tests"],
+            ["-p atelier-core --all-features --tests"],
             "shared by every test file"
         );
-        assert_eq!(runs(&["crates/app/src/main.rs", "crates/app/src/board.rs"]), ["-p atelier-app"], "the whole crate");
-        assert_eq!(runs(&["crates/app/Cargo.toml"]), ["-p atelier-app"]);
-        assert_eq!(runs(&["crates/app/assets/icons/edit.svg"]), ["-p atelier-app"], "what the crate compiles in");
+        assert_eq!(
+            runs(&["crates/app/src/main.rs", "crates/app/src/board.rs"]),
+            ["-p atelier-app --all-features"],
+            "the whole crate"
+        );
+        assert_eq!(runs(&["crates/app/Cargo.toml"]), ["-p atelier-app --all-features"]);
+        assert_eq!(
+            runs(&["crates/app/assets/icons/edit.svg"]),
+            ["-p atelier-app --all-features"],
+            "what the crate compiles in"
+        );
     }
 
     #[test]
