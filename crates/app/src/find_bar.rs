@@ -127,7 +127,7 @@ pub fn bar<V: 'static>(
 }
 
 /// Finds `phrase` in a file's editor, its places lit and the nearest shown; nothing typed, none.
-pub fn find_in_editor(editor: &Entity<EditorState>, phrase: &str, cx: &mut gpui::App) {
+fn find_in_editor(editor: &Entity<EditorState>, phrase: &str, cx: &mut gpui::App) {
     editor.update(cx, |editor, cx| match phrase.is_empty() {
         true => editor.close_search(cx),
         // Letters in any case, as a terminal's find.
@@ -136,7 +136,7 @@ pub fn find_in_editor(editor: &Entity<EditorState>, phrase: &str, cx: &mut gpui:
 }
 
 /// The next place found in a file's editor (`forward`), or the one before, brought into view.
-pub fn step_in_editor(editor: &Entity<EditorState>, forward: bool, cx: &mut gpui::App) {
+fn step_in_editor(editor: &Entity<EditorState>, forward: bool, cx: &mut gpui::App) {
     editor.update(cx, |editor, cx| {
         match forward {
             true => editor.next_search_match(cx),
@@ -146,7 +146,7 @@ pub fn step_in_editor(editor: &Entity<EditorState>, forward: bool, cx: &mut gpui
 }
 
 /// What the bar says of a file's editor's search for `phrase`.
-pub fn editor_words(editor: &Entity<EditorState>, phrase: &str, cx: &gpui::App) -> String {
+fn editor_words(editor: &Entity<EditorState>, phrase: &str, cx: &gpui::App) -> String {
     let matcher = &editor.read(cx).search_session().matcher;
     let found = matcher.len();
     words(phrase, found, matcher.current().filter(|_| found > 0), false)
