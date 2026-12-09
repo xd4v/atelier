@@ -206,6 +206,8 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         .flatten()
         .chain(folder_errors);
         let repos = folder.map(|(task, folder)| repo_lines(&workspace, &task, &folder)).unwrap_or_default();
+        // Not a failure: quiet, beside what was just done.
+        let unassigned = vault.unassigned().map(|why| div().text_color(colour::TEXT_SECONDARY).child(why));
         let noted = workspace.read(cx).note().cloned().map(|note| note_element(note, &workspace));
         let synced = committer.read(cx).said().map(|said| sync_element(said, &workspace));
         // In a space: its worktrees' branches, and how they stand (`task/x · 2 ahead · 1 behind main`).
@@ -250,6 +252,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .gap(px(layout::STATUS_BAR_GAP))
                     .children(code_lines)
                     .children(synced)
+                    .children(unassigned)
                     .children(noted)
                     .children(stopped_actions),
             )

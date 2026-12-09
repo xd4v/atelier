@@ -7,6 +7,7 @@ use std::fs;
 use atelier_core::ops::{self, Edit, NewTask, OpError};
 use atelier_core::task::{Task, TaskId, Value};
 use atelier_core::vault::Vault;
+use atelier_core::you::{Assigned, Finder};
 use common::TempDir;
 
 fn new_task<'a>(board: &'a str, title: &'a str) -> NewTask<'a> {
@@ -18,6 +19,13 @@ fn invalid(result: Result<impl std::fmt::Debug, OpError>) -> String {
         Err(OpError::Invalid(why)) => why,
         other => panic!("expected a refusal, got {other:?}"),
     }
+}
+
+/// Who you are, for `dir`'s vault: `username` set, ssh never asked.
+fn you(dir: &TempDir, username: &str) -> Finder {
+    let settings = dir.file("support/settings.json", &format!(r#"{{"schema":2,"username":"{username}"}}"#));
+    let machine = atelier_core::machine::Machine::here(&dir.0);
+    Finder::new(&dir.0, machine, Some(settings), Box::new(|_: &[String]| None), true)
 }
 
 /// A vault with board `core` (todo, doing, done) and its task `undo-task-moves`.
@@ -110,12 +118,37 @@ fn move_task_changes_one_line_to_a_column_of_its_board() {
     let path = dir.0.join("boards/core/undo-task-moves.md");
     let before = fs::read_to_string(&path).unwrap();
 
-    ops::move_task(&dir.0, &vault, "undo-task-moves", "doing").unwrap();
+    ops::move_task(&dir.0, &vault, "undo-task-moves", "doing", &you(&dir, "xd4v")).unwrap();
     let after = fs::read_to_string(&path).unwrap();
     assert_eq!(after, before.replace("status: todo", "status: doing"));
 
-    assert!(invalid(ops::move_task(&dir.0, &vault, "undo-task-moves", "blocked")).contains("todo, doing, done"));
-    assert!(invalid(ops::move_task(&dir.0, &vault, "missing", "done")).contains("missing"));
+    assert!(
+        invalid(ops::move_task(&dir.0, &vault, "undo-task-moves", "blocked", &you(&dir, "xd4v")))
+            .contains("todo, doing, done")
+    );
+    assert!(invalid(ops::move_task(&dir.0, &vault, "missing", "done", &you(&dir, "xd4v"))).contains("missing"));
+}
+
+#[test]
+fn a_task_moved_to_ongoing_with_no_assignee_becomes_yours_in_the_same_write() {
+    let dir = TempDir::new();
+    ops::create_board(&dir.0, &Vault::default(), "core", None).unwrap();
+    ops::create_task(&dir.0, &Vault::load(&dir.0).unwrap(), &new_task("core", "Undo for task moves")).unwrap();
+    let vault = Vault::load(&dir.0).unwrap();
+    let path = dir.0.join("boards/core/undo-task-moves.md");
+    let before = fs::read_to_string(&path).unwrap();
+    let (_, assigned) = ops::move_task(&dir.0, &vault, "undo-task-moves", "ongoing", &you(&dir, "xd4v")).unwrap();
+    assert_eq!(assigned, Assigned::You("xd4v".into()));
+    let after = fs::read_to_string(&path).unwrap();
+    let mut lines: Vec<&str> = before.lines().collect();
+    lines.insert(before.lines().position(|line| line == "---").unwrap() + 3, "assignee: xd4v");
+    assert_eq!(after, format!("{}\n", lines.join("\n")).replace("status: todo", "status: ongoing"));
+    fs::write(&path, &before).unwrap();
+    let status = Edit::Field("status".into(), Value::Text("ongoing".into()));
+    let theirs = Edit::Field("assignee".into(), Value::Text("marie".into()));
+    let (task, assigned) =
+        ops::edit_task(&dir.0, &vault, "undo-task-moves", &[status, theirs], &you(&dir, "xd4v")).unwrap();
+    assert_eq!((task.assignee(), assigned), (Some("marie"), Assigned::Kept), "one named in the same edit wins");
 }
 
 #[test]
@@ -127,19 +160,20 @@ fn edit_task_applies_every_edit_or_none() {
         Edit::Field("assignee".into(), Value::Text("david".into())),
         Edit::Field("tags".into(), Value::List(vec!["ux".into()])),
     ];
-    let task = ops::edit_task(&dir.0, &vault, "core/undo-task-moves", &edits).unwrap();
+    let (task, _) = ops::edit_task(&dir.0, &vault, "core/undo-task-moves", &edits, &you(&dir, "xd4v")).unwrap();
     assert_eq!((task.title(), task.assignee(), task.tags()), (Some("Undo any task move"), Some("david"), vec!["ux"]));
 
     let path = dir.0.join("boards/core/undo-task-moves.md");
     let before = fs::read_to_string(&path).unwrap();
     let half_bad = [Edit::Field("assignee".into(), Value::Text("marie".into())), Edit::Title("  ".into())];
-    assert!(ops::edit_task(&dir.0, &vault, "undo-task-moves", &half_bad).is_err());
+    assert!(ops::edit_task(&dir.0, &vault, "undo-task-moves", &half_bad, &you(&dir, "xd4v")).is_err());
     assert!(
         invalid(ops::edit_task(
             &dir.0,
             &vault,
             "undo-task-moves",
-            &[Edit::Field("status".into(), Value::Text("blocked".into()))]
+            &[Edit::Field("status".into(), Value::Text("blocked".into()))],
+            &you(&dir, "xd4v"),
         ))
         .contains("column")
     );

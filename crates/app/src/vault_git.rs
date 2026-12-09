@@ -20,6 +20,8 @@ gpui::actions!(vault_git, [SyncNow]);
 
 pub struct Committer {
     root: PathBuf,
+    /// Who you are, for the tasks a pull assigns you: the vault's.
+    you: Arc<atelier_core::you::Finder>,
     /// Its vault's agents: their writes are committed under their names.
     agents: Entity<AgentsModel>,
     /// The first and last change of the burst waiting to be committed, if one waits.
@@ -48,6 +50,7 @@ impl Committer {
     /// the app was closed) too, once it settles.
     pub fn new(model: Entity<VaultModel>, cx: &mut Context<Self>) -> Committer {
         let (root, agents) = (model.read(cx).root().to_path_buf(), model.read(cx).agents().clone());
+        let you = model.read(cx).you().clone();
         let changes = cx.subscribe(&model, |committer, _, _: &VaultChanged, cx| committer.changed(cx));
         let repos = cx.subscribe(&model, |committer, _, _: &ReposChanged, cx| committer.changed(cx));
         // Quitting commits what waits, as quitting saves a space: waited for, off the UI thread.
@@ -75,6 +78,7 @@ impl Committer {
         });
         let mut committer = Committer {
             root,
+            you,
             agents,
             burst: None,
             busy: false,
@@ -191,7 +195,7 @@ impl Committer {
         self.burst = None;
         self.busy = true;
         let writes = self.agents.read(cx).writes().clone();
-        let root = self.root.clone();
+        let (root, you) = (self.root.clone(), self.you.clone());
         let phase = Arc::new(Mutex::new(None));
         let woken = Wakeup::new();
         self.phase = Some(phase.clone());
@@ -208,7 +212,7 @@ impl Committer {
                 })();
                 let new = committed.as_ref().is_ok_and(|paths| !paths.is_empty());
                 let synced = (sync || new).then(|| {
-                    sync::run(&root, &|now| {
+                    sync::run(&root, &you, &|now| {
                         *phase.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
                         woken.signal();
                     })

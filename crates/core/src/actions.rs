@@ -187,9 +187,10 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
         }
         Action::TaskMove { task, status } => {
             let (board, id, path) = locate(root, &vault, Some(&task))?;
-            let moved = ops::move_task(root, &vault, &task, &status).map_err(|e| e.to_string())?;
+            let (moved, assigned) = ops::move_task(root, &vault, &task, &status, &crate::you::Finder::here(root, true))
+                .map_err(|e| e.to_string())?;
             wrote = Some(path.clone());
-            output::changed("moved", &board, &id, &path, &moved, json)
+            output::changed_saying("moved", &board, &id, &path, &moved, unassigned(&assigned), json)
         }
         Action::TaskEdit { task, edits } => {
             let (board, id, path) = locate(root, &vault, Some(&task))?;
@@ -203,13 +204,16 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                     Change::Field(key, value) => Ok(Edit::Field(key, value)),
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            let edited = ops::edit_task(root, &vault, &task, &edits).map_err(|e| e.to_string())?;
+            let (edited, assigned) = ops::edit_task(root, &vault, &task, &edits, &crate::you::Finder::here(root, true))
+                .map_err(|e| e.to_string())?;
             wrote = Some(path.clone());
             let long = edits.iter().find_map(|edit| match edit {
                 Edit::Title(title) => output::long_title(title),
                 _ => None,
             });
-            output::changed_saying("edited", &board, &id, &path, &edited, long.as_deref(), json)
+            let notes: Vec<&str> = long.as_deref().into_iter().chain(unassigned(&assigned)).collect();
+            let note = (!notes.is_empty()).then(|| notes.join("\n"));
+            output::changed_saying("edited", &board, &id, &path, &edited, note.as_deref(), json)
         }
     };
     Ok(Done { out, problems, wrote })
@@ -221,6 +225,11 @@ fn locate(root: &Path, vault: &Vault, task: Option<&str>) -> Result<(String, Tas
     let task = task.ok_or(NAME_A_TASK)?;
     let (board, summary) = vault.resolve(task).map_err(|e| format!("`{task}`: {e}"))?;
     Ok((board.name().to_string(), summary.id.clone(), ops::task_path(root, board.name(), &summary.id)))
+}
+
+/// What a task started with no assignee says when you are not known: why it has none.
+fn unassigned(assigned: &crate::you::Assigned) -> Option<&'static str> {
+    (*assigned == crate::you::Assigned::Unknown).then_some(crate::you::UNKNOWN)
 }
 
 /// A task's file, read; one that cannot be is said with its path.
