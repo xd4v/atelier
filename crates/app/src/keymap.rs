@@ -281,6 +281,10 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::Find, "cmd-f", Scope::Terminal),
     bind(Command::FindNext, "cmd-g", Scope::Terminal),
     bind(Command::FindPrevious, "alt-cmd-g", Scope::Terminal),
+    // In a file's text or its preview, as in a terminal.
+    bind(Command::Find, "cmd-f", Scope::Markdown),
+    bind(Command::FindNext, "cmd-g", Scope::Markdown),
+    bind(Command::FindPrevious, "alt-cmd-g", Scope::Markdown),
     bind(Command::ClearScreen, "cmd-shift-k", Scope::Terminal),
     // tasks
     bind(Command::NewTask, "cmd-n", Scope::App),
@@ -1004,8 +1008,14 @@ mod tests {
         }
         // ⇧⌘] and ⇧⌘[ step through tabs too: a second key for the same command; ⌘C copies a
         // preview's selection as a terminal's.
-        let also =
-            [(NextTab, "cmd-}", Scope::Space), (PreviousTab, "cmd-{", Scope::Space), (Copy, "cmd-c", Scope::Markdown)];
+        let also = [
+            (NextTab, "cmd-}", Scope::Space),
+            (PreviousTab, "cmd-{", Scope::Space),
+            (Copy, "cmd-c", Scope::Markdown),
+            (Find, "cmd-f", Scope::Markdown),
+            (FindNext, "cmd-g", Scope::Markdown),
+            (FindPrevious, "alt-cmd-g", Scope::Markdown),
+        ];
         for (command, keys_, scope) in also {
             let found = DEFAULTS.iter().any(|b| b.command == command && b.keys == keys_ && b.scope == scope);
             assert!(found, "{command:?}");

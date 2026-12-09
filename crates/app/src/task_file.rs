@@ -173,6 +173,10 @@ pub struct TaskFileView {
     focus: FocusHandle,
     /// Its preview's selection copied: said for a moment.
     copied: crate::pane::Copied,
+    /// Find's field, while its bar is open (⌘F).
+    find: Option<crate::find_bar::Finder>,
+    /// Its preview's scroll, so find brings the place it shows into view.
+    preview_scroll: gpui::ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -182,7 +186,9 @@ impl TaskFileView {
         let board = model.read(cx).vault().board_of(&task).map(String::from);
         let path = root.join(task_path(board.as_deref().unwrap_or_default(), &task));
         let editor = cx.new(|cx| {
-            let mut editor = EditorState::new(window, cx).line_number(false).soft_wrap(true).language("markdown");
+            // ⌘F is Atelier's find bar, not the editor's own panel.
+            let mut editor =
+                EditorState::new(window, cx).line_number(false).soft_wrap(true).language("markdown").searchable(false);
             let factory: InputHighlighterFactory = Rc::new(|language: &str| {
                 (language == "markdown").then(|| Box::new(Tones::default()) as Box<dyn InputHighlighter>)
             });
@@ -224,6 +230,8 @@ impl TaskFileView {
             blocks: None,
             focus: cx.focus_handle(),
             copied: crate::pane::Copied::default(),
+            find: None,
+            preview_scroll: gpui::ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         view.read_disk(window, cx);
@@ -296,6 +304,54 @@ impl TaskFileView {
         &self.path
     }
 
+    /// What its find bar says, while it is open.
+    #[cfg(test)]
+    pub fn find_said(&mut self, cx: &App) -> Option<String> {
+        let shown = self.shown_blocks(cx);
+        let finder = self.find.as_ref()?;
+        Some(finder.said(&self.editor, shown.as_deref().map(Vec::as_slice), cx))
+    }
+
+    /// The blocks its preview draws, while it shows them; `None` while its text is shown.
+    fn shown_blocks(&mut self, cx: &App) -> Option<Rc<Vec<Block>>> {
+        (self.preview).then(|| self.preview_blocks_now(cx))
+    }
+
+    /// ⌘F: find's bar over what it shows, its text or its preview, its field taking the keyboard.
+    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_none() {
+            self.find = Some(crate::find_bar::Finder::new(Self::find_changed, Self::find_step, window, cx));
+        }
+        if let Some(finder) = &self.find {
+            finder.field.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The phrase typed, or what it shows switched: found there.
+    fn find_changed(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown_blocks(cx);
+        let Some(finder) = &mut self.find else { return };
+        finder.changed(&self.editor, shown.as_deref().map(Vec::as_slice), cx);
+        cx.notify();
+    }
+
+    /// ⌘G, ⌥⌘G, Return: the next place found, or the one before.
+    fn find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let shown = self.shown_blocks(cx);
+        let Some(finder) = &mut self.find else { return };
+        finder.step(forward, &self.editor, shown.as_deref().map(Vec::as_slice), cx);
+        cx.notify();
+    }
+
+    /// Escape or its ×: find closes, the keyboard back where it reads or types.
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find = None;
+        crate::find_bar::close_in_editor(&self.editor, cx);
+        window.focus(&self.focus_handle(cx), cx);
+        cx.notify();
+    }
+
     /// Whether it shows its preview, not the editor.
     pub fn previewing(&self) -> bool {
         self.preview
@@ -311,6 +367,8 @@ impl TaskFileView {
         if focused {
             window.focus(&self.focus_handle(cx), cx);
         }
+        // Find open: found again in what it shows now.
+        self.find_changed(cx);
         cx.emit(Previewed);
         cx.notify();
     }
@@ -585,6 +643,8 @@ impl Render for TaskFileView {
                     &self.focus.clone(),
                     &self.preview_blocks_now(cx),
                     preview::Headings::Labels,
+                    self.find.as_ref().map(|finder| finder.finding(cx)).as_ref(),
+                    &self.preview_scroll,
                     copied,
                 )
             }
@@ -599,16 +659,26 @@ impl Render for TaskFileView {
                 .child(Editor::new(&self.editor))
                 .into_any_element(),
         };
+        // Find's bar over its top right, while open (⌘F).
+        let shown = self.shown_blocks(cx);
+        let bar = self.find.as_ref().map(|finder| {
+            let said = finder.said(&self.editor, shown.as_deref().map(Vec::as_slice), cx);
+            crate::find_bar::bar(&finder.field, said, Self::find_step, Self::close_find, cx)
+        });
         div()
             .key_context(Scope::Markdown.context().unwrap_or_default())
             // ⌘E: the editor or its preview, the other.
             .on_action(cx.listener(|view, _: &TogglePreview, window, cx| view.set_preview(!view.preview, window, cx)))
+            // ⌘F, ⌘G, ⌥⌘G: find in its text, as in a terminal.
+            .on_action(cx.listener(|view, _: &crate::terminal_view::Find, window, cx| view.open_find(window, cx)))
+            .on_action(cx.listener(|view, _: &crate::terminal_view::FindNext, _, cx| view.find_step(true, cx)))
+            .on_action(cx.listener(|view, _: &crate::terminal_view::FindPrevious, _, cx| view.find_step(false, cx)))
             .size_full()
             .flex()
             .flex_col()
             .bg(colour::GROUND)
             .children(header)
-            .child(body)
+            .child(div().relative().flex_1().min_h_0().flex().flex_col().child(body).children(bar))
     }
 }
 
@@ -654,6 +724,28 @@ mod tests {
             let (view, cx) = cx.add_window_view(|window, cx| TaskFileView::new(model, id, window, cx));
             assert!(until(cx, |cx| text(&view, cx) == TASK), "the file is shown: {:?}", text(&view, cx));
             (view, cx)
+        }
+
+        #[gpui::test]
+        fn command_f_finds_in_the_task_file_as_in_any_file(cx: &mut TestAppContext) {
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+            let (view, cx) = pane(cx, &vault);
+            cx.update(|window, cx| {
+                let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+                cx.bind_keys(bindings);
+                window.focus(&view.read(cx).editor.read(cx).focus_handle(cx), cx);
+            });
+            cx.simulate_keystrokes("cmd-f");
+            cx.simulate_input("TO");
+            redraw(cx);
+            assert!(cx.debug_bounds("find-bar").is_some());
+            let said = |cx: &mut VisualTestContext| view.update(cx, |view, cx| view.find_said(cx));
+            assert_eq!(said(cx).as_deref(), Some("1 of 2"), "todo and tokens: letters in any case");
+            cx.simulate_keystrokes("cmd-g");
+            assert_eq!(said(cx).as_deref(), Some("2 of 2"));
+            cx.simulate_keystrokes("escape");
+            redraw(cx);
+            assert!(cx.debug_bounds("find-bar").is_none());
         }
 
         fn text(view: &Entity<TaskFileView>, cx: &mut VisualTestContext) -> String {

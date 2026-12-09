@@ -177,6 +177,10 @@ pub struct ReaderView {
     focus: FocusHandle,
     /// Its preview's selection copied: said for a moment.
     copied: crate::pane::Copied,
+    /// Find's field, while its bar is open (⌘F).
+    find: Option<crate::find_bar::Finder>,
+    /// Its preview's scroll, so find brings the place it shows into view.
+    preview_scroll: gpui::ScrollHandle,
     _edits: Subscription,
     _quit: Subscription,
     _release: Subscription,
@@ -195,7 +199,8 @@ impl ReaderView {
         cx: &mut Context<Self>,
     ) -> ReaderView {
         let editor = cx.new(|cx| {
-            let mut editor = EditorState::new(window, cx).line_number(true).soft_wrap(false);
+            // ⌘F is Atelier's find bar, not the editor's own panel.
+            let mut editor = EditorState::new(window, cx).line_number(true).soft_wrap(false).searchable(false);
             editor.set_readonly(true, cx);
             // The line you are on, on the selected grey: the one you were sent to, at first.
             let style = InputEditorStyle { editor_active_line: Some(colour::SELECTED.into()), ..pane::editor_style() };
@@ -235,6 +240,8 @@ impl ReaderView {
             blocks: None,
             focus: cx.focus_handle(),
             copied: crate::pane::Copied::default(),
+            find: None,
+            preview_scroll: gpui::ScrollHandle::new(),
             _edits: edits,
             _quit: cx.on_app_quit(|reader, cx| reader.keep_at_quit(cx)),
             // A reader gone frees its image from every window's atlas.
@@ -352,6 +359,8 @@ impl ReaderView {
         if focused {
             window.focus(&self.focus_handle(cx), cx);
         }
+        // Find open: found again in what it shows now.
+        self.find_changed(cx);
         cx.emit(Previewed);
         cx.notify();
     }
@@ -507,6 +516,54 @@ impl ReaderView {
         }
         self.place = Some(place(line, column));
         self.read(window, cx);
+    }
+
+    /// What its find bar says, while it is open.
+    #[cfg(test)]
+    pub fn find_said(&mut self, cx: &App) -> Option<String> {
+        let shown = self.shown_blocks(cx);
+        let finder = self.find.as_ref()?;
+        Some(finder.said(&self.editor, shown.as_deref().map(Vec::as_slice), cx))
+    }
+
+    /// The blocks its preview draws, while it shows them; `None` while its text is shown.
+    fn shown_blocks(&mut self, cx: &App) -> Option<Rc<Vec<atelier_core::markdown::Block>>> {
+        (self.preview && self.previews()).then(|| self.preview_blocks_now(cx))
+    }
+
+    /// ⌘F: find's bar over what it shows, its text or its preview, its field taking the keyboard.
+    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_none() {
+            self.find = Some(crate::find_bar::Finder::new(Self::find_changed, Self::find_step, window, cx));
+        }
+        if let Some(finder) = &self.find {
+            finder.field.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The phrase typed, or what it shows switched: found there.
+    fn find_changed(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown_blocks(cx);
+        let Some(finder) = &mut self.find else { return };
+        finder.changed(&self.editor, shown.as_deref().map(Vec::as_slice), cx);
+        cx.notify();
+    }
+
+    /// ⌘G, ⌥⌘G, Return: the next place found, or the one before.
+    fn find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let shown = self.shown_blocks(cx);
+        let Some(finder) = &mut self.find else { return };
+        finder.step(forward, &self.editor, shown.as_deref().map(Vec::as_slice), cx);
+        cx.notify();
+    }
+
+    /// Escape or its ×: find closes, the keyboard back where it reads or types.
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find = None;
+        crate::find_bar::close_in_editor(&self.editor, cx);
+        window.focus(&self.focus_handle(cx), cx);
+        cx.notify();
     }
 
     /// Watches the file's folder, and reads the file again when it changes (an agent's edit).
@@ -773,7 +830,10 @@ impl Render for ReaderView {
                     let _ = this
                         .update(cx, |reader, cx| reader.copied.now(|reader: &mut ReaderView| &mut reader.copied, cx));
                 };
-                preview::pane("file-preview-body", &focus, &blocks, preview::Headings::Document, copied)
+                let finding = self.find.as_ref().map(|finder| finder.finding(cx));
+                let headings = preview::Headings::Document;
+                let scroll = &self.preview_scroll;
+                preview::pane("file-preview-body", &focus, &blocks, headings, finding.as_ref(), scroll, copied)
             }
             (None, None) => div()
                 .flex_1()
@@ -785,18 +845,28 @@ impl Render for ReaderView {
                 .child(Editor::new(&self.editor).with_line_number_renderer(Gutter))
                 .into_any_element(),
         };
+        // Find's bar over its top right, while open (⌘F).
+        let shown = self.shown_blocks(cx);
+        let bar = self.find.as_ref().map(|finder| {
+            let said = finder.said(&self.editor, shown.as_deref().map(Vec::as_slice), cx);
+            crate::find_bar::bar(&finder.field, said, Self::find_step, Self::close_find, cx)
+        });
         div()
             .key_context(crate::keymap::Scope::Markdown.context().unwrap_or_default())
             // ⌘E: a markdown file's text or its preview, the other.
             .on_action(
                 cx.listener(|reader, _: &TogglePreview, window, cx| reader.set_preview(!reader.preview, window, cx)),
             )
+            // ⌘F, ⌘G, ⌥⌘G: find in its text, as in a terminal.
+            .on_action(cx.listener(|reader, _: &crate::terminal_view::Find, window, cx| reader.open_find(window, cx)))
+            .on_action(cx.listener(|reader, _: &crate::terminal_view::FindNext, _, cx| reader.find_step(true, cx)))
+            .on_action(cx.listener(|reader, _: &crate::terminal_view::FindPrevious, _, cx| reader.find_step(false, cx)))
             .size_full()
             .flex()
             .flex_col()
             .bg(colour::GROUND)
             .children(header)
-            .child(body)
+            .child(div().relative().flex_1().min_h_0().flex().flex_col().child(body).children(bar))
     }
 }
 
@@ -973,6 +1043,66 @@ mod tests {
         assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("kept"));
         // ⌘C still copies what is selected.
         cx.dispatch_action(crate::terminal_view::Copy);
+    }
+
+    #[gpui::test]
+    fn command_f_finds_in_a_file_s_text(cx: &mut gpui::TestAppContext) {
+        let dir = TempDir::new();
+        dir.write("drag.rs", "fn drag() {}\nfn drop() {}\n// drag again, drag\n");
+        let (reader, cx) = opened(&dir, "drag.rs", cx);
+        cx.update(|_, cx| {
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        cx.simulate_keystrokes("cmd-f");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("find-bar").is_some(), "its bar, as a terminal's");
+        cx.simulate_input("drag");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let said = |cx: &mut gpui::VisualTestContext| reader.update(cx, |reader, cx| reader.find_said(cx));
+        assert_eq!(said(cx).as_deref(), Some("1 of 3"));
+        cx.simulate_keystrokes("cmd-g");
+        assert_eq!(said(cx).as_deref(), Some("2 of 3"), "the next");
+        cx.simulate_keystrokes("alt-cmd-g");
+        assert_eq!(said(cx).as_deref(), Some("1 of 3"), "and back");
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("find-bar").is_none(), "closed");
+        assert_eq!(said(cx), None);
+        let typing = cx.update(|window, cx| reader.read(cx).editor().read(cx).focus_handle(cx).is_focused(window));
+        assert!(typing, "the keyboard back in its text");
+    }
+
+    #[gpui::test]
+    fn command_f_finds_in_a_preview_and_brings_the_place_into_view(cx: &mut gpui::TestAppContext) {
+        let dir = TempDir::new();
+        let filler: String = (0..80).map(|n| format!("Paragraph {n} says nothing much.\n\n")).collect();
+        dir.write("notes.md", &format!("# Notes\n\n{filler}The Needle is here, a needle.\n"));
+        let (reader, cx) = opened(&dir, "notes.md", cx);
+        cx.update(|_, cx| {
+            let bindings = crate::keymap::key_bindings(crate::command_action, cx);
+            cx.bind_keys(bindings);
+        });
+        cx.simulate_resize(gpui::size(px(800.), px(500.)));
+        cx.simulate_keystrokes("cmd-e");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("cmd-f");
+        cx.simulate_input("needle");
+        for _ in 0..3 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let said = |cx: &mut gpui::VisualTestContext| reader.update(cx, |reader, cx| reader.find_said(cx));
+        assert_eq!(said(cx).as_deref(), Some("1 of 2"), "in any case");
+        let pane = cx.debug_bounds("file-preview-body").expect("the preview");
+        let last = cx.debug_bounds("preview-block-81").expect("the paragraph found in");
+        assert!(last.top() >= pane.top() && last.bottom() <= pane.bottom(), "brought into view: {last:?} in {pane:?}");
+        cx.simulate_keystrokes("cmd-g");
+        assert_eq!(said(cx).as_deref(), Some("2 of 2"));
+        cx.simulate_keystrokes("cmd-g");
+        assert_eq!(said(cx).as_deref(), Some("1 of 2"), "round the end");
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("find-bar").is_none());
     }
 
     #[gpui::test]

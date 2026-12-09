@@ -7,8 +7,8 @@ use std::ops::Range;
 
 use atelier_core::markdown::{Block, Item, Span, Style};
 use gpui::{
-    AnyElement, App, FocusHandle, HighlightStyle, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
+    AnyElement, App, FocusHandle, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
 };
 
 use crate::theme::{colour, layout, text};
@@ -35,9 +35,11 @@ pub fn pane(
     focus: &FocusHandle,
     drawn: &[Block],
     headings: Headings,
+    finding: Option<&Finding>,
+    scroll: &gpui::ScrollHandle,
     copied: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let mut runs = Runs { selector, next: 0 };
+    let mut runs = Runs { selector, next: 0, found: Found::of(drawn, finding), scroll: scroll.clone() };
 
     div()
         .id(selector)
@@ -55,6 +57,7 @@ pub fn pane(
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .track_scroll(scroll)
         .py(px(layout::PREVIEW_PAD.0))
         .px(px(layout::PREVIEW_PAD.1))
         .font_family(text::FAMILY)
@@ -81,6 +84,38 @@ fn copy(window: &mut Window, cx: &mut App) -> bool {
 struct Runs {
     selector: &'static str,
     next: u64,
+    found: Found,
+    /// The preview's scroll, which the place find shows is brought into.
+    scroll: gpui::ScrollHandle,
+}
+
+/// What find asks of a preview: its phrase, and which of its places is the one shown (from 0).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Finding {
+    pub phrase: String,
+    pub current: usize,
+}
+
+/// Find's places in a preview, run by run as it draws them, and the one shown: its run and range.
+#[derive(Default)]
+struct Found {
+    texts: Vec<String>,
+    places: Vec<Vec<Range<usize>>>,
+    current: Option<(usize, Range<usize>)>,
+}
+
+impl Found {
+    fn of(blocks: &[Block], finding: Option<&Finding>) -> Found {
+        let Some(finding) = finding.filter(|finding| !finding.phrase.is_empty()) else { return Found::default() };
+        let texts = run_texts(blocks);
+        let places: Vec<Vec<Range<usize>>> = texts.iter().map(|text| places(text, &finding.phrase)).collect();
+        let current = places
+            .iter()
+            .enumerate()
+            .flat_map(|(run, found)| found.iter().map(move |range| (run, range.clone())))
+            .nth(finding.current);
+        Found { texts, places, current }
+    }
 }
 
 impl Runs {
@@ -98,18 +133,140 @@ impl Runs {
             };
             highlights.push((at..joined.len(), style));
         }
-        self.plain(joined).highlights(highlights)
+        self.run(joined, &highlights)
     }
 
     /// A run of plain text, selectable.
-    fn plain(&mut self, text: impl Into<SharedString>) -> gpui_base::SelectableText {
+    fn plain(&mut self, text: String) -> gpui_base::SelectableText {
+        self.run(text, &[])
+    }
+
+    /// A run of `text`, selectable, its `styles` with find's places washed over them (the shown one
+    /// as a selection is, and brought into view), as a terminal's find lights them.
+    fn run(&mut self, text: String, styles: &[(Range<usize>, HighlightStyle)]) -> gpui_base::SelectableText {
         let order = self.next;
         self.next += 1;
+        let run = order as usize;
+        if let Some(counted) = self.found.texts.get(run) {
+            debug_assert_eq!(counted, &text, "find counts the runs as they are drawn");
+        }
+        let current = self.found.current.clone().filter(|(at, _)| *at == run).map(|(_, range)| range);
+        let washes: Vec<(Range<usize>, gpui::Hsla)> = self
+            .found
+            .places
+            .get(run)
+            .into_iter()
+            .flatten()
+            .map(|range| {
+                let shown = current.as_ref() == Some(range);
+                let wash = if shown { crate::theme::terminal::SELECTION } else { crate::theme::terminal::FOUND };
+                (range.clone(), wash.into())
+            })
+            .collect();
         let id = gpui::ElementId::NamedInteger(self.selector.into(), order);
-        gpui_base::SelectableText::new(id, text)
+        let text = gpui_base::SelectableText::new(id, text)
             .document_order(order)
             .selection_color(crate::theme::terminal::SELECTION.into())
+            .highlights(washed(styles, &washes));
+        let Some(range) = current else { return text };
+        let scroll = self.scroll.clone();
+        text.reveal_range(range).on_reveal(move |line, _, _| {
+            let (view, offset) = (scroll.bounds(), scroll.offset());
+            let span = |top: gpui::Pixels, bottom: gpui::Pixels| (f32::from(top), f32::from(bottom));
+            let y = revealing(f32::from(offset.y), span(view.top(), view.bottom()), span(line.top(), line.bottom()));
+            scroll.set_offset(gpui::point(offset.x, px(y)));
+        })
     }
+}
+
+/// The text of each run a preview draws, in the order it draws them: what find counts in and
+/// lights, run by run.
+pub fn run_texts(blocks: &[Block]) -> Vec<String> {
+    let joined = |spans: &[Span]| spans.iter().map(|span| span.text.as_str()).collect::<String>();
+    let mut texts = Vec::new();
+    for block in blocks {
+        match block {
+            Block::Fields(fields) => texts.extend(fields.iter().map(|(key, value)| field_text(key, value))),
+            Block::Heading { text, .. } | Block::Paragraph { text, .. } => texts.push(joined(text)),
+            Block::List(items) => texts.extend(items.iter().map(|item| joined(&item.text))),
+            Block::Code(code) => texts.extend(code.split('\n').map(code_line)),
+            Block::Rule => {}
+        }
+    }
+    texts
+}
+
+/// A field's run: `key: value`.
+fn field_text(key: &str, value: &str) -> String {
+    format!("{key}: {value}")
+}
+
+/// A code line's run: a blank one keeps its height.
+fn code_line(line: &str) -> String {
+    if line.is_empty() { " ".to_string() } else { line.to_string() }
+}
+
+/// Where `phrase` is in `text`, letters in any case (as a terminal's find), each place apart.
+fn places(text: &str, phrase: &str) -> Vec<Range<usize>> {
+    let (bytes, wanted) = (text.as_bytes(), phrase.as_bytes());
+    let mut found = Vec::new();
+    if wanted.is_empty() {
+        return found;
+    }
+    let mut at = 0;
+    while at + wanted.len() <= bytes.len() {
+        // On a character's start only, so every place is a range of whole characters.
+        if text.is_char_boundary(at) && bytes[at..at + wanted.len()].eq_ignore_ascii_case(wanted) {
+            found.push(at..at + wanted.len());
+            at += wanted.len();
+        } else {
+            at += 1;
+        }
+    }
+    found
+}
+
+/// The scroll offset (GPUI's: 0 at the top, below it as it scrolls down) that brings a line
+/// spanning `line` into a view spanning `view` (both as drawn now): unchanged if it is in view,
+/// else the line a third of the way down.
+fn revealing(offset: f32, view: (f32, f32), line: (f32, f32)) -> f32 {
+    let in_view = line.0 >= view.0 && line.1 <= view.1;
+    if in_view {
+        return offset;
+    }
+    let third = view.0 + (view.1 - view.0) / 3.0;
+    (offset - (line.0 - third)).min(0.0)
+}
+
+/// How many places of `phrase` a preview of `blocks` has.
+pub fn count(blocks: &[Block], phrase: &str) -> usize {
+    run_texts(blocks).iter().map(|text| places(text, phrase).len()).sum()
+}
+
+/// A run's own styles (code, strong) with find's washes over them, as the ranges a styled text
+/// takes: in order, none overlapping, a wash keeping the style it falls on.
+fn washed(
+    styles: &[(Range<usize>, HighlightStyle)],
+    washes: &[(Range<usize>, gpui::Hsla)],
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let ranges = styles.iter().map(|(range, _)| range).chain(washes.iter().map(|(range, _)| range));
+    let mut edges: Vec<usize> = ranges.flat_map(|range| [range.start, range.end]).collect();
+    edges.sort_unstable();
+    edges.dedup();
+    let mut merged = Vec::new();
+    for pair in edges.windows(2) {
+        let segment = pair[0]..pair[1];
+        let covers = |range: &Range<usize>| range.start <= segment.start && segment.end <= range.end;
+        let style = styles.iter().find(|(range, _)| covers(range)).map(|(_, style)| *style);
+        let wash = washes.iter().find(|(range, _)| covers(range)).map(|(_, wash)| *wash);
+        if style.is_none() && wash.is_none() {
+            continue;
+        }
+        let mut style = style.unwrap_or_default();
+        style.background_color = wash.or(style.background_color);
+        merged.push((segment, style));
+    }
+    merged
 }
 
 /// The one icon to the other mode (David, 5 December 2026): the eye while editing, the pencil while
@@ -200,7 +357,7 @@ fn drawn(block: &Block, headings: Headings, runs: &mut Runs) -> AnyElement {
             .gap_x(px(layout::PREVIEW_FIELDS_GAP))
             .text_size(px(text::META))
             .text_color(colour::TEXT_SECONDARY)
-            .children(fields.iter().map(|(key, value)| div().child(runs.plain(format!("{key}: {value}")))))
+            .children(fields.iter().map(|(key, value)| div().child(runs.plain(field_text(key, value)))))
             .into_any_element(),
         Block::Heading { level, text: spans } => {
             let look = heading_look(*level, headings);
@@ -232,13 +389,10 @@ fn drawn(block: &Block, headings: Headings, runs: &mut Runs) -> AnyElement {
             .pl(px(layout::PREVIEW_CODE_INSET))
             .text_size(px(text::META))
             // A blank line keeps its height.
-            .children(code.split('\n').map(|line| {
-                div().whitespace_nowrap().overflow_hidden().child(runs.plain(if line.is_empty() {
-                    " ".to_string()
-                } else {
-                    line.to_string()
-                }))
-            }))
+            .children(
+                code.split('\n')
+                    .map(|line| div().whitespace_nowrap().overflow_hidden().child(runs.plain(code_line(line)))),
+            )
             .into_any_element(),
         Block::Rule => div().h(px(layout::HAIRLINE)).bg(colour::HAIRLINE).into_any_element(),
     }
@@ -267,6 +421,54 @@ fn item(item: &Item, runs: &mut Runs) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use atelier_core::markdown::Item;
+
+    fn plain(text: &str) -> Vec<Span> {
+        vec![Span { text: text.into(), style: Style::Plain }]
+    }
+
+    #[test]
+    fn a_place_found_out_of_view_is_scrolled_a_third_of_the_way_down() {
+        assert_eq!(revealing(-100.0, (0.0, 300.0), (50.0, 70.0)), -100.0, "in view: nothing moves");
+        assert_eq!(revealing(0.0, (0.0, 300.0), (700.0, 720.0)), -600.0, "below: up to a third");
+        assert_eq!(revealing(-600.0, (0.0, 300.0), (-200.0, -180.0)), -300.0, "above: down to a third");
+        assert_eq!(revealing(-50.0, (0.0, 300.0), (-40.0, -20.0)), 0.0, "never past the top");
+    }
+
+    #[test]
+    fn find_lights_each_place_in_any_case() {
+        assert_eq!(places("Drag the drag, DRAG", "drag"), [0..4, 9..13, 15..19]);
+        assert_eq!(places("aaaa", "aa"), [0..2, 2..4], "each place apart");
+        assert!(places("drag", "").is_empty() && places("dr", "drag").is_empty());
+        assert_eq!(places("café drag", "drag"), vec![6..10], "past letters of two bytes");
+    }
+
+    #[test]
+    fn find_counts_in_every_run_a_preview_draws() {
+        let blocks = vec![
+            Block::Fields(vec![("status".into(), "todo".into())]),
+            Block::Heading { level: 1, text: plain("To do") },
+            Block::Paragraph { text: plain("todo and TODO"), quiet: false },
+            Block::List(vec![Item { depth: 0, marker: "-".into(), text: plain("a todo") }]),
+            Block::Code("todo()\n\nnone".into()),
+            Block::Rule,
+        ];
+        let texts = run_texts(&blocks);
+        assert_eq!(texts, ["status: todo", "To do", "todo and TODO", "a todo", "todo()", " ", "none"]);
+        assert_eq!(count(&blocks, "todo"), 5);
+    }
+
+    #[test]
+    fn a_wash_keeps_the_style_it_falls_on_and_nothing_overlaps() {
+        let strong = HighlightStyle { font_weight: Some(text::SEMIBOLD), ..HighlightStyle::default() };
+        let found: gpui::Hsla = gpui::red();
+        let merged = washed(&[(4..10, strong)], &[(2..6, found)]);
+        let ranges: Vec<Range<usize>> = merged.iter().map(|(range, _)| range.clone()).collect();
+        assert_eq!(ranges, [2..4, 4..6, 6..10]);
+        assert_eq!(merged[0].1.background_color, Some(found));
+        assert_eq!((merged[1].1.background_color, merged[1].1.font_weight), (Some(found), Some(text::SEMIBOLD)));
+        assert_eq!((merged[2].1.background_color, merged[2].1.font_weight), (None, Some(text::SEMIBOLD)));
+    }
 
     #[test]
     fn a_document_s_headings_follow_type_rules_the_task_file_s_stay_its_labels() {
