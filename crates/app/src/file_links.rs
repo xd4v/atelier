@@ -3,11 +3,15 @@
 //! disk asked off the UI thread), opened as a terminal opens it: a URL in the browser, a folder in
 //! Finder, a file in a tab beside (the space opens it, `OpenFile`).
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use atelier_terminal::links::{self, Opens};
-use gpui::{Context, Entity, EventEmitter};
-use gpui_base::input::EditorState;
+use gpui::{App, Context, Entity, EventEmitter, Task, WeakEntity, Window};
+use gpui_base::input::{DefinitionProvider, EditorState, Rope, RopeExt};
 
 use crate::terminal_view::OpenFile;
 
@@ -65,14 +69,36 @@ pub fn opens(text: &str, index: usize, address: Option<&str>, folders: &Folders)
     if tried.is_empty() {
         tried.push(None);
     }
-    match address.or_else(|| markdown_link_at(text, index)) {
+    match address {
         Some(address) => {
             tried.iter().find_map(|folder| links::opens_address(address, *folder, home, links::kind_on_disk))
         }
+        None => found_in(text, index, &tried, home).map(|(_, opens)| opens),
+    }
+}
+
+/// What character `index` of `text` opens, and where it is in characters: a markdown link written
+/// there, else the URL or path there, looked for in `folders` in turn. Reads the disk.
+pub fn found(text: &str, index: usize, folders: &Folders) -> Option<(Range<usize>, Opens)> {
+    let home = std::env::home_dir();
+    let each = folders.each();
+    let mut tried: Vec<Option<&Path>> = each.iter().map(|folder| Some(folder.as_path())).collect();
+    if tried.is_empty() {
+        tried.push(None);
+    }
+    found_in(text, index, &tried, home.as_deref())
+}
+
+fn found_in(text: &str, index: usize, tried: &[Option<&Path>], home: Option<&Path>) -> Option<(Range<usize>, Opens)> {
+    match markdown_link_at(text, index) {
+        Some((chars, address)) => tried
+            .iter()
+            .find_map(|folder| links::opens_address(address, *folder, home, links::kind_on_disk))
+            .map(|opens| (chars, opens)),
         None => tried
             .iter()
             .find_map(|folder| links::find_in_text(text, index, *folder, home, links::kind_on_disk))
-            .map(|link| link.opens),
+            .map(|link| (link.chars, link.opens)),
     }
 }
 
@@ -85,9 +111,9 @@ fn line_at(text: &str, offset: usize) -> (&str, usize) {
 
 /// A click let go of in a file's text: with ⌘ held, and not a drag that selected text, the link
 /// where it put the cursor opened (`open_at_cursor`).
-/// The address of the markdown link (`[text](address)`) holding character `index` of `line`,
-/// its text or its address.
-fn markdown_link_at(line: &str, index: usize) -> Option<&str> {
+/// The markdown link (`[text](address)`) holding character `index` of `line`, its text or its
+/// address: where it is, in characters, and its address.
+fn markdown_link_at(line: &str, index: usize) -> Option<(Range<usize>, &str)> {
     let chars: Vec<(usize, char)> = line.char_indices().collect();
     let mut at = 0;
     while at < chars.len() {
@@ -104,21 +130,141 @@ fn markdown_link_at(line: &str, index: usize) -> Option<&str> {
             continue;
         };
         if (at..=end).contains(&index) {
-            return Some(line[chars[close + 1].0 + 1..chars[end].0].trim()).filter(|address| !address.is_empty());
+            let address = line[chars[close + 1].0 + 1..chars[end].0].trim();
+            return (!address.is_empty()).then_some((at..end + 1, address));
         }
         at = end + 1;
     }
     None
 }
 
-pub fn command_released<V: EventEmitter<OpenFile>>(
-    event: &gpui::MouseUpEvent,
-    editor: &Entity<EditorState>,
-    folders: Folders,
-    cx: &mut Context<V>,
-) {
-    if event.modifiers.platform && editor.read(cx).selected_range().is_empty() {
-        open_at_cursor(editor, folders, cx);
+/// A file's links in its editor, as a terminal's (David, 9 December 2026): ⌘ held over one, the
+/// editor underlines it with a pointing hand (its go-to-definition, the link the definition
+/// found), and a ⌘-press opens it.
+pub struct EditorLinks {
+    /// Where its paths are looked for, the file's own folder following the file shown.
+    folders: Rc<RefCell<Folders>>,
+    /// A ⌘-press opened the link: its release does not open it again.
+    opened: Rc<Cell<bool>>,
+    /// What the link under the pointer opens, once found: for tests.
+    #[cfg(test)]
+    found: Rc<RefCell<Option<Opens>>>,
+}
+
+impl EditorLinks {
+    /// `editor`'s links, looked for in `folders`, opened for `owner` (`open`).
+    pub fn attach<V: EventEmitter<OpenFile>>(
+        editor: &Entity<EditorState>,
+        folders: Folders,
+        owner: WeakEntity<V>,
+        cx: &mut App,
+    ) -> EditorLinks {
+        let (found, opened) = (Rc::new(RefCell::new(None)), Rc::new(Cell::new(false)));
+        let folders = Rc::new(RefCell::new(folders));
+        let provider = Linked { folders: folders.clone(), found: found.clone() };
+        let (said, kept) = (opened.clone(), found.clone());
+        editor.update(cx, |editor, _| {
+            let lsp = editor.lsp_mut();
+            lsp.definition_provider = Some(Rc::new(provider));
+            lsp.show_document = Some(Rc::new(move |_, _, cx| {
+                if let Some(opens) = kept.borrow().clone() {
+                    let _ = owner.update(cx, |_, cx| open(&opens, cx));
+                    said.set(true);
+                }
+                true
+            }));
+        });
+        EditorLinks {
+            folders,
+            opened,
+            #[cfg(test)]
+            found,
+        }
+    }
+
+    /// What the link under the pointer opens, if one was found there.
+    #[cfg(test)]
+    pub fn pointed(&self) -> Option<Opens> {
+        self.found.borrow().clone()
+    }
+
+    /// Where its paths are looked for.
+    pub fn folders(&self) -> Folders {
+        self.folders.borrow().clone()
+    }
+
+    /// Another file shown: its paths looked for from there.
+    pub fn set_folders(&self, folders: Folders) {
+        self.folders.replace(folders);
+    }
+
+    /// The editor let go of with ⌘ held and nothing selected: what the cursor is on opens, unless
+    /// its press opened it (a click quicker than the pointer's link was found).
+    pub fn released<V: EventEmitter<OpenFile>>(
+        &self,
+        event: &gpui::MouseUpEvent,
+        editor: &Entity<EditorState>,
+        cx: &mut Context<V>,
+    ) {
+        if self.opened.replace(false) {
+            return;
+        }
+        if event.modifiers.platform && editor.read(cx).selected_range().is_empty() {
+            open_at_cursor(editor, self.folders(), cx);
+        }
+    }
+}
+
+/// ⌘ pressed or let go with the pointer still: the editor looks again at what is under it, as it
+/// does when the pointer moves (its go-to-definition asks only then).
+pub fn command_changed(event: &gpui::ModifiersChangedEvent, window: &mut Window, cx: &mut App) {
+    let moved =
+        gpui::MouseMoveEvent { position: window.mouse_position(), pressed_button: None, modifiers: event.modifiers };
+    // After this event, not inside its dispatch.
+    window.defer(cx, move |window, cx| {
+        window.dispatch_event(gpui::PlatformInput::MouseMove(moved), cx);
+    });
+}
+
+/// The editor's definitions are the link under the pointer, what it opens kept for its ⌘-press.
+struct Linked {
+    folders: Rc<RefCell<Folders>>,
+    found: Rc<RefCell<Option<Opens>>>,
+}
+
+impl DefinitionProvider for Linked {
+    fn definitions(
+        &self,
+        text: &Rope,
+        offset: usize,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<gpui::Result<Vec<lsp_types::LocationLink>>> {
+        let position = text.offset_to_position(offset);
+        let line = text.slice_line(position.line as usize).to_string();
+        let (index, folders) = (position.character as usize, self.folders.borrow().clone());
+        // The disk, off the UI thread.
+        let finding = cx.background_executor().spawn(async move { found(line.trim_end(), index, &folders) });
+        let kept = self.found.clone();
+        cx.spawn(async move |_| {
+            let found = finding.await;
+            let link = found.as_ref().map(|(chars, _)| location(position.line, chars));
+            kept.replace(found.map(|(_, opens)| opens));
+            Ok(link.into_iter().collect())
+        })
+    }
+}
+
+/// A link on `line` at `chars`, as the editor's definition: where it is is what it underlines;
+/// where it goes is Atelier's to say, kept beside it.
+fn location(line: u32, chars: &Range<usize>) -> lsp_types::LocationLink {
+    let at = |character: usize| lsp_types::Position { line, character: character as u32 };
+    let origin = lsp_types::Range { start: at(chars.start), end: at(chars.end) };
+    lsp_types::LocationLink {
+        origin_selection_range: Some(origin),
+        target_uri: "atelier:link".parse().expect("a URI"),
+        target_range: origin,
+        target_selection_range: origin,
     }
 }
 
@@ -145,13 +291,13 @@ mod tests {
     #[test]
     fn a_markdown_link_is_read_where_its_text_or_its_address_is() {
         let line = "see [the plan](docs/plan.md) or [x](https://a.b/c)";
-        assert_eq!(markdown_link_at(line, 6), Some("docs/plan.md"), "on its text");
-        assert_eq!(markdown_link_at(line, 18), Some("docs/plan.md"), "on its address");
-        assert_eq!(markdown_link_at(line, 33), Some("https://a.b/c"));
+        assert_eq!(markdown_link_at(line, 6), Some((4..28, "docs/plan.md")), "on its text: the whole link");
+        assert_eq!(markdown_link_at(line, 18), Some((4..28, "docs/plan.md")), "on its address");
+        assert_eq!(markdown_link_at(line, 33), Some((32..50, "https://a.b/c")));
         assert_eq!(markdown_link_at(line, 1), None, "outside any");
         assert_eq!(markdown_link_at(line, 29), None, "between two");
         assert_eq!(markdown_link_at("a [b] c (d)", 3), None, "a bracket not followed by its address");
-        assert_eq!(markdown_link_at("é [plan](p.md)", 4), Some("p.md"), "characters, not bytes");
+        assert_eq!(markdown_link_at("é [plan](p.md)", 4), Some((2..14, "p.md")), "characters, not bytes");
     }
 
     #[test]

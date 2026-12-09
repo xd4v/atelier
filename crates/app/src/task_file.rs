@@ -154,9 +154,10 @@ fn write_draft(root: &Path, task: &TaskId, text: &str) -> std::io::Result<()> {
 pub struct TaskFileView {
     /// The preview's link under the pointer, drawn without its underline.
     link_hovered: crate::preview::Hovered,
-    /// Where a path it names is looked for: beside it, then in the task's copies of its repos
-    /// (`<work>/<board>/<task>/`, where this machine makes them).
-    link_folders: crate::file_links::Folders,
+    /// Its text's links: ⌘ held over one underlines it, a ⌘-click opens it. A path it names is
+    /// looked for beside it, then in the task's copies of its repos (`<work>/<board>/<task>/`,
+    /// where this machine makes them).
+    links: crate::file_links::EditorLinks,
     root: PathBuf,
     path: PathBuf,
     task: TaskId,
@@ -222,12 +223,17 @@ impl TaskFileView {
         ];
         let mut view = TaskFileView {
             link_hovered: None,
-            link_folders: crate::file_links::Folders {
-                file: path.parent().map(Path::to_path_buf),
-                copies: board
-                    .as_deref()
-                    .map(|board| atelier_core::machine::Machine::here(&root).work.join(board).join(task.as_str())),
-            },
+            links: crate::file_links::EditorLinks::attach(
+                &editor,
+                crate::file_links::Folders {
+                    file: path.parent().map(Path::to_path_buf),
+                    copies: board
+                        .as_deref()
+                        .map(|board| atelier_core::machine::Machine::here(&root).work.join(board).join(task.as_str())),
+                },
+                cx.entity().downgrade(),
+                cx,
+            ),
             root,
             path,
             task,
@@ -651,7 +657,7 @@ impl Render for TaskFileView {
                 let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
                 let hovering = cx.entity().downgrade();
                 let owner = preview::Owner {
-                    folders: self.link_folders.clone(),
+                    folders: self.links.folders(),
                     hovered: self.link_hovered.clone(),
                     hover: Rc::new(move |now, cx| {
                         let _ = hovering.update(cx, |view, cx| {
@@ -678,13 +684,14 @@ impl Render for TaskFileView {
             }
             false => div()
                 .debug_selector(|| "task-file-editor".into())
-                // ⌘-click, as in a terminal: the link where the click put the cursor; a relative path
-                // under the task file's folder.
+                // ⌘ held over a link underlines it, the pointer still or not.
+                .on_modifiers_changed(crate::file_links::command_changed)
+                // ⌘-click, as in a terminal: the link where the click put the cursor, unless its
+                // press opened it; a relative path beside the file, then in the task's copies.
                 .on_mouse_up(
                     gpui::MouseButton::Left,
                     cx.listener(|view, event: &gpui::MouseUpEvent, _, cx| {
-                        let folders = view.link_folders.clone();
-                        crate::file_links::command_released(event, &view.editor, folders, cx);
+                        view.links.released(event, &view.editor, cx);
                     }),
                 )
                 .flex_1()

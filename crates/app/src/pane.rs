@@ -82,6 +82,31 @@ pub fn editor_style() -> gpui_base::input::InputEditorStyle {
         border: colour::HAIRLINE.into(),
         selection: crate::theme::terminal::SELECTION.into(),
         caret: colour::YOU.into(),
+        highlight_styles: std::sync::Arc::new(Styles),
         ..Default::default()
+    }
+}
+
+/// The one style an editor asks of its theme by name: a link, under ⌘, in blue (the editor
+/// underlines it). Code is not coloured: one family, two tones (§16).
+struct Styles;
+
+impl gpui_base::input::HighlightStyleResolver for Styles {
+    fn style(&self, name: &str) -> Option<gpui::HighlightStyle> {
+        (name == "link_text").then(|| gpui::HighlightStyle { color: Some(colour::YOU.into()), ..Default::default() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_editor_draws_a_link_under_command_in_blue() {
+        // The editor underlines what its go-to-definition finds in this style (file_links.rs):
+        // with none, nothing is underlined. Blue: something to act on (§16).
+        let link = editor_style().highlight_styles.style("link_text").expect("a link's style");
+        assert_eq!(link.color, Some(colour::YOU.into()));
+        assert_eq!(editor_style().highlight_styles.style("keyword"), None, "nothing else: one family, two tones");
     }
 }

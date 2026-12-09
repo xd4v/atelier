@@ -18,6 +18,9 @@ atelier-terminal.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui-base.workspace = true
+# The types the editor's go-to-definition speaks, which a file's links answer (file_links.rs):
+# gpui-base's own, at its version; no new code comes in.
+lsp-types = "=0.97.0"
 
 # The Dock icon at launch (`dock_icon.rs`), and the Trash (`trash.rs`). The same version GPUI's
 # macOS platform already builds, with its features but one: NSFileManager, for the Trash, one

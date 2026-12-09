@@ -140,6 +140,8 @@ impl gpui::Global for DraftsDir {}
 /// A file in a pane, read-only.
 pub struct ReaderView {
     path: PathBuf,
+    /// Its text's links: ⌘ held over one underlines it, a ⌘-click opens it.
+    links: crate::file_links::EditorLinks,
     /// The preview's link under the pointer, drawn without its underline.
     link_hovered: crate::preview::Hovered,
     title: SharedString,
@@ -219,7 +221,9 @@ impl ReaderView {
                 cx.notify();
             }
         });
+        let links = crate::file_links::EditorLinks::attach(&editor, Default::default(), cx.entity().downgrade(), cx);
         let mut reader = ReaderView {
+            links,
             link_hovered: None,
             path: PathBuf::new(),
             title: SharedString::default(),
@@ -511,6 +515,7 @@ impl ReaderView {
         cx: &mut Context<Self>,
     ) {
         if path != self.path {
+            self.links.set_folders(crate::file_links::Folders::of(&path));
             self.path = path;
             self.title = title.into();
             self.content = None;
@@ -840,7 +845,7 @@ impl Render for ReaderView {
                 let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
                 let hovering = cx.entity().downgrade();
                 let owner = preview::Owner {
-                    folders: crate::file_links::Folders::of(&self.path),
+                    folders: self.links.folders(),
                     hovered: self.link_hovered.clone(),
                     hover: Rc::new(move |now, cx| {
                         let _ = hovering.update(cx, |reader, cx| {
@@ -863,13 +868,14 @@ impl Render for ReaderView {
             }
             (None, None) => div()
                 .debug_selector(|| "file-reader-text".into())
+                // ⌘ held over a link underlines it, the pointer still or not.
+                .on_modifiers_changed(crate::file_links::command_changed)
                 // ⌘-click, as in a terminal: the link where the click put the cursor (a click,
-                // not a drag selecting text).
+                // not a drag selecting text), unless its press opened it.
                 .on_mouse_up(
                     gpui::MouseButton::Left,
                     cx.listener(|reader, event: &gpui::MouseUpEvent, _, cx| {
-                        let folders = crate::file_links::Folders::of(&reader.path);
-                        crate::file_links::command_released(event, &reader.editor, folders, cx);
+                        reader.links.released(event, &reader.editor, cx);
                     }),
                 )
                 .flex_1()
@@ -1325,6 +1331,74 @@ mod tests {
         });
         assert!(opened, "the file it points at, asked for beside");
         assert!(heard.borrow().clone().unwrap().ends_with("docs/plan.md"));
+    }
+
+    #[test]
+    fn command_pressed_with_the_pointer_still_over_a_path_finds_it() {
+        // David, 9 December 2026: hovering, then pressing ⌘, underlines what a click opens; the
+        // editor itself looks only as the pointer moves.
+        use gpui::{Modifiers, point};
+        let mut cx = crate::test_support::real_text();
+        let dir = TempDir::new();
+        dir.write("docs/plan.md", "# Plan\n");
+        dir.write("notes.txt", "see docs/plan.md here\n");
+        let (reader, cx) = opened(&dir, "notes.txt", &mut cx);
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let editor = reader.read_with(cx, |reader, _| reader.editor().clone());
+        let on_plan = editor.update(cx, |editor, _| editor.range_to_bounds(&(9..10))).map(|b| b.center()).unwrap();
+        let pointed = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.links.pointed());
+        cx.simulate_mouse_move(on_plan, None, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(pointed(cx), None, "no ⌘, nothing looked for");
+        cx.simulate_modifiers_change(Modifiers::command());
+        let found = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+            pointed(cx).is_some()
+        });
+        assert!(found, "⌘ pressed, the pointer still: the path under it");
+        let _ = point(px(0.), px(0.));
+    }
+
+    #[gpui::test]
+    fn command_over_a_path_in_a_file_s_text_is_found_for_the_editor_to_underline(cx: &mut gpui::TestAppContext) {
+        // David, 9 December 2026: ⌘ held over what a click opens underlines it, with a pointing
+        // hand; the editor's own go-to-definition draws both, the link the definition it finds.
+        cx.executor().allow_parking();
+        let dir = TempDir::new();
+        dir.write("docs/plan.md", "# Plan\n");
+        dir.write("notes.txt", "see docs/plan.md here\n");
+        let (reader, cx) = opened(&dir, "notes.txt", cx);
+        let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+        let told = opened.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&reader, move |_, _: &crate::terminal_view::OpenFile, _| told.set(told.get() + 1)).detach()
+        });
+        let editor = reader.read_with(cx, |reader, _| reader.editor().clone());
+        let asked = cx.update(|window, cx| {
+            let editor = editor.read(cx);
+            let links = editor.lsp().definition_provider.clone().expect("a file's links, for its editor");
+            links.definitions(&editor.text().clone(), 6, window, cx)
+        });
+        let found = cx.foreground_executor().block_test(asked).expect("asked");
+        let origin = found.first().and_then(|link| link.origin_selection_range).expect("the path under the pointer");
+        assert_eq!((origin.start.line, origin.start.character, origin.end.character), (0, 4, 16), "`docs/plan.md`");
+        // Its ⌘-click: the file asked for beside, once.
+        let shown = cx.update(|window, cx| {
+            let show = editor.read(cx).lsp().show_document.clone().expect("opened by Atelier");
+            let params = lsp_types::ShowDocumentParams {
+                uri: found[0].target_uri.clone(),
+                external: Some(false),
+                take_focus: Some(true),
+                selection: Some(found[0].target_selection_range),
+            };
+            show(&params, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(shown, "nothing else done with it");
+        assert_eq!(opened.get(), 1);
     }
 
     #[gpui::test]
