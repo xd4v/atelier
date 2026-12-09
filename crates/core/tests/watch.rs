@@ -155,3 +155,25 @@ fn a_new_folder_hears_its_first_change_while_others_are_busy() {
     writer.join().unwrap();
     assert!(missed.is_empty(), "new folders that missed their first change: {missed:?}");
 }
+
+#[test]
+fn a_folder_hears_only_what_changes_once_it_is_watched() {
+    // Found in the quality check, 9 December 2026: a new stream replays from where the last one
+    // had delivered, and the new folder heard its own past as changes (a file just opened, read
+    // again; a vault just opened, read again).
+    let other = TempDir::new();
+    let (other_tx, other_rx) = mpsc::channel();
+    let _other = Watcher::new(&other.0, move |events| drop(other_tx.send(events))).unwrap();
+    fs::write(other.0.join("x.md"), "x").unwrap();
+    let heard = until(&other_rx, |seen| seen.iter().any(|event| event.path.ends_with("x.md")));
+    assert!(!heard.is_empty(), "the stream runs");
+    let dir = TempDir::new();
+    fs::write(dir.0.join("before.md"), "before").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let (tx, rx) = mpsc::channel();
+    let _watcher = Watcher::new(&dir.0, move |events| drop(tx.send(events))).unwrap();
+    fs::write(dir.0.join("after.md"), "after").unwrap();
+    let seen = until(&rx, |seen| seen.iter().any(|event| event.path.ends_with("after.md")));
+    assert!(seen.iter().any(|event| event.path.ends_with("after.md")), "{seen:?}");
+    assert!(!seen.iter().any(|event| event.path.ends_with("before.md")), "not its past: {seen:?}");
+}

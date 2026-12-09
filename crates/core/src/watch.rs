@@ -79,7 +79,8 @@ impl Watcher {
             let mut hub = hub();
             let id = hub.next;
             hub.next += 1;
-            hub.watchers.insert(id, Watching { root: root.clone(), callback: Box::new(on_events), told: None });
+            // Told up to now: its folder's past, replayed for the others, is not news to it.
+            hub.watchers.insert(id, Watching { root: root.clone(), callback: Box::new(on_events), told: Some(now) });
             let mut roots: Vec<PathBuf> = hub.watchers.values().map(|watching| watching.root.clone()).collect();
             roots.sort();
             roots.dedup();
