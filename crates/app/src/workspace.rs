@@ -56,6 +56,7 @@ actions!(
         SwitchVault8,
         SwitchVault9,
         GoBack,
+        GoUp,
         GoForward,
         NewTask,
         NewBoard,
@@ -1386,6 +1387,19 @@ impl Workspace {
         self.save_location(cx);
     }
 
+    /// ⌘↑: up a level, to the board of where the window is (a task's space, a board's file,
+    /// repos.yml); on a board, where it is.
+    fn go_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let board = match self.current() {
+            Location::Space(task) => self.model.read(cx).vault().board_of(task).map(String::from),
+            Location::BoardFile(board) | Location::ReposFile(board) | Location::Done(board) => Some(board.clone()),
+            Location::Board(_) => None,
+        };
+        if let Some(board) = board {
+            self.go(Location::Board(board), window, cx);
+        }
+    }
+
     /// ⌘[ and ⌘]: back or forward to the nearest place still there.
     fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.sheet.is_some() {
@@ -2295,6 +2309,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &EditReposFile, window, cx| w.edit_repos_file(window, cx)))
             .on_action(cx.listener(|w, _: &EditBoardYml, window, cx| w.edit_board_file(window, cx)))
             .on_action(cx.listener(|w, _: &GoBack, window, cx| w.step(false, window, cx)))
+            .on_action(cx.listener(|w, _: &GoUp, window, cx| w.go_up(window, cx)))
             .on_action(cx.listener(|w, _: &GoForward, window, cx| w.step(true, window, cx)))
             .on_action(cx.listener(|w, _: &NewTask, window, cx| w.new_task(None, window, cx)))
             .on_action(cx.listener(|w, _: &NewBoard, window, cx| w.new_board(window, cx)))
@@ -4261,6 +4276,32 @@ mod tests {
         cx.simulate_keystrokes("cmd-w");
         settle(cx);
         assert_eq!(here(&workspace, cx), Location::Board("b".into()), "⌘W: back to the board");
+    }
+
+    #[gpui::test]
+    fn command_up_goes_up_a_level_to_the_board(cx: &mut TestAppContext) {
+        // David, 9 December 2026: from a task to its board, whatever came before.
+        let vault = TempDir::vault(FILES);
+        vault.write("boards/b/board.yml", "columns: [todo, doing, done]\n");
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Board("other".into())));
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("drag-cards"), window, cx));
+        until_started(&workspace, cx, "drag-cards");
+        cx.simulate_keystrokes("cmd-up");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()), "its board, not the one before it");
+        // From a board's file, its board (in its text ⌘↑ is the text's top, as in any Mac editor:
+        // the command, from ⇧⌘P); on a board, the column's top as before (nothing moves).
+        workspace.update_in(cx, |w, window, cx| w.go(Location::BoardFile("b".into()), window, cx));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-shift-p");
+        settle(cx);
+        cx.simulate_input("up to the board");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()));
+        cx.simulate_keystrokes("cmd-up");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()));
     }
 
     #[gpui::test]

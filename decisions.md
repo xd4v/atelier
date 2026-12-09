@@ -257,6 +257,7 @@ Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
   | Commands | ⇧⌘P |
   | Search the vault | ⇧⌘F |
   | Back / forward | ⌘[ / ⌘] (and a mouse's back and forward buttons, anywhere in the window; not ⌘← / ⌘→, which move to the start and end of a line in text and in the terminal) |
+  | Up to the board (David, 9 December 2026: from a task to its board, whatever came before; from a board's file or repos.yml too, by ⇧⌘P where the keyboard is in its text, whose ⌘↑ is the text's top; on a board and its done timeline ⌘↑ stays the column's top) | ⌘↑ |
   | Next task waiting on you | ⇧⌘U |
   | Board 1 to 9 (current vault) | ⌘1 to ⌘9 |
   | Board above / below, on a board (in a space these keys focus panes; none past the first or last) | ⌥⌘↑ / ⌥⌘↓ |

@@ -14,6 +14,7 @@ pub enum Command {
     FullScreen,
     ToggleSidebar,
     GoBack,
+    GoUp,
     GoForward,
     MoveTaskLeft,
     MoveTaskRight,
@@ -203,6 +204,9 @@ pub const DEFAULTS: &[Binding] = &[
     bind(Command::ToggleSidebar, "cmd-b", Scope::App),
     bind(Command::GoBack, "cmd-[", Scope::App),
     bind(Command::GoForward, "cmd-]", Scope::App),
+    // Up a level, as Finder's enclosing folder: from a task, or a board's file, its board. On a
+    // board (and its done timeline), ⌘↑ is the column's top (its scope's, nearer).
+    bind(Command::GoUp, "cmd-up", Scope::App),
     // On a board only: in a terminal ⌥← and ⌥→ move by word.
     bind(Command::MoveTaskLeft, "alt-left", Scope::Board),
     bind(Command::MoveTaskRight, "alt-right", Scope::Board),
@@ -404,6 +408,7 @@ pub const ROWS: &[Row] = {
         row(Navigate, "Commands", &[ShowCommands]),
         row(Navigate, "Search the vault", &[SearchVault]),
         row(Navigate, "Back", &[GoBack]),
+        row(Navigate, "Up to the board", &[GoUp]),
         row(Navigate, "Forward", &[GoForward]),
         row(Navigate, "Next task waiting on you", &[NextWaiting]),
         row(Navigate, "Board above", &[PreviousBoard]),
@@ -599,6 +604,7 @@ impl Command {
             FullScreen => "Toggle full screen",
             ToggleSidebar => "Toggle sidebar",
             GoBack => "Go back",
+            GoUp => "Up to the board",
             GoForward => "Go forward",
             MoveTaskLeft => "Move task left",
             MoveTaskRight => "Move task right",
@@ -895,6 +901,7 @@ mod tests {
             (Quit, "cmd-q", Scope::App),
             (ToggleSidebar, "cmd-b", Scope::App),
             (GoBack, "cmd-[", Scope::App),
+            (GoUp, "cmd-up", Scope::App),
             (GoForward, "cmd-]", Scope::App),
             (MoveTaskLeft, "alt-left", Scope::Board),
             (MoveTaskRight, "alt-right", Scope::Board),
