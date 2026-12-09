@@ -52,6 +52,9 @@ pub mod colour {
     pub const BORDER: Rgba = hex(0x2A2B32);
     /// A control under the pointer.
     pub const HOVER: Rgba = hex(0x1A1B21);
+    /// Inline code's wash in a markdown preview: the text is one family, so code stands out by
+    /// what is behind it (David, 9 December 2026), as calm as a hairline.
+    pub const CODE: Rgba = HAIRLINE;
     /// The current row (the open board in the sidebar).
     pub const SELECTED: Rgba = hex(0x16171C);
     /// A sheet over the board (`atelier-new-task`): a step above the ground. In that mockup, not

@@ -224,7 +224,7 @@ impl Found {
 }
 
 impl Runs {
-    /// A run of `spans`, selectable: code in the text's own tone (`.md code`), strong text heavier.
+    /// A run of `spans`, selectable, each standing out as `span_look` says.
     fn styled(&mut self, spans: &[Span]) -> AnyElement {
         let mut joined = String::new();
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
@@ -234,12 +234,9 @@ impl Runs {
             if let Some(address) = &span.link {
                 self.links.push((at..joined.len(), address.clone()));
             }
-            let style = match span.style {
-                Style::Plain => continue,
-                Style::Code => HighlightStyle { color: Some(colour::TEXT.into()), ..HighlightStyle::default() },
-                Style::Strong => HighlightStyle { font_weight: Some(text::SEMIBOLD), ..HighlightStyle::default() },
-            };
-            highlights.push((at..joined.len(), style));
+            if let Some(look) = span_look(span.style) {
+                highlights.push((at..joined.len(), look));
+            }
         }
         self.run(joined, &highlights)
     }
@@ -397,6 +394,22 @@ pub fn count(blocks: &[Block], phrase: &str) -> usize {
 
 /// A run's own styles (code, strong) with find's washes over them, as the ranges a styled text
 /// takes: in order, none overlapping, a wash keeping the style it falls on.
+/// How a span stands out from the text around it, if it does: code on a wash, strong text heavier
+/// and bright (in a quiet line too: tone first, §16), emphasis in italic.
+fn span_look(style: Style) -> Option<HighlightStyle> {
+    let look = match style {
+        Style::Plain => return None,
+        Style::Code => HighlightStyle { background_color: Some(colour::CODE.into()), ..HighlightStyle::default() },
+        Style::Strong => HighlightStyle {
+            font_weight: Some(text::SEMIBOLD),
+            color: Some(colour::TEXT.into()),
+            ..HighlightStyle::default()
+        },
+        Style::Emphasis => HighlightStyle { font_style: Some(gpui::FontStyle::Italic), ..HighlightStyle::default() },
+    };
+    Some(look)
+}
+
 fn washed(
     styles: &[(Range<usize>, HighlightStyle)],
     washes: &[(Range<usize>, gpui::Hsla)],
@@ -596,6 +609,21 @@ fn item(item: &Item, runs: &mut Runs) -> AnyElement {
 mod tests {
     use super::*;
     use atelier_core::markdown::Item;
+
+    #[test]
+    fn code_bold_and_italic_each_stand_out() {
+        // David, 9 December 2026: none of them showed. Code was the text's own colour, in its font.
+        assert_eq!(span_look(Style::Plain), None);
+        let code = span_look(Style::Code).unwrap();
+        assert_eq!(code.background_color, Some(colour::CODE.into()), "a wash, the text's own font");
+        let strong = span_look(Style::Strong).unwrap();
+        assert_eq!(
+            (strong.font_weight, strong.color),
+            (Some(text::SEMIBOLD), Some(colour::TEXT.into())),
+            "heavier and bright, a quiet line's too"
+        );
+        assert_eq!(span_look(Style::Emphasis).unwrap().font_style, Some(gpui::FontStyle::Italic));
+    }
 
     fn plain(text: &str) -> Vec<Span> {
         vec![Span { text: text.into(), style: Style::Plain, link: None }]

@@ -21,6 +21,8 @@ pub enum Style {
     Code,
     /// `**strong**`: the second weight.
     Strong,
+    /// `*emphasis*` or `_emphasis_`: italic.
+    Emphasis,
 }
 
 /// One item of a list: its marker as written (`1.`) or a bullet, how deep, its text.
@@ -294,8 +296,8 @@ impl Marks {
     }
 }
 
-/// A line's text as spans: `code`, **strong**, the rest plain; emphasis markers, a link's address
-/// and comments left out. A marker never closed is text.
+/// A line's text as spans: `code`, **strong**, *emphasis*, the rest plain; markers, a link's
+/// address and comments left out. A marker never closed is text.
 fn spans(text: &str) -> Vec<Span> {
     let chars: Vec<char> = text.chars().collect();
     let marks = Marks::new(&chars);
@@ -347,8 +349,7 @@ fn spans(text: &str) -> Vec<Span> {
             at = end + 1;
             continue;
         }
-        // Emphasis reads plain (two weights, no italic, §16): its markers go. An underscore inside
-        // a word (`a_b_c`) is the word's.
+        // Emphasis, in italic. An underscore inside a word (`a_b_c`) is the word's.
         let opens = |mark: char| chars.get(at + 1).is_some_and(|next| !next.is_whitespace() && *next != mark);
         let emphasis = match rest[0] {
             '*' if opens('*') => marks.next(&['*'], at + 1),
@@ -358,7 +359,8 @@ fn spans(text: &str) -> Vec<Span> {
             _ => None,
         };
         if let Some(end) = emphasis {
-            plain.extend(&chars[at + 1..end]);
+            let emphasis: String = chars[at + 1..end].iter().collect();
+            push(&mut spans, &mut plain, Some(Span { text: emphasis, style: Style::Emphasis, link: None }));
             at = end + 1;
             continue;
         }
@@ -459,11 +461,13 @@ mod tests {
                     Span { text: ".atelier/x.json".into(), style: Style::Code, link: None },
                     plain(" on "),
                     Span { text: "every".into(), style: Style::Strong, link: None },
-                    plain(" change, a_b_c kept."),
+                    plain(" change, a_b_c "),
+                    Span { text: "kept".into(), style: Style::Emphasis, link: None },
+                    plain("."),
                 ],
                 quiet: false,
             }],
-            "emphasis reads plain: two weights, no italic (§16)"
+            "emphasis in italic (David, 9 December 2026); an underscore inside a word is the word's"
         );
         assert_eq!(preview("---\n---\na `b\n"), [paragraph("a `b")], "a tick never closed is text");
         let link =
