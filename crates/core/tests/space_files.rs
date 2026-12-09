@@ -114,3 +114,28 @@ fn a_task_landing_in_a_column_with_a_layout_arranges_its_space_when_it_next_open
     let saved = space_file::load(&vault.0, &task()).unwrap().unwrap();
     assert_eq!((saved.layout, saved.arrange), (sample().layout, Some(Preset::AgentTask)));
 }
+
+#[test]
+fn a_space_saved_follows_its_task_s_folder_to_another_board() {
+    let vault = TempDir::new();
+    let mut space = sample();
+    let (reader, other) = (space.layout.split(Axis::Column), space.layout.split(Axis::Column));
+    let shell = PaneId(1);
+    space.panes.get_mut(&shell).unwrap().cwd = Some("/work/core/fix-auth/api/src".into());
+    let file = SavedPane { file: Some("/work/core/fix-auth/api/README.md".into()), ..SavedPane::default() };
+    space.panes.insert(reader, file);
+    space.panes.insert(other, SavedPane { cwd: Some("/work/core/fix-auth-2".into()), ..SavedPane::default() });
+    space_file::save(&vault.0, &task(), &space).unwrap();
+
+    let (from, to) = (Path::new("/work/core/fix-auth"), Path::new("/work/web/fix-auth"));
+    space_file::folder_moved(&vault.0, &task(), from, to).unwrap();
+    let moved = space_file::load(&vault.0, &task()).unwrap().unwrap();
+    assert_eq!(moved.panes[&shell].cwd.as_deref(), Some(Path::new("/work/web/fix-auth/api/src")));
+    assert_eq!(moved.panes[&reader].file.as_deref(), Some(Path::new("/work/web/fix-auth/api/README.md")));
+    assert_eq!(moved.panes[&other].cwd.as_deref(), Some(Path::new("/work/core/fix-auth-2")), "not in it");
+    assert_eq!(moved.layout, space.layout, "the rest as it was");
+    // Never opened: nothing saved, nothing written.
+    let other = TaskId::parse("other").unwrap();
+    space_file::folder_moved(&vault.0, &other, from, to).unwrap();
+    assert!(space_file::load(&vault.0, &other).unwrap().is_none());
+}
