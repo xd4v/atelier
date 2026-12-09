@@ -11,6 +11,7 @@ use atelier_core::checks::Checks;
 use atelier_core::task::{Task as TaskFile, TaskId};
 use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for, task_path};
 use atelier_core::watch::{Event, Watcher};
+use atelier_core::you::{Assigned, UNKNOWN};
 use atelier_terminal::wakeup::Wakeup;
 use gpui::{AppContext, Context, Entity, EventEmitter, SharedString, Task};
 
@@ -41,6 +42,10 @@ pub struct VaultModel {
     /// apart, so reading the vault again never hides it.
     move_trouble: Option<SharedString>,
     problems: Option<SharedString>,
+    /// Why a task just started here has no assignee (you are not known), and whether that was said
+    /// this launch: it is said once.
+    unassigned: Option<SharedString>,
+    said_unassigned: bool,
     /// Moves being written, by file: the status each should end at.
     moves: HashMap<PathBuf, String>,
     /// Files changed by someone else while a move was being written: read again after it.
@@ -50,6 +55,9 @@ pub struct VaultModel {
     reloaded: u64,
     /// Tasks said gone (`TaskRemoved`), each once; one written again is no longer.
     said_gone: HashSet<TaskId>,
+    /// Who you are, for the tasks you start here and the ones a pull assigns you: found once a
+    /// launch, off the UI thread.
+    you: Arc<atelier_core::you::Finder>,
     /// The agents in this vault's panes (decisions.md §7): a vault's own, as its tasks are, so an
     /// agent is found by vault, then task, then pane (§4 Several vaults).
     agents: Entity<AgentsModel>,
@@ -136,12 +144,16 @@ impl VaultModel {
             })
         });
         let problems = problems_note(&vault.problems()).map(SharedString::from);
+        let you = Arc::new(atelier_core::you::Finder::here(&root, false));
         VaultModel {
+            you,
             root,
             vault,
             trouble,
             move_trouble: None,
             problems,
+            unassigned: None,
+            said_unassigned: false,
             moves: HashMap::new(),
             read_after_move: HashSet::new(),
             applied: HashMap::new(),
@@ -402,17 +414,24 @@ impl VaultModel {
     /// Writes `status` into the task's file off the UI thread, then writes again if a later move
     /// is waiting; once none is, the file as it now is reaches the screen.
     fn write_status(&mut self, id: TaskId, path: PathBuf, status: String, cx: &mut Context<Self>) {
-        let root = self.root.clone();
+        let (root, you) = (self.root.clone(), self.you.clone());
         let write = cx.background_executor().spawn({
-            let (path, status) = (path.clone(), status.clone());
+            let (id, path, status) = (id.clone(), path.clone(), status.clone());
             async move {
-                let written = TaskFile::edit_file(&root.join(&path), |task| task.set_status(&status));
+                // `boards/<board>/<id>.md`: started with no assignee, yours in the same write.
+                let board = path.parent().and_then(Path::file_name).map(|board| board.to_string_lossy().into_owned());
+                let me = |task: &TaskFile| you.of(board.as_deref().unwrap_or_default(), &id, task);
+                let written = atelier_core::you::edit_file(&root.join(&path), |task| task.set_status(&status), &me);
+                let (failed, unknown) = match written {
+                    Ok((_, assigned)) => (None, assigned == Assigned::Unknown),
+                    Err(e) => (Some(e.to_string()), false),
+                };
                 // Whatever happened, the file as it now is: the move, or what was there before it.
-                (written.err().map(|e| e.to_string()), read_file(&root, path))
+                (failed, unknown, read_file(&root, path))
             }
         });
         cx.spawn(async move |this, cx| {
-            let (failed, (change, unreadable)) = write.await;
+            let (failed, unknown, (change, unreadable)) = write.await;
             let _ = this.update(cx, |model, cx| {
                 let wanted = model.moves.get(&path).cloned();
                 match (failed, wanted) {
@@ -432,6 +451,9 @@ impl VaultModel {
                             model.read_again(path.clone(), cx);
                         }
                         model.move_trouble = failed.map(|why| format!("could not move {id}: {why}").into());
+                        // Said until the next move is written, once a launch.
+                        model.unassigned = (unknown && !model.said_unassigned).then(|| UNKNOWN.into());
+                        model.said_unassigned |= unknown;
                         cx.notify();
                     }
                 }
@@ -470,6 +492,22 @@ impl VaultModel {
             });
         })
         .detach();
+    }
+
+    /// Who you are, found otherwise: a stand-in in tests.
+    #[cfg(test)]
+    pub fn set_you(&mut self, you: atelier_core::you::Finder) {
+        self.you = Arc::new(you);
+    }
+
+    /// Who you are, for this vault.
+    pub fn you(&self) -> &Arc<atelier_core::you::Finder> {
+        &self.you
+    }
+
+    /// Why a task started here has no assignee, said once a launch, for the status bar.
+    pub fn unassigned(&self) -> Option<SharedString> {
+        self.unassigned.clone()
     }
 
     /// What went wrong following the vault, for the status bar.
@@ -792,6 +830,45 @@ pub mod tests {
         assert_eq!(changed, [("status: todo # where it is", "status: review # where it is")]);
         assert_eq!(after.lines().count(), before.len());
         assert_eq!(model.read_with(cx, |model, _| model.trouble()), None);
+    }
+
+    #[gpui::test]
+    fn a_task_started_here_with_no_assignee_becomes_yours_and_you_unknown_is_said_once(cx: &mut TestAppContext) {
+        use atelier_core::you::{Finder, UNKNOWN};
+        let task = "---\nstatus: todo\n---\n\n# One\n";
+        let vault = TempDir::vault(&[("boards/b/one.md", task), ("boards/b/two.md", task)]);
+        // Its git name is no username, whatever this Mac's is.
+        for args in [&["init", "-q"][..], &["config", "user.name", "David Baussart"]] {
+            assert!(std::process::Command::new("git").arg("-C").arg(&vault.0).args(args).status().unwrap().success());
+        }
+        let model = model(cx, &vault);
+        let finder = |settings: Option<std::path::PathBuf>| {
+            let machine = atelier_core::machine::Machine::here(&vault.0);
+            Finder::new(&vault.0, machine, settings, Box::new(|_: &[String]| None), false)
+        };
+        model.update(cx, |model, _| model.set_you(finder(None)));
+        let file = |id: &str| std::fs::read_to_string(vault.0.join(format!("boards/b/{id}.md"))).unwrap();
+        let unassigned = |cx: &mut TestAppContext| model.read_with(cx, |model, _| model.unassigned());
+        model.update(cx, |model, cx| model.move_task(&TaskId::parse("one").unwrap(), "ongoing", cx));
+        assert!(settle_until(cx, |cx| unassigned(cx).is_some()), "said");
+        assert_eq!(file("one"), task.replace("todo", "ongoing"), "moved all the same");
+        assert_eq!(unassigned(cx).as_deref(), Some(UNKNOWN));
+        model.update(cx, |model, cx| model.move_task(&TaskId::parse("two").unwrap(), "ongoing", cx));
+        assert!(settle_until(cx, |_| file("two").contains("ongoing")));
+        cx.run_until_parked();
+        assert_eq!(unassigned(cx), None, "said once");
+        let settings = vault.0.join("support/settings.json");
+        vault.write("support/settings.json", r#"{"schema":2,"username":"xd4v"}"#);
+        model.update(cx, |model, _| model.set_you(finder(Some(settings))));
+        model.update(cx, |model, cx| model.move_task(&TaskId::parse("one").unwrap(), "todo", cx));
+        assert!(settle_until(cx, |_| file("one").contains("todo")));
+        model.update(cx, |model, cx| model.move_task(&TaskId::parse("one").unwrap(), "ongoing", cx));
+        assert!(settle_until(cx, |_| file("one").contains("ongoing")));
+        assert_eq!(file("one"), "---\nstatus: ongoing\nassignee: xd4v\n---\n\n# One\n");
+        let assignee = model.read_with(cx, |model, _| {
+            model.vault().find(&TaskId::parse("one").unwrap()).ok().and_then(|(_, task)| task.assignee.clone())
+        });
+        assert_eq!(assignee.as_deref(), Some("xd4v"), "on its card");
     }
 
     #[gpui::test(iterations = 30)]

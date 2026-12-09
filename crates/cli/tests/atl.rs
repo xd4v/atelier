@@ -159,6 +159,38 @@ fn a_board_and_a_task_from_start_to_finish() {
 }
 
 #[test]
+fn a_task_started_is_yours_and_with_you_unknown_it_moves_and_says_why_it_has_no_assignee() {
+    let vault = Vault::new();
+    vault.ok(&["board", "new", "core"]);
+    vault.ok(&["task", "new", "Fix auth", "--board", "core"]);
+    let home = vault.0.join("home");
+    // Never this Mac's settings, nor its git name.
+    let atl = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+            .args(args)
+            .env("ATELIER_VAULT", &vault.0)
+            .env("HOME", &home)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "atl {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let out = atl(&["task", "move", "fix-auth", "ongoing"]);
+    assert!(out.starts_with("moved fix-auth (core, ongoing)\nno assignee set: "), "{out}");
+    assert!(out.contains("\"username\""), "where to say who you are: {out}");
+    let file = vault.0.join("boards/core/fix-auth.md");
+    assert!(!fs::read_to_string(&file).unwrap().contains("assignee"));
+    let settings = home.join("Library/Application Support/Atelier/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, r#"{"schema":2,"username":"xd4v"}"#).unwrap();
+    atl(&["task", "move", "fix-auth", "todo"]);
+    assert_eq!(atl(&["task", "move", "fix-auth", "ongoing"]), "moved fix-auth (core, ongoing)\n");
+    assert!(fs::read_to_string(&file).unwrap().contains("\nassignee: xd4v\n"));
+}
+
+#[test]
 fn failures_say_why_with_the_right_exit_code() {
     let vault = Vault::new();
     let (code, _, err) = vault.atl(&["task", "list"]);

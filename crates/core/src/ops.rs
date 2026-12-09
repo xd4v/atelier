@@ -10,6 +10,7 @@ use crate::fs::write_new;
 use crate::space::Preset;
 use crate::task::{EditError, FileError, InvalidId, Task, TaskId, Value, is_slug};
 use crate::vault::{Board, Change, Vault};
+use crate::you::{Assigned, Finder};
 
 #[derive(Debug)]
 pub enum OpError {
@@ -385,13 +386,26 @@ pub fn write_task(ready: &Ready) -> Result<(), OpError> {
     })
 }
 
-/// Moves a task to another column of its board.
-pub fn move_task(root: &Path, vault: &Vault, reference: &str, status: &str) -> Result<Task, OpError> {
-    edit_task(root, vault, reference, &[Edit::Field("status".into(), Value::Text(status.into()))])
+/// Moves a task to another column of its board: started with no assignee, yours (`you`).
+pub fn move_task(
+    root: &Path,
+    vault: &Vault,
+    reference: &str,
+    status: &str,
+    you: &Finder,
+) -> Result<(Task, Assigned), OpError> {
+    edit_task(root, vault, reference, &[Edit::Field("status".into(), Value::Text(status.into()))], you)
 }
 
-/// Applies `edits` to a task in one write: all of them, or none if one is refused.
-pub fn edit_task(root: &Path, vault: &Vault, reference: &str, edits: &[Edit]) -> Result<Task, OpError> {
+/// Applies `edits` to a task in one write: all of them, or none if one is refused. One that starts
+/// it, with no assignee, makes it yours in the same write (`you::edit_file`).
+pub fn edit_task(
+    root: &Path,
+    vault: &Vault,
+    reference: &str,
+    edits: &[Edit],
+    you: &Finder,
+) -> Result<(Task, Assigned), OpError> {
     let (board, summary) = vault.resolve(reference).map_err(|e| OpError::Invalid(format!("`{reference}`: {e}")))?;
     for edit in edits {
         if let Edit::Field(key, value) = edit
@@ -404,15 +418,21 @@ pub fn edit_task(root: &Path, vault: &Vault, reference: &str, edits: &[Edit]) ->
         }
     }
     let path = task_path(root, board.name(), &summary.id);
-    Task::edit_file(&path, |task| {
-        for edit in edits {
-            match edit {
-                Edit::Title(title) => task.set_title(title)?,
-                Edit::Field(key, value) => task.set_field(key, value.clone())?,
+    // Started by this edit with no assignee: yours, in the same write.
+    let me = |task: &Task| you.of(board.name(), &summary.id, task);
+    crate::you::edit_file(
+        &path,
+        |task| {
+            for edit in edits {
+                match edit {
+                    Edit::Title(title) => task.set_title(title)?,
+                    Edit::Field(key, value) => task.set_field(key, value.clone())?,
+                }
             }
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+        &me,
+    )
     .map_err(OpError::File)
 }
 

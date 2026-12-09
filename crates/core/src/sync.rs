@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::git;
 use crate::task::Task;
+use crate::you::Finder;
 
 /// How often the vault syncs on its own: a remote cannot be watched.
 pub const SYNC_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -159,11 +160,15 @@ pub fn is_offline(said: &str) -> bool {
     OUT_OF_REACH.iter().any(|words| said.contains(words))
 }
 
-/// Whether `assignee` is you: your git name, or your email's name before the `@`, without case.
-pub fn is_me(assignee: &str, name: Option<&str>, email: Option<&str>) -> bool {
+/// Whether `assignee` is you: who Atelier knows you as (`you`, a username: its `@` dropped), your
+/// git name, or your email's name before the `@`, without case.
+pub fn is_me(assignee: &str, you: Option<&str>, name: Option<&str>, email: Option<&str>) -> bool {
     let assignee = assignee.trim();
+    let username = assignee.strip_prefix('@').unwrap_or(assignee);
     let local = email.and_then(|email| email.split('@').next());
-    !assignee.is_empty() && [name, local].into_iter().flatten().any(|you| you.trim().eq_ignore_ascii_case(assignee))
+    let you = you.is_some_and(|you| you.trim().trim_start_matches('@').eq_ignore_ascii_case(username));
+    let named = [name, local].into_iter().flatten().any(|named| named.trim().eq_ignore_ascii_case(assignee));
+    !assignee.is_empty() && (you || named)
 }
 
 /// Whether a pull assigned a task to you: its assignee is you after, and was not before.
@@ -175,7 +180,7 @@ pub fn newly_assigned(before: Option<&str>, after: Option<&str>, me: &dyn Fn(&st
 
 /// Syncs the vault with its remote: fetches, merges what came, pushes what waits; `phase` hears
 /// what it is doing. Git off the UI thread, never prompting.
-pub fn run(vault: &Path, phase: &dyn Fn(Phase)) -> Outcome {
+pub fn run(vault: &Path, you: &Finder, phase: &dyn Fn(Phase)) -> Outcome {
     let git = |args: &[&str]| git::run(vault, args);
     let Some(remote) = remote_of(vault) else { return Outcome::NoRemote };
     let Ok(branch) = git(&["symbolic-ref", "--quiet", "--short", "HEAD"]) else {
@@ -209,7 +214,7 @@ pub fn run(vault: &Path, phase: &dyn Fn(Phase)) -> Outcome {
                 Err(outcome) => return outcome,
             }
             pulled += behind;
-            assigned.extend(assigned_by(vault, &before));
+            assigned.extend(assigned_by(vault, &before, you));
         }
         let ahead = if known { count(&[&format!("{upstream}..HEAD")]) } else { waiting() };
         if ahead == 0 {
@@ -318,12 +323,12 @@ fn clashes_in(status: &str) -> Vec<(String, ClashKind)> {
         .collect()
 }
 
-/// The tasks a pull from `before` to now assigned to you, by id.
-fn assigned_by(vault: &Path, before: &str) -> Vec<String> {
+/// The tasks a pull from `before` to now assigned to you, by id: you as Atelier knows you for
+/// each (`you`), or by your git name or email.
+fn assigned_by(vault: &Path, before: &str, you: &Finder) -> Vec<String> {
     let git = |args: &[&str]| git::run(vault, args);
     let name = git(&["config", "user.name"]).ok();
     let email = git(&["config", "user.email"]).ok();
-    let me = |assignee: &str| is_me(assignee, name.as_deref(), email.as_deref());
     let changed = git(&["diff", "--name-only", before, "HEAD", "--", "boards"]).unwrap_or_default();
     let tasks: Vec<&str> = changed.lines().filter(|path| path.ends_with(".md")).collect();
     let specs = |at: &str| tasks.iter().map(|path| format!("{at}:{path}")).collect::<Vec<_>>();
@@ -334,7 +339,20 @@ fn assigned_by(vault: &Path, before: &str) -> Vec<String> {
     tasks
         .iter()
         .zip(befores.iter().zip(&afters))
-        .filter(|(_, (before, after))| newly_assigned(before.as_deref(), after.as_deref(), &me))
+        .filter(|(path, (before, after))| {
+            // Who you are for this task, asked only once it has an assignee to be.
+            let known = std::cell::OnceCell::new();
+            let me = |assignee: &str| {
+                let you = known.get_or_init(|| {
+                    // `boards/<board>/<id>.md`, as git names it.
+                    let (board, file) = path.strip_prefix("boards/")?.split_once('/')?;
+                    let id = crate::task::TaskId::parse(file.strip_suffix(".md")?).ok()?;
+                    you.of(board, &id, &Task::from_raw(after.as_deref()?))
+                });
+                is_me(assignee, you.as_deref(), name.as_deref(), email.as_deref())
+            };
+            newly_assigned(before.as_deref(), after.as_deref(), &me)
+        })
         .filter_map(|(path, _)| Path::new(path).file_stem().map(|stem| stem.to_string_lossy().into_owned()))
         .collect()
 }
@@ -427,13 +445,15 @@ mod tests {
     }
 
     #[test]
-    fn you_are_your_git_name_or_your_email_s_name() {
+    fn you_are_who_atelier_knows_you_as_your_git_name_or_your_email_s_name() {
         let (name, email) = (Some("David Baussart"), Some("david@example.com"));
-        assert!(is_me("David Baussart", name, email));
-        assert!(is_me("david", name, email), "the email's name");
-        assert!(is_me("DAVID", name, email), "without case");
-        assert!(!is_me("dav", name, email));
-        assert!(!is_me("", None, None));
+        assert!(is_me("xd4v", Some("xd4v"), name, email), "the you a task you start is assigned to");
+        assert!(is_me("@XD4V", Some("xd4v"), None, None), "as a username: its @, without case");
+        assert!(is_me("David Baussart", None, name, email));
+        assert!(is_me("david", None, name, email), "the email's name");
+        assert!(is_me("DAVID", None, name, email), "without case");
+        assert!(!is_me("dav", Some("xd4v"), name, email));
+        assert!(!is_me("", None, None, None));
     }
 
     #[test]
