@@ -2203,6 +2203,7 @@ mod tests {
             pane: None,
             command: "sleep 30".into(),
             name: None,
+            now: false,
         });
         let Ok(Reply::Pane { pane }) = ran else { panic!("{ran:?}") };
         // Waited a second, and answered by the app at its deadline: the agent's turn comes back.

@@ -29,8 +29,9 @@ pub enum Request {
     /// Answered `Noted`.
     Status { task: TaskId, pane: PaneId, report: Report, detail: Detail },
     /// Runs `command` (MCP `run`): in `pane` if given, else in a new pane beside the agent's own
-    /// (`caller`), named `name` if given (as ⌘R names it). Answered `Pane`, at once.
-    Run { task: TaskId, caller: Option<PaneId>, pane: Option<PaneId>, command: String, name: Option<String> },
+    /// (`caller`), named `name` if given (as ⌘R names it); shown at once when `now` (something the
+    /// person types into), else once it has run `runs::SHOW_AFTER`. Answered `Pane`, at once.
+    Run { task: TaskId, caller: Option<PaneId>, pane: Option<PaneId>, command: String, name: Option<String>, now: bool },
     /// Waits for what runs in `pane` to end, at most `seconds` (MCP `wait_for_exit`). Answered
     /// `Said`: how it ended, or that it goes on.
     WaitForExit { task: TaskId, pane: PaneId, seconds: u64 },
@@ -157,12 +158,13 @@ impl Request {
                 let duration = detail.duration_ms.and_then(|ms| i64::try_from(ms).ok());
                 fields.extend(duration.map(|ms| ("duration_ms", Json::Int(ms))));
             }
-            Request::Run { task, caller, pane, command, name } => {
+            Request::Run { task, caller, pane, command, name, now } => {
                 fields.extend([("kind", Json::str("run")), ("task", Json::str(task.as_str()))]);
                 fields.extend(caller.map(|caller| ("caller", pane_json(caller))));
                 fields.extend(pane.map(|pane| ("pane", pane_json(pane))));
                 fields.push(("command", Json::str(command)));
                 fields.extend(name.as_deref().map(|name| ("name", Json::str(name))));
+                fields.extend(now.then_some(("now", Json::Bool(true))));
             }
             Request::WaitForExit { task, pane, seconds } => fields.extend([
                 ("kind", Json::str("wait_for_exit")),
@@ -237,6 +239,7 @@ impl Request {
                 pane: pane("pane").ok(),
                 command: text("command")?.to_string(),
                 name: json.get("name").and_then(Json::as_str).map(String::from),
+                now: json.get("now") == Some(&Json::Bool(true)),
             }),
             "wait_for_exit" => Ok(Request::WaitForExit {
                 task: task()?,
@@ -429,8 +432,16 @@ mod tests {
                 pane: None,
                 command: "cargo test\n# \"x\"".into(),
                 name: Some("Snyk token".into()),
+                now: true,
             },
-            Request::Run { task: task(), caller: None, pane: Some(PaneId(4)), command: "ls".into(), name: None },
+            Request::Run {
+                task: task(),
+                caller: None,
+                pane: Some(PaneId(4)),
+                command: "ls".into(),
+                name: None,
+                now: false,
+            },
             Request::WaitForExit { task: task(), pane: PaneId(3), seconds: 60 },
             Request::ReadPane { task: task(), caller: None, pane: Some(PaneId(3)), lines: 100 },
             Request::ReadPane { task: task(), caller: Some(PaneId(0)), pane: None, lines: 100 },

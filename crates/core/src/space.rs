@@ -396,6 +396,35 @@ impl Layout {
         true
     }
 
+    /// Where an agent's new pane goes (David, 9 December 2026), `tab` reserved: beside `caller`'s
+    /// pane when it is the only one shown (`room` for it), else a tab of the pane next to it, shown
+    /// unless you are typing there; alone with no room, a tab of its own pane, unshown. Focus stays.
+    pub fn place_for_agent(&mut self, caller: PaneId, tab: PaneId, room: bool) -> bool {
+        if self.root.contains(tab) {
+            return false;
+        }
+        let caller = if self.root.contains(caller) { caller } else { self.focused };
+        if self.shown().len() == 1 {
+            return match room {
+                true => self.place_beside(caller, tab, Axis::Row),
+                false => self.place_as_tab(caller, tab),
+            };
+        }
+        let shown = self.pane_of(caller).map(Tabs::shown).unwrap_or(caller);
+        let next = self
+            .beside(caller)
+            .or_else(|| [Direction::Down, Direction::Up].into_iter().find_map(|side| self.toward_from(shown, side)));
+        let Some(next) = next else { return self.place_as_tab(caller, tab) };
+        let focused = self.focused;
+        let Some(pane) = self.root.pane_mut(next) else { return false };
+        if pane.contains(focused) {
+            pane.tabs.push(tab);
+        } else {
+            pane.insert(pane.tabs.len(), tab);
+        }
+        true
+    }
+
     /// A new tab at the end of the focused pane's strip, focused.
     pub fn new_tab(&mut self) -> PaneId {
         let tab = self.reserve();
@@ -997,6 +1026,40 @@ mod tests {
         assert!(!layout.place_as_tab(PaneId(0), run), "already there");
         let another = layout.reserve();
         assert!(!layout.place_as_tab(PaneId(99), another), "beside a pane not here");
+    }
+
+    #[test]
+    fn an_agent_s_new_pane_goes_beside_it_alone_else_into_the_pane_next_to_it() {
+        // Alone, with room: a pane of its own beside the agent's.
+        let mut layout = Layout::default();
+        let run = layout.reserve();
+        assert!(layout.place_for_agent(PaneId(0), run, true));
+        assert_eq!(layout.shown(), [PaneId(0), run], "side by side");
+        // Two or more: a tab of the pane next to the agent's, shown there, focus where it was.
+        let next = layout.reserve();
+        assert!(layout.place_for_agent(PaneId(0), next, true));
+        let strip = layout.pane_of(next).unwrap();
+        assert_eq!((strip.tabs(), strip.shown()), (&[run, next][..], next), "in the next pane, shown");
+        assert_eq!(layout.focused(), PaneId(0));
+        // You are typing in that pane: it joins it, not shown, your keyboard where it was.
+        layout.focus(next);
+        let third = layout.reserve();
+        assert!(layout.place_for_agent(PaneId(0), third, true));
+        let strip = layout.pane_of(third).unwrap();
+        assert_eq!((strip.tabs().len(), strip.shown()), (3, next), "not shown over where you type");
+        // Alone with no room: a tab of the agent's own pane, the agent still shown.
+        let mut alone = Layout::default();
+        let tab = alone.reserve();
+        assert!(alone.place_for_agent(PaneId(0), tab, false));
+        let strip = alone.pane_of(tab).unwrap();
+        assert_eq!((strip.tabs(), strip.shown()), (&[PaneId(0), tab][..], PaneId(0)));
+        // A pane only below it is next to it too.
+        let mut stacked = Layout::default();
+        let below = stacked.split(Axis::Column);
+        stacked.focus(PaneId(0));
+        let run = stacked.reserve();
+        assert!(stacked.place_for_agent(PaneId(0), run, true));
+        assert_eq!(stacked.pane_of(run).unwrap().tabs(), [below, run]);
     }
 
     /// A space of tabs: `a` and `b` in the left pane, `c` alone on the right.

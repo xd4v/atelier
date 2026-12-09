@@ -1280,8 +1280,9 @@ impl Workspace {
             return answer(failed(format!("the space of `{task}` is not open in Atelier: call open_space first")));
         };
         space.update(cx, |space, cx| match request {
-            Request::Run { caller, pane, command, name, .. } => {
-                answer(space.run(caller, pane, command, name, window, cx))
+            Request::Run { caller, pane, command, name, now, .. } => {
+                let to_run = crate::space_view::ToRun { command, name, show_now: now };
+                answer(space.run(caller, pane, to_run, window, cx))
             }
             Request::WaitForExit { pane, seconds, .. } => space.wait_for_exit(pane, seconds, answer, cx),
             Request::ReadPane { caller, pane, lines, .. } => answer(space.read_pane(caller, pane, lines, cx)),
@@ -3422,6 +3423,7 @@ mod tests {
                 pane: None,
                 command: "true".into(),
                 name: None,
+                now: false,
             },
             cx,
         );
@@ -3436,6 +3438,7 @@ mod tests {
             pane: None,
             command: "true".into(),
             name: None,
+            now: false,
         };
         let open =
             Request::OpenPane { task: task("drag-cards"), caller: Some(PaneId(0)), down: false, cwd: None, name: None };

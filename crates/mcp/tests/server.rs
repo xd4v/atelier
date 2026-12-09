@@ -396,7 +396,7 @@ fn an_agent_runs_a_command_beside_its_pane_and_waits_for_it() {
         ],
     );
     let mut server = vault.server(Some("fix-auth")).with_app(path.clone(), Some(PaneId(0)));
-    let (failed, said) = call(&mut server, "run", r#"{"command":"cargo test","name":"tests"}"#);
+    let (failed, said) = call(&mut server, "run", r#"{"command":"cargo test","name":"tests","show_now":true}"#);
     assert!(!failed && said.contains("pane 3") && said.contains("wait_for_exit"), "{said}");
     let (failed, said) = call(&mut server, "wait_for_exit", r#"{"pane":3}"#);
     assert!(!failed && said.starts_with("still running"), "{said}");
@@ -416,6 +416,7 @@ fn an_agent_runs_a_command_beside_its_pane_and_waits_for_it() {
                 pane: None,
                 command: "cargo test".into(),
                 name: Some("tests".into()),
+                now: true,
             },
             Request::WaitForExit { task: task.clone(), pane: PaneId(3), seconds: 60 },
             Request::ReadPane { task: task.clone(), caller: Some(PaneId(0)), pane: Some(PaneId(3)), lines: 20 },
