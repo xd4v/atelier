@@ -33,6 +33,20 @@ pub fn atl() -> std::path::PathBuf {
     here.unwrap_or_default().join("atl")
 }
 
+/// `PATH` with the `atl` beside this app first, for what the app starts (panes, hooks): `inherited`,
+/// else the app's own.
+fn path_with_atl(inherited: Option<&str>) -> Option<String> {
+    let bin = atl().parent().filter(|bin| !bin.as_os_str().is_empty())?.to_path_buf();
+    Some(integration::path_with(&bin, inherited))
+}
+
+/// What a column's hook is handed beyond its task's environment, as a pane is: the `atl` beside
+/// this app on its `PATH` (a login shell keeps an entry it is handed), and this app's socket.
+pub fn hook_env(cx: &gpui::App) -> Vec<(String, String)> {
+    let path = path_with_atl(std::env::var("PATH").ok().as_deref()).map(|path| ("PATH".to_string(), path));
+    path.into_iter().chain(crate::socket_server::env(cx)).collect()
+}
+
 /// Writes the scripts into `folder`, each only if it differs, so a shell starting meanwhile never
 /// reads half of one.
 pub fn install(folder: &Path) -> io::Result<()> {
@@ -68,8 +82,8 @@ pub fn prepare() -> (Option<ShellStart>, Option<String>) {
     let mut env = launch.env;
     // `atl` within reach in every pane: the one beside this app (`login -p` keeps the environment,
     // and macOS's login setup keeps an entry it is handed).
-    if let Some(bin) = atl().parent().filter(|bin| !bin.as_os_str().is_empty()) {
-        env.insert("PATH".into(), integration::path_with(bin, var("PATH").as_deref()));
+    if let Some(path) = path_with_atl(var("PATH").as_deref()) {
+        env.insert("PATH".into(), path);
     }
     let integrated = launch.integrated;
     (Some(ShellStart { program, env, integrated }), note.or_else(|| version_note(&shell, bash_major)))

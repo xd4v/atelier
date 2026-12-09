@@ -934,13 +934,13 @@ impl Workspace {
             repos: summary.repos.clone(),
         };
         let (root, machine) = (self.model.read(cx).root().to_path_buf(), self.machine.clone());
-        let socket = crate::socket_server::env(cx);
+        let handed = crate::shell::hook_env(cx);
         let preparing = cx.background_executor().spawn(async move {
             let trust = atelier_core::hook_trust::load(&root);
             let mut prepared = hooks::prepare(&root, &machine, &run);
-            // `atl` in a hook reaches this app, as in its panes.
+            // `atl` in a hook is this app's and reaches it, as in its panes.
             if let Some(runner) = &mut prepared.runner {
-                runner.env.extend(socket);
+                runner.env.extend(handed);
             }
             (prepared, trust)
         });
@@ -3637,6 +3637,27 @@ mod tests {
         std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
         assert!(until(cx, &|_| read(&vault, "socket").ends_with('\n')), "the hook ran");
         assert_eq!(read(&vault, "socket").trim_end(), dir.socket().to_str().unwrap());
+    }
+
+    #[gpui::test]
+    fn a_hook_finds_the_atl_beside_the_app(cx: &mut TestAppContext) {
+        // As a pane does: a hook's `atl send` is this app's, never `command not found`.
+        let cmd = "echo \"$PATH\" > $ATELIER_VAULT/path";
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                &format!("columns: [todo, review]\nhooks:\n  on_status:\n    review:\n    - cmd: {cmd}\n"),
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
+        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let (_workspace, cx) = workspace(cx, &vault, None);
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &|_| read(&vault, "path").ends_with('\n')), "the hook ran");
+        let bin = crate::shell::atl().parent().unwrap().to_string_lossy().into_owned();
+        let path = read(&vault, "path");
+        assert!(path.trim_end().split(':').any(|dir| dir == bin), "{bin} not in {path}");
     }
 
     #[gpui::test]
