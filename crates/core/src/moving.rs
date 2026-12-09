@@ -2,8 +2,68 @@
 //! `atelier-check-failed.html`): the column it goes to, and what is said while its hooks run and
 //! when one stops it. Pure: the app runs the hooks.
 
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
 use crate::board::Hook;
 use crate::hooks::{Outcome, Ran, TIMEOUT};
+
+/// How far apart a task's file going from one board and coming on another may be seen and still
+/// be one move: a watcher's batches, not a person deleting a task and making another.
+pub const SETTLE: Duration = Duration::from_secs(2);
+
+/// Tasks crossing from one board to another (a file moved in Finder, by `mv`, a pull, an agent):
+/// a file gone from one board's folder and one of its name new on another's, in either order,
+/// within `SETTLE`. By name, as a task's folder is; bounded by what is seen within `SETTLE`.
+#[derive(Debug, Default)]
+pub struct Crossings {
+    left: HashMap<String, (String, Instant)>,
+    arrived: HashMap<String, (String, Instant)>,
+    pruned: Option<Instant>,
+}
+
+impl Crossings {
+    /// Task `name`'s file gone from `board`: the board it went to, if it is new there already.
+    pub fn left(&mut self, name: &str, board: &str, now: Instant) -> Option<String> {
+        self.prune(now);
+        Self::cross(&mut self.arrived, &mut self.left, name, board, now)
+    }
+
+    /// Task `name`'s file new on `board`: the board it came from, if it is gone from there already.
+    pub fn arrived(&mut self, name: &str, board: &str, now: Instant) -> Option<String> {
+        self.prune(now);
+        Self::cross(&mut self.left, &mut self.arrived, name, board, now)
+    }
+
+    /// The other side of a crossing seen in `other`, taken; else this side kept in `this`.
+    fn cross(
+        other: &mut HashMap<String, (String, Instant)>,
+        this: &mut HashMap<String, (String, Instant)>,
+        name: &str,
+        board: &str,
+        now: Instant,
+    ) -> Option<String> {
+        match other.remove(name) {
+            Some((there, seen)) if there != board && now.saturating_duration_since(seen) <= SETTLE => Some(there),
+            _ => {
+                this.insert(name.to_string(), (board.to_string(), now));
+                None
+            }
+        }
+    }
+
+    /// What is too old to cross forgotten, at most once a `SETTLE`: a pull's burst of thousands
+    /// costs one pass, not one per file.
+    fn prune(&mut self, now: Instant) {
+        if self.pruned.is_some_and(|pruned| now.saturating_duration_since(pruned) <= SETTLE) {
+            return;
+        }
+        self.pruned = Some(now);
+        let recent = |(_, seen): &mut (String, Instant)| now.saturating_duration_since(*seen) <= SETTLE;
+        self.left.retain(|_, seen| recent(seen));
+        self.arrived.retain(|_, seen| recent(seen));
+    }
+}
 
 /// What running a hook came to: the run that stops the move, or `None` when every place passed.
 /// Nothing back (its thread died, it ran nowhere) never passes.
@@ -59,6 +119,23 @@ mod tests {
     use super::*;
     use crate::hooks::{Place, Step};
     use std::time::Duration;
+
+    #[test]
+    fn a_task_gone_from_one_board_and_new_on_another_crossed_whichever_is_seen_first() {
+        let t0 = Instant::now();
+        let mut crossings = Crossings::default();
+        assert_eq!(crossings.left("fix", "core", t0), None, "gone, for now");
+        assert_eq!(crossings.arrived("fix", "web", t0 + Duration::from_millis(500)), Some("core".into()));
+        assert_eq!(crossings.arrived("fix", "web", t0), None, "said once");
+        assert_eq!(crossings.arrived("ui", "web", t0), None, "new, for now");
+        assert_eq!(crossings.left("ui", "core", t0), Some("web".into()), "the new file seen first");
+        // On the same board: a file written again, not a crossing.
+        crossings.left("same", "core", t0);
+        assert_eq!(crossings.arrived("same", "core", t0), None);
+        // Too far apart: a task deleted, then another made of its name.
+        crossings.left("old", "core", t0);
+        assert_eq!(crossings.arrived("old", "web", t0 + SETTLE + Duration::from_millis(1)), None);
+    }
 
     fn ran(outcome: Outcome, repo: Option<&str>, millis: u64) -> Ran {
         let place = Place { dir: "/w".into(), repo: repo.map(String::from) };

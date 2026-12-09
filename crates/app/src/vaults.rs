@@ -81,6 +81,12 @@ impl Vaults {
     }
 }
 
+/// The work folders whose links moves left were taken away this launch.
+#[derive(Default)]
+struct Swept(std::collections::HashSet<PathBuf>);
+
+impl gpui::Global for Swept {}
+
 /// Opens the vault at `root`, or finds it open: its files read (before the window first draws, as
 /// one vault always was), watched, committed and synced from now. Where it is in the list.
 pub fn open(root: &Path, cx: &mut App) -> usize {
@@ -107,6 +113,13 @@ fn opened(root: PathBuf, loaded: std::io::Result<Vault>, cx: &mut App) -> usize 
     cx.subscribe(&model, |model, entered: &Entered, cx| arrived_behind(&model, entered, cx)).detach();
     let git = cx.new(|cx| Committer::new(model.clone(), cx));
     let machine = machine_for(&root);
+    // The links moves left for what ran in their tasks' old folders (`task_folder::move_task`): what
+    // ran there ended with the Atelier that started it. Once a launch for each work folder, so a
+    // vault added later never takes one another's agents still use.
+    if cx.default_global::<Swept>().0.insert(machine.work.clone()) {
+        let work = machine.work.clone();
+        cx.background_executor().spawn(async move { atelier_core::task_folder::sweep_links(&work) }).detach();
+    }
     let code = cx.new(|cx| CodeModel::new(machine.work.clone(), machine.clones.clone(), cx));
     // Mutable through GPUI, which tells what follows the list (the switcher).
     let vaults = cx.default_global::<Vaults>();
@@ -576,6 +589,24 @@ mod tests {
         assert!(machine.clones.starts_with(root) && machine.hook_defaults.starts_with(root), "{machine:?}");
         assert_eq!(machine.found_in, None);
         assert_eq!(machine.hooks_shell, ["/bin/sh", "-c"], "not your login shell");
+    }
+
+    #[gpui::test]
+    fn the_links_moves_left_go_as_a_vault_opens(cx: &mut gpui::TestAppContext) {
+        // What ran in them ended with the Atelier that moved their tasks.
+        cx.executor().allow_parking();
+        let vault = crate::test_support::TempDir::vault(&[("boards/web/fix.md", "---\nstatus: todo\n---\n")]);
+        let work = vault.0.join("work");
+        std::fs::create_dir_all(work.join("web/fix")).unwrap();
+        std::fs::create_dir_all(work.join("core")).unwrap();
+        std::os::unix::fs::symlink("../web/fix", work.join("core/fix")).unwrap();
+        cx.update(|cx| open(&vault.0, cx));
+        let swept = (0..200).any(|_| {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            work.join("core/fix").symlink_metadata().is_err()
+        });
+        assert!(swept && work.join("web/fix").is_dir());
     }
 
     #[gpui::test]

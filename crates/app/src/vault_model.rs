@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use atelier_core::checks::Checks;
+use atelier_core::moving::Crossings;
 use atelier_core::task::{Task as TaskFile, TaskId};
 use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for, task_path};
 use atelier_core::watch::{Event, Watcher};
@@ -50,6 +51,8 @@ pub struct VaultModel {
     reloaded: u64,
     /// Tasks said gone (`TaskRemoved`), each once; one written again is no longer.
     said_gone: HashSet<TaskId>,
+    /// Tasks seen leaving a board or new on one, to tell those that crossed (`BoardMoved`).
+    crossings: Crossings,
     /// The agents in this vault's panes (decisions.md §7): a vault's own, as its tasks are, so an
     /// agent is found by vault, then task, then pane (§4 Several vaults).
     agents: Entity<AgentsModel>,
@@ -87,6 +90,17 @@ pub struct Entered {
 }
 
 impl EventEmitter<Entered> for VaultModel {}
+
+/// A task went to another board, its file moved there (a drop, `atl`, an agent, Finder, a pull):
+/// its folder and its open space follow.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardMoved {
+    pub task: TaskId,
+    pub from: String,
+    pub to: String,
+}
+
+impl EventEmitter<BoardMoved> for VaultModel {}
 
 /// A task's file is gone (deleted, by Atelier or anyone): not a file that cannot be read, which
 /// keeps its task's space, nor one moved to another board, which keeps its id.
@@ -147,6 +161,7 @@ impl VaultModel {
             applied: HashMap::new(),
             reloaded: 0,
             said_gone: HashSet::new(),
+            crossings: Crossings::default(),
             agents: cx.new(|_| AgentsModel::default()),
             checks: HashMap::new(),
             checks_unread: None,
@@ -245,11 +260,30 @@ impl VaultModel {
                 }
                 let mut boards: Vec<String> =
                     changes.into_iter().filter_map(|read| self.vault.apply(read.change)).collect();
+                let now = cx.background_executor().now();
+                let mut crossed = Vec::new();
                 for (path, before) in paths.iter().zip(columns_before) {
-                    if let Some((board, task, column)) = self.vault.column_at(path)
+                    let after = self.vault.column_at(path);
+                    // A task new on a board, or gone from one: maybe one crossing between two.
+                    if let (Some(name), Some(board)) = (task_of(path), board_of_path(path))
+                        && before.is_some() != after.is_some()
+                    {
+                        let board = board.to_string();
+                        crossed.extend(match after.is_some() {
+                            true => self.crossings.arrived(name.name(), &board, now).map(|from| (name, from, board)),
+                            false => self.crossings.left(name.name(), &board, now).map(|to| (name, board, to)),
+                        });
+                    }
+                    if let Some((board, task, column)) = after
                         && before.is_some_and(|before| before != column)
                     {
                         cx.emit(Entered { board: board.name().to_string(), task, status: column, here: false });
+                    }
+                }
+                for (name, from, to) in crossed {
+                    // Its id as it reads on its new board.
+                    if let Some(task) = self.vault.board(&to).and_then(|board| board.task_named(name.name())) {
+                        cx.emit(BoardMoved { task: task.id.clone(), from, to });
                     }
                 }
                 boards.dedup();
@@ -276,26 +310,32 @@ impl VaultModel {
                     self.vault.keep(&before, path);
                 }
                 // A task in another column than before arrived there, as when its file is read
-                // alone: its column's hooks run (one pass, as the reload itself).
-                let arrived: Vec<Entered> = self
-                    .vault
-                    .boards()
-                    .flat_map(|board| {
-                        let before = &before;
-                        board.tasks().filter_map(move |task| {
-                            let column = board.column_of(task);
-                            let (was_on, was) = before.find(&task.id).ok()?;
-                            (was_on.column_of(was) != column).then(|| Entered {
+                // alone: its column's hooks run (one pass, as the reload itself); one on another
+                // board than before crossed to it.
+                let mut arrived = Vec::new();
+                let mut crossed = Vec::new();
+                for board in self.vault.boards() {
+                    for task in board.tasks() {
+                        let Ok((was_on, was)) = before.find(&task.id) else { continue };
+                        let column = board.column_of(task);
+                        if was_on.name() != board.name() {
+                            let (from, to) = (was_on.name().to_string(), board.name().to_string());
+                            crossed.push(BoardMoved { task: task.id.clone(), from, to });
+                        } else if was_on.column_of(was) != column {
+                            arrived.push(Entered {
                                 board: board.name().to_string(),
                                 task: task.id.clone(),
                                 status: column.to_string(),
                                 here: false,
-                            })
-                        })
-                    })
-                    .collect();
+                            });
+                        }
+                    }
+                }
                 for entered in arrived {
                     cx.emit(entered);
+                }
+                for moved in crossed {
+                    cx.emit(moved);
                 }
                 self.trouble = None;
                 cx.emit(VaultChanged(None));
@@ -499,6 +539,15 @@ fn task_of(path: &Path) -> Option<TaskId> {
         return None;
     };
     TaskId::parse(file.strip_suffix(".md")?).ok()
+}
+
+/// The board a vault path is in (`boards/<board>/...`), if it is in one.
+fn board_of_path(path: &Path) -> Option<&str> {
+    let mut parts = path.components().map(|part| part.as_os_str().to_str());
+    match (parts.next(), parts.next()) {
+        (Some(Some("boards")), Some(Some(board))) => Some(board),
+        _ => None,
+    }
 }
 
 fn gather(pending: &mut Vec<Event>, events: Vec<Event>, root: &Path) {
@@ -778,6 +827,39 @@ pub mod tests {
     }
 
     #[gpui::test]
+    fn a_task_whose_file_goes_to_another_board_is_heard_crossing(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK), ("boards/b/two.md", TASK), ("boards/c/board.yml", "")]);
+        let model = model(cx, &vault);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let hearing = heard.clone();
+        cx.update(|cx| {
+            cx.subscribe(&model, move |_, moved: &BoardMoved, _| {
+                hearing.borrow_mut().push((moved.task.to_string(), moved.from.clone(), moved.to.clone()))
+            })
+            .detach()
+        });
+        // In Finder, by `mv`, by an agent: one rename.
+        std::fs::rename(vault.0.join("boards/b/one.md"), vault.0.join("boards/c/one.md")).unwrap();
+        assert!(settle_until(cx, |_| !heard.borrow().is_empty()));
+        assert_eq!(*heard.borrow(), [("one".to_string(), "b".to_string(), "c".to_string())]);
+        // Atelier's own (a drop): the files it changed, at once, heard the same.
+        let changes = vec![
+            Change::Removed { path: "boards/b/two.md".into() },
+            Change::Written { path: "boards/c/two.md".into(), contents: TASK.into(), modified: None },
+        ];
+        model.update(cx, |model, cx| model.changed(changes, cx));
+        assert_eq!(heard.borrow().last(), Some(&("two".to_string(), "b".to_string(), "c".to_string())));
+        // Written again where it is, or gone: no crossing.
+        heard.borrow_mut().clear();
+        std::fs::write(vault.0.join("boards/c/one.md"), TASK.replace("todo", "review")).unwrap();
+        assert!(settle_until(cx, |cx| status(&model, cx, "one").as_deref() == Some("review")));
+        std::fs::remove_file(vault.0.join("boards/c/one.md")).unwrap();
+        assert!(settle_until(cx, |cx| model
+            .read_with(cx, |model, _| model.vault().board_of(&TaskId::parse("one").unwrap()).is_none())));
+        assert!(heard.borrow().is_empty(), "{:?}", heard.borrow());
+    }
+
+    #[gpui::test]
     fn a_move_shows_at_once_and_changes_one_line_on_disk(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
         let model = model(cx, &vault);
@@ -842,6 +924,24 @@ pub mod tests {
         std::fs::write(vault.0.join("boards/b/one.md"), TASK.replace("status: todo", "status: done")).unwrap();
         model.update(cx, |model, cx| model.apply(Update::Reload(Vault::load(&vault.0), next_read()), cx));
         assert_eq!(*heard.borrow(), [("one".to_string(), "done".to_string(), false)], "two stayed: not said");
+    }
+
+    #[gpui::test]
+    fn a_task_gone_to_another_board_while_the_vault_is_read_again_whole_is_heard_crossing(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK), ("boards/c/board.yml", "columns: [later]\n")]);
+        let model = model(cx, &vault);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (crossed, arrived) = (heard.clone(), heard.clone());
+        cx.update(|cx| {
+            cx.subscribe(&model, move |_, moved: &BoardMoved, _| crossed.borrow_mut().push(format!("{moved:?}")))
+                .detach();
+            cx.subscribe(&model, move |_, entered: &Entered, _| arrived.borrow_mut().push(format!("{entered:?}")))
+                .detach();
+        });
+        std::fs::rename(vault.0.join("boards/b/one.md"), vault.0.join("boards/c/one.md")).unwrap();
+        model.update(cx, |model, cx| model.apply(Update::Reload(Vault::load(&vault.0), next_read()), cx));
+        let moved = BoardMoved { task: TaskId::parse("one").unwrap(), from: "b".into(), to: "c".into() };
+        assert_eq!(*heard.borrow(), [format!("{moved:?}")], "filed elsewhere: no column's hooks run");
     }
 
     #[gpui::test]

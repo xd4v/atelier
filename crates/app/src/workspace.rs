@@ -33,7 +33,7 @@ use crate::remove_vault::{RemoveChoice, RemoveVaultSheet};
 use crate::space_view::{CloseTab, Rang, Save, SpaceView, Store};
 use crate::terminal_view::NotPasted;
 use crate::theme::layout;
-use crate::vault_model::{Entered, TaskRemoved, VaultChanged, VaultModel};
+use crate::vault_model::{BoardMoved, Entered, TaskRemoved, VaultChanged, VaultModel};
 use atelier_core::goto::{self, Place};
 use atelier_core::ops;
 
@@ -115,6 +115,8 @@ pub struct Workspace {
     machine: Machine,
     /// How each started task's folder stands.
     folders: HashMap<TaskId, Folder>,
+    /// Each task's folder following it to another board, while it does: the next move waits on it.
+    following: HashMap<TaskId, Task<()>>,
     history: History,
     /// The new task sheet, while it is open.
     sheet: Option<(Entity<NewTaskSheet>, Subscription)>,
@@ -229,6 +231,7 @@ impl Workspace {
                 workspace.entered(entered, window, cx)
             }),
             cx.subscribe(&model, |workspace, _, removed: &TaskRemoved, cx| workspace.forget_task(&removed.0, cx)),
+            cx.subscribe(&model, |workspace, _, moved: &BoardMoved, cx| workspace.board_moved(moved, cx)),
             // Another app in front, you are not looking; back, you are.
             cx.observe_window_activation(window, |workspace, window, cx| workspace.look(window, cx)),
         ];
@@ -248,6 +251,7 @@ impl Workspace {
             rang: BTreeSet::new(),
             machine,
             folders: HashMap::new(),
+            following: HashMap::new(),
             history: History::new(place, behind),
             sheet: None,
             board_sheet: None,
@@ -1540,6 +1544,74 @@ impl Workspace {
         .detach();
     }
 
+    /// Moves a task to `board` from here (dropped on it in the sidebar): checked against the vault
+    /// at once, its file written off the UI thread and on screen as soon as it is; its folder and
+    /// its space then follow it as for a move made any other way (`board_moved`). Said in the
+    /// status bar; one that cannot be, why, nothing moved. No column's hooks run: going to another
+    /// board files a task, it does not move its work on.
+    pub fn move_to_board(&mut self, task: &TaskId, board: &str, cx: &mut Context<Self>) {
+        let root = self.model.read(cx).root().to_path_buf();
+        let checked = ops::check_board_move(&root, self.model.read(cx).vault(), task.as_str(), board, None);
+        let not_moved =
+            |task: &TaskId, why: String| Note::Done { said: format!("{task} not moved"), failed: Some(why) };
+        let planned = match checked {
+            Ok(planned) => planned,
+            Err(why) => {
+                self.note = Some(not_moved(task, why.to_string()));
+                return cx.notify();
+            }
+        };
+        let writing = cx.background_executor().spawn(async move { ops::write_board_move(&planned) });
+        let task = task.clone();
+        cx.spawn(async move |this, cx| {
+            let written = writing.await;
+            let _ = this.update(cx, |workspace, cx| {
+                workspace.note = Some(match written {
+                    Ok(moved) => {
+                        let said = format!("{task} moved to {}", moved.to);
+                        workspace.model.update(cx, |model, cx| model.changed(moved.changes, cx));
+                        Note::Done { said, failed: None }
+                    }
+                    Err(why) => not_moved(&task, why.to_string()),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A task went to another board (dropped on it here, `atl`, an agent, Finder, a pull): its open
+    /// space told, keeping its programs; its folder and saved space follow off the UI thread, one
+    /// move of a task after another; what could not follow, said.
+    fn board_moved(&mut self, moved: &BoardMoved, cx: &mut Context<Self>) {
+        let (root, work) = (self.model.read(cx).root().to_path_buf(), self.machine.work.clone());
+        let BoardMoved { task, from, to } = moved.clone();
+        if let Some(space) = self.spaces.get(&task).cloned() {
+            space.update(cx, |space, _| space.set_board(&root, &work, &from, &to));
+        }
+        let before = self.following.remove(&task);
+        let following = cx.spawn({
+            let task = task.clone();
+            async move |this, cx| {
+                if let Some(before) = before {
+                    before.await;
+                }
+                let follow = cx.background_executor().spawn({
+                    let (task, from, to) = (task.clone(), from, to.clone());
+                    async move { ops::follow_folder(&root, &work, &from, &to, &task) }
+                });
+                let followed = follow.await;
+                let _ = this.update(cx, |workspace, cx| {
+                    if let Err(why) = followed {
+                        workspace.note = Some(Note::Done { said: format!("{task} moved to {to}"), failed: Some(why) });
+                        cx.notify();
+                    }
+                });
+            }
+        });
+        self.following.insert(task, following);
+    }
+
     /// Renames board `from` to `to` (`docs/plans/board-menu.md`): its folder, its tasks' copies, the
     /// hooks trusted on it, off the UI thread; then on screen at once, you with it, its open spaces
     /// told. Said in the status bar; one that could not be, why, nothing changed.
@@ -1584,7 +1656,7 @@ impl Workspace {
                         for id in ids {
                             if let Some(space) = workspace.spaces.get(&id).cloned() {
                                 let work = workspace.machine.work.clone();
-                                space.update(cx, |space, _| space.set_board(&root, &work, &to));
+                                space.update(cx, |space, _| space.set_board(&root, &work, &from, &to));
                             }
                         }
                         workspace.show(window, cx);
@@ -1904,6 +1976,7 @@ impl Workspace {
         self.spaces.remove(task);
         self.starting.remove(task);
         self.folders.remove(task);
+        self.following.remove(task);
         self.moves.remove(task);
         self.moves_next.remove(task);
         self.stopped.remove(task);
@@ -4763,6 +4836,63 @@ mod tests {
             workspace.read_with(cx, |w, _| matches!(w.note(), Some(Note::Done { failed: Some(_), .. })))
         }));
         assert!(vault.0.join("boards/engine").is_dir(), "{:?}", workspace.read_with(cx, |w, _| w.note().cloned()));
+    }
+
+    #[gpui::test]
+    fn a_task_dropped_on_another_board_goes_there_with_its_folder_and_its_open_space(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[FILES, &[("boards/other/board.yml", "columns: [todo, ongoing, done]\n")]].concat());
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let space = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned()).expect("started");
+        let work = root_work(&vault);
+        assert!(work.join("b/drag-cards").is_dir(), "its folder, made as it opened");
+        let agents = workspace.read_with(cx, |w, cx| w.model().read(cx).agents().clone());
+        let pane = space.read_with(cx, |space, _| space.focused_terminal().is_some());
+        assert!(pane, "a program running in it");
+        workspace.update(cx, |w, cx| w.move_to_board(&task("drag-cards"), "other", cx));
+        let moved = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.model().read(cx).vault().board_of(&task("drag-cards")) == Some("other"))
+        };
+        assert!((0..300).any(|_| {
+            settle(cx);
+            moved(cx) && work.join("other/drag-cards").is_dir()
+        }));
+        let file = std::fs::read_to_string(vault.0.join("boards/other/drag-cards.md")).unwrap();
+        assert_eq!(file, FILES[0].1, "ongoing is a column of other: as written");
+        assert!(!vault.0.join("boards/b/drag-cards.md").exists());
+        let said = Note::Done { said: "drag-cards moved to other".into(), failed: None };
+        assert_eq!(workspace.read_with(cx, |w, _| w.note().cloned()), Some(said));
+        // Its space kept, its programs with it, told where its task is now.
+        let kept = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned()).expect("kept");
+        assert_eq!(kept.entity_id(), space.entity_id());
+        assert_eq!(space.read_with(cx, |space, _| space.env()["BOARD"].clone()), "other");
+        assert!(space.read_with(cx, |space, _| space.focused_terminal().is_some()));
+        drop(agents);
+        // Moved by hand (Finder, an agent's `mv`): its folder follows it all the same.
+        std::fs::rename(vault.0.join("boards/other/drag-cards.md"), vault.0.join("boards/b/drag-cards.md")).unwrap();
+        // The watcher's time is real.
+        assert!((0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            work.join("b/drag-cards").symlink_metadata().is_ok_and(|meta| meta.is_dir())
+        }));
+        assert_eq!(space.read_with(cx, |space, _| space.env()["BOARD"].clone()), "b");
+        // Refused (a board with a task of its name): nothing moves, and why is said.
+        std::fs::write(vault.0.join("boards/other/drag-cards.md"), FILES[0].1).unwrap();
+        assert!((0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            workspace.read_with(cx, |w, cx| {
+                w.model().read(cx).vault().board("other").is_some_and(|b| b.tasks().count() == 2)
+            })
+        }));
+        workspace.update(cx, |w, cx| w.move_to_board(&TaskId::parse("b/drag-cards").unwrap(), "other", cx));
+        settle(cx);
+        let failed = workspace.read_with(cx, |w, _| match w.note() {
+            Some(Note::Done { failed, .. }) => failed.clone(),
+            _ => None,
+        });
+        assert!(failed.is_some_and(|why| why.contains("already")));
     }
 
     #[gpui::test]
