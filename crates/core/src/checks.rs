@@ -395,7 +395,7 @@ mod tests {
     fn when_they_ran_is_said_from_now() {
         let checks = Checks::started("review", at(0), &[]);
         assert_eq!(checks.when_words(at(6 * 60)), "ran when the task landed in review \u{b7} 6m ago");
-        assert_eq!(checks.when_words(at(20)), "ran when the task landed in review \u{b7} just now");
+        assert_eq!(checks.when_words(at(20)), "ran when the task landed in review \u{b7} now");
     }
 
     #[test]

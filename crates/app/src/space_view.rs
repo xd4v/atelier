@@ -2582,7 +2582,7 @@ mod tests {
             cx.update(|window, cx| cx.new(|cx| SpaceView::reopen(with_cat(), store, model, opened, window, cx)));
         let back = again.read_with(cx, |space, _| space.panes.get(&pane).cloned().unwrap());
         let text = back.read_with(cx, |terminal, _| terminal.tail_text(10));
-        assert!(text.contains("kept-line") && text.contains("restored \u{b7} just now"), "{text}");
+        assert!(text.contains("kept-line") && text.contains("restored \u{b7} now"), "{text}");
         // An agent's pane keeps its too, for search (`an_agent_pane_reopens_by_its_resume…`: never
         // shown again).
         again.update(cx, |space, cx| {
