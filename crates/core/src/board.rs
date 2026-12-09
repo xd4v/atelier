@@ -30,7 +30,8 @@ impl Default for BoardConfig {
     /// A board with no `board.yml`, or none that says otherwise.
     fn default() -> BoardConfig {
         BoardConfig {
-            columns: ["todo", "in-progress", "review", "done"].map(String::from).to_vec(),
+            // `ongoing`, not `in-progress`: shorter (David, 9 December 2026).
+            columns: ["todo", "ongoing", "review", "done"].map(String::from).to_vec(),
             on_status: Vec::new(),
             unknown_hooks: Vec::new(),
             bad_hooks: Vec::new(),
@@ -463,7 +464,7 @@ mod tests {
         );
         assert_eq!(
             rename_column("# defaults\n", "todo", "next").unwrap(),
-            "# defaults\ncolumns: [next, in-progress, review, done]\n",
+            "# defaults\ncolumns: [next, ongoing, review, done]\n",
             "a board on the defaults gets its columns written"
         );
         let spaced = rename_column(BOARD, "todo", "To do: soon").unwrap();

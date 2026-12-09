@@ -298,7 +298,7 @@ mod tests {
     fn boards_line_up_with_counts_per_column() {
         assert_eq!(
             boards(&vault(), false),
-            "monom-core  2 tasks  todo 1 · in-progress 1 · done 0\nweb         1 task   no status 1 · todo 0 · in-progress 0 · review 0 · done 0\n"
+            "monom-core  2 tasks  todo 1 · in-progress 1 · done 0\nweb         1 task   no status 1 · todo 0 · ongoing 0 · review 0 · done 0\n"
         );
         assert_eq!(boards(&Vault::default(), false), "no boards yet: atl board new <name>\n");
     }
@@ -314,7 +314,7 @@ mod tests {
     fn tasks_grouped_by_board_and_column() {
         assert_eq!(
             tasks(&vault(), None, None, false).unwrap(),
-            "monom-core\n  todo 1\n    undo-task-moves  Undo for task moves  david\n  in-progress 1\n    drag             Drag cards\n  done 0\nweb\n  no status 1\n    landing          (no title)\n  todo 0\n  in-progress 0\n  review 0\n  done 0\n"
+            "monom-core\n  todo 1\n    undo-task-moves  Undo for task moves  david\n  in-progress 1\n    drag             Drag cards\n  done 0\nweb\n  no status 1\n    landing          (no title)\n  todo 0\n  ongoing 0\n  review 0\n  done 0\n"
         );
         assert_eq!(tasks(&vault(), Some("web"), Some("done"), false).unwrap(), "web\n  done 0\n");
         assert_eq!(tasks(&vault(), Some("nope"), None, false), None);

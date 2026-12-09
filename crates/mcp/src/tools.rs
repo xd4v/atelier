@@ -28,7 +28,7 @@ const TOOLS: [Tool; 6] = [
         description: "Creates a board.",
         takes: &[
             ("name", "string", "Its name, a slug (`web`).", true),
-            ("columns", "array", "Its columns in order; todo, in-progress, review, done if omitted.", false),
+            ("columns", "array", "Its columns in order; todo, ongoing, review, done if omitted.", false),
         ],
     },
     Tool {
@@ -69,7 +69,8 @@ const TOOLS: [Tool; 6] = [
     },
     Tool {
         name: "update_task",
-        description: "Changes a task in one write: its title, fields, status.",
+        description: "Changes a task in one write: its title, fields, status. Its status is yours to move as \
+                      its work moves.",
         takes: &[
             TASK,
             ("status", "string", "Its new column.", false),

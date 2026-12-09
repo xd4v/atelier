@@ -2142,7 +2142,7 @@ fn load_diff(
     crate::diff_pane::Loaded { branch: plan.branch.clone(), base, files, trouble }
 }
 
-/// What a column renamed says: `renamed in-progress to doing, with its 2 tasks`.
+/// What a column renamed says: `renamed ongoing to doing, with its 2 tasks`.
 fn renamed_words(from: &str, to: &str, tasks: usize) -> String {
     match tasks {
         0 => format!("renamed {from} to {to}"),
@@ -2350,7 +2350,7 @@ mod tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     const FILES: &[(&str, &str)] = &[
-        ("boards/b/drag-cards.md", "---\nstatus: in-progress\n---\n# Drag tasks between columns\n"),
+        ("boards/b/drag-cards.md", "---\nstatus: ongoing\n---\n# Drag tasks between columns\n"),
         ("boards/b/export-md.md", "---\nstatus: todo\n---\n# Export a board\n"),
         ("boards/other/x.md", "---\nstatus: todo\n---\n# X\n"),
     ];
@@ -2486,7 +2486,7 @@ mod tests {
         settle(cx);
         cx.simulate_keystrokes("tab down");
         settle(cx);
-        assert_eq!(field_text(&workspace, cx, "column"), "in-progress");
+        assert_eq!(field_text(&workspace, cx, "column"), "ongoing");
         cx.simulate_keystrokes("shift-tab");
         cx.simulate_input("T");
         settle(cx);
@@ -2988,14 +2988,14 @@ mod tests {
         cx.simulate_click(plus.center(), Modifiers::default());
         settle(cx);
         assert!(sheet_is_open(&workspace, cx));
-        assert_eq!(field_text(&workspace, cx, "column"), "in-progress");
+        assert_eq!(field_text(&workspace, cx, "column"), "ongoing");
     }
 
     #[gpui::test]
     fn create_writes_the_task_and_the_board_shows_it_at_once(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
-        workspace.update_in(cx, |w, window, cx| w.new_task(Some("in-progress".into()), window, cx));
+        workspace.update_in(cx, |w, window, cx| w.new_task(Some("ongoing".into()), window, cx));
         settle(cx);
         cx.simulate_input("Fix the auth");
         let sheet = workspace.read_with(cx, |w, _| w.sheet().cloned()).unwrap();
@@ -3013,7 +3013,7 @@ mod tests {
         assert!(!sheet_is_open(&workspace, cx), "{:?}", sheet.read_with(cx, |s, _| s.error()));
         let file = std::fs::read_to_string(vault.0.join("boards/b/fix-auth.md")).unwrap();
         assert!(
-            file.contains("status: in-progress") && file.contains("# Fix the auth") && file.contains("Refresh tokens."),
+            file.contains("status: ongoing") && file.contains("# Fix the auth") && file.contains("Refresh tokens."),
             "{file}"
         );
         let known = workspace.read_with(cx, |w, cx| w.model().read(cx).vault().find(&task("fix-auth")).is_ok());
@@ -3843,8 +3843,8 @@ mod tests {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n")]);
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
-        you_move(&workspace, cx, "in-progress");
-        assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: in-progress")));
+        you_move(&workspace, cx, "ongoing");
+        assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: ongoing")));
         assert_eq!(asked(&workspace, cx), None);
     }
 
@@ -3853,7 +3853,7 @@ mod tests {
         use atelier_core::space::Preset;
         let vault = TempDir::vault(FILES);
         // Laid out only as board.yml says: none by default.
-        vault.write("boards/b/board.yml", "columns: [todo, in-progress, review, done]\nlayouts:\n  review: review\n");
+        vault.write("boards/b/board.yml", "columns: [todo, ongoing, review, done]\nlayouts:\n  review: review\n");
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
         let model = workspace.read_with(cx, |w, _| w.model.clone());
         let opened = (0..300).any(|_| {
@@ -4129,15 +4129,15 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, None);
         let board = workspace.read_with(cx, |w, _| w.board.clone());
         let rename = |from: &str, to: &str| crate::board::RenameColumn { from: from.into(), to: to.into() };
-        board.update(cx, |_, cx| cx.emit(rename("in-progress", "todo")));
+        board.update(cx, |_, cx| cx.emit(rename("ongoing", "todo")));
         let refused = Note::Done {
-            said: "in-progress kept its name".into(),
+            said: "ongoing kept its name".into(),
             failed: Some("this board already has a column `todo`".into()),
         };
         assert_eq!(said_done(&workspace, cx), Some(refused), "why, in coral");
         workspace.update(cx, |w, _| w.note = None);
-        board.update(cx, |_, cx| cx.emit(rename("in-progress", "doing")));
-        let said = Note::Done { said: "renamed in-progress to doing, with its 1 task".into(), failed: None };
+        board.update(cx, |_, cx| cx.emit(rename("ongoing", "doing")));
+        let said = Note::Done { said: "renamed ongoing to doing, with its 1 task".into(), failed: None };
         assert_eq!(said_done(&workspace, cx), Some(said));
         let file = std::fs::read_to_string(vault.0.join("boards/b/drag-cards.md")).unwrap();
         assert!(file.contains("status: doing"), "{file}");
@@ -4164,15 +4164,13 @@ mod tests {
     fn a_rename_says_when_this_mac_s_hooks_for_the_old_name_stop_running_for_it(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         // This Mac's defaults, for every board: keyed by a column's name, which they keep.
-        std::fs::write(vault.0.join("hooks.yml"), "hooks:\n  on_status:\n    in-progress: [echo started]\n").unwrap();
+        std::fs::write(vault.0.join("hooks.yml"), "hooks:\n  on_status:\n    ongoing: [echo started]\n").unwrap();
         let (workspace, cx) = workspace(cx, &vault, None);
         let board = workspace.read_with(cx, |w, _| w.board.clone());
-        board
-            .update(cx, |_, cx| cx.emit(crate::board::RenameColumn { from: "in-progress".into(), to: "doing".into() }));
+        board.update(cx, |_, cx| cx.emit(crate::board::RenameColumn { from: "ongoing".into(), to: "doing".into() }));
         let said = Note::Done {
-            said:
-                "renamed in-progress to doing, with its 1 task \u{b7} this Mac's in-progress hooks no longer run for it"
-                    .into(),
+            said: "renamed ongoing to doing, with its 1 task \u{b7} this Mac's ongoing hooks no longer run for it"
+                .into(),
             failed: None,
         };
         assert_eq!(said_done(&workspace, cx), Some(said));
@@ -4287,7 +4285,7 @@ mod tests {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
         edit_board_file(&workspace, cx);
-        let defaults = "columns: [todo, in-progress, review, done]\n";
+        let defaults = "columns: [todo, ongoing, review, done]\n";
         assert!(
             (0..300).any(|_| {
                 settle(cx);
@@ -4375,15 +4373,14 @@ mod tests {
     #[gpui::test]
     fn a_rename_says_nothing_of_this_mac_s_hooks_a_board_already_turned_off(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
-        std::fs::write(vault.0.join("hooks.yml"), "hooks:\n  on_status:\n    in-progress: [echo started]\n").unwrap();
+        std::fs::write(vault.0.join("hooks.yml"), "hooks:\n  on_status:\n    ongoing: [echo started]\n").unwrap();
         // The board names the column with none: this Mac's never ran for it.
-        let config = "columns: [todo, in-progress, review, done]\nhooks:\n  on_status:\n    in-progress: []\n";
+        let config = "columns: [todo, ongoing, review, done]\nhooks:\n  on_status:\n    ongoing: []\n";
         std::fs::write(vault.0.join("boards/b/board.yml"), config).unwrap();
         let (workspace, cx) = workspace(cx, &vault, None);
         let board = workspace.read_with(cx, |w, _| w.board.clone());
-        board
-            .update(cx, |_, cx| cx.emit(crate::board::RenameColumn { from: "in-progress".into(), to: "doing".into() }));
-        let said = Note::Done { said: "renamed in-progress to doing, with its 1 task".into(), failed: None };
+        board.update(cx, |_, cx| cx.emit(crate::board::RenameColumn { from: "ongoing".into(), to: "doing".into() }));
+        let said = Note::Done { said: "renamed ongoing to doing, with its 1 task".into(), failed: None };
         assert_eq!(said_done(&workspace, cx), Some(said));
     }
 
@@ -4395,13 +4392,13 @@ mod tests {
         board.update(cx, |_, cx| cx.emit(crate::board::DeleteColumn("review".into())));
         assert_eq!(said_done(&workspace, cx), Some(Note::Done { said: "deleted column review".into(), failed: None }));
         let config = std::fs::read_to_string(vault.0.join("boards/b/board.yml")).unwrap();
-        assert_eq!(config, "columns: [todo, in-progress, done]\n");
+        assert_eq!(config, "columns: [todo, ongoing, done]\n");
     }
 
     const WRITTEN: &[(&str, &str)] = &[
         (
             "boards/b/drag-cards.md",
-            "---\nstatus: in-progress\n---\n# Drag tasks\n\n## Spec\n\nNever touches its worktree.\n",
+            "---\nstatus: ongoing\n---\n# Drag tasks\n\n## Spec\n\nNever touches its worktree.\n",
         ),
         ("boards/other/x.md", "---\nstatus: todo\n---\n# X\n\n## Spec\n\nA worktree per pane.\n"),
     ];

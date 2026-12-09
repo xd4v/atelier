@@ -34,10 +34,10 @@ fn create_board_writes_its_columns_and_creates_the_vault_if_needed() {
     let dir = TempDir::new();
     let root = dir.0.join("vault");
     let (path, columns) = ops::create_board(&root, &Vault::default(), "monom-core", None).unwrap();
-    assert_eq!(columns, ["todo", "in-progress", "review", "done"]);
-    assert_eq!(fs::read_to_string(path).unwrap(), "columns: [todo, in-progress, review, done]\n");
+    assert_eq!(columns, ["todo", "ongoing", "review", "done"]);
+    assert_eq!(fs::read_to_string(path).unwrap(), "columns: [todo, ongoing, review, done]\n");
     let vault = Vault::load(&root).unwrap();
-    assert_eq!(vault.board("monom-core").unwrap().config().columns, ["todo", "in-progress", "review", "done"]);
+    assert_eq!(vault.board("monom-core").unwrap().config().columns, ["todo", "ongoing", "review", "done"]);
 
     assert!(invalid(ops::create_board(&root, &vault, "monom-core", None)).contains("already"));
     assert!(invalid(ops::create_board(&root, &vault, "Monom Core", None)).contains("lowercase"));
@@ -56,7 +56,7 @@ fn a_board_is_checked_against_the_vault_then_written_apart() {
     assert!(invalid(ops::check_board(&dir.0, &vault, "My Ideas", &[])).contains("lowercase"));
     assert_eq!(ops::columns_from("  "), Vec::<String>::new(), "none said: the default columns");
     let default = ops::check_board(&dir.0, &vault, "later", &[]).unwrap();
-    assert_eq!(default.columns, ["todo", "in-progress", "review", "done"]);
+    assert_eq!(default.columns, ["todo", "ongoing", "review", "done"], "ongoing: shorter (David)");
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn a_vault_is_made_only_where_nothing_else_is() {
     let root = dir.0.join("Atelier");
     ops::create_vault(&root, "tasks").unwrap();
     let vault = Vault::load(&root).unwrap();
-    assert_eq!(vault.board("tasks").unwrap().config().columns, ["todo", "in-progress", "review", "done"]);
+    assert_eq!(vault.board("tasks").unwrap().config().columns, ["todo", "ongoing", "review", "done"]);
     assert!(root.join(".git").is_dir(), "versioned with git");
     ops::create_vault(&root, "tasks").expect("a vault already there is fine");
 
@@ -318,7 +318,7 @@ fn a_board_s_file_to_edit_is_there_whatever_it_had() {
     // A board on the defaults: its columns written, so the file says what it does.
     dir.file("boards/plain/x.md", "---\nstatus: todo\n---\n# X\n");
     let path = ops::board_file_to_edit(&dir.0, Vault::load(&dir.0).unwrap().board("plain").unwrap()).unwrap();
-    assert_eq!(std::fs::read_to_string(path).unwrap(), "columns: [todo, in-progress, review, done]\n");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "columns: [todo, ongoing, review, done]\n");
 }
 
 #[test]

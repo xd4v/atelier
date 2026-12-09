@@ -426,9 +426,9 @@ mod tests {
         ]);
         let board = vault.board("b").unwrap();
         let id = |s: &str| TaskId::parse(s).unwrap();
-        assert_eq!(beside(board, &id("first"), Side::Right), Some("in-progress"));
+        assert_eq!(beside(board, &id("first"), Side::Right), Some("ongoing"));
         assert_eq!(beside(board, &id("first"), Side::Left), None, "the first column");
-        assert_eq!(beside(board, &id("middle"), Side::Left), Some("in-progress"));
+        assert_eq!(beside(board, &id("middle"), Side::Left), Some("ongoing"));
         assert_eq!(beside(board, &id("middle"), Side::Right), Some("done"));
         assert_eq!(beside(board, &id("lost"), Side::Right), Some("todo"), "out of no status, into the first column");
         assert_eq!(beside(board, &id("lost"), Side::Left), None);
@@ -445,7 +445,7 @@ mod tests {
         let shown =
             columns(vault.board("b").unwrap(), now, &BTreeSet::new(), &Agents::default(), &|_| None, &|_, _| None);
         let names: Vec<&str> = shown.iter().map(|column| column.name.as_str()).collect();
-        assert_eq!(names, [NO_STATUS, "todo", "in-progress", "review", "done"]);
+        assert_eq!(names, [NO_STATUS, "todo", "ongoing", "review", "done"]);
         let ids: Vec<&str> = shown[0].rows.iter().map(|row| row.id.as_str()).collect();
         assert_eq!(ids, ["lost", "notes"]);
         assert_eq!(shown[0].rows[1].title, "Notes", "a file with nothing but its text: its heading");

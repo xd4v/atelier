@@ -10,7 +10,7 @@ pub const HELP: &str = "atl: boards and tasks in your Atelier vault
 usage: atl [--vault <path>] [--json] <command>
 
   board list                          boards, with their tasks per column
-  board new <name> [--columns a,b,c]  a new board (columns default to todo, in-progress, review, done)
+  board new <name> [--columns a,b,c]  a new board (columns default to todo, ongoing, review, done)
   task list [--board <b>] [--status <s>]
   task new <title> --board <b> [--status <s>] [--id <id>] [--spec <text>] [--repo <address>]...
                                       in a task's pane, its repos unless --repo names some
