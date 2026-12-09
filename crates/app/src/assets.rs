@@ -5,10 +5,14 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};
 
-/// The two weights the type system uses: 400 and 600.
-pub const FONTS: [&[u8]; 2] = [
+/// The two weights the type system uses, 400 and 600, each upright and italic: a terminal's
+/// program asks for italic (pi's markdown, an editor's comments), and with no face for it, it is
+/// drawn upright.
+pub const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Italic.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-SemiBoldItalic.ttf"),
 ];
 
 /// The app's icon, the lit Grille (decisions.md §2), as the bundle will carry it: every size, the
@@ -55,6 +59,22 @@ mod tests {
         }
         assert!(Assets.load("icons/missing.svg").unwrap().is_none());
         assert_eq!(Assets.list("icons/").unwrap().len(), ICONS.len());
+    }
+
+    #[test]
+    fn italic_is_drawn_in_its_own_face_at_both_weights() {
+        // David, 9 December 2026: pi's *italic* came out upright, no italic face to draw it in. The
+        // real text system: the test platform's has one face for everything.
+        use crate::theme::text;
+        use gpui::FontStyle::{Italic, Normal};
+        use gpui::PlatformTextSystem;
+        let system = gpui_apple::AppleTextSystem::new();
+        system.add_fonts(FONTS.map(Cow::Borrowed).to_vec()).unwrap();
+        let face = |weight, style| system.font_id(&gpui::Font { weight, style, ..gpui::font(text::FAMILY) }).unwrap();
+        for weight in [text::REGULAR, text::SEMIBOLD] {
+            assert_ne!(face(weight, Italic), face(weight, Normal), "{weight:?}");
+        }
+        assert_ne!(face(text::REGULAR, Italic), face(text::SEMIBOLD, Italic));
     }
 
     #[test]

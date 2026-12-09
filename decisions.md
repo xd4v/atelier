@@ -538,7 +538,7 @@ The two diff tints are the only filled grounds (revamp item 5, `atelier-type-and
 Greys also used in the mockups: `#5C5F6B` (idle ring), `#4A4C55` (done dot), `#2A2B32`, `#1A1B21`, `#16171C`. Link hover `#A3B8FF`.
 
 ### Type
-**One family · two sizes · two weights · two tones.** JetBrains Mono, bundled with the app (OFL), never assumed installed.
+**One family · two sizes · two weights · two tones.** JetBrains Mono, bundled with the app (OFL), never assumed installed. Its italic faces, at both weights, are bundled too, for what a terminal's program draws in italic (David, 9 December 2026: pi's markdown, `*already*`); Atelier's own UI never uses italic.
 
 | Size · weight | Used for |
 |---|---|
