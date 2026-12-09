@@ -17,7 +17,14 @@ impl Vault {
 
     /// Runs `atl` with this vault: (exit code, stdout, stderr).
     fn atl(&self, args: &[&str]) -> (i32, String, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_atl")).args(args).env("ATELIER_VAULT", &self.0).output().unwrap();
+        // Never in a task: not the pane's these tests run in, nor the branch of the checkout.
+        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+            .args(args)
+            .env("ATELIER_VAULT", &self.0)
+            .env_remove("TASK_ID")
+            .current_dir(std::env::temp_dir())
+            .output()
+            .unwrap();
         let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
         (out.status.code().unwrap(), text(out.stdout), text(out.stderr))
     }
