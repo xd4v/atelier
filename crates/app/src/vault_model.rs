@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use atelier_core::checks::Checks;
 use atelier_core::moving::Crossings;
 use atelier_core::task::{Task as TaskFile, TaskId};
-use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for, task_path};
+use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for, task_file_at, task_path};
 use atelier_core::watch::{Event, Watcher};
 use atelier_terminal::wakeup::Wakeup;
 use gpui::{AppContext, Context, Entity, EventEmitter, SharedString, Task};
@@ -265,13 +265,13 @@ impl VaultModel {
                 for (path, before) in paths.iter().zip(columns_before) {
                     let after = self.vault.column_at(path);
                     // A task new on a board, or gone from one: maybe one crossing between two.
-                    if let (Some(name), Some(board)) = (task_of(path), board_of_path(path))
+                    if let Some((board, name)) = task_file_at(path)
                         && before.is_some() != after.is_some()
                     {
-                        let board = board.to_string();
+                        let (board, name) = (board.to_string(), name.to_string());
                         crossed.extend(match after.is_some() {
-                            true => self.crossings.arrived(name.name(), &board, now).map(|from| (name, from, board)),
-                            false => self.crossings.left(name.name(), &board, now).map(|to| (name, board, to)),
+                            true => self.crossings.arrived(&name, &board, now).map(|from| (name, from, board)),
+                            false => self.crossings.left(&name, &board, now).map(|to| (name, board, to)),
                         });
                     }
                     if let Some((board, task, column)) = after
@@ -282,7 +282,7 @@ impl VaultModel {
                 }
                 for (name, from, to) in crossed {
                     // Its id as it reads on its new board.
-                    if let Some(task) = self.vault.board(&to).and_then(|board| board.task_named(name.name())) {
+                    if let Some(task) = self.vault.board(&to).and_then(|board| board.task_named(&name)) {
                         cx.emit(BoardMoved { task: task.id.clone(), from, to });
                     }
                 }
@@ -528,28 +528,13 @@ impl VaultModel {
 /// this many one by one would cost more than a reload, and the buffer stays bounded.
 const MAX_PENDING: usize = 10_000;
 
-/// Adds `events` to those waiting for the UI; past `MAX_PENDING`, one rescan of `root` stands for
-/// them all.
 /// The task a vault path is the file of (`boards/<board>/<id>.md`), if it is one.
 fn task_of(path: &Path) -> Option<TaskId> {
-    let mut parts = path.components().map(|part| part.as_os_str().to_str());
-    let (Some(Some("boards")), Some(Some(_)), Some(Some(file)), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return None;
-    };
-    TaskId::parse(file.strip_suffix(".md")?).ok()
+    TaskId::parse(task_file_at(path)?.1).ok()
 }
 
-/// The board a vault path is in (`boards/<board>/...`), if it is in one.
-fn board_of_path(path: &Path) -> Option<&str> {
-    let mut parts = path.components().map(|part| part.as_os_str().to_str());
-    match (parts.next(), parts.next()) {
-        (Some(Some("boards")), Some(Some(board))) => Some(board),
-        _ => None,
-    }
-}
-
+/// Adds `events` to those waiting for the UI; past `MAX_PENDING`, one rescan of `root` stands for
+/// them all.
 fn gather(pending: &mut Vec<Event>, events: Vec<Event>, root: &Path) {
     let reload = Event { path: root.to_path_buf(), rescan: true };
     if pending.first() == Some(&reload) {
