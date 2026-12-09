@@ -183,6 +183,22 @@ pub struct TaskFileView {
 }
 
 impl TaskFileView {
+    /// Where a path it names is looked for: beside it, then in the task's copies of its repos
+    /// (`<work>/<board>/<task>/`, as Machine::here places them).
+    fn link_folders(&self) -> crate::file_links::Folders {
+        let board = self.path.parent().and_then(Path::file_name).map(|board| board.to_string_lossy().into_owned());
+        let home = std::env::home_dir();
+        let work = atelier_core::task_folder::work_root(
+            &self.root,
+            std::env::var("ATELIER_WORK").ok().as_deref(),
+            home.as_deref(),
+        );
+        crate::file_links::Folders {
+            file: self.path.parent().map(Path::to_path_buf),
+            copies: board.map(|board| work.join(board).join(self.task.as_str())),
+        }
+    }
+
     pub fn new(model: Entity<VaultModel>, task: TaskId, window: &mut Window, cx: &mut Context<Self>) -> TaskFileView {
         let root = model.read(cx).root().to_path_buf();
         let board = model.read(cx).vault().board_of(&task).map(String::from);
@@ -638,7 +654,7 @@ impl Render for TaskFileView {
             true => {
                 let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
                 let owner = preview::Owner {
-                    folder: self.path.parent().map(Path::to_path_buf),
+                    folders: self.link_folders(),
                     copied: Box::new(move |_, cx| {
                         let _ =
                             this.update(cx, |view, cx| view.copied.now(|view: &mut TaskFileView| &mut view.copied, cx));
@@ -663,8 +679,8 @@ impl Render for TaskFileView {
                 .on_mouse_up(
                     gpui::MouseButton::Left,
                     cx.listener(|view, event: &gpui::MouseUpEvent, _, cx| {
-                        let folder = view.path.parent().map(Path::to_path_buf);
-                        crate::file_links::command_released(event, &view.editor, folder, cx);
+                        let folders = view.link_folders();
+                        crate::file_links::command_released(event, &view.editor, folders, cx);
                     }),
                 )
                 .flex_1()
@@ -765,6 +781,67 @@ mod tests {
             };
             let (spec, paragraph) = (block(1, cx), block(2, cx));
             assert_eq!(spec.size.height, paragraph.size.height, "a line of its text, no caption over a hairline");
+        }
+
+        /// Who said a file was to open, and which.
+        fn heard_open(
+            view: &Entity<TaskFileView>,
+            cx: &mut VisualTestContext,
+        ) -> Rc<std::cell::RefCell<Option<PathBuf>>> {
+            let heard = Rc::new(std::cell::RefCell::new(None));
+            let told = heard.clone();
+            cx.update(|_, cx| {
+                cx.subscribe(view, move |_, open: &crate::terminal_view::OpenFile, _| {
+                    *told.borrow_mut() = Some(open.path.clone())
+                })
+                .detach()
+            });
+            heard
+        }
+
+        fn until_heard(heard: &Rc<std::cell::RefCell<Option<PathBuf>>>, cx: &mut VisualTestContext) -> Option<PathBuf> {
+            (0..300).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                cx.run_until_parked();
+                heard.borrow().is_some()
+            });
+            heard.borrow().clone()
+        }
+
+        #[gpui::test]
+        fn a_repo_s_path_in_the_task_file_opens_from_the_task_s_copy_of_it(cx: &mut TestAppContext) {
+            // David, 9 December 2026: ⌘-click on the task file's text did not work; its paths are
+            // the repo's, not the board folder's.
+            use gpui::{Modifiers, MouseButton};
+            let task = "---\nstatus: todo\n---\n\n# Fix auth\n\nSee src/lib.rs now.\n";
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", task), ("work/b/fix-auth/api/src/lib.rs", "//\n")]);
+            let (view, cx) = showing(cx, &vault, task);
+            let heard = heard_open(&view, cx);
+            let at = task.find("src/lib.rs").unwrap() + 4;
+            let editor = view.read_with(cx, |view, _| view.editor.clone());
+            editor.update(cx, |editor, cx| editor.set_selected_range(at..at, cx));
+            redraw(cx);
+            let text = cx.debug_bounds("task-file-editor").expect("its text");
+            cx.simulate_mouse_up(text.center(), MouseButton::Left, Modifiers::command());
+            let opened = until_heard(&heard, cx).expect("asked for, beside");
+            assert!(opened.ends_with("work/b/fix-auth/api/src/lib.rs"), "{opened:?}");
+        }
+
+        #[gpui::test]
+        fn a_markdown_link_s_text_in_the_task_file_opens_its_address(cx: &mut TestAppContext) {
+            use gpui::{Modifiers, MouseButton};
+            let task = "---\nstatus: todo\n---\n\n# Fix auth\n\nSee [the plan](plan.md) now.\n";
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", task), ("boards/b/plan.md", "# Plan\n")]);
+            let (view, cx) = showing(cx, &vault, task);
+            let heard = heard_open(&view, cx);
+            let at = task.find("the plan").unwrap() + 5;
+            let editor = view.read_with(cx, |view, _| view.editor.clone());
+            editor.update(cx, |editor, cx| editor.set_selected_range(at..at, cx));
+            redraw(cx);
+            let text = cx.debug_bounds("task-file-editor").expect("its text");
+            cx.simulate_mouse_up(text.center(), MouseButton::Left, Modifiers::command());
+            let opened = until_heard(&heard, cx).expect("asked for, beside");
+            assert!(opened.ends_with("boards/b/plan.md"), "{opened:?}");
         }
 
         #[gpui::test]

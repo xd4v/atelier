@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use atelier_core::markdown::{Block, Item, Span, Style};
-use atelier_terminal::links::{self, Opens};
+use atelier_terminal::links::Opens;
 use gpui::{
     AnyElement, App, FocusHandle, HighlightStyle, InteractiveElement, IntoElement, ParentElement, SharedString,
     Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
@@ -50,7 +50,7 @@ pub fn pane(
         size: text::BODY,
         links: Vec::new(),
     };
-    let Owner { folder, copied, opened } = owner;
+    let Owner { folders, copied, opened } = owner;
 
     div()
         .id(selector)
@@ -70,7 +70,7 @@ pub fn pane(
             if event.modifiers.platform
                 && let Some((text, index, address)) = link_at(&hits.borrow(), event.position, window)
             {
-                open_link(text, index, address, folder.clone(), opened.clone(), cx);
+                open_link(text, index, address, folders.clone(), opened.clone(), cx);
             }
         })
         .flex_1()
@@ -102,7 +102,7 @@ fn copy(window: &mut Window, cx: &mut App) -> bool {
 /// relative path; what to do once a selection is copied (say so), and once a link ⌘-clicked opens
 /// (`file_links::open`, as a terminal's).
 pub struct Owner {
-    pub folder: Option<std::path::PathBuf>,
+    pub folders: crate::file_links::Folders,
     pub copied: Copied,
     pub opened: Opened,
 }
@@ -159,18 +159,13 @@ fn open_link(
     text: SharedString,
     index: usize,
     address: Option<String>,
-    folder: Option<std::path::PathBuf>,
+    folders: crate::file_links::Folders,
     opened: Opened,
     cx: &mut App,
 ) {
-    let finding = cx.background_executor().spawn(async move {
-        let home = std::env::home_dir();
-        let (folder, home) = (folder.as_deref(), home.as_deref());
-        match address {
-            Some(address) => links::opens_address(&address, folder, home, links::kind_on_disk),
-            None => links::find_in_text(&text, index, folder, home, links::kind_on_disk).map(|link| link.opens),
-        }
-    });
+    let finding = cx
+        .background_executor()
+        .spawn(async move { crate::file_links::opens(&text, index, address.as_deref(), &folders) });
     cx.spawn(async move |cx| {
         if let Some(opens) = finding.await {
             cx.update(|cx| opened(opens, cx));

@@ -836,7 +836,7 @@ impl Render for ReaderView {
                 let blocks = self.preview_blocks_now(cx);
                 let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
                 let owner = preview::Owner {
-                    folder: self.path.parent().map(Path::to_path_buf),
+                    folders: crate::file_links::Folders::of(&self.path),
                     copied: Box::new(move |_, cx| {
                         let _ = this.update(cx, |reader, cx| {
                             reader.copied.now(|reader: &mut ReaderView| &mut reader.copied, cx)
@@ -857,8 +857,8 @@ impl Render for ReaderView {
                 .on_mouse_up(
                     gpui::MouseButton::Left,
                     cx.listener(|reader, event: &gpui::MouseUpEvent, _, cx| {
-                        let folder = reader.path.parent().map(Path::to_path_buf);
-                        crate::file_links::command_released(event, &reader.editor, folder, cx);
+                        let folders = crate::file_links::Folders::of(&reader.path);
+                        crate::file_links::command_released(event, &reader.editor, folders, cx);
                     }),
                 )
                 .flex_1()
@@ -1190,6 +1190,51 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(50));
         cx.run_until_parked();
         assert!(heard.borrow().is_none());
+    }
+
+    #[test]
+    fn a_real_command_click_on_a_path_in_a_file_s_text_opens_it() {
+        // David, 9 December 2026: it did not work. A press and a release where the path is drawn,
+        // on the real text system: the editor places its cursor itself.
+        use gpui::{Modifiers, MouseButton, point};
+        let text_system = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
+        let mut cx = gpui::TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text_system);
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            cx.text_system().add_fonts(crate::assets::FONTS.map(std::borrow::Cow::Borrowed).to_vec()).unwrap()
+        });
+        let dir = TempDir::new();
+        dir.write("docs/plan.md", "# Plan\n");
+        dir.write("notes.txt", "see docs/plan.md here\n");
+        let (reader, cx) = opened(&dir, "notes.txt", &mut cx);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let told = heard.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&reader, move |_, open: &crate::terminal_view::OpenFile, _| {
+                *told.borrow_mut() = Some(open.path.clone())
+            })
+            .detach()
+        });
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        // Where the editor draws `plan`: its first line, its ninth character.
+        let editor = reader.read_with(cx, |reader, _| reader.editor().clone());
+        let on_plan = editor
+            .update(cx, |editor, _| editor.range_to_bounds(&(9..10)))
+            .map(|bounds| bounds.center())
+            .expect("the text is laid out");
+        cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
+        cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
+        let opened = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+            heard.borrow().is_some()
+        });
+        let cursor = editor.read_with(cx, |editor, _| editor.cursor());
+        assert!(opened, "the file asked for, beside (the cursor at {cursor})");
+        let _ = point(px(0.), px(0.));
     }
 
     #[gpui::test]
