@@ -52,9 +52,9 @@ pub struct RowView {
     pub failed_check: Option<String>,
 }
 
-/// What a task's agents or commands are doing, as its card says it: `testing`, `running`,
-/// `thinking`, `needs permission`, `needs you`, `done`, `quiet`, or for several agents
-/// `2 agents, 1 needs you`; and for how long (`16s`, `4m`).
+/// What a task's agents, commands or hooks are doing, as its card says it: `testing`, `running`,
+/// `thinking`, `needs permission`, `needs you`, `done`, `quiet`, for several agents
+/// `2 agents, 1 needs you`, or the hook running (`push`); and for how long (`16s`, `4m`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Doing {
     pub word: String,
@@ -109,20 +109,17 @@ pub fn columns(
             None => None,
         };
         // Its checks in the column it is in: passing ones said with its code, a failure apart, in
-        // coral.
+        // coral, a hook running as what it is doing.
         let card = checks(&task.id, column);
-        let (checked, failed_check) = match &card {
-            Some(Card::Failed(words)) => (None, Some(words.clone())),
-            Some(Card::Said(words)) => (Some(words.clone()), None),
-            Some(Card::Running { .. }) | None => (None, None),
-        };
         let state = state(working.lit(), card.as_ref(), index == last);
-        // A hook running says itself as a command does (`push 3s`), unless an agent says first.
-        let doing = match &card {
+        let (checked, failed_check, doing) = match card {
+            Some(Card::Said(words)) => (Some(words), None, doing),
+            Some(Card::Failed(words)) => (None, Some(words), doing),
+            // As a command says itself (`push 3s`), unless an agent says first.
             Some(Card::Running { hook, since }) if working.lit().is_none() => {
-                Some(Doing { word: hook.clone(), time: for_how_long(*since) })
+                (None, None, Some(Doing { word: hook, time: for_how_long(since) }))
             }
-            _ => doing,
+            Some(Card::Running { .. }) | None => (None, None, doing),
         };
         // What is happening now (what it is doing, a check that failed) says more than its age,
         // and in its place a narrow column cuts neither.

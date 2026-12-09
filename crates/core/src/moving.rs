@@ -33,9 +33,8 @@ pub fn failed_words(title: &str, ran: &Ran) -> String {
 
 /// What a failure left, after its words: what ran besides it. Nothing of where: the task moved
 /// before its hooks ran, and stays.
-pub fn left_words(ran_before: usize) -> String {
-    let words = if ran_before == 0 { "nothing else ran" } else { "nothing after it ran" };
-    words.to_string()
+pub fn left_words(ran_before: usize) -> &'static str {
+    if ran_before == 0 { "nothing else ran" } else { "nothing after it ran" }
 }
 
 /// How a hook's run ended, at its output's foot: `exit 101 · 6.2s`.
