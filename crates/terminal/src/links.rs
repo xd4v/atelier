@@ -131,6 +131,50 @@ pub fn find_in_text(
     })
 }
 
+/// Every link written in `text` that looks like one, for text read as a document (a markdown
+/// preview), where no pointer says which word yet: a URL, or a word that looks like a path (a
+/// `/`, an extension, a leading `~`) and is there, looked for in `folders` in turn.
+pub fn all_in_text(
+    text: &str,
+    folders: &[Option<&Path>],
+    home: Option<&Path>,
+    kind_of: impl Fn(&Path) -> Option<Kind>,
+) -> Vec<Link> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut links = Vec::new();
+    for word in words(&chars) {
+        let word = trim(&chars, word);
+        if word.is_empty() {
+            continue;
+        }
+        let written: String = chars[word.clone()].iter().collect();
+        if is_url(&chars[word.clone()]) {
+            links.extend(open_url(&written, &kind_of).map(|opens| Link { opens, chars: word }));
+            continue;
+        }
+        if !looks_like_path(&written) {
+            continue;
+        }
+        let Some(Candidate { target: Target::Path { path, line, column }, columns }) = path_at(&chars, word) else {
+            continue;
+        };
+        let opens =
+            folders.iter().find_map(|folder| opens_path(resolve(&path, *folder, home)?, line, column, &kind_of));
+        links.extend(opens.map(|opens| Link { opens, chars: columns }));
+    }
+    links
+}
+
+/// A word that reads as a path, not a word: a `/`, an extension, or a leading `~` (a line and
+/// column after it, `:12:3`, aside).
+fn looks_like_path(word: &str) -> bool {
+    let path = word.split(':').next().unwrap_or(word);
+    let extension = path.rsplit_once('.').is_some_and(|(stem, extension)| {
+        !stem.is_empty() && !extension.is_empty() && extension.chars().all(|c| c.is_ascii_alphanumeric())
+    });
+    path.starts_with('~') || path.contains('/') || extension
+}
+
 /// A URL opened: a file's as its path, wherever it came from, and only if it is there.
 fn open_url(url: &str, kind_of: &impl Fn(&Path) -> Option<Kind>) -> Option<Opens> {
     match file_url(url) {
@@ -296,6 +340,27 @@ fn path_at(chars: &[char], range: Range<usize>) -> Option<Candidate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_link_written_in_a_document_s_text_is_found() {
+        // As the disk answers: a folder with its trailing `/` or not.
+        let there = |path: &Path| match path.to_str().map(|path| path.trim_end_matches('/')) {
+            Some("/notes/docs/plan.md") | Some("/repo/src/lib.rs") | Some("/notes/README") => Some(Kind::File),
+            Some("/notes/docs") => Some(Kind::Folder),
+            _ => None,
+        };
+        let folders = [Some(Path::new("/notes")), Some(Path::new("/repo"))];
+        let text = "See docs/plan.md, (src/lib.rs:12) and https://a.b/c; docs/ e.g. gone.md README the";
+        let found: Vec<(String, Range<usize>)> = all_in_text(text, &folders, None, there)
+            .into_iter()
+            .map(|link| (text.chars().skip(link.chars.start).take(link.chars.len()).collect(), link.chars))
+            .collect();
+        let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["docs/plan.md", "src/lib.rs:12", "https://a.b/c", "docs/"], "{found:?}");
+        let line = all_in_text("at src/lib.rs:12", &folders, None, there);
+        assert_eq!(line[0].opens, Opens::File { path: "/repo/src/lib.rs".into(), line: Some(12), column: None });
+        // README is there, but a word with no `/` and no extension is read as a word.
+    }
 
     #[test]
     fn a_link_is_found_in_plain_text_and_an_address_opens() {

@@ -82,6 +82,23 @@ pub fn found(text: &str, index: usize, folders: &Folders) -> Option<(Range<usize
     found_in(text, index, &tried(&each), home.as_deref())
 }
 
+/// The URLs and paths written plain in `text` that are there, for a document read whole: where
+/// each is (bytes) and what it opens. Reads the disk.
+pub fn written(text: &str, folders: &Folders) -> Vec<(Range<usize>, Opens)> {
+    let home = std::env::home_dir();
+    let each = folders.each();
+    links::all_in_text(text, &tried(&each), home.as_deref(), links::kind_on_disk)
+        .into_iter()
+        .map(|link| (bytes(text, link.chars), link.opens))
+        .collect()
+}
+
+/// Where characters `chars` of `text` are, in bytes.
+pub fn bytes(text: &str, chars: Range<usize>) -> Range<usize> {
+    let at = |char: usize| text.char_indices().nth(char).map_or(text.len(), |(at, _)| at);
+    at(chars.start)..at(chars.end)
+}
+
 /// The folders a path is looked for in, in turn; none known, a path read alone (`~/`, absolute).
 fn tried(each: &[PathBuf]) -> Vec<Option<&Path>> {
     match each.is_empty() {

@@ -50,10 +50,12 @@ pub fn pane(
         size: text::BODY,
         links: Vec::new(),
         hovered: owner.hovered.clone(),
+        written: owner.written.clone(),
     };
-    let Owner { folders, copied, opened, hovered, hover } = owner;
+    let Owner { folders, copied, opened, hovered, hover, written: _ } = owner;
     let (left, left_hovered) = (hover.clone(), hovered.is_some());
-    let command_held = hovered.as_ref().is_some_and(|pointed| pointed.command);
+    let on_link = hovered.is_some();
+    let (hits_up, folders_up, opened_up) = (hits.clone(), folders.clone(), opened.clone());
     let pointing =
         Pointing { hits: hits.clone(), now: hovered, folders: folders.clone(), hover, asked: Default::default() };
     let pointing = Rc::new(pointing);
@@ -67,9 +69,16 @@ pub fn pane(
             copy(window, cx);
         })
         // Let go of in the pane: past it is another pane's release, a terminal's selection its own.
-        .on_mouse_up(gpui::MouseButton::Left, move |_, window, cx| {
+        // A click that selected nothing, on a link, opens it, as a document's (David, 9 December
+        // 2026); with ⌘ its press did.
+        .on_mouse_up(gpui::MouseButton::Left, move |event, window, cx| {
             if copy(window, cx) {
                 copied(window, cx);
+            } else if !event.modifiers.platform
+                && let Some(hit) = link_at(&hits_up.borrow(), event.position, window)
+                && let Some((_, to)) = hit.link
+            {
+                open_link(hit.text, hit.index, Some(to), folders_up.clone(), opened_up.clone(), cx);
             }
         })
         // ⌘-click, as in a terminal: a link's address, else the URL or path under the pointer.
@@ -77,8 +86,8 @@ pub fn pane(
             if event.modifiers.platform
                 && let Some(hit) = link_at(&hits.borrow(), event.position, window)
             {
-                let address = hit.link.map(|(_, address)| address);
-                open_link(hit.text, hit.index, address, folders.clone(), opened.clone(), cx);
+                let to = hit.link.map(|(_, to)| to);
+                open_link(hit.text, hit.index, to, folders.clone(), opened.clone(), cx);
             }
         })
         // The link under the pointer, its owner told when it changes; ⌘ pressed or let go with
@@ -87,8 +96,8 @@ pub fn pane(
         .on_modifiers_changed(move |event, window, cx| {
             pointing.point(window.mouse_position(), event.modifiers.platform, window, cx)
         })
-        // ⌘ held over a link: a click opens it.
-        .when(command_held, |pane| pane.cursor_pointer())
+        // Over a link: a click opens it.
+        .when(on_link, |pane| pane.cursor_pointer())
         // Left with the pointer on a link, it is drawn as any again.
         .on_hover(move |inside, _, cx| {
             if !inside && left_hovered {
@@ -130,6 +139,55 @@ pub struct Owner {
     /// The link under the pointer as last told, and how to tell a new one.
     pub hovered: Hovered,
     pub hover: Hover,
+    /// The URLs and paths written plain in it, once found (`WrittenLinks`).
+    pub written: Written,
+}
+
+/// The URLs and paths written plain in a preview's text, by run in drawing order, where each is
+/// in its run's text (bytes) and what it opens.
+pub type Written = Rc<Vec<Vec<(Range<usize>, Opens)>>>;
+
+/// What a preview's owner keeps of its plain links: found off the UI thread once for each reading
+/// of its text, drawn once found.
+#[derive(Default)]
+pub struct WrittenLinks {
+    blocks: Option<Rc<Vec<Block>>>,
+    links: Written,
+    _finding: Option<gpui::Task<()>>,
+}
+
+impl WrittenLinks {
+    /// The links written plain in `blocks`, looked for in `folders`: none until found, then its
+    /// owner (`field` of it) drawn again.
+    pub fn of<V: 'static>(
+        &mut self,
+        blocks: &Rc<Vec<Block>>,
+        folders: crate::file_links::Folders,
+        field: fn(&mut V) -> &mut WrittenLinks,
+        cx: &mut gpui::Context<V>,
+    ) -> Written {
+        if self.blocks.as_ref().is_some_and(|known| Rc::ptr_eq(known, blocks)) {
+            return self.links.clone();
+        }
+        self.blocks = Some(blocks.clone());
+        self.links = Rc::default();
+        let texts = run_texts(blocks);
+        let finding = cx.background_executor().spawn(async move {
+            texts.iter().map(|text| crate::file_links::written(text, &folders)).collect::<Vec<_>>()
+        });
+        let read = blocks.clone();
+        self._finding = Some(cx.spawn(async move |this, cx| {
+            let links = finding.await;
+            let _ = this.update(cx, |owner, cx| {
+                let written = field(owner);
+                if written.blocks.as_ref().is_some_and(|known| Rc::ptr_eq(known, &read)) {
+                    written.links = Rc::new(links);
+                    cx.notify();
+                }
+            });
+        }));
+        self.links.clone()
+    }
 }
 
 /// Tells a preview's owner the link under the pointer, to draw it so.
@@ -204,17 +262,12 @@ impl Pointing {
         let run = hit.order;
         cx.spawn(async move |cx| {
             let chars = finding.await;
-            let pointed = chars.map(|chars| Pointed { run, range: bytes(&text, chars), command: true });
+            let pointed =
+                chars.map(|chars| Pointed { run, range: crate::file_links::bytes(&text, chars), command: true });
             cx.update(|cx| hover(pointed, cx));
         })
         .detach();
     }
-}
-
-/// Where characters `chars` of `text` are, in bytes.
-fn bytes(text: &str, chars: Range<usize>) -> Range<usize> {
-    let at = |char: usize| text.char_indices().nth(char).map_or(text.len(), |(at, _)| at);
-    at(chars.start)..at(chars.end)
 }
 
 /// Said by a preview once a selection is copied.
@@ -230,7 +283,15 @@ struct DrawnRun {
     bounds: gpui::Bounds<gpui::Pixels>,
     text: SharedString,
     size: f32,
-    links: Vec<(Range<usize>, String)>,
+    links: Vec<(Range<usize>, LinkTo)>,
+}
+
+/// Where a link in a preview goes: the address a markdown link writes, or what a URL or path
+/// written plain opens (found as the preview was read).
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkTo {
+    Address(String),
+    Opens(Opens),
 }
 
 /// The runs drawn in the last frame, filled as they paint.
@@ -266,7 +327,7 @@ struct Hit {
     order: usize,
     text: SharedString,
     index: usize,
-    link: Option<(Range<usize>, String)>,
+    link: Option<(Range<usize>, LinkTo)>,
 }
 
 /// Opens what is at character `index` of `text`: `address` if a link holds it, else the URL or
@@ -274,11 +335,16 @@ struct Hit {
 fn open_link(
     text: SharedString,
     index: usize,
-    address: Option<String>,
+    to: Option<LinkTo>,
     folders: crate::file_links::Folders,
     opened: Opened,
     cx: &mut App,
 ) {
+    let address = match to {
+        Some(LinkTo::Opens(opens)) => return opened(opens, cx),
+        Some(LinkTo::Address(address)) => Some(address),
+        None => None,
+    };
     let finding = cx
         .background_executor()
         .spawn(async move { crate::file_links::opens(&text, index, address.as_deref(), &folders) });
@@ -302,9 +368,11 @@ struct Runs {
     /// the run drawing next.
     hits: Hits,
     size: f32,
-    links: Vec<(Range<usize>, String)>,
+    links: Vec<(Range<usize>, LinkTo)>,
     /// The link under the pointer, drawn without its underline.
     hovered: Hovered,
+    /// The URLs and paths written plain, by run.
+    written: Written,
 }
 
 /// What find asks of a preview: its phrase, and which of its places is the one shown (from 0).
@@ -346,7 +414,7 @@ impl Runs {
             joined.push_str(&span.text);
             let range = at..joined.len();
             if let Some(address) = &span.link {
-                self.links.push((range.clone(), address.clone()));
+                self.links.push((range.clone(), LinkTo::Address(address.clone())));
             }
             // Under the pointer without ⌘, its underline goes; with ⌘ it stays: a click opens it.
             let under_pointer = self
@@ -370,15 +438,32 @@ impl Runs {
     fn run(&mut self, text: String, styles: &[(Range<usize>, HighlightStyle)]) -> AnyElement {
         // Where it is drawn, its text, size and links: what a ⌘-click is read against.
         let (hits, shared, size) = (self.hits.clone(), SharedString::from(text.clone()), self.size);
-        let links = std::mem::take(&mut self.links);
+        let mut links = std::mem::take(&mut self.links);
         let drawn_order = self.next as usize;
-        // ⌘ held over a URL or path written plain: drawn as a link, ahead of the run's own styles.
+        // The URLs and paths written plain in it, drawn as links (not over a markdown link's).
+        let marked = links.len();
+        for (range, opens) in self.written.get(drawn_order).into_iter().flatten() {
+            let overlaps = links[..marked].iter().any(|(link, _)| link.start < range.end && range.start < link.end);
+            if !overlaps && range.end <= text.len() {
+                links.push((range.clone(), LinkTo::Opens(opens.clone())));
+            }
+        }
+        let under_pointer = |range: &Range<usize>| {
+            self.hovered
+                .as_ref()
+                .is_some_and(|pointed| pointed.run == drawn_order && pointed.range == *range && !pointed.command)
+        };
+        let written_looks = links[marked..]
+            .iter()
+            .filter_map(|(range, _)| Some((range.clone(), span_look(Style::Plain, Some(under_pointer(range)))?)));
+        // ⌘ held over a URL or path no link holds: drawn as a link too.
         let pointed = self.hovered.as_ref().filter(|pointed| {
             pointed.command && pointed.run == drawn_order && !links.iter().any(|(range, _)| *range == pointed.range)
         });
         let styles: Vec<(Range<usize>, HighlightStyle)> = pointed
             .and_then(|pointed| Some((pointed.range.clone(), span_look(Style::Plain, Some(false))?)))
             .into_iter()
+            .chain(written_looks.collect::<Vec<_>>())
             .chain(styles.iter().cloned())
             .collect();
         let drawn = gpui::canvas(
@@ -547,8 +632,9 @@ fn span_look(style: Style, link: Option<bool>) -> Option<HighlightStyle> {
     (look != HighlightStyle::default()).then_some(look)
 }
 
-/// A run's own styles (code, strong) with find's washes over them, as the ranges a styled text
-/// takes: in order, none overlapping, a wash keeping the style it falls on.
+/// A run's own styles (code, strong, a link) with find's washes over them, as the ranges a styled
+/// text takes: in order, none overlapping; where styles meet they combine, the first one's first
+/// (a link in code: blue, underlined, on the code's wash), a wash keeping the style it falls on.
 fn washed(
     styles: &[(Range<usize>, HighlightStyle)],
     washes: &[(Range<usize>, gpui::Hsla)],
@@ -561,7 +647,17 @@ fn washed(
     for pair in edges.windows(2) {
         let segment = pair[0]..pair[1];
         let covers = |range: &Range<usize>| range.start <= segment.start && segment.end <= range.end;
-        let style = styles.iter().find(|(range, _)| covers(range)).map(|(_, style)| *style);
+        let style = styles.iter().filter(|(range, _)| covers(range)).map(|(_, style)| *style).reduce(|first, then| {
+            HighlightStyle {
+                color: first.color.or(then.color),
+                font_weight: first.font_weight.or(then.font_weight),
+                font_style: first.font_style.or(then.font_style),
+                background_color: first.background_color.or(then.background_color),
+                underline: first.underline.or(then.underline),
+                strikethrough: first.strikethrough.or(then.strikethrough),
+                fade_out: first.fade_out.or(then.fade_out),
+            }
+        });
         let wash = washes.iter().find(|(range, _)| covers(range)).map(|(_, wash)| *wash);
         if style.is_none() && wash.is_none() {
             continue;
@@ -849,6 +945,20 @@ mod tests {
         assert_eq!(merged[0].1.background_color, Some(found));
         assert_eq!((merged[1].1.background_color, merged[1].1.font_weight), (Some(found), Some(text::SEMIBOLD)));
         assert_eq!((merged[2].1.background_color, merged[2].1.font_weight), (None, Some(text::SEMIBOLD)));
+    }
+
+    #[test]
+    fn styles_that_meet_combine_the_first_one_s_first() {
+        // A path in code, as a link: blue and underlined, on the code's wash.
+        let link = span_look(Style::Plain, Some(false)).unwrap();
+        let code = span_look(Style::Code, None).unwrap();
+        let merged = washed(&[(0..4, link), (0..6, code)], &[]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(
+            (merged[0].1.color, merged[0].1.underline.is_some(), merged[0].1.background_color),
+            (Some(colour::YOU.into()), true, Some(colour::CODE.into()))
+        );
+        assert_eq!((merged[1].1.color, merged[1].1.background_color), (None, Some(colour::CODE.into())));
     }
 
     #[test]

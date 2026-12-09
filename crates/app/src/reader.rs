@@ -144,6 +144,8 @@ pub struct ReaderView {
     links: crate::file_links::EditorLinks,
     /// The preview's link under the pointer, drawn without its underline.
     link_hovered: crate::preview::Hovered,
+    /// The URLs and paths written plain in its preview, found off the UI thread.
+    written: crate::preview::WrittenLinks,
     title: SharedString,
     editor: Entity<EditorState>,
     /// What the last read found; `None` until the first answers.
@@ -225,6 +227,7 @@ impl ReaderView {
         let mut reader = ReaderView {
             links,
             link_hovered: None,
+            written: Default::default(),
             path: PathBuf::new(),
             title: SharedString::default(),
             editor,
@@ -842,9 +845,12 @@ impl Render for ReaderView {
             (None, None) if self.preview && self.previews() => {
                 let focus = self.focus.clone();
                 let blocks = self.preview_blocks_now(cx);
+                let written =
+                    self.written.of(&blocks, self.links.folders(), |reader: &mut ReaderView| &mut reader.written, cx);
                 let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
                 let hovering = cx.entity().downgrade();
                 let owner = preview::Owner {
+                    written,
                     folders: self.links.folders(),
                     hovered: self.link_hovered.clone(),
                     hover: Rc::new(move |now, cx| {
@@ -1404,14 +1410,68 @@ mod tests {
     }
 
     #[gpui::test]
-    fn command_over_a_path_in_a_preview_points_at_it(cx: &mut gpui::TestAppContext) {
-        // David, 9 December 2026: ⌘ held over what a click opens underlines it, the pointer a
-        // hand; a path or URL written plain too, as in a terminal.
-        use gpui::{Modifiers, point};
+    fn a_path_or_a_link_in_a_preview_opens_on_a_click(cx: &mut gpui::TestAppContext) {
+        // David, 9 December 2026: in a preview, links and file paths are blue and underlined,
+        // and a click opens them, as a document's links.
+        use gpui::{Modifiers, MouseButton, point};
         cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("docs/plan.md", "# Plan\n");
-        dir.write("notes.md", "See docs/plan.md now.\n");
+        dir.write("docs/notes.md", "# Notes\n");
+        dir.write("notes.md", "See docs/plan.md now.\n\nSee [the notes](docs/notes.md) too.\n");
+        let (reader, cx) = opened(&dir, "notes.md", cx);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let told = heard.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&reader, move |_, open: &crate::terminal_view::OpenFile, _| {
+                told.borrow_mut().push(open.path.clone())
+            })
+            .detach()
+        });
+        cx.dispatch_action(crate::preview::TogglePreview);
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        draw(cx);
+        draw(cx);
+        let advance = text::ADVANCE * text::BODY;
+        let line = cx.debug_bounds("preview-block-0").expect("its first paragraph");
+        let on_plan = point(line.left() + px(advance * 9.5), line.center().y);
+        let hovered = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.link_hovered.clone());
+        // The paths written plain are found off the UI thread: once found, under the pointer, a link.
+        let found = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+            draw(cx);
+            cx.simulate_mouse_move(on_plan, None, Modifiers::default());
+            hovered(cx).is_some()
+        });
+        assert!(found, "the path, a link without ⌘");
+        assert_eq!(hovered(cx), Some(crate::preview::Pointed { run: 0, range: 4..16, command: false }));
+        let click = |at, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+            (0..100).for_each(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                cx.run_until_parked();
+            });
+        };
+        click(on_plan, cx);
+        assert!(heard.borrow().last().is_some_and(|path| path.ends_with("docs/plan.md")), "{:?}", heard.borrow());
+        let second = cx.debug_bounds("preview-block-1").expect("its second paragraph");
+        click(point(second.left() + px(advance * 6.5), second.center().y), cx);
+        assert!(heard.borrow().last().is_some_and(|path| path.ends_with("docs/notes.md")), "{:?}", heard.borrow());
+        assert_eq!(heard.borrow().len(), 2, "each once");
+    }
+
+    #[gpui::test]
+    fn command_over_a_path_in_a_preview_points_at_it(cx: &mut gpui::TestAppContext) {
+        // David, 9 December 2026: ⌘ held over what a click opens underlines it, the pointer a
+        // hand; a word naming a file there too (one with no `/` nor extension is no link without
+        // ⌘), as in a terminal.
+        use gpui::{Modifiers, point};
+        cx.executor().allow_parking();
+        let dir = TempDir::new();
+        dir.write("Makefile", "all:\n");
+        dir.write("notes.md", "See Makefile now.\n");
         let (reader, cx) = opened(&dir, "notes.md", cx);
         cx.dispatch_action(crate::preview::TogglePreview);
         for _ in 0..2 {
@@ -1419,7 +1479,7 @@ mod tests {
         }
         let line = cx.debug_bounds("preview-block-0").expect("its paragraph");
         let advance = text::ADVANCE * text::BODY;
-        let on_plan = point(line.left() + px(advance * 9.5), line.center().y);
+        let on_plan = point(line.left() + px(advance * 6.5), line.center().y);
         let hovered = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.link_hovered.clone());
         let until_pointed = |cx: &mut gpui::VisualTestContext| {
             (0..300).any(|_| {
@@ -1434,7 +1494,7 @@ mod tests {
         // ⌘ pressed, the pointer still.
         cx.simulate_modifiers_change(Modifiers::command());
         assert!(until_pointed(cx), "the path under it");
-        assert_eq!(hovered(cx), Some(crate::preview::Pointed { run: 0, range: 4..16, command: true }));
+        assert_eq!(hovered(cx), Some(crate::preview::Pointed { run: 0, range: 4..12, command: true }));
         cx.simulate_modifiers_change(Modifiers::default());
         cx.run_until_parked();
         assert_eq!(hovered(cx), None, "⌘ let go");

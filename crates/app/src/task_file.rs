@@ -154,6 +154,8 @@ fn write_draft(root: &Path, task: &TaskId, text: &str) -> std::io::Result<()> {
 pub struct TaskFileView {
     /// The preview's link under the pointer, drawn without its underline.
     link_hovered: crate::preview::Hovered,
+    /// The URLs and paths written plain in its preview, found off the UI thread.
+    written: crate::preview::WrittenLinks,
     /// Its text's links: ⌘ held over one underlines it, a ⌘-click opens it. A path it names is
     /// looked for beside it, then in the task's copies of its repos (`<work>/<board>/<task>/`,
     /// where this machine makes them).
@@ -223,6 +225,7 @@ impl TaskFileView {
         ];
         let mut view = TaskFileView {
             link_hovered: None,
+            written: Default::default(),
             links: crate::file_links::EditorLinks::attach(
                 &editor,
                 crate::file_links::Folders {
@@ -654,9 +657,13 @@ impl Render for TaskFileView {
             .then(|| pane::header().child(pane::name(self.title())).children(self.header_right_element(cx)));
         let body = match self.preview {
             true => {
+                let blocks = self.preview_blocks_now(cx);
+                let written =
+                    self.written.of(&blocks, self.links.folders(), |view: &mut TaskFileView| &mut view.written, cx);
                 let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
                 let hovering = cx.entity().downgrade();
                 let owner = preview::Owner {
+                    written,
                     folders: self.links.folders(),
                     hovered: self.link_hovered.clone(),
                     hover: Rc::new(move |now, cx| {
@@ -678,7 +685,7 @@ impl Render for TaskFileView {
                 preview::pane(
                     "task-preview",
                     &self.focus.clone(),
-                    &self.preview_blocks_now(cx),
+                    &blocks,
                     self.find.as_ref().map(|finder| finder.finding(cx)).as_ref(),
                     &self.preview_scroll,
                     owner,
