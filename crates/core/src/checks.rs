@@ -102,11 +102,6 @@ impl Checks {
         }
     }
 
-    /// Whether one failed, said on a card in `column` (its dot coral).
-    pub fn failed_in(&self, column: &str) -> bool {
-        self.column == column && self.checks.iter().any(|check| check.state == State::Failed)
-    }
-
     /// What a card in `column` says of them: `✓ 2 checks`, `× cargo test failed`, the hook
     /// running; nothing for a run of another column, or of none, or while none runs yet (one
     /// waiting on its confirmation).
@@ -340,7 +335,7 @@ mod tests {
             ]
         );
         assert_eq!(checks.card("done"), Some(Card::Failed("\u{d7} cargo test failed".into())));
-        assert!(checks.failed_in("done") && !checks.failed_in("review"), "where they ran, only");
+        assert_eq!(checks.card("review"), None, "where they ran, only");
         let mut cancelled = Checks::started("done", at(0), &titles(&["a", "b"]));
         cancelled.ran(0, &[ran(Outcome::Ok, "")]);
         cancelled.stopped();

@@ -1140,9 +1140,11 @@ impl Workspace {
         self.model.update(cx, |model, cx| model.set_checks(task, checks, cx));
     }
 
-    /// A task's move that waited for the last, started.
+    /// A task's move that waited for the last, started: it has moved on since, so a failure of the
+    /// last is no longer to retry.
     fn next_move(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(next) = self.moves_next.remove(task) {
+            self.clear_stopped(task, window, cx);
             self.start_move(task, &next.to, next.yours, window, cx);
         }
     }
@@ -3478,7 +3480,8 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, None);
         let failed_in_done = |cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| {
-                w.model.read(cx).checks(&task("fix-auth")).is_some_and(|checks| checks.failed_in("done"))
+                let card = w.model.read(cx).checks(&task("fix-auth")).and_then(|checks| checks.card("done"));
+                matches!(card, Some(atelier_core::checks::Card::Failed(_)))
             })
         };
         assert!(until(cx, &|cx| failed_in_done(cx)), "read as the vault opens");
@@ -3609,6 +3612,36 @@ mod tests {
         assert!(until(cx, &|cx| !workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")))));
         assert!(vault.0.join("ran-review").exists());
         assert!(read(&vault, "boards/b/fix-auth.md").contains("status: review"), "never written over");
+    }
+
+    #[gpui::test]
+    fn a_hook_that_fails_while_the_next_move_waits_leaves_nothing_to_retry(cx: &mut TestAppContext) {
+        let doing = "until test -f $ATELIER_VAULT/go; do sleep 0.05; done; exit 1";
+        let review = "touch $ATELIER_VAULT/ran-review";
+        let config = format!(
+            "columns: [todo, doing, review]\nhooks:\n  on_status:\n    doing: [\"{doing}\"]\n    review: [\"{review}\"]\n"
+        );
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", config.as_str()),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        for (column, cmd) in [("doing", doing), ("review", review)] {
+            let trusted =
+                atelier_core::hook_trust::Trusted { board: "b".into(), column: column.into(), cmd: cmd.into() };
+            atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        }
+        let (workspace, cx) = workspace(cx, &vault, None);
+        you_move(&workspace, cx, "doing");
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")))));
+        // Its agent moves it on while doing's hook runs; then that hook fails.
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.moves_next.contains_key(&task("fix-auth")))));
+        std::fs::write(vault.0.join("go"), "").unwrap();
+        assert!(until(cx, &|_| vault.0.join("ran-review").exists()), "review's ran, in its turn");
+        assert!(
+            workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_none()),
+            "moved on: doing's failure is not to retry over review's"
+        );
     }
 
     #[gpui::test]
