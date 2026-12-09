@@ -949,8 +949,12 @@ impl Workspace {
                 });
                 let Some(moving) = workspace.moves.get_mut(&task).filter(|moving| moving.id == id) else { return };
                 moving.trust = trust;
-                // Its checks, each waiting: a column without hooks leaves the last ones as they were.
-                if !prepared.hooks.is_empty() {
+                // Its checks, each waiting. A column without hooks leaves another column's as they
+                // were; its own from an earlier arrival (a hook since taken out) say this one ran
+                // none, or a failure no longer there would stay coral.
+                let earlier_here =
+                    workspace.model.read(cx).checks(&task).is_some_and(|checks| checks.column == moving.to);
+                if !prepared.hooks.is_empty() || earlier_here {
                     let titles: Vec<String> = prepared.hooks.iter().map(|hook| hook.title().to_string()).collect();
                     let checks =
                         atelier_core::checks::Checks::started(&moving.to, std::time::SystemTime::now(), &titles);
@@ -3437,6 +3441,31 @@ mod tests {
     /// You move `fix-auth` to `to`, here (a drag, the task menu, ⌥← →).
     fn you_move(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, to: &str) {
         workspace.update_in(cx, |w, window, cx| w.move_task(&task("fix-auth"), to, window, cx));
+    }
+
+    #[gpui::test]
+    fn a_task_arriving_where_a_hook_once_failed_and_now_none_runs_is_no_longer_failed(cx: &mut TestAppContext) {
+        // A move to done stopped by its hook; the hook since taken out of board.yml (David,
+        // 8 December 2026: the dot stayed coral in done).
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", "columns: [todo, review, done]\n"),
+            ("boards/b/fix-auth.md", "---\nstatus: review\n---\n# Fix auth\n"),
+        ]);
+        // As the app left it in David's vault: the merge failed, the push not run.
+        let record = atelier_core::checks::path(&vault.0, &task("fix-auth"));
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        let failed = r#"{"schema":1,"column":"done","at":1796767070,"checks":[{"title":"merge into main","state":"failed"},{"title":"push","state":"not run"}],"stayed_in":null}"#;
+        std::fs::write(&record, failed).unwrap();
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let failed_in_done = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| {
+                w.model.read(cx).checks(&task("fix-auth")).is_some_and(|checks| checks.failed_in("done"))
+            })
+        };
+        assert!(until(cx, &|cx| failed_in_done(cx)), "read as the vault opens");
+        you_move(&workspace, cx, "done");
+        assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: done")), "moved");
+        assert!(until(cx, &|cx| !failed_in_done(cx)), "no check failed in done now: none ran");
     }
 
     #[gpui::test]
