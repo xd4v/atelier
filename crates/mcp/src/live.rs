@@ -57,7 +57,7 @@ const NAME: (&str, &str, &str, bool) = (
 pub(crate) const TOOLS: [Tool; 7] = [
     Tool {
         name: "run",
-        description: "Runs a shell command in a pane the person can see, beside yours: use it for anything \
+        description: "Runs a shell command in a pane the person can see, next to yours: use it for anything \
                       that may take more than a few seconds (builds, tests, servers). Answers at once with \
                       its pane; then wait_for_exit. A new pane shows once it has run 10 seconds, so a quick \
                       command never flashes one; show_now shows it at once, for something the person types \
@@ -91,9 +91,10 @@ pub(crate) const TOOLS: [Tool; 7] = [
     },
     Tool {
         name: "open_pane",
-        description: "Opens a shell pane beside yours, without taking the person's keyboard.",
+        description: "Opens a shell pane next to yours, without taking the person's keyboard: beside yours \
+                      when it is the only one, else a tab of the pane next to it.",
         takes: &[
-            ("direction", "string", "right (the default) or down.", false),
+            ("direction", "string", "right (the default) or down, when yours is the only pane.", false),
             ("cwd", "string", "Its folder; yours by default.", false),
             NAME,
         ],
@@ -188,7 +189,7 @@ pub(crate) fn call(name: &str, arguments: &Json, here: Option<&str>, app: Option
     match app.call(request, wait) {
         Ok(Ok(Reply::Pane { pane })) => Ok(match name {
             "run" => format!(
-                "running in pane {}, beside yours: call wait_for_exit with pane {} to hear how it ends",
+                "running in pane {}, next to yours: call wait_for_exit with pane {} to hear how it ends",
                 pane.0, pane.0
             ),
             _ => format!("opened pane {}", pane.0),
