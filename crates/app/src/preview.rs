@@ -52,8 +52,11 @@ pub fn pane(
         hovered: owner.hovered.clone(),
     };
     let Owner { folders, copied, opened, hovered, hover } = owner;
-    let hits_moved = hits.clone();
     let (left, left_hovered) = (hover.clone(), hovered.is_some());
+    let command_held = hovered.as_ref().is_some_and(|pointed| pointed.command);
+    let pointing = Pointing { hits: hits.clone(), now: hovered, folders: folders.clone(), hover };
+    let pointing = Rc::new(pointing);
+    let moved = pointing.clone();
 
     div()
         .id(selector)
@@ -77,20 +80,14 @@ pub fn pane(
                 open_link(hit.text, hit.index, address, folders.clone(), opened.clone(), cx);
             }
         })
-        // The link under the pointer, its owner told when it changes.
-        .on_mouse_move(move |event, window, cx| {
-            // Most runs hold no link: theirs is not laid out again, each move.
-            let hits = hits_moved.borrow();
-            let under = hits.iter().find(|run| run.bounds.contains(&event.position));
-            let now = match under.is_some_and(|run| !run.links.is_empty()) {
-                true => link_at(&hits, event.position, window).and_then(|hit| Some((hit.order, hit.link?.0))),
-                false => None,
-            };
-            drop(hits);
-            if now != hovered {
-                hover(now, cx);
-            }
+        // The link under the pointer, its owner told when it changes; ⌘ pressed or let go with
+        // the pointer still counts as a move.
+        .on_mouse_move(move |event, window, cx| moved.point(event.position, event.modifiers.platform, window, cx))
+        .on_modifiers_changed(move |event, window, cx| {
+            pointing.point(window.mouse_position(), event.modifiers.platform, window, cx)
         })
+        // ⌘ held over a link: a click opens it.
+        .when(command_held, |pane| pane.cursor_pointer())
         // Left with the pointer on a link, it is drawn as any again.
         .on_hover(move |inside, _, cx| {
             if !inside && left_hovered {
@@ -137,8 +134,76 @@ pub struct Owner {
 /// Tells a preview's owner the link under the pointer, to draw it so.
 pub type Hover = Rc<dyn Fn(Hovered, &mut App)>;
 
-/// The link under the pointer: the run it is in (in drawing order), and where it is in its text.
-pub type Hovered = Option<(usize, Range<usize>)>;
+/// The link under the pointer, if any.
+pub type Hovered = Option<Pointed>;
+
+/// A link under the pointer: the run it is in (in drawing order), where it is in its text, and
+/// whether ⌘ is held (then it is underlined, and the pointer a hand: a click opens it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pointed {
+    pub run: usize,
+    pub range: Range<usize>,
+    pub command: bool,
+}
+
+/// What a preview reads the pointer against: its runs as drawn, the link it last told of, where
+/// its paths are, and how to tell its owner.
+struct Pointing {
+    hits: Hits,
+    now: Hovered,
+    folders: crate::file_links::Folders,
+    hover: Hover,
+}
+
+impl Pointing {
+    /// What the pointer at `position` is on, `command` held or not: a markdown link, said at once;
+    /// with ⌘, else the URL or path written there (the disk asked off the UI thread, as a ⌘-click
+    /// reads it). Its owner told when it changes.
+    fn point(&self, position: gpui::Point<gpui::Pixels>, command: bool, window: &mut Window, cx: &mut App) {
+        let tell = |pointed: Hovered, cx: &mut App| {
+            if pointed != self.now {
+                (self.hover)(pointed, cx);
+            }
+        };
+        // Most runs hold no link: theirs is laid out again only with ⌘ held.
+        let linked =
+            self.hits.borrow().iter().find(|run| run.bounds.contains(&position)).map(|run| !run.links.is_empty());
+        let hit = match linked {
+            Some(linked) if linked || command => link_at(&self.hits.borrow(), position, window),
+            _ => None,
+        };
+        let Some(hit) = hit else { return tell(None, cx) };
+        if let Some((range, _)) = hit.link {
+            return tell(Some(Pointed { run: hit.order, range, command }), cx);
+        }
+        if !command {
+            return tell(None, cx);
+        }
+        let at = hit.text.char_indices().nth(hit.index).map_or(hit.text.len(), |(at, _)| at);
+        let covered = self.now.as_ref().is_some_and(|now| now.run == hit.order && now.range.contains(&at));
+        if covered {
+            return;
+        }
+        let (text, index, folders, hover) = (hit.text, hit.index, self.folders.clone(), self.hover.clone());
+        let finding = cx.background_executor().spawn({
+            let text = text.clone();
+            async move { crate::file_links::found(&text, index, &folders).map(|(chars, _)| chars) }
+        });
+        let run = hit.order;
+        cx.spawn(async move |cx| {
+            let chars = finding.await;
+            let pointed = chars.map(|chars| Pointed { run, range: bytes(&text, chars), command: true });
+            cx.update(|cx| hover(pointed, cx));
+        })
+        .detach();
+    }
+}
+
+/// Where characters `chars` of `text` are, in bytes.
+fn bytes(text: &str, chars: Range<usize>) -> Range<usize> {
+    let at = |char: usize| text.char_indices().nth(char).map_or(text.len(), |(at, _)| at);
+    at(chars.start)..at(chars.end)
+}
 
 /// Said by a preview once a selection is copied.
 pub type Copied = Box<dyn Fn(&mut Window, &mut App)>;
@@ -271,7 +336,11 @@ impl Runs {
             if let Some(address) = &span.link {
                 self.links.push((range.clone(), address.clone()));
             }
-            let under_pointer = self.hovered.as_ref() == Some(&(self.next as usize, range));
+            // Under the pointer without ⌘, its underline goes; with ⌘ it stays: a click opens it.
+            let under_pointer = self
+                .hovered
+                .as_ref()
+                .is_some_and(|pointed| pointed.run == self.next as usize && pointed.range == range && !pointed.command);
             if let Some(look) = span_look(span.style, span.link.as_ref().map(|_| under_pointer)) {
                 highlights.push((at..joined.len(), look));
             }
@@ -291,6 +360,15 @@ impl Runs {
         let (hits, shared, size) = (self.hits.clone(), SharedString::from(text.clone()), self.size);
         let links = std::mem::take(&mut self.links);
         let drawn_order = self.next as usize;
+        // ⌘ held over a URL or path written plain: drawn as a link, ahead of the run's own styles.
+        let pointed = self.hovered.as_ref().filter(|pointed| {
+            pointed.command && pointed.run == drawn_order && !links.iter().any(|(range, _)| *range == pointed.range)
+        });
+        let styles: Vec<(Range<usize>, HighlightStyle)> = pointed
+            .and_then(|pointed| Some((pointed.range.clone(), span_look(Style::Plain, Some(false))?)))
+            .into_iter()
+            .chain(styles.iter().cloned())
+            .collect();
         let drawn = gpui::canvas(
             |_, _, _| (),
             move |bounds, (), _, _| {
@@ -325,7 +403,7 @@ impl Runs {
         let text = gpui_base::SelectableText::new(id, text)
             .document_order(order)
             .selection_color(crate::theme::terminal::SELECTION.into())
-            .highlights(washed(styles, &washes));
+            .highlights(washed(&styles, &washes));
         let text = match current {
             None => text,
             Some(range) => {

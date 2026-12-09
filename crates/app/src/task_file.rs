@@ -661,8 +661,10 @@ impl Render for TaskFileView {
                     hovered: self.link_hovered.clone(),
                     hover: Rc::new(move |now, cx| {
                         let _ = hovering.update(cx, |view, cx| {
-                            view.link_hovered = now;
-                            cx.notify();
+                            if view.link_hovered != now {
+                                view.link_hovered = now;
+                                cx.notify();
+                            }
                         });
                     }),
                     copied: Box::new(move |_, cx| {

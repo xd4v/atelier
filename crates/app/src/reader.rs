@@ -849,8 +849,10 @@ impl Render for ReaderView {
                     hovered: self.link_hovered.clone(),
                     hover: Rc::new(move |now, cx| {
                         let _ = hovering.update(cx, |reader, cx| {
-                            reader.link_hovered = now;
-                            cx.notify();
+                            if reader.link_hovered != now {
+                                reader.link_hovered = now;
+                                cx.notify();
+                            }
                         });
                     }),
                     copied: Box::new(move |_, cx| {
@@ -1402,6 +1404,43 @@ mod tests {
     }
 
     #[gpui::test]
+    fn command_over_a_path_in_a_preview_points_at_it(cx: &mut gpui::TestAppContext) {
+        // David, 9 December 2026: ⌘ held over what a click opens underlines it, the pointer a
+        // hand; a path or URL written plain too, as in a terminal.
+        use gpui::{Modifiers, point};
+        cx.executor().allow_parking();
+        let dir = TempDir::new();
+        dir.write("docs/plan.md", "# Plan\n");
+        dir.write("notes.md", "See docs/plan.md now.\n");
+        let (reader, cx) = opened(&dir, "notes.md", cx);
+        cx.dispatch_action(crate::preview::TogglePreview);
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let line = cx.debug_bounds("preview-block-0").expect("its paragraph");
+        let advance = text::ADVANCE * text::BODY;
+        let on_plan = point(line.left() + px(advance * 9.5), line.center().y);
+        let hovered = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.link_hovered.clone());
+        let until_pointed = |cx: &mut gpui::VisualTestContext| {
+            (0..300).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                cx.run_until_parked();
+                hovered(cx).is_some()
+            })
+        };
+        cx.simulate_mouse_move(on_plan, None, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(hovered(cx), None, "without ⌘, plain text");
+        // ⌘ pressed, the pointer still.
+        cx.simulate_modifiers_change(Modifiers::command());
+        assert!(until_pointed(cx), "the path under it");
+        assert_eq!(hovered(cx), Some(crate::preview::Pointed { run: 0, range: 4..16, command: true }));
+        cx.simulate_modifiers_change(Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(hovered(cx), None, "⌘ let go");
+    }
+
+    #[gpui::test]
     fn a_link_in_a_preview_loses_its_underline_under_the_pointer(cx: &mut gpui::TestAppContext) {
         // David, 9 December 2026: underlined, as a hyperlink is, and not under the pointer.
         use gpui::{Modifiers, point};
@@ -1419,7 +1458,11 @@ mod tests {
         let hovered = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.link_hovered.clone());
         cx.simulate_mouse_move(at(8.5), None, Modifiers::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(hovered(cx), Some((0, 4..12)), "`the plan`, in its first run");
+        let plan = |command| Some(crate::preview::Pointed { run: 0, range: 4..12, command });
+        assert_eq!(hovered(cx), plan(false), "`the plan`, in its first run");
+        cx.simulate_mouse_move(at(8.6), None, Modifiers::command());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(hovered(cx), plan(true), "⌘ held: a click opens it");
         cx.simulate_mouse_move(at(1.5), None, Modifiers::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(hovered(cx), None, "on `See`, no link");
