@@ -79,8 +79,14 @@ pub fn pane(
         })
         // The link under the pointer, its owner told when it changes.
         .on_mouse_move(move |event, window, cx| {
-            let now =
-                link_at(&hits_moved.borrow(), event.position, window).and_then(|hit| Some((hit.order, hit.link?.0)));
+            // Most runs hold no link: theirs is not laid out again, each move.
+            let hits = hits_moved.borrow();
+            let under = hits.iter().find(|run| run.bounds.contains(&event.position));
+            let now = match under.is_some_and(|run| !run.links.is_empty()) {
+                true => link_at(&hits, event.position, window).and_then(|hit| Some((hit.order, hit.link?.0))),
+                false => None,
+            };
+            drop(hits);
             if now != hovered {
                 hover(now, cx);
             }

@@ -941,7 +941,7 @@ mod tests {
     #[test]
     #[ignore = "a benchmark: run with --ignored"]
     fn a_large_file_opens_within_a_frame_or_two() {
-        use gpui::{TestAppContext, size};
+        use gpui::size;
         use std::time::Instant;
         let dir = TempDir::new();
         let line = "    let drag = DragState::start(task(), todo()); // a line of code, like most\n";
@@ -949,13 +949,7 @@ mod tests {
         dir.write("big.rs", &line.repeat(lines));
         let path = dir.0.join("big.rs");
 
-        let text_system = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
-        let mut cx = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text_system);
-        cx.executor().allow_parking();
-        cx.update(|cx| {
-            gpui_base::init(cx);
-            cx.text_system().add_fonts(crate::assets::FONTS.map(std::borrow::Cow::Borrowed).to_vec()).unwrap()
-        });
+        let mut cx = crate::test_support::real_text();
         let (reader, cx) = cx.add_window_view(|window, cx| {
             ReaderView::new(path.clone(), "big.rs".into(), Some(lines as u32 / 2), None, window, cx)
         });
@@ -1208,13 +1202,7 @@ mod tests {
         // David, 9 December 2026: it did not work. A press and a release where the path is drawn,
         // on the real text system: the editor places its cursor itself.
         use gpui::{Modifiers, MouseButton, point};
-        let text_system = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
-        let mut cx = gpui::TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text_system);
-        cx.executor().allow_parking();
-        cx.update(|cx| {
-            gpui_base::init(cx);
-            cx.text_system().add_fonts(crate::assets::FONTS.map(std::borrow::Cow::Borrowed).to_vec()).unwrap()
-        });
+        let mut cx = crate::test_support::real_text();
         let dir = TempDir::new();
         dir.write("docs/plan.md", "# Plan\n");
         dir.write("notes.txt", "see docs/plan.md here\n");
@@ -1288,13 +1276,7 @@ mod tests {
         // David, 9 December 2026: a table's links did not open. The real text system: the test
         // platform's lays out no text, so where a click lands in a line goes untested on it.
         use gpui::{Modifiers, MouseButton, point};
-        let text_system = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
-        let mut cx = gpui::TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text_system);
-        cx.executor().allow_parking();
-        cx.update(|cx| {
-            gpui_base::init(cx);
-            cx.text_system().add_fonts(crate::assets::FONTS.map(std::borrow::Cow::Borrowed).to_vec()).unwrap()
-        });
+        let mut cx = crate::test_support::real_text();
         let dir = TempDir::new();
         dir.write("docs/plan.md", "# Plan\n");
         // Far down a long file, as David's was: read once scrolled to.

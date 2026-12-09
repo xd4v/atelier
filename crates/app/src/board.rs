@@ -1580,12 +1580,7 @@ mod tests {
         let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
         let vault = TempDir::vault(&files);
 
-        let text_system = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
-        let mut cx = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text_system);
-        cx.executor().allow_parking();
-        cx.update(|cx| {
-            cx.text_system().add_fonts(crate::assets::FONTS.map(std::borrow::Cow::Borrowed).to_vec()).unwrap()
-        });
+        let mut cx = crate::test_support::real_text();
         let root = vault.0.clone();
         let model = cx.new(|cx| VaultModel::new(root.clone(), Vault::load(&root).unwrap(), cx));
         let (view, cx) = cx.add_window_view(|_, cx| BoardView::new(model.clone(), Some("big".into()), cx));

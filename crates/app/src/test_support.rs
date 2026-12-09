@@ -3,6 +3,19 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// A test app on the real macOS text system, the app's fonts in it: the test platform's lays out
+/// no text, so where a click lands in a line, or what a frame costs, goes untested on it.
+pub fn real_text() -> gpui::TestAppContext {
+    let text_system = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
+    let cx = gpui::TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text_system);
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_base::init(cx);
+        cx.text_system().add_fonts(crate::assets::FONTS.map(std::borrow::Cow::Borrowed).to_vec()).unwrap()
+    });
+    cx
+}
+
 /// A fresh folder under the system temp dir, by its real path (`/private/var/...`, as a shell or
 /// the file watcher reports it), removed when dropped.
 pub struct TempDir(pub PathBuf);

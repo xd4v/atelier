@@ -154,6 +154,9 @@ fn write_draft(root: &Path, task: &TaskId, text: &str) -> std::io::Result<()> {
 pub struct TaskFileView {
     /// The preview's link under the pointer, drawn without its underline.
     link_hovered: crate::preview::Hovered,
+    /// Where a path it names is looked for: beside it, then in the task's copies of its repos
+    /// (`<work>/<board>/<task>/`, where this machine makes them).
+    link_folders: crate::file_links::Folders,
     root: PathBuf,
     path: PathBuf,
     task: TaskId,
@@ -185,22 +188,6 @@ pub struct TaskFileView {
 }
 
 impl TaskFileView {
-    /// Where a path it names is looked for: beside it, then in the task's copies of its repos
-    /// (`<work>/<board>/<task>/`, as Machine::here places them).
-    fn link_folders(&self) -> crate::file_links::Folders {
-        let board = self.path.parent().and_then(Path::file_name).map(|board| board.to_string_lossy().into_owned());
-        let home = std::env::home_dir();
-        let work = atelier_core::task_folder::work_root(
-            &self.root,
-            std::env::var("ATELIER_WORK").ok().as_deref(),
-            home.as_deref(),
-        );
-        crate::file_links::Folders {
-            file: self.path.parent().map(Path::to_path_buf),
-            copies: board.map(|board| work.join(board).join(self.task.as_str())),
-        }
-    }
-
     pub fn new(model: Entity<VaultModel>, task: TaskId, window: &mut Window, cx: &mut Context<Self>) -> TaskFileView {
         let root = model.read(cx).root().to_path_buf();
         let board = model.read(cx).vault().board_of(&task).map(String::from);
@@ -235,6 +222,12 @@ impl TaskFileView {
         ];
         let mut view = TaskFileView {
             link_hovered: None,
+            link_folders: crate::file_links::Folders {
+                file: path.parent().map(Path::to_path_buf),
+                copies: board
+                    .as_deref()
+                    .map(|board| atelier_core::machine::Machine::here(&root).work.join(board).join(task.as_str())),
+            },
             root,
             path,
             task,
@@ -658,7 +651,7 @@ impl Render for TaskFileView {
                 let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
                 let hovering = cx.entity().downgrade();
                 let owner = preview::Owner {
-                    folders: self.link_folders(),
+                    folders: self.link_folders.clone(),
                     hovered: self.link_hovered.clone(),
                     hover: Rc::new(move |now, cx| {
                         let _ = hovering.update(cx, |view, cx| {
@@ -690,7 +683,7 @@ impl Render for TaskFileView {
                 .on_mouse_up(
                     gpui::MouseButton::Left,
                     cx.listener(|view, event: &gpui::MouseUpEvent, _, cx| {
-                        let folders = view.link_folders();
+                        let folders = view.link_folders.clone();
                         crate::file_links::command_released(event, &view.editor, folders, cx);
                     }),
                 )
