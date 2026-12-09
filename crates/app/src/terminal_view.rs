@@ -21,9 +21,9 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, GlobalElementId, Hsla,
     InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, Keystroke, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, RenderImage, ScrollDelta, ScrollEvent,
-    ShapedLine, SharedString, StatefulInteractiveElement, StrikethroughStyle, Style, Styled, Subscription, Task,
-    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, font, outline, point,
-    prelude::FluentBuilder, px, relative, size as gpui_size,
+    ShapedLine, SharedString, StrikethroughStyle, Style, Styled, Subscription, Task, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, actions, div, fill, font, outline, point, prelude::FluentBuilder, px,
+    relative, size as gpui_size,
 };
 
 use gpui_base::input::{Input, InputEvent, InputState};
@@ -198,7 +198,7 @@ impl LinkHover {
 
 /// Find in a pane (`atelier-find`): its field, the places found, the one shown.
 struct FindBar {
-    input: Entity<InputState>,
+    field: crate::find_bar::Field,
     found: Vec<Found>,
     current: Option<usize>,
     /// The phrase the places are of: a new one shows its newest place; output only finds again.
@@ -206,20 +206,11 @@ struct FindBar {
     /// A search running, and whether another is due once it is done (typed, or output came).
     searching: bool,
     again: bool,
-    _events: Subscription,
 }
 
-/// What find says beside its field: which of how many (`2 of 3`, `1 of 1000+` past the most it
-/// keeps), or `no matches`; nothing before a phrase.
+/// What find says beside its field (`find_bar::words`), the places past the most it keeps said so.
 fn find_words(phrase: &str, found: usize, current: Option<usize>) -> String {
-    match (phrase.is_empty(), current) {
-        (true, _) => String::new(),
-        (false, None) => "no matches".into(),
-        (false, Some(at)) => {
-            let more = if found >= screen::MAX_FOUND { "+" } else { "" };
-            format!("{} of {found}{more}", at + 1)
-        }
-    }
+    crate::find_bar::words(phrase, found, current, found >= screen::MAX_FOUND)
 }
 
 #[derive(Default)]
@@ -1140,26 +1131,18 @@ impl TerminalView {
     /// ⌘F: opens find, or gives its field the keyboard again, its phrase selected.
     fn open_find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.is_none() {
-            let input = cx.new(|cx| crate::form::input(InputState::new(window, cx).placeholder("find")));
-            let events = cx.subscribe(&input, |view, _, event: &InputEvent, cx| match event {
-                InputEvent::Change => view.search(cx),
-                InputEvent::PressEnter { shift, .. } => view.step(!*shift, cx),
-                _ => {}
-            });
+            let field = crate::find_bar::Field::new(Self::search, Self::step, window, cx);
             self.find = Some(FindBar {
-                input,
+                field,
                 found: Vec::new(),
                 current: None,
                 phrase: String::new(),
                 searching: false,
                 again: false,
-                _events: events,
             });
         }
         if let Some(bar) = &self.find {
-            let input = bar.input.clone();
-            input.update(cx, |input, cx| input.select_all(window, cx));
-            window.focus(&input.read(cx).focus_handle(cx), cx);
+            bar.field.focus(window, cx);
         }
         cx.notify();
     }
@@ -1214,7 +1197,7 @@ impl TerminalView {
             return;
         }
         bar.searching = true;
-        let phrase = bar.input.read(cx).value().to_string();
+        let phrase = bar.field.phrase(cx);
         let finder = session.reader();
         let finding = cx.background_executor().spawn({
             let phrase = phrase.clone();
@@ -1272,66 +1255,8 @@ impl TerminalView {
     /// Find's bar, over the pane's top right (`atelier-find`).
     fn find_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let bar = self.find.as_ref()?;
-        fn button(selector: &'static str, icon: &'static str) -> gpui::Stateful<gpui::Div> {
-            crate::chrome::icon_button_sized(selector.into(), selector.into(), icon, layout::FIND_ICON)
-        }
-        let bar = div()
-            .id("find-bar")
-            .debug_selector(|| "find-bar".into())
-            .absolute()
-            .top(px(layout::FIND_TOP))
-            .right(px(layout::FIND_RIGHT))
-            .flex()
-            .items_center()
-            .gap(px(layout::FIND_GAP))
-            .py(px(layout::FIND_PAD.0))
-            .pl(px(layout::FIND_PAD.1))
-            .pr(px(layout::FIND_PAD.0))
-            .bg(colour::SELECTED)
-            .border(px(layout::HAIRLINE))
-            .border_color(colour::BORDER)
-            .rounded(px(layout::FIND_RADIUS))
-            .text_size(px(text::META))
-            .text_color(colour::TEXT_SECONDARY)
-            // A click on it is not a selection in the pane under it.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .capture_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    view.close_find(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(div().w(px(layout::FIND_FIELD_WIDTH)).text_color(colour::TEXT).child(Input::new(&bar.input)))
-            .child(div().debug_selector(|| "find-count".into()).child(find_words(
-                &bar.phrase,
-                bar.found.len(),
-                bar.current,
-            )))
-            .child(
-                div()
-                    .flex()
-                    .child(
-                        crate::hints::hinted(
-                            button("find-previous", "icons/chevron-up.svg"),
-                            "find-previous",
-                            crate::keymap::Command::FindPrevious,
-                        )
-                        .on_click(cx.listener(|view, _, _, cx| view.step(false, cx))),
-                    )
-                    .child(
-                        crate::hints::hinted(
-                            button("find-next", "icons/chevron-down.svg"),
-                            "find-next",
-                            crate::keymap::Command::FindNext,
-                        )
-                        .on_click(cx.listener(|view, _, _, cx| view.step(true, cx))),
-                    )
-                    .child(
-                        button("find-close", "icons/close.svg")
-                            .on_click(cx.listener(|view, _, window, cx| view.close_find(window, cx))),
-                    ),
-            );
-        Some(bar.into_any_element())
+        let said = find_words(&bar.phrase, bar.found.len(), bar.current);
+        Some(crate::find_bar::bar(&bar.field, said, Self::step, Self::close_find, cx))
     }
 
     /// The images drawn this frame: where, and whether decoded (`ready`, `decoding`, `failed`).

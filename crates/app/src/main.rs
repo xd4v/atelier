@@ -15,6 +15,7 @@ mod delete_sheet;
 mod diff_pane;
 mod dock_icon;
 mod dot;
+mod find_bar;
 mod first_run;
 mod form;
 mod gallery;
