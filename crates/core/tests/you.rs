@@ -140,6 +140,27 @@ fn a_task_is_read_in_its_repo_s_clone_else_in_the_vault() {
 }
 
 #[test]
+fn a_task_with_its_own_copy_is_read_there_before_its_clone() {
+    let dir = TempDir::new();
+    let vault = dir.0.join("vault");
+    repo(&vault, "David Baussart", None);
+    repo(&dir.0.join("api"), "xd4v", None);
+    let machine = machine(&dir);
+    let clones = [("github.com/org/api".to_string(), dir.0.join("api"))].into_iter().collect();
+    atelier_core::task_folder::save_clones(&machine.clones, &clones).unwrap();
+    let id = TaskId::parse("fix-auth").unwrap();
+    let task = Task::from_raw("---\nstatus: ongoing\nrepos: [github.com/org/api]\n---\n");
+    let plan = atelier_core::task_folder::plan(&machine.work, "b", &id, &task.repos(), &clones);
+    let copy = plan.worktrees[0].path.clone();
+    let (_, runner) = ssh("");
+    let finder = Finder::new(&vault, machine, None, runner, false);
+    assert_eq!(finder.repo_of("b", &id, &task), dir.0.join("api"), "no copy yet: its clone");
+    repo(&copy, "xd4v-work", None);
+    assert_eq!(finder.repo_of("b", &id, &task), copy);
+    assert_eq!(finder.of("b", &id, &task).as_deref(), Some("xd4v-work"), "its copy's own name");
+}
+
+#[test]
 fn a_write_that_starts_a_task_assigns_it_byte_for_byte_and_asks_who_you_are_only_then() {
     let dir = TempDir::new();
     let raw = "---\nstatus: todo\ntags: [a]   # kept\n---\n\n# Fix auth\n\nBody.\n";
