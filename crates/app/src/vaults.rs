@@ -106,7 +106,7 @@ fn opened(root: PathBuf, loaded: std::io::Result<Vault>, cx: &mut App) -> usize 
     let model = cx.new(|cx| VaultModel::new(root.clone(), vault, cx));
     cx.subscribe(&model, |model, entered: &Entered, cx| arrived_behind(&model, entered, cx)).detach();
     let git = cx.new(|cx| Committer::new(model.clone(), cx));
-    let machine = Machine::here(&root);
+    let machine = machine_for(&root);
     let code = cx.new(|cx| CodeModel::new(machine.work.clone(), machine.clones.clone(), cx));
     // Mutable through GPUI, which tells what follows the list (the switcher).
     let vaults = cx.default_global::<Vaults>();
@@ -548,9 +548,35 @@ pub fn route(open: &[PathBuf], named: Option<&Path>) -> Result<usize, Refusal> {
     }
 }
 
+/// This Mac's, for the vault at `root`; in tests, all of it in the vault: a test never reads or
+/// writes the real clones and hooks, finds clones in the real home folder, or runs your shell's
+/// configuration.
+fn machine_for(root: &Path) -> Machine {
+    let machine = Machine::here(root);
+    #[cfg(test)]
+    let machine = Machine {
+        clones: root.join("clones.json"),
+        hooks_shell: vec!["/bin/sh".into(), "-c".into()],
+        hook_defaults: root.join("hooks.yml"),
+        found_in: None,
+        ..machine
+    };
+    machine
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vault_opened_in_a_test_never_reaches_this_mac_s_own_files() {
+        // Its clones, its hooks and where clones are found: in the vault, never the real home.
+        let root = Path::new("/tmp/a-vault");
+        let machine = machine_for(root);
+        assert!(machine.clones.starts_with(root) && machine.hook_defaults.starts_with(root), "{machine:?}");
+        assert_eq!(machine.found_in, None);
+        assert_eq!(machine.hooks_shell, ["/bin/sh", "-c"], "not your login shell");
+    }
 
     #[gpui::test]
     fn a_vault_is_named_as_the_switcher_names_it_by_any_of_its_paths(cx: &mut gpui::TestAppContext) {
