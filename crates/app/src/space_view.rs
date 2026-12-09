@@ -513,7 +513,7 @@ impl SpaceView {
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe(&view, |space, _, event: &DiffEvent, cx| match event {
-                DiffEvent::Send(note) => space.send_to_agent(note, cx),
+                DiffEvent::Send(note) => drop(space.send_to_agent(note, cx)),
             }),
         ];
         self._subscriptions.insert(pane, subscriptions);
@@ -590,7 +590,7 @@ impl SpaceView {
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe(&view, |space, _, event: &CheckEvent, cx| match event {
-                CheckEvent::Send(message) => space.send_to_agent(message, cx),
+                CheckEvent::Send(message) => drop(space.send_to_agent(message, cx)),
             }),
         ];
         self._subscriptions.insert(tab, subscriptions);
@@ -619,10 +619,24 @@ impl SpaceView {
         })
     }
 
-    /// A note from the diff, typed into the agent's pane and sent, as you would type it.
-    fn send_to_agent(&mut self, note: &str, cx: &mut Context<Self>) {
-        let Some(terminal) = self.agent_pane(cx).and_then(|pane| self.panes.get(&pane)) else { return };
+    /// A note (from the diff, a hook's output, `atl send`) typed into the agent's pane and sent, as
+    /// you would type it: the name of the agent's tab, or `None` with no agent in the space.
+    fn send_to_agent(&mut self, note: &str, cx: &mut Context<Self>) -> Option<SharedString> {
+        let pane = self.agent_pane(cx)?;
+        let terminal = self.panes.get(&pane)?;
         terminal.update(cx, |terminal, _| terminal.send_message(note));
+        Some(self.face(pane, cx).map_or_else(|| format!("pane {}", pane.0).into(), |face| face.label))
+    }
+
+    /// A message for the space's agent, from `atl send`: who got it, or why nobody did.
+    pub fn send_for(&mut self, text: &str, cx: &mut Context<Self>) -> Response {
+        match self.send_to_agent(text, cx) {
+            Some(agent) => Ok(Reply::Said { text: format!("sent to {agent}") }),
+            None => {
+                let task = self.task.as_ref().map_or_else(String::new, |task| format!(" of `{task}`"));
+                Err(Refusal::failed(format!("no agent in the space{task}: start one in a pane, then again")))
+            }
+        }
     }
 
     /// A pane's terminal, for tests.

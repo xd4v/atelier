@@ -934,9 +934,15 @@ impl Workspace {
             repos: summary.repos.clone(),
         };
         let (root, machine) = (self.model.read(cx).root().to_path_buf(), self.machine.clone());
+        let socket = crate::socket_server::env(cx);
         let preparing = cx.background_executor().spawn(async move {
             let trust = atelier_core::hook_trust::load(&root);
-            (hooks::prepare(&root, &machine, &run), trust)
+            let mut prepared = hooks::prepare(&root, &machine, &run);
+            // `atl` in a hook reaches this app, as in its panes.
+            if let Some(runner) = &mut prepared.runner {
+                runner.env.extend(socket);
+            }
+            (prepared, trust)
         });
         self.moves.insert(task.clone(), moving);
         let task = task.clone();
@@ -1253,6 +1259,7 @@ impl Workspace {
             | Request::OpenPane { task, .. }
             | Request::ClosePane { task, .. }
             | Request::OpenFile { task, .. }
+            | Request::Send { task, .. }
             | Request::OpenSpace { task } => task.clone(),
             Request::Ping | Request::Status { .. } | Request::Wrote { .. } => {
                 return answer(Err(Refusal::new(Code::Unknown, "not a request of a task's space")));
@@ -1280,7 +1287,10 @@ impl Workspace {
             return;
         }
         let Some(space) = space else {
-            return answer(failed(format!("the space of `{task}` is not open in Atelier: call open_space first")));
+            // `atl send` is a person's or a hook's: no space, no agent to send to.
+            let then =
+                if let Request::Send { .. } = request { "so no agent is there" } else { "call open_space first" };
+            return answer(failed(format!("the space of `{task}` is not open in Atelier: {then}")));
         };
         space.update(cx, |space, cx| match request {
             Request::Run { caller, pane, command, name, now, .. } => {
@@ -1297,6 +1307,7 @@ impl Workspace {
                 let line = line.and_then(|line| u32::try_from(line).ok());
                 answer(space.open_for(caller, PathBuf::from(path), line, window, cx))
             }
+            Request::Send { text, .. } => answer(space.send_for(&text, cx)),
             Request::OpenSpace { .. } | Request::Ping | Request::Status { .. } | Request::Wrote { .. } => {
                 unreachable!("answered above")
             }
@@ -3400,6 +3411,39 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_message_sent_is_typed_into_the_task_s_agent_or_said_why_not(cx: &mut TestAppContext) {
+        use atelier_core::agents::{Detail, Report};
+        use atelier_core::protocol::{Reply, Request};
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let send = || Request::Send { task: task("drag-cards"), text: "/quality-check and report".into() };
+        let refused = |answer: &std::rc::Rc<std::cell::RefCell<Option<atelier_core::protocol::Response>>>| {
+            answer.borrow().clone().unwrap().unwrap_err().message
+        };
+        let closed = refused(&ask_live(&workspace, send(), cx));
+        assert!(closed.contains("not open"), "no space, no agent: {closed}");
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("drag-cards"), window, cx));
+        let space = until_started(&workspace, cx, "drag-cards");
+        let terminal = space.read_with(cx, |space, _| space.terminal(PaneId(0)).cloned().unwrap());
+        let started = until(cx, &|cx| !terminal.read_with(cx, |t, _| t.screen_text()).trim().is_empty());
+        assert!(started, "the space's shell said something");
+        let no_agent = refused(&ask_live(&workspace, send(), cx));
+        assert!(no_agent.contains("no agent"), "a shell is not an agent: {no_agent}");
+        let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
+        agents.update(cx, |agents, cx| {
+            let claude = Detail { harness: Some("claude".into()), ..Detail::default() };
+            let now = std::time::SystemTime::now();
+            agents.report_with(&task("drag-cards"), PaneId(0), Report::Working, claude, now, cx).unwrap();
+        });
+        let sent = ask_live(&workspace, send(), cx).borrow().clone();
+        assert!(matches!(&sent, Some(Ok(Reply::Said { text })) if text.starts_with("sent to ")), "{sent:?}");
+        let typed =
+            until(cx, &|cx| terminal.read_with(cx, |t, _| t.screen_text()).contains("/quality-check and report"));
+        let screen = terminal.read_with(cx, |t, _| t.screen_text());
+        assert!(typed, "typed into the agent's pane: {screen:?}");
+    }
+
+    #[gpui::test]
     fn linking_a_folder_brings_the_repo_in(cx: &mut TestAppContext) {
         let vault =
             TempDir::vault(&[("boards/b/web-task.md", "---\nstatus: todo\nrepos: [github.com/org/web]\n---\n# Web\n")]);
@@ -3571,6 +3615,28 @@ mod tests {
         you_move(&workspace, cx, "done");
         assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: done")), "moved");
         assert!(until(cx, &|cx| !failed_in_done(cx)), "no check failed in done now: none ran");
+    }
+
+    #[gpui::test]
+    fn a_hook_knows_which_app_s_socket_ran_it(cx: &mut TestAppContext) {
+        // So `atl send` in a hook reaches the app whose task moved, even with two apps open.
+        let dir = crate::test_support::SocketDir::new();
+        let socket = crate::socket_server::AppSocket::start(&dir.socket()).unwrap();
+        cx.update(|cx| cx.set_global(socket));
+        let cmd = "echo \"$ATELIER_SOCKET\" > $ATELIER_VAULT/socket";
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                &format!("columns: [todo, review]\nhooks:\n  on_status:\n    review:\n    - cmd: {cmd}\n"),
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
+        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let (_workspace, cx) = workspace(cx, &vault, None);
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &|_| read(&vault, "socket").ends_with('\n')), "the hook ran");
+        assert_eq!(read(&vault, "socket").trim_end(), dir.socket().to_str().unwrap());
     }
 
     #[gpui::test]

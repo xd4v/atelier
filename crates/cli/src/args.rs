@@ -26,6 +26,8 @@ usage: atl [--vault <path>] [--json] <command>
                                       task's (repos.yml), e.g. atl link .env
   open <file> [--line <n>]            the file in a tab of this pane's space, beside it, e.g. atl
                                       open docs/plan.md
+  send <text>                         typed into this task's agent's pane and sent, as ⌘L does,
+                                      e.g. from a column's hook: atl send /quality-check
   status working|waiting|done         an agent's state, from its hooks, in a task's pane
   mcp                                 the MCP server, for an agent (its MCP config runs it)
 
@@ -55,6 +57,8 @@ pub enum Command {
         path: String,
         line: Option<u32>,
     },
+    /// Types a message into this task's agent's pane and sends it, as ⌘L does.
+    Send(String),
 }
 
 /// A command line `atl` cannot run, and why.
@@ -122,6 +126,11 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
                 line = Some(value.parse().map_err(|_| Usage(format!("--line is a line number, not `{value}`")))?);
             }
             Command::Open { path: file.to_string(), line }
+        }
+        ["send"] => return usage("`send` needs what to send, like `atl send /quality-check`"),
+        ["send", text @ ..] => {
+            options(&flags, "send", &[])?;
+            Command::Send(text.join(" "))
         }
         ["board"] => return usage("`board` needs a subcommand: board list, board new <name>"),
         ["board", "list"] => {
@@ -273,6 +282,18 @@ mod tests {
         assert!(usage("open a --line x").contains("line number"));
         assert!(usage("link").contains("a file"), "{}", usage("link"));
         assert!(cli("setup now").is_err());
+    }
+
+    #[test]
+    fn send_joins_its_words_as_echo_does() {
+        assert_eq!(
+            command("send /quality-check and add your report"),
+            Command::Send("/quality-check and add your report".into())
+        );
+        let words = ["send", "two  spaces", "kept"].map(String::from);
+        assert_eq!(parse(&words).unwrap().command, Command::Send("two  spaces kept".into()), "quoted, as written");
+        assert!(usage("send").contains("what to send"), "{}", usage("send"));
+        assert!(usage("send hi --task x").contains("--task"));
     }
 
     #[test]
