@@ -275,6 +275,28 @@ impl VaultModel {
                 for path in self.applied.keys().chain(self.moves.keys()) {
                     self.vault.keep(&before, path);
                 }
+                // A task in another column than before arrived there, as when its file is read
+                // alone: its column's hooks run (one pass, as the reload itself).
+                let arrived: Vec<Entered> = self
+                    .vault
+                    .boards()
+                    .flat_map(|board| {
+                        let before = &before;
+                        board.tasks().filter_map(move |task| {
+                            let column = board.column_of(task);
+                            let (was_on, was) = before.find(&task.id).ok()?;
+                            (was_on.column_of(was) != column).then(|| Entered {
+                                board: board.name().to_string(),
+                                task: task.id.clone(),
+                                status: column.to_string(),
+                                here: false,
+                            })
+                        })
+                    })
+                    .collect();
+                for entered in arrived {
+                    cx.emit(entered);
+                }
                 self.trouble = None;
                 cx.emit(VaultChanged(None));
             }
@@ -801,6 +823,25 @@ pub mod tests {
             model.apply(Update::Reload(reloaded, seq), cx);
         });
         assert_eq!(status(&model, cx, "one").as_deref(), Some("done"));
+    }
+
+    #[gpui::test]
+    fn a_task_moved_while_the_vault_is_read_again_whole_is_said_to_arrive(cx: &mut TestAppContext) {
+        // Found in the quality check, 9 December 2026: the watcher lost count (a burst, a folder
+        // moved, its history replayed) and a task that moved ran none of its column's hooks.
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK), ("boards/b/two.md", TASK)]);
+        let model = model(cx, &vault);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let told = heard.clone();
+        cx.update(|cx| {
+            cx.subscribe(&model, move |_, entered: &Entered, _| {
+                told.borrow_mut().push((entered.task.to_string(), entered.status.clone(), entered.here))
+            })
+            .detach()
+        });
+        std::fs::write(vault.0.join("boards/b/one.md"), TASK.replace("status: todo", "status: done")).unwrap();
+        model.update(cx, |model, cx| model.apply(Update::Reload(Vault::load(&vault.0), next_read()), cx));
+        assert_eq!(*heard.borrow(), [("one".to_string(), "done".to_string(), false)], "two stayed: not said");
     }
 
     #[gpui::test]
