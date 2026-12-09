@@ -18,13 +18,25 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 /// What the agent is told of the server when it starts: what its tools do, never a way to work
 /// (David, 6 December 2026). What to write and when is the task file's to say (its template).
 /// That the status is the agent's to keep true is a permission, not a way (David, 9 December
-/// 2026: an agent should feel it can move its task).
-const INSTRUCTIONS: &str = "Atelier keeps tasks as markdown files on boards, one column each. Use \
-these tools to read and change them (get_task gives a task's file, update_task its fields and \
-column); in an Atelier pane, `task` defaults to the pane's own task. A task's status is yours to keep \
-true: move it as its work moves, without asking (a column's hooks ask the person before they run). \
-For anything that may take more than a few seconds (builds, tests, servers), use run: it runs in a \
-pane the person can see, and wait_for_exit tells you how it ended.";
+/// 2026: an agent should feel it can move its task). The part said whether agents open panes or not.
+macro_rules! about_tasks {
+    () => {
+        "Atelier keeps tasks as markdown files on boards, one column each. Use these tools to read and \
+         change them (get_task gives a task's file, update_task its fields and column); in an Atelier \
+         pane, `task` defaults to the pane's own task. A task's status is yours to keep true: move it as \
+         its work moves, without asking (a column's hooks ask the person before they run). "
+    };
+}
+
+const INSTRUCTIONS: &str = concat!(
+    about_tasks!(),
+    "For anything that may take more than a few seconds (builds, tests, servers), use run: it runs in a \
+     pane the person can see, and wait_for_exit tells you how it ended."
+);
+
+/// The same, when agents do not open panes here (Settings › Agents).
+const INSTRUCTIONS_WITHOUT_PANES: &str =
+    concat!(about_tasks!(), "Run commands in your own shell: the person turned off agents opening panes here.");
 
 /// JSON-RPC's error codes.
 const PARSE_ERROR: i64 = -32700;
@@ -71,11 +83,19 @@ pub struct Server {
     here: Option<String>,
     /// The running app, for the live tools.
     app: Option<live::App>,
+    /// Whether agents open panes here (Settings › Agents): off, `run`, `open_pane` and
+    /// `wait_for_exit` are not offered.
+    panes: bool,
 }
 
 impl Server {
     pub fn new(root: PathBuf, today: impl Fn() -> String + 'static, here: Option<String>) -> Server {
-        Server { root, today: Box::new(today), here, app: None }
+        Server { root, today: Box::new(today), here, app: None, panes: true }
+    }
+
+    /// Agents do not open panes here (Settings › Agents): they run commands in their own shell.
+    pub fn without_panes(self) -> Server {
+        Server { panes: false, ..self }
     }
 
     /// Reaches the running app at `socket`, for the live tools, from the agent's `pane`.
@@ -108,17 +128,17 @@ impl Server {
         let id = id?;
         let params = message.get("params");
         Some(match method {
-            "initialize" => ok(id, hello(params)),
+            "initialize" => ok(id, hello(params, self.panes)),
             "ping" => ok(id, Json::Object(Vec::new())),
             "tools/list" => {
                 // Read when asked, so a repo added meanwhile is offered; unreadable, none are.
                 let known = atelier_core::repos_file::load(&self.root).map(|repos| repos.repos).unwrap_or_default();
                 let known: Vec<String> = known.into_iter().map(|(repo, _)| repo).collect();
-                ok(id, tools::list(&known))
+                ok(id, tools::list(&known, self.panes))
             }
             "tools/call" => {
                 let today = (self.today)();
-                match tools::call(params, &self.root, &today, self.here.as_deref(), self.app.as_ref()) {
+                match tools::call(params, &self.root, &today, self.here.as_deref(), self.app.as_ref(), self.panes) {
                     Ok(result) => ok(id, result),
                     Err((code, why)) => error(id, code, &why),
                 }
@@ -129,8 +149,8 @@ impl Server {
 }
 
 /// The answer to `initialize`: the version the agent asked for if it is one it speaks, else its
-/// newest; its tools; its name; how to use it.
-fn hello(params: Option<&Json>) -> Json {
+/// newest; its tools; its name; how to use it, panes or not.
+fn hello(params: Option<&Json>, panes: bool) -> Json {
     let asked = params.and_then(|params| params.get("protocolVersion")).and_then(Json::as_str);
     let version = asked.filter(|asked| VERSIONS.contains(asked)).unwrap_or(VERSIONS[0]);
     Json::object([
@@ -140,7 +160,7 @@ fn hello(params: Option<&Json>) -> Json {
             "serverInfo",
             Json::object([("name", Json::str("atelier")), ("version", Json::str(env!("CARGO_PKG_VERSION")))]),
         ),
-        ("instructions", Json::str(INSTRUCTIONS)),
+        ("instructions", Json::str(if panes { INSTRUCTIONS } else { INSTRUCTIONS_WITHOUT_PANES })),
     ])
 }
 

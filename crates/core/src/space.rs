@@ -385,6 +385,17 @@ impl Layout {
         true
     }
 
+    /// Puts `tab` (reserved) at the end of `target`'s pane's strip, not shown; focus stays where it
+    /// was. `false` if `target` is not here or `tab` already is.
+    pub fn place_as_tab(&mut self, target: PaneId, tab: PaneId) -> bool {
+        if self.root.contains(tab) {
+            return false;
+        }
+        let Some(pane) = self.root.pane_mut(target) else { return false };
+        pane.tabs.push(tab);
+        true
+    }
+
     /// A new tab at the end of the focused pane's strip, focused.
     pub fn new_tab(&mut self) -> PaneId {
         let tab = self.reserve();
@@ -973,6 +984,19 @@ mod tests {
         assert!(!layout.place_beside(PaneId(0), run, Axis::Row), "already there");
         let another = layout.reserve();
         assert!(!layout.place_beside(PaneId(99), another, Axis::Row), "beside a pane not here");
+    }
+
+    #[test]
+    fn a_pane_kept_out_of_view_can_join_its_caller_s_strip_unshown() {
+        let mut layout = Layout::default();
+        let run = layout.reserve();
+        assert!(layout.place_as_tab(PaneId(0), run));
+        let tabs = layout.pane_of(run).unwrap();
+        assert_eq!((tabs.tabs(), tabs.shown()), (&[PaneId(0), run][..], PaneId(0)), "at its end, not shown");
+        assert_eq!(layout.focused(), PaneId(0), "focus stays");
+        assert!(!layout.place_as_tab(PaneId(0), run), "already there");
+        let another = layout.reserve();
+        assert!(!layout.place_as_tab(PaneId(99), another), "beside a pane not here");
     }
 
     /// A space of tabs: `a` and `b` in the left pane, `c` alone on the right.

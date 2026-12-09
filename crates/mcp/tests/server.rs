@@ -396,7 +396,7 @@ fn an_agent_runs_a_command_beside_its_pane_and_waits_for_it() {
         ],
     );
     let mut server = vault.server(Some("fix-auth")).with_app(path.clone(), Some(PaneId(0)));
-    let (failed, said) = call(&mut server, "run", r#"{"command":"cargo test"}"#);
+    let (failed, said) = call(&mut server, "run", r#"{"command":"cargo test","name":"tests"}"#);
     assert!(!failed && said.contains("pane 3") && said.contains("wait_for_exit"), "{said}");
     let (failed, said) = call(&mut server, "wait_for_exit", r#"{"pane":3}"#);
     assert!(!failed && said.starts_with("still running"), "{said}");
@@ -410,13 +410,46 @@ fn an_agent_runs_a_command_beside_its_pane_and_waits_for_it() {
     assert_eq!(
         heard.join().unwrap(),
         [
-            Request::Run { task: task.clone(), caller: Some(PaneId(0)), pane: None, command: "cargo test".into() },
+            Request::Run {
+                task: task.clone(),
+                caller: Some(PaneId(0)),
+                pane: None,
+                command: "cargo test".into(),
+                name: Some("tests".into()),
+            },
             Request::WaitForExit { task: task.clone(), pane: PaneId(3), seconds: 60 },
             Request::ReadPane { task: task.clone(), caller: Some(PaneId(0)), pane: Some(PaneId(3)), lines: 20 },
             Request::ReadPane { task, caller: Some(PaneId(0)), pane: None, lines: 100 },
         ],
         "its own pane and task, a minute at most, as asked"
     );
+}
+
+#[test]
+fn with_agents_panes_off_an_agent_has_no_tool_to_open_one() {
+    // Settings › Agents (David, 9 December 2026): it runs commands in its own shell instead.
+    let vault = Vault::new();
+    let mut server = vault.server(Some("fix-auth")).without_panes();
+    let answer = ask(&mut server, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    let tools = answer.get("result").and_then(|r| r.get("tools")).and_then(Json::as_array).unwrap().to_vec();
+    let names: Vec<&str> = tools.iter().filter_map(|t| t.get("name").and_then(Json::as_str)).collect();
+    for gone in ["run", "open_pane", "wait_for_exit"] {
+        assert!(!names.contains(&gone), "{gone}: {names:?}");
+    }
+    assert!(names.contains(&"read_pane") && names.contains(&"open_file"), "the rest stay: {names:?}");
+    let hello = r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+    let instructions = ask(&mut server, hello)
+        .get("result")
+        .and_then(|r| r.get("instructions"))
+        .and_then(Json::as_str)
+        .unwrap_or_default()
+        .to_string();
+    assert!(!instructions.contains("use run"), "{instructions}");
+    assert!(instructions.contains("own shell"), "{instructions}");
+    // Called anyway (a session from before): said why.
+    let call = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"run","arguments":{"command":"ls"}}}"#;
+    let said = ask(&mut server, call).to_string();
+    assert!(said.contains("Settings") && said.contains("own shell"), "{said}");
 }
 
 #[test]
@@ -434,7 +467,7 @@ fn the_other_live_tools_name_their_pane_and_the_space() {
         ],
     );
     let mut server = vault.server(Some("fix-auth")).with_app(path.clone(), Some(PaneId(0)));
-    let (failed, said) = call(&mut server, "open_pane", r#"{"direction":"down","cwd":"/tmp"}"#);
+    let (failed, said) = call(&mut server, "open_pane", r#"{"direction":"down","cwd":"/tmp","name":"Snyk token"}"#);
     assert!(!failed && said.contains("pane 5"), "{said}");
     let (failed, said) = call(&mut server, "close_pane", r#"{"pane":0}"#);
     assert!(failed && said.contains("your own"), "a refusal reaches the agent in words: {said}");
@@ -448,7 +481,13 @@ fn the_other_live_tools_name_their_pane_and_the_space() {
     assert_eq!(
         heard.join().unwrap(),
         [
-            Request::OpenPane { task: task.clone(), caller: Some(PaneId(0)), down: true, cwd: Some("/tmp".into()) },
+            Request::OpenPane {
+                task: task.clone(),
+                caller: Some(PaneId(0)),
+                down: true,
+                cwd: Some("/tmp".into()),
+                name: Some("Snyk token".into()),
+            },
             Request::ClosePane { task: task.clone(), caller: Some(PaneId(0)), pane: PaneId(0) },
             Request::OpenSpace { task },
         ]

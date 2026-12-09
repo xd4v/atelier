@@ -86,8 +86,9 @@ fn every() -> impl Iterator<Item = &'static Tool> {
 }
 
 /// Every tool, with what it takes; a task's `repos` with the vault's `known` ones, to pick from.
-pub(crate) fn list(known: &[String]) -> Json {
-    let tools = every().map(|tool| {
+pub(crate) fn list(known: &[String], panes: bool) -> Json {
+    let offered = every().filter(|tool| panes || !live::PANES.contains(&tool.name));
+    let tools = offered.map(|tool| {
         let properties = tool.takes.iter().map(|(name, kind, description, _)| {
             let description = match (tool.name, *name, known) {
                 ("create_task", "repos", [_, ..]) => format!("{description} This vault's: {}.", known.join(", ")),
@@ -124,8 +125,12 @@ pub(crate) fn call(
     today: &str,
     here: Option<&str>,
     app: Option<&App>,
+    panes: bool,
 ) -> Result<Json, (i64, String)> {
     let name = params.and_then(|params| params.get("name")).and_then(Json::as_str).unwrap_or_default();
+    if !panes && live::PANES.contains(&name) {
+        return Err((INVALID_PARAMS, format!("`{name}` is off: {}", atelier_core::settings::PANES_OFF)));
+    }
     let Some(tool) = every().find(|tool| tool.name == name) else {
         return Err((INVALID_PARAMS, format!("no tool `{name}`")));
     };

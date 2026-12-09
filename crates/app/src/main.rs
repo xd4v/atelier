@@ -282,17 +282,21 @@ fn main() {
             // The vault: ATELIER_VAULT, else the one this Mac remembers, else ~/Atelier. Atelier
             // never makes one behind your back: with none there, the first run asks.
             let mut notes: Vec<String> = shell_note.into_iter().chain(socket_note).collect();
-            let (remembered, known, boards) = match loaded {
-                Some(Ok(settings)) => {
-                    (settings.current().map(std::path::PathBuf::from), settings.vaults, settings.boards)
-                }
+            let (remembered, known, boards, agents) = match loaded {
+                Some(Ok(settings)) => (
+                    settings.current().map(std::path::PathBuf::from),
+                    settings.vaults,
+                    settings.boards,
+                    settings.agents,
+                ),
                 Some(Err(e)) => {
                     notes.push(format!("this Mac's Atelier settings are unreadable: {e}"));
-                    (None, Vec::new(), Default::default())
+                    (None, Vec::new(), Default::default(), Default::default())
                 }
-                None => (None, Vec::new(), Default::default()),
+                None => (None, Vec::new(), Default::default(), Default::default()),
             };
             prefs::know(boards, settings_file.clone(), cx);
+            prefs::know_agents(agents, cx);
             let overridden = std::env::var("ATELIER_VAULT").ok().filter(|vault| !vault.is_empty());
             let vault = settings::locate_vault(overridden.as_deref(), remembered.as_deref(), home.as_deref());
             // This Mac's vaults (§4 Several vaults); ATELIER_VAULT is that vault alone, for this

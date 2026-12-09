@@ -914,6 +914,22 @@ impl SettingsView {
         sections
     }
 
+    /// Whether agents open panes here (David, 9 December 2026): at once in the app, and for each
+    /// agent's tools from its next session.
+    fn panes_section(&self, cx: &mut Context<Self>) -> Div {
+        let on = crate::prefs::agents(cx).open_panes;
+        let note = "Agents open a pane beside theirs to run a build, a server or a prompt you type into. Off: they \
+                    run commands in their own shell, from their next session.";
+        let row = setting("agents-open-panes", "Agents open panes", Some(note), switch(on)).on_click(cx.listener(
+            |_, _, _, cx| {
+                let mut agents = crate::prefs::agents(cx);
+                agents.open_panes = !agents.open_panes;
+                crate::prefs::set_agents(agents, cx);
+            },
+        ));
+        div().flex().flex_col().child(heading("panes")).child(row)
+    }
+
     fn agents_page(&self, cx: &mut Context<Self>) -> Div {
         let rows: Vec<Div> = self.rows.iter().enumerate().map(|(index, row)| self.row(index, row, cx)).collect();
         // An agent not on this Mac, and no config of it either: said, with nothing to do.
@@ -984,8 +1000,12 @@ impl Render for SettingsView {
             .flex_col()
             .children(tabs);
         let sections = match self.page {
-            Page::Agents if self.none_found() => self.none_found_page(cx),
-            Page::Agents => vec![self.agents_page(cx)],
+            Page::Agents if self.none_found() => {
+                let mut sections = self.none_found_page(cx);
+                sections.push(self.panes_section(cx));
+                sections
+            }
+            Page::Agents => vec![self.agents_page(cx), self.panes_section(cx)],
             Page::Boards => self.boards_page(cx),
             Page::Shortcuts => vec![self.shortcuts_page(cx)],
         };
@@ -1114,6 +1134,28 @@ esac
         assert!(kept(&file, false, cx), "kept");
         click(cx, "setting-confirm-hooks");
         assert!(kept(&file, true, cx), "and back");
+        assert_eq!(atelier_core::settings::load(&file).unwrap().vaults.len(), 1, "the vaults kept too");
+    }
+
+    #[gpui::test]
+    fn agents_opening_panes_is_switched_on_the_agents_page_and_kept(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let home = TempDir::new();
+        let file = home.0.join("support/settings.json");
+        atelier_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
+        cx.update(|cx| crate::prefs::know(Default::default(), Some(file.clone()), cx));
+        let setup = setup(&home);
+        let (_view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
+        click(cx, "settings-page-agents");
+        assert!(cx.update(|_, cx| crate::prefs::agents(cx).open_panes), "on, as before");
+        click(cx, "setting-agents-open-panes");
+        assert!(!cx.update(|_, cx| crate::prefs::agents(cx).open_panes), "at once");
+        let kept = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+            atelier_core::settings::load(&file).is_ok_and(|settings| !settings.agents.open_panes)
+        });
+        assert!(kept, "kept for the next agent's atl mcp");
         assert_eq!(atelier_core::settings::load(&file).unwrap().vaults.len(), 1, "the vaults kept too");
     }
 

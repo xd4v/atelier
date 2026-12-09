@@ -1255,6 +1255,12 @@ impl Workspace {
                 return answer(Err(Refusal::new(Code::Unknown, "not a request of a task's space")));
             }
         };
+        // Settings › Agents off: no pane opened or run in, for an agent whose tools predate it.
+        let opens_panes =
+            matches!(request, Request::Run { .. } | Request::OpenPane { .. } | Request::WaitForExit { .. });
+        if opens_panes && !crate::prefs::agents(cx).open_panes {
+            return answer(failed(atelier_core::settings::PANES_OFF.into()));
+        }
         let space = self.spaces.get(&task).cloned();
         if let Request::OpenSpace { .. } = request {
             match space {
@@ -1274,11 +1280,13 @@ impl Workspace {
             return answer(failed(format!("the space of `{task}` is not open in Atelier: call open_space first")));
         };
         space.update(cx, |space, cx| match request {
-            Request::Run { caller, pane, command, .. } => answer(space.run(caller, pane, command, window, cx)),
+            Request::Run { caller, pane, command, name, .. } => {
+                answer(space.run(caller, pane, command, name, window, cx))
+            }
             Request::WaitForExit { pane, seconds, .. } => space.wait_for_exit(pane, seconds, answer, cx),
             Request::ReadPane { caller, pane, lines, .. } => answer(space.read_pane(caller, pane, lines, cx)),
-            Request::OpenPane { caller, down, cwd, .. } => {
-                answer(space.open_pane_beside(caller, down, cwd.map(PathBuf::from), window, cx))
+            Request::OpenPane { caller, down, cwd, name, .. } => {
+                answer(space.open_pane_beside(caller, down, cwd.map(PathBuf::from), name, window, cx))
             }
             Request::ClosePane { caller, pane, .. } => answer(space.close_pane_for(caller, pane, window, cx)),
             Request::OpenFile { caller, path, line, .. } => {
@@ -3408,12 +3416,33 @@ mod tests {
         assert!(matches!(&said, Some(Ok(Reply::Said { text })) if text.contains("pane 0")), "{said:?}");
         let ran = ask_live(
             &workspace,
-            Request::Run { task: task("drag-cards"), caller: Some(PaneId(0)), pane: None, command: "true".into() },
+            Request::Run {
+                task: task("drag-cards"),
+                caller: Some(PaneId(0)),
+                pane: None,
+                command: "true".into(),
+                name: None,
+            },
             cx,
         );
         assert!(matches!(ran.borrow().clone(), Some(Ok(Reply::Pane { .. }))), "{:?}", ran.borrow());
         let missing = ask_live(&workspace, Request::OpenSpace { task: task("nope") }, cx);
         assert!(missing.borrow().clone().unwrap().is_err());
+        // Agents' panes turned off in Settings › Agents: an agent started before is told so.
+        cx.update(|_, cx| crate::prefs::know_agents(atelier_core::settings::Agents { open_panes: false }, cx));
+        let run = Request::Run {
+            task: task("drag-cards"),
+            caller: Some(PaneId(0)),
+            pane: None,
+            command: "true".into(),
+            name: None,
+        };
+        let open =
+            Request::OpenPane { task: task("drag-cards"), caller: Some(PaneId(0)), down: false, cwd: None, name: None };
+        for request in [run, open] {
+            let refused = ask_live(&workspace, request, cx).borrow().clone().unwrap().unwrap_err();
+            assert!(refused.message.contains("own shell"), "{}", refused.message);
+        }
     }
 
     /// Waits for `done`, settling, up to five seconds.

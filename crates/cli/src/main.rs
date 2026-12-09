@@ -84,6 +84,11 @@ fn mcp(vault: Option<&str>) -> ExitCode {
     // The agent's pane, for the live tools: what it runs shows beside it.
     let pane = std::env::var(socket::PANE_ENV).ok().and_then(|pane| pane.parse().ok()).map(PaneId);
     let mut server = atelier_mcp::Server::new(root, today, here).with_app(app_socket(), pane);
+    // Settings › Agents, as the agent starts: off, no tool to open a pane; an unreadable file, on.
+    let settings = home().and_then(|home| settings::load(&settings::support_dir(&home).join("settings.json")).ok());
+    if settings.is_some_and(|settings| !settings.agents.open_panes) {
+        server = server.without_panes();
+    }
     match atelier_mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &mut server) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

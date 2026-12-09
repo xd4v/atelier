@@ -46,6 +46,8 @@ fn an_agent_in_a_task_s_pane_moves_its_task_to_review_over_mcp() {
         .args(["mcp", "--vault"])
         .arg(&vault.0)
         .env("TASK_ID", "fix-auth")
+        // Never this Mac's real settings.
+        .env("HOME", vault.0.join("home"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -68,6 +70,36 @@ fn an_agent_in_a_task_s_pane_moves_its_task_to_review_over_mcp() {
     assert!(lines[1].contains("\"isError\":false"), "{}", lines[1]);
     let task = fs::read_to_string(vault.0.join("boards/core/fix-auth.md")).unwrap();
     assert!(task.contains("status: review"), "{task}");
+}
+
+#[test]
+fn with_agents_panes_off_in_settings_mcp_offers_no_tool_to_open_one() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let vault = Vault::new();
+    vault.ok(&["board", "new", "core"]);
+    let home = vault.0.join("home");
+    let support = home.join("Library/Application Support/Atelier");
+    fs::create_dir_all(&support).unwrap();
+    let tools = |settings: &str| {
+        fs::write(support.join("settings.json"), settings).unwrap();
+        let mut server = Command::new(env!("CARGO_BIN_EXE_atl"))
+            .args(["mcp", "--vault"])
+            .arg(&vault.0)
+            .env("HOME", &home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = server.stdin.take().unwrap();
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"tools/list"}}"#).unwrap();
+        drop(stdin);
+        String::from_utf8(server.wait_with_output().unwrap().stdout).unwrap()
+    };
+    assert!(tools(r#"{"schema":2}"#).contains(r#""name":"run""#), "on unless said off");
+    let off = tools(r#"{"schema":2,"agents":{"open_panes":false}}"#);
+    assert!(!off.contains(r#""name":"run""#) && !off.contains(r#""name":"open_pane""#), "{off}");
+    assert!(off.contains(r#""name":"read_pane""#), "{off}");
 }
 
 #[test]

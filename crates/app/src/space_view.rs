@@ -993,6 +993,7 @@ impl SpaceView {
         caller: Option<PaneId>,
         pane: Option<PaneId>,
         command: String,
+        name: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Response {
@@ -1019,6 +1020,7 @@ impl SpaceView {
                 terminal.set_run(Some(run.clone()), cx);
             });
             self.runs.insert(pane, AgentRun { run, made: false });
+            self.name_pane(pane, name, cx);
             return Ok(Reply::Pane { pane });
         }
         self.make_room_for_a_run(window, cx)?;
@@ -1034,6 +1036,7 @@ impl SpaceView {
             });
         }
         self.runs.insert(pane, AgentRun { run, made: true });
+        self.name_pane(pane, name, cx);
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(runs::SHOW_AFTER).await;
             let _ = this.update(cx, |space, cx| space.show_run(pane, cx));
@@ -1068,8 +1071,8 @@ impl SpaceView {
         })
     }
 
-    /// Ten seconds on and still running: the run's pane is put beside its agent's, focus left
-    /// where it is.
+    /// Ten seconds on and still running: the run's pane is put beside its agent's, or with no room
+    /// there a tab of its pane, never left out of view while it goes; focus left where it is.
     fn show_run(&mut self, pane: PaneId, cx: &mut Context<Self>) {
         let Some(entry) = self.runs.get_mut(&pane) else { return };
         // Its timer is the clock: ten seconds have gone by.
@@ -1078,8 +1081,13 @@ impl SpaceView {
         }
         let beside = entry.run.caller.filter(|caller| self.layout.tabs().contains(caller));
         let beside = beside.unwrap_or_else(|| self.layout.focused());
-        // No room beside it: it stays out of view, read as ever with read_pane.
-        if !self.fits_beside(beside, Axis::Row) || !self.layout.place_beside(beside, pane, Axis::Row) {
+        // No room beside it: a tab of its pane, so what still runs is always where you can see it
+        // (David, 9 December 2026: a run waiting on him was out of view).
+        let placed = match self.fits_beside(beside, Axis::Row) {
+            true => self.layout.place_beside(beside, pane, Axis::Row),
+            false => self.layout.place_as_tab(beside, pane),
+        };
+        if !placed {
             return;
         }
         let Some(entry) = self.runs.get_mut(&pane) else { return };
@@ -1170,6 +1178,7 @@ impl SpaceView {
         caller: Option<PaneId>,
         down: bool,
         cwd: Option<PathBuf>,
+        name: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Response {
@@ -1183,9 +1192,20 @@ impl SpaceView {
         self.layout.place_beside(beside, pane, axis);
         let cwd = cwd.or_else(|| caller.and_then(|caller| self.folder_of(caller, cx)));
         self.open(pane, cwd, window, cx);
+        self.name_pane(pane, name, cx);
         self.note_changes(cx);
         cx.notify();
         Ok(Reply::Pane { pane })
+    }
+
+    /// An agent's name for a pane it opened (`open_pane`, `run`), as ⌘R names it: in its tab and
+    /// header, and in what agents read of it. None given: as it was.
+    fn name_pane(&mut self, pane: PaneId, name: Option<String>, cx: &mut Context<Self>) {
+        let Some(name) = name.map(|name| name.trim().to_string()).filter(|name| !name.is_empty()) else { return };
+        self.layout.rename(pane, &name);
+        if let Some(terminal) = self.panes.get(&pane) {
+            terminal.update(cx, |terminal, cx| terminal.set_name(Some(name), cx));
+        }
     }
 
     /// Closes a pane for an agent (MCP `close_pane`): never its own.
@@ -4667,7 +4687,8 @@ mod tests {
 
     /// Runs `command` from pane 0's agent: its new pane.
     fn run_from_agent(space: &Entity<SpaceView>, command: &str, cx: &mut VisualTestContext) -> PaneId {
-        let ran = space.update_in(cx, |space, window, cx| space.run(Some(PaneId(0)), None, command.into(), window, cx));
+        let ran =
+            space.update_in(cx, |space, window, cx| space.run(Some(PaneId(0)), None, command.into(), None, window, cx));
         match ran {
             Ok(Reply::Pane { pane }) => pane,
             other => panic!("{other:?}"),
@@ -4708,6 +4729,22 @@ mod tests {
                 .unwrap();
             settle_quick(cx);
         }
+    }
+
+    #[gpui::test]
+    fn a_run_going_with_no_room_beside_its_agent_shows_as_a_tab_of_its_pane(cx: &mut TestAppContext) {
+        // No room beside: it was left out of view, still going, for good (David, 9 December 2026:
+        // `I don't see the pane`).
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, _agents, cx) = marking_space(&vault, cx);
+        cx.simulate_resize(gpui::size(px(layout::PANE_MIN.0 * 1.5), px(600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let pane = run_from_agent(&space, "sleep 30", cx);
+        cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
+        settle_quick(cx);
+        let strip = space.read_with(cx, |space, _| space.layout.pane_of(pane).map(|tabs| tabs.tabs().to_vec()));
+        assert_eq!(strip, Some(vec![PaneId(0), pane]), "a tab beside its agent's, in view");
+        assert_eq!(space.read_with(cx, |space, _| space.layout.focused()), PaneId(0), "without taking focus");
     }
 
     #[gpui::test]
@@ -4753,11 +4790,37 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_agent_names_the_pane_it_opens_or_runs_in(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+        let (space, _agents, cx) = marking_space(&vault, cx);
+        let named = |space: &Entity<SpaceView>, pane: PaneId, cx: &mut VisualTestContext| {
+            space.read_with(cx, |space, cx| (space.layout.name(pane).map(String::from), space.pane_line(pane, cx)))
+        };
+        let opened = space.update_in(cx, |space, window, cx| {
+            space.open_pane_beside(Some(PaneId(0)), false, None, Some("Snyk token".into()), window, cx)
+        });
+        let Ok(Reply::Pane { pane }) = opened else { panic!("{opened:?}") };
+        let (name, line) = named(&space, pane, cx);
+        assert_eq!(name.as_deref(), Some("Snyk token"), "named as ⌘R names it");
+        assert!(line.contains("Snyk token"), "and the agent reads it so: {line}");
+        let ran = space.update_in(cx, |space, window, cx| {
+            space.run(Some(PaneId(0)), None, "sleep 30".into(), Some("dev server".into()), window, cx)
+        });
+        let Ok(Reply::Pane { pane: run }) = ran else { panic!("{ran:?}") };
+        assert_eq!(named(&space, run, cx).0.as_deref(), Some("dev server"));
+        // No name: as before, the command says what it is.
+        let ran = space
+            .update_in(cx, |space, window, cx| space.run(Some(PaneId(0)), None, "sleep 31".into(), None, window, cx));
+        let Ok(Reply::Pane { pane: unnamed }) = ran else { panic!("{ran:?}") };
+        assert_eq!(named(&space, unnamed, cx).0, None);
+    }
+
+    #[gpui::test]
     fn a_run_typed_into_a_pane_never_joins_what_you_half_typed(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         let (space, _agents, cx) = marking_space(&vault, cx);
-        let opened =
-            space.update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), false, None, window, cx));
+        let opened = space
+            .update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), false, None, None, window, cx));
         let Ok(Reply::Pane { pane }) = opened else { panic!("{opened:?}") };
         let terminal = space.read_with(cx, |space, _| space.panes[&pane].clone());
         for _ in 0..300 {
@@ -4767,13 +4830,14 @@ mod tests {
             }
         }
         terminal.update(cx, |terminal, _| terminal.type_into("echo half"));
-        let ran = space.update_in(cx, |space, window, cx| space.run(None, Some(pane), "echo whole".into(), window, cx));
+        let ran =
+            space.update_in(cx, |space, window, cx| space.run(None, Some(pane), "echo whole".into(), None, window, cx));
         assert_eq!(ran, Ok(Reply::Pane { pane }));
         assert!(said(&wait(&space, pane, cx), cx).starts_with("ok"));
         let read = space.read_with(cx, |space, cx| space.read_pane(None, Some(pane), 1, cx));
         assert_eq!(read, Ok(Reply::Said { text: "whole".into() }), "not `halfecho whole`");
         let several =
-            space.update_in(cx, |space, window, cx| space.run(None, None, "true\nrm -r x".into(), window, cx));
+            space.update_in(cx, |space, window, cx| space.run(None, None, "true\nrm -r x".into(), None, window, cx));
         assert!(several.is_err_and(|refusal| refusal.message.contains("one line")));
     }
 
@@ -4797,7 +4861,7 @@ mod tests {
             run_from_agent(&space, "sleep 30", cx);
         }
         let refused =
-            space.update_in(cx, |space, window, cx| space.run(Some(PaneId(0)), None, "ls".into(), window, cx));
+            space.update_in(cx, |space, window, cx| space.run(Some(PaneId(0)), None, "ls".into(), None, window, cx));
         assert!(refused.is_err_and(|refusal| refusal.message.contains("runs are going")), "bounded");
     }
 
@@ -4836,13 +4900,14 @@ mod tests {
         let (space, _agents, cx) = marking_space(&vault, cx);
         let alone = space.read_with(cx, |space, cx| space.read_pane(Some(PaneId(0)), None, 2, cx));
         assert!(alone.is_err_and(|refusal| refusal.message.contains("no other terminal")), "only its own");
-        let opened =
-            space.update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), true, None, window, cx));
+        let opened = space
+            .update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), true, None, None, window, cx));
         let Ok(Reply::Pane { pane }) = opened else { panic!("{opened:?}") };
         let (panes, focused) = space.read_with(cx, |space, _| (space.layout.tabs(), space.layout.focused()));
         assert!(panes.contains(&pane) && focused == PaneId(0), "beside it, focus where it was");
-        let ran = space
-            .update_in(cx, |space, window, cx| space.run(None, Some(pane), "echo one; echo two".into(), window, cx));
+        let ran = space.update_in(cx, |space, window, cx| {
+            space.run(None, Some(pane), "echo one; echo two".into(), None, window, cx)
+        });
         assert_eq!(ran, Ok(Reply::Pane { pane }), "typed into it");
         assert!(said(&wait(&space, pane, cx), cx).starts_with("ok"));
         let read = space.read_with(cx, |space, cx| space.read_pane(None, Some(pane), 2, cx));
@@ -4858,8 +4923,8 @@ mod tests {
         let missing = space.read_with(cx, |space, cx| space.read_pane(None, Some(PaneId(99)), 5, cx));
         assert!(missing.is_err_and(|refusal| refusal.message.contains("no pane 99")));
         // Several others: which there are, to name one.
-        let third =
-            space.update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), false, None, window, cx));
+        let third = space
+            .update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), false, None, None, window, cx));
         assert!(third.is_ok(), "{third:?}");
         let several = space.read_with(cx, |space, cx| space.read_pane(Some(PaneId(0)), None, 2, cx));
         let Ok(Reply::Said { text }) = several else { panic!("{several:?}") };

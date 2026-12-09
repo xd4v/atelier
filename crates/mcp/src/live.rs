@@ -42,15 +42,30 @@ pub fn wrote(app: Option<&App>, here: Option<&str>, root: &std::path::Path, path
 /// How long a request waits for the app beyond what it asks to wait for: its UI answers within 5 s.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
+/// The tools that open panes and run in them: not offered when agents do not open panes here
+/// (Settings › Agents).
+pub(crate) const PANES: [&str; 3] = ["run", "open_pane", "wait_for_exit"];
+
+/// A pane's name, as the person sees it in its tab (as ⌘R names it).
+const NAME: (&str, &str, &str, bool) = (
+    "name",
+    "string",
+    "What the person sees it called, in its tab: what it is for (`Snyk token`, `dev server`), so you both say that, not its number.",
+    false,
+);
+
 pub(crate) const TOOLS: [Tool; 7] = [
     Tool {
         name: "run",
         description: "Runs a shell command in a pane the person can see, beside yours: use it for anything \
                       that may take more than a few seconds (builds, tests, servers). Answers at once with \
-                      its pane; then wait_for_exit.",
+                      its pane; then wait_for_exit. A new pane shows once it has run 10 seconds, so a quick \
+                      command never flashes one: for something the person types into (a token, a prompt), \
+                      open_pane first and run in it.",
         takes: &[
             ("command", "string", "The command, as typed at a prompt (your login shell, your folder).", true),
             ("pane", "integer", "Type it into this pane instead of a new one.", false),
+            NAME,
         ],
     },
     Tool {
@@ -79,6 +94,7 @@ pub(crate) const TOOLS: [Tool; 7] = [
         takes: &[
             ("direction", "string", "right (the default) or down.", false),
             ("cwd", "string", "Its folder; yours by default.", false),
+            NAME,
         ],
     },
     Tool {
@@ -123,6 +139,7 @@ pub(crate) fn call(name: &str, arguments: &Json, here: Option<&str>, app: Option
                     caller,
                     pane: number(arguments, "pane")?.map(PaneId),
                     command: arg(arguments, "command")?.ok_or("`command` is required")?,
+                    name: arg(arguments, "name")?,
                 },
                 "wait_for_exit" => {
                     let most = MAX_WAIT.as_secs();
@@ -147,7 +164,7 @@ pub(crate) fn call(name: &str, arguments: &Json, here: Option<&str>, app: Option
                         Some("down") => true,
                         Some(other) => return Err(format!("`direction` is right or down, not `{other}`")),
                     };
-                    Request::OpenPane { task, caller, down, cwd: arg(arguments, "cwd")? }
+                    Request::OpenPane { task, caller, down, cwd: arg(arguments, "cwd")?, name: arg(arguments, "name")? }
                 }
                 "close_pane" => Request::ClosePane { task, caller, pane: pane(arguments)? },
                 "open_file" => {

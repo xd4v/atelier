@@ -4,12 +4,13 @@
 
 use std::path::PathBuf;
 
-use atelier_core::settings::Boards;
+use atelier_core::settings::{Agents, Boards};
 use gpui::App;
 
 #[derive(Default)]
 struct Prefs {
     boards: Boards,
+    agents: Agents,
     /// Settings › Shortcuts: the keys you chose, by name, as the file keeps them.
     keys: Vec<(String, String)>,
     /// Where they are kept; `None`: not kept (no home folder).
@@ -43,6 +44,23 @@ pub fn observe<V: 'static>(cx: &mut gpui::Context<V>) -> gpui::Subscription {
     cx.observe_global::<Prefs>(|_, cx| cx.notify())
 }
 
+/// Settings › Agents as they stand: the defaults before any are known.
+pub fn agents(cx: &App) -> Agents {
+    cx.try_global::<Prefs>().map(|prefs| prefs.agents).unwrap_or_default()
+}
+
+/// What this Mac's settings say of agents, at launch.
+pub fn know_agents(agents: Agents, cx: &mut App) {
+    cx.default_global::<Prefs>().agents = agents;
+}
+
+/// Sets Settings › Agents: here at once (the app refuses what is off), then written, for the next
+/// agent's `atl mcp` to read.
+pub fn set_agents(agents: Agents, cx: &mut App) {
+    cx.default_global::<Prefs>().agents = agents;
+    write(cx);
+}
+
 /// Sets Settings › Boards: here at once, then written off the UI thread (`write`).
 pub fn set_boards(boards: Boards, cx: &mut App) {
     cx.default_global::<Prefs>().boards = boards;
@@ -68,14 +86,15 @@ fn write(cx: &mut App) {
     }
     let Some(file) = prefs.file.clone() else { return };
     prefs.writing = true;
-    let mut mine = (prefs.boards, prefs.keys.clone());
+    let mut mine = (prefs.boards, prefs.agents, prefs.keys.clone());
     cx.spawn(async move |cx| {
         loop {
-            let (file, (boards, keys)) = (file.clone(), mine.clone());
+            let (file, (boards, agents, keys)) = (file.clone(), mine.clone());
             let written = cx
                 .background_executor()
                 .spawn(async move {
                     atelier_core::settings::set_boards(&file, boards)?;
+                    atelier_core::settings::set_agents(&file, agents)?;
                     atelier_core::settings::set_keys(&file, &keys)
                 })
                 .await;
@@ -83,7 +102,7 @@ fn write(cx: &mut App) {
                 let prefs = cx.global_mut::<Prefs>();
                 prefs.trouble = written.err().map(|why| format!("Settings could not be saved: {why}"));
                 prefs.writing = std::mem::take(&mut prefs.again);
-                prefs.writing.then(|| (prefs.boards, prefs.keys.clone()))
+                prefs.writing.then(|| (prefs.boards, prefs.agents, prefs.keys.clone()))
             });
             match next {
                 Some(newer) => mine = newer,

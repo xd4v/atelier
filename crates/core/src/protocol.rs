@@ -29,16 +29,17 @@ pub enum Request {
     /// Answered `Noted`.
     Status { task: TaskId, pane: PaneId, report: Report, detail: Detail },
     /// Runs `command` (MCP `run`): in `pane` if given, else in a new pane beside the agent's own
-    /// (`caller`). Answered `Pane`, at once.
-    Run { task: TaskId, caller: Option<PaneId>, pane: Option<PaneId>, command: String },
+    /// (`caller`), named `name` if given (as ⌘R names it). Answered `Pane`, at once.
+    Run { task: TaskId, caller: Option<PaneId>, pane: Option<PaneId>, command: String, name: Option<String> },
     /// Waits for what runs in `pane` to end, at most `seconds` (MCP `wait_for_exit`). Answered
     /// `Said`: how it ended, or that it goes on.
     WaitForExit { task: TaskId, pane: PaneId, seconds: u64 },
     /// A pane's last `lines` lines, scrollback included (MCP `read_pane`). Answered `Said`. No
     /// `pane`: the caller's task's other pane, or, with several, which there are.
     ReadPane { task: TaskId, caller: Option<PaneId>, pane: Option<PaneId>, lines: u64 },
-    /// A shell pane beside the agent's own, right or `down` (MCP `open_pane`). Answered `Pane`.
-    OpenPane { task: TaskId, caller: Option<PaneId>, down: bool, cwd: Option<String> },
+    /// A shell pane beside the agent's own, right or `down`, named `name` if given (MCP
+    /// `open_pane`). Answered `Pane`.
+    OpenPane { task: TaskId, caller: Option<PaneId>, down: bool, cwd: Option<String>, name: Option<String> },
     /// Closes `pane`, never the agent's own (MCP `close_pane`). Answered `Said`.
     ClosePane { task: TaskId, caller: Option<PaneId>, pane: PaneId },
     /// Starts a task's space if it is not running (MCP `open_space`). Answered `Said`: its panes.
@@ -156,11 +157,12 @@ impl Request {
                 let duration = detail.duration_ms.and_then(|ms| i64::try_from(ms).ok());
                 fields.extend(duration.map(|ms| ("duration_ms", Json::Int(ms))));
             }
-            Request::Run { task, caller, pane, command } => {
+            Request::Run { task, caller, pane, command, name } => {
                 fields.extend([("kind", Json::str("run")), ("task", Json::str(task.as_str()))]);
                 fields.extend(caller.map(|caller| ("caller", pane_json(caller))));
                 fields.extend(pane.map(|pane| ("pane", pane_json(pane))));
                 fields.push(("command", Json::str(command)));
+                fields.extend(name.as_deref().map(|name| ("name", Json::str(name))));
             }
             Request::WaitForExit { task, pane, seconds } => fields.extend([
                 ("kind", Json::str("wait_for_exit")),
@@ -174,11 +176,12 @@ impl Request {
                 fields.extend(pane.map(|pane| ("pane", pane_json(pane))));
                 fields.extend([("lines", Json::Int(i64::try_from(*lines).unwrap_or(i64::MAX)))]);
             }
-            Request::OpenPane { task, caller, down, cwd } => {
+            Request::OpenPane { task, caller, down, cwd, name } => {
                 fields.extend([("kind", Json::str("open_pane")), ("task", Json::str(task.as_str()))]);
                 fields.extend(caller.map(|caller| ("caller", pane_json(caller))));
                 fields.push(("down", Json::Bool(*down)));
                 fields.extend(cwd.as_deref().map(|cwd| ("cwd", Json::str(cwd))));
+                fields.extend(name.as_deref().map(|name| ("name", Json::str(name))));
             }
             Request::ClosePane { task, caller, pane } => {
                 fields.extend([("kind", Json::str("close_pane")), ("task", Json::str(task.as_str()))]);
@@ -233,6 +236,7 @@ impl Request {
                 caller: pane("caller").ok(),
                 pane: pane("pane").ok(),
                 command: text("command")?.to_string(),
+                name: json.get("name").and_then(Json::as_str).map(String::from),
             }),
             "wait_for_exit" => Ok(Request::WaitForExit {
                 task: task()?,
@@ -253,6 +257,7 @@ impl Request {
                 caller: pane("caller").ok(),
                 down: json.get("down") == Some(&Json::Bool(true)),
                 cwd: json.get("cwd").and_then(Json::as_str).map(String::from),
+                name: json.get("name").and_then(Json::as_str).map(String::from),
             }),
             "close_pane" => Ok(Request::ClosePane { task: task()?, caller: pane("caller").ok(), pane: pane("pane")? }),
             "open_space" => Ok(Request::OpenSpace { task: task()? }),
@@ -418,13 +423,25 @@ mod tests {
     fn the_live_tools_are_requests_that_read_back() {
         let task = || TaskId::parse("fix-auth").unwrap();
         let requests = [
-            Request::Run { task: task(), caller: Some(PaneId(0)), pane: None, command: "cargo test\n# \"x\"".into() },
-            Request::Run { task: task(), caller: None, pane: Some(PaneId(4)), command: "ls".into() },
+            Request::Run {
+                task: task(),
+                caller: Some(PaneId(0)),
+                pane: None,
+                command: "cargo test\n# \"x\"".into(),
+                name: Some("Snyk token".into()),
+            },
+            Request::Run { task: task(), caller: None, pane: Some(PaneId(4)), command: "ls".into(), name: None },
             Request::WaitForExit { task: task(), pane: PaneId(3), seconds: 60 },
             Request::ReadPane { task: task(), caller: None, pane: Some(PaneId(3)), lines: 100 },
             Request::ReadPane { task: task(), caller: Some(PaneId(0)), pane: None, lines: 100 },
-            Request::OpenPane { task: task(), caller: Some(PaneId(0)), down: true, cwd: Some("/tmp/a b".into()) },
-            Request::OpenPane { task: task(), caller: None, down: false, cwd: None },
+            Request::OpenPane {
+                task: task(),
+                caller: Some(PaneId(0)),
+                down: true,
+                cwd: Some("/tmp/a b".into()),
+                name: Some("server".into()),
+            },
+            Request::OpenPane { task: task(), caller: None, down: false, cwd: None, name: None },
             Request::ClosePane { task: task(), caller: Some(PaneId(0)), pane: PaneId(3) },
             Request::OpenSpace { task: task() },
             Request::Wrote { task: task(), pane: PaneId(2), path: "boards/core/fix-auth.md".into() },

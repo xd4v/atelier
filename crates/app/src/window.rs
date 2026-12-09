@@ -2197,7 +2197,13 @@ mod tests {
         let two = || TaskId::parse("two").unwrap();
         let opened = ask(Request::OpenSpace { task: two() });
         assert!(matches!(&opened, Ok(Reply::Said { text }) if text.contains("pane 0")), "{opened:?}");
-        let ran = ask(Request::Run { task: two(), caller: Some(PaneId(0)), pane: None, command: "sleep 30".into() });
+        let ran = ask(Request::Run {
+            task: two(),
+            caller: Some(PaneId(0)),
+            pane: None,
+            command: "sleep 30".into(),
+            name: None,
+        });
         let Ok(Reply::Pane { pane }) = ran else { panic!("{ran:?}") };
         // Waited a second, and answered by the app at its deadline: the agent's turn comes back.
         let waited = ask(Request::WaitForExit { task: two(), pane, seconds: 1 });

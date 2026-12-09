@@ -30,9 +30,30 @@ pub struct Settings {
     pub current: Option<PathBuf>,
     /// Settings › Boards.
     pub boards: Boards,
+    /// Settings › Agents: what agents may do here.
+    pub agents: Agents,
     /// Settings › Shortcuts: the keys you chose, each command (by its name) and its keys, in GPUI's
     /// notation (`cmd-shift-d`); a command not here keeps its default.
     pub keys: Vec<(String, String)>,
+}
+
+/// Settings › Agents: what agents may do on this Mac.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Agents {
+    /// Agents open panes beside theirs and run commands in them (MCP `open_pane`, `run`,
+    /// `wait_for_exit`); off, they run commands in their own shell, as pi and Claude Code do alone
+    /// (David, 9 December 2026).
+    pub open_panes: bool,
+}
+
+/// What an agent is told when it asks for a pane with them off, and why.
+pub const PANES_OFF: &str =
+    "the person turned off agents opening panes in Atelier's Settings: run it in your own shell";
+
+impl Default for Agents {
+    fn default() -> Agents {
+        Agents { open_panes: true }
+    }
 }
 
 /// Settings › Boards (`atelier-settings-boards`): how a move and a task's agent go, on this Mac.
@@ -120,6 +141,9 @@ fn read(json: &Json, schema: i64) -> Settings {
         Some(KnownVault { name, path })
     });
     let boards = json.get("boards").map_or_else(Boards::default, Boards::read);
+    // Missing, or not a yes or no: on.
+    let open_panes = json.get("agents").and_then(|agents| agents.get("open_panes")).and_then(Json::as_bool);
+    let agents = Agents { open_panes: open_panes.unwrap_or(Agents::default().open_panes) };
     // Key by key: one that is not a string is left, the others kept.
     let keys = match json.get("keys") {
         Some(Json::Object(fields)) => fields
@@ -128,7 +152,7 @@ fn read(json: &Json, schema: i64) -> Settings {
             .collect(),
         _ => Vec::new(),
     };
-    Settings { vaults: vaults.collect(), current: json.get("current").and_then(path), boards, keys }
+    Settings { vaults: vaults.collect(), current: json.get("current").and_then(path), boards, agents, keys }
 }
 
 impl Boards {
@@ -219,6 +243,11 @@ pub fn set_boards(path: &Path, boards: Boards) -> Result<(), StateFileError> {
     change(path, |settings| settings.boards = boards)
 }
 
+/// Sets Settings › Agents in the settings at `path`; what else the file knew stays.
+pub fn set_agents(path: &Path, agents: Agents) -> Result<(), StateFileError> {
+    change(path, |settings| settings.agents = agents)
+}
+
 /// Sets Settings › Shortcuts' keys in the settings at `path`; what else the file knew stays.
 pub fn set_keys(path: &Path, keys: &[(String, String)]) -> Result<(), StateFileError> {
     change(path, |settings| settings.keys = keys.to_vec())
@@ -244,6 +273,7 @@ fn to_json(settings: &Settings) -> Json {
         ("vaults", Json::Array(vaults.collect())),
         ("current", Json::opt_str(current.as_deref())),
         ("boards", settings.boards.to_json()),
+        ("agents", Json::object([("open_panes", Json::Bool(settings.agents.open_panes))])),
         (
             "keys",
             Json::Object(settings.keys.iter().map(|(command, keys)| (command.clone(), Json::str(keys))).collect()),
@@ -357,6 +387,24 @@ mod tests {
             [r#"{"schema":2}"#, r#"{"schema":2,"boards":"yes"}"#, r#"{"schema":2,"boards":{"confirm_hooks":"no"}}"#]
         {
             assert_eq!(read(&Json::parse(odd).unwrap(), 2).boards, Boards::default(), "{odd}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn agents_opening_panes_is_kept_and_on_unless_said_off() {
+        let dir = std::env::temp_dir().join(format!("atelier-agents-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        assert!(Agents::default().open_panes, "on, as before");
+        remember(&path, Path::new("/a/personal"), None).unwrap();
+        set_agents(&path, Agents { open_panes: false }).unwrap();
+        set_boards(&path, Boards { confirm_hooks: false, ..Boards::default() }).unwrap();
+        let settings = load(&path).unwrap();
+        assert!(!settings.agents.open_panes, "kept, by the boards set after");
+        assert_eq!(settings.vaults.len(), 1);
+        for odd in [r#"{"schema":2}"#, r#"{"schema":2,"agents":"no"}"#, r#"{"schema":2,"agents":{"open_panes":"no"}}"#]
+        {
+            assert_eq!(read(&Json::parse(odd).unwrap(), 2).agents, Agents::default(), "{odd}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }
