@@ -407,7 +407,8 @@ pub struct MovedToBoard {
 /// `status:` line alone rewritten when it must be; then its folder under `work`, its copies told
 /// where they went, and its saved space with it. It keeps its column when `board` has it, else
 /// lands in its first, unless `status` names one of `board`'s. Never over another task's file.
-/// On its board already, only its column moves, if one is asked. Git: off the UI thread.
+/// `edits` (its other changes, not its status) are made in the same write, or nothing moves.
+/// On its board already, only its column and `edits`, if any. Git: off the UI thread.
 pub fn move_to_board(
     root: &Path,
     vault: &Vault,
@@ -415,18 +416,21 @@ pub fn move_to_board(
     reference: &str,
     board: &str,
     status: Option<&str>,
+    edits: &[Edit],
 ) -> Result<MovedToBoard, OpError> {
     let (from, summary) = vault.resolve(reference).map_err(|e| OpError::Invalid(format!("`{reference}`: {e}")))?;
     if from.name() == board {
         let path = task_path(root, board, &summary.id);
-        let task = match status {
-            Some(status) => move_task(root, vault, reference, status)?,
-            None => Task::load(&path).map_err(OpError::File)?,
+        let column = status.map(|status| Edit::Field("status".into(), Value::Text(status.into())));
+        let all: Vec<Edit> = column.into_iter().chain(edits.iter().cloned()).collect();
+        let task = match all.is_empty() {
+            true => Task::load(&path).map_err(OpError::File)?,
+            false => edit_task(root, vault, reference, &all)?,
         };
         let (from, to) = (board.to_string(), board.to_string());
         return Ok(MovedToBoard { from, to, path, task, changes: Vec::new(), trouble: None });
     }
-    let mut moved = write_board_move(&check_board_move(root, vault, reference, board, status)?)?;
+    let mut moved = write_board_move(&check_board_move(root, vault, reference, board, status)?, edits)?;
     moved.trouble = follow_folder(root, work, &moved.from, &moved.to, &summary.id).err();
     Ok(moved)
 }
@@ -475,15 +479,17 @@ pub fn check_board_move(
     })
 }
 
-/// Writes a checked move's file to its new board; its folder and its space follow apart
-/// (`follow_folder`), as they do a move made any other way. Disk: off the UI thread.
-pub fn write_board_move(planned: &BoardMove) -> Result<MovedToBoard, OpError> {
+/// Writes a checked move's file to its new board, `edits` made in the same write; its folder and
+/// its space follow apart (`follow_folder`), as they do a move made any other way. Disk: off the
+/// UI thread.
+pub fn write_board_move(planned: &BoardMove, edits: &[Edit]) -> Result<MovedToBoard, OpError> {
     let BoardMove { id, from, to, status, old, new } = planned;
     let raw = std::fs::read_to_string(old).map_err(OpError::Io)?;
     let mut task = Task::from_raw(&raw);
     if task.status() != Some(status) {
         task.set_status(status).map_err(edit_error)?;
     }
+    apply(&mut task, edits).map_err(edit_error)?;
     write_new(new, task.to_raw().as_bytes()).map_err(|e| match e.kind() {
         io::ErrorKind::AlreadyExists => {
             OpError::Invalid(format!("board `{to}` already has a task `{}`: nothing moved", id.name()))
@@ -538,17 +544,12 @@ pub fn edit_task(root: &Path, vault: &Vault, reference: &str, edits: &[Edit]) ->
             }
         }
     }
-    edit_file(&task_path(root, board.name(), &summary.id), edits)
+    let path = task_path(root, board.name(), &summary.id);
+    Task::edit_file(&path, |task| apply(task, edits)).map_err(OpError::File)
 }
 
-/// Applies `edits` to the task file at `path` in one write: all of them, or none if one is
-/// refused. Its status is not checked against a board: `edit_task` does that.
-pub fn edit_file(path: &Path, edits: &[Edit]) -> Result<Task, OpError> {
-    Task::edit_file(path, |task| apply(task, edits)).map_err(OpError::File)
-}
-
-/// `edits` made to `task` in memory.
-pub fn apply(task: &mut Task, edits: &[Edit]) -> Result<(), EditError> {
+/// `edits` made to `task` in memory: all of them, or the first refused.
+fn apply(task: &mut Task, edits: &[Edit]) -> Result<(), EditError> {
     for edit in edits {
         match edit {
             Edit::Title(title) => task.set_title(title)?,

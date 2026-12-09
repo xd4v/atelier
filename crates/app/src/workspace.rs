@@ -1561,7 +1561,7 @@ impl Workspace {
                 return cx.notify();
             }
         };
-        let writing = cx.background_executor().spawn(async move { ops::write_board_move(&planned) });
+        let writing = cx.background_executor().spawn(async move { ops::write_board_move(&planned, &[]) });
         let task = task.clone();
         cx.spawn(async move |this, cx| {
             let written = writing.await;

@@ -197,7 +197,7 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
             output::changed("moved", &board, &id, &path, &moved, json)
         }
         Action::TaskMove { task, status, board: Some(board) } => {
-            let (moved, id) = to_board(root, &vault, &task, &board, status.as_deref())?;
+            let (moved, id) = to_board(root, &vault, &task, &board, status.as_deref(), &[])?;
             wrote = Some(moved.path.clone());
             output::changed_saying("moved", &moved.to, &id, &moved.path, &moved.task, moved.trouble.as_deref(), json)
         }
@@ -224,7 +224,7 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                     output::changed_saying("edited", &board_now, &id, &path, &edited, long.as_deref(), json)
                 }
                 Some(board) => {
-                    // Its status is where it lands; the rest, tried before anything moves, written after.
+                    // Its status is where it lands; the rest, written with it in one write.
                     let (status, rest): (Vec<Edit>, Vec<Edit>) =
                         edits.into_iter().partition(|edit| matches!(edit, Edit::Field(key, _) if key == "status"));
                     let status = match status.last() {
@@ -232,18 +232,11 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                         Some(_) => return Err("a status is one column name, not a list".into()),
                         None => None,
                     };
-                    ops::apply(&mut load(&path)?, &rest).map_err(|e| e.to_string())?;
-                    let (moved, id) = to_board(root, &vault, &task, &board, status)?;
+                    let (moved, id) = to_board(root, &vault, &task, &board, status, &rest)?;
                     wrote = Some(moved.path.clone());
-                    let edited = match rest.is_empty() {
-                        true => moved.task,
-                        false => {
-                            ops::edit_file(&moved.path, &rest).map_err(|e| format!("moved, but not edited: {e}"))?
-                        }
-                    };
                     let note: Vec<&str> = long.as_deref().into_iter().chain(moved.trouble.as_deref()).collect();
                     let note = (!note.is_empty()).then(|| note.join("\n"));
-                    output::changed_saying("moved", &moved.to, &id, &moved.path, &edited, note.as_deref(), json)
+                    output::changed_saying("moved", &moved.to, &id, &moved.path, &moved.task, note.as_deref(), json)
                 }
             }
         }
@@ -251,17 +244,18 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
     Ok(Done { out, problems, wrote })
 }
 
-/// Moves a task to `board` (`ops::move_to_board`), its folder in this Mac's work folder: the move,
-/// and its id as the vault reads it there.
+/// Moves a task to `board` (`ops::move_to_board`) with `edits`, its folder in this Mac's work
+/// folder: the move, and its id as the vault reads it there.
 fn to_board(
     root: &Path,
     vault: &Vault,
     task: &str,
     board: &str,
     status: Option<&str>,
+    edits: &[Edit],
 ) -> Result<(ops::MovedToBoard, TaskId), String> {
     let work = crate::machine::Machine::here(root).work;
-    let moved = ops::move_to_board(root, vault, &work, task, board, status).map_err(|e| e.to_string())?;
+    let moved = ops::move_to_board(root, vault, &work, task, board, status, edits).map_err(|e| e.to_string())?;
     let name = vault.resolve(task).map_err(|e| e.to_string())?.1.id.name().to_string();
     // A name another board has too reads with its board (`web/README`).
     let shared = vault.boards().any(|other| other.name() != moved.from && other.task_named(&name).is_some());
