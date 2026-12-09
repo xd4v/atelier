@@ -436,3 +436,90 @@ fn a_board_renamed_takes_its_tasks_copies_along_and_git_follows_them() {
     assert!(task_folder::move_board(&work, "engine", "taken").is_err());
     assert!(work.join("engine").is_dir());
 }
+
+#[test]
+fn a_task_moved_to_another_board_takes_its_copies_and_leaves_a_way_to_them() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    let work = dir.0.join("work");
+    let clones = Clones::from([("github.com/org/api".to_string(), api.clone())]);
+    let plan = plan(&work, "core", &task(), &["github.com/org/api"], &clones);
+    assert_eq!(prepare(&work, &plan).errors, Vec::<String>::new());
+    std::fs::write(plan.dir.join("api/notes.txt"), "not committed\n").unwrap();
+
+    assert_eq!(task_folder::move_task(&work, "core", "web", &task()), Ok(true));
+    let moved = work.join("web/fix-auth/api");
+    assert_eq!(git(&moved, &["rev-parse", "--abbrev-ref", "HEAD"]), "task/fix-auth", "a copy git still knows");
+    assert_eq!(std::fs::read_to_string(moved.join("notes.txt")).unwrap(), "not committed\n", "work kept");
+    let listed = git(&api, &["worktree", "list", "--porcelain"]);
+    assert!(listed.contains(moved.canonicalize().unwrap().to_str().unwrap()), "the clone knows: {listed}");
+    // What still runs there (an agent, a shell) finds its folder by the old path.
+    let old = work.join("core/fix-auth");
+    assert!(old.symlink_metadata().unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read_to_string(old.join("api/notes.txt")).unwrap(), "not committed\n");
+    // Opening it on its new board finds its copy: nothing to make.
+    let again = task_folder::plan(&work, "web", &task(), &["github.com/org/api"], &clones);
+    assert_eq!(prepare(&work, &again), task_folder::Prepared::default());
+
+    // Moved again, back: the link left there is no folder in its way.
+    assert_eq!(task_folder::move_task(&work, "web", "core", &task()), Ok(true));
+    assert!(work.join("core/fix-auth/api").is_dir() && !old.symlink_metadata().unwrap().file_type().is_symlink());
+    assert_eq!(git(&work.join("core/fix-auth/api"), &["rev-parse", "--abbrev-ref", "HEAD"]), "task/fix-auth");
+    // Moved already (by another way in), or never made: nothing to do.
+    assert_eq!(task_folder::move_task(&work, "web", "core", &task()), Ok(false));
+    assert_eq!(task_folder::move_task(&work, "nowhere", "core", &TaskId::parse("other").unwrap()), Ok(false));
+    // A folder of its own name already there is left alone, and said.
+    std::fs::create_dir_all(work.join("taken/fix-auth")).unwrap();
+    assert!(task_folder::move_task(&work, "core", "taken", &task()).is_err());
+    assert!(work.join("core/fix-auth/api").is_dir());
+}
+
+#[test]
+fn a_task_whose_file_moved_by_hand_finds_its_copies_on_its_new_board() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0, "api", "git@github.com:org/api.git");
+    let vault = dir.0.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let machine = atelier_core::machine::Machine {
+        work: dir.0.join("work"),
+        clones: dir.0.join("repos.json"),
+        hooks_shell: vec!["/bin/sh".into(), "-c".into()],
+        hook_defaults: dir.0.join("hooks.yml"),
+        found_in: None,
+    };
+    save_clones(&machine.clones, &Clones::from([("github.com/org/api".to_string(), api.clone())])).unwrap();
+    let repos = ["github.com/org/api".to_string()];
+    let (_, made, _) = task_folder::make(&vault, &machine, "core", &task(), &repos);
+    assert_eq!(made.errors, Vec::<String>::new());
+    // Another task of the same name elsewhere, on no branch of this one's: not taken.
+    let other = machine.work.join("ideas/fix-auth");
+    std::fs::create_dir_all(&other).unwrap();
+
+    // Its file moved to `web` (Finder, an editor) while Atelier was not there to follow it.
+    let (plan, folder, open_in) = task_folder::make(&vault, &machine, "web", &task(), &repos);
+    assert_eq!(folder.errors, Vec::<String>::new(), "its branch is checked out in its own copy, moved");
+    assert!(folder.added.is_empty(), "nothing made: its copy came with it");
+    assert_eq!(open_in, machine.work.join("web/fix-auth/api"));
+    assert_eq!(git(&plan.worktrees[0].path, &["rev-parse", "--abbrev-ref", "HEAD"]), "task/fix-auth");
+    assert!(other.is_dir(), "a folder of another task's stays");
+}
+
+#[test]
+fn the_links_moves_left_go_once_nothing_can_be_running_there() {
+    let dir = TempDir::new();
+    let work = dir.0.join("work");
+    std::fs::create_dir_all(work.join("core/fix-auth/api")).unwrap();
+    std::fs::create_dir_all(work.join("core/stays")).unwrap();
+    assert_eq!(task_folder::move_task(&work, "core", "web", &task()), Ok(true));
+    std::fs::create_dir_all(work.join("ideas")).unwrap();
+    task_folder::move_task(&work, "web", "ideas", &task()).unwrap();
+    assert!(work.join("web/fix-auth").symlink_metadata().is_ok());
+    task_folder::sweep_links(&work);
+    assert!(work.join("core/fix-auth").symlink_metadata().is_err() && work.join("web").symlink_metadata().is_err());
+    assert!(work.join("core/stays").is_dir() && work.join("ideas/fix-auth/api").is_dir(), "folders stay");
+    // The code read finds each task's folder once: never through a link.
+    task_folder::move_task(&work, "ideas", "web", &task()).unwrap();
+    std::fs::write(work.join("web/fix-auth/api/.git"), "gitdir: /nowhere\n").unwrap();
+    let found = atelier_core::code_state::task_folders(&work);
+    assert_eq!(found, [(task(), work.join("web/fix-auth"))]);
+}
