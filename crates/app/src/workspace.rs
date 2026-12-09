@@ -4198,8 +4198,10 @@ mod tests {
                 .read_with(cx, |board, _| board.columns().get(1).map(|column| (column.name.clone(), column.rows.len())))
         };
         assert!(
+            // Real time between looks: the watcher's report is the system's, three seconds at most.
             (0..300).any(|_| {
                 settle(cx);
+                std::thread::sleep(std::time::Duration::from_millis(10));
                 doing(cx) == Some(("doing".into(), 1))
             }),
             "the board follows its files: {:?}",
