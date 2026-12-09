@@ -1,7 +1,7 @@
 //! A markdown file's preview, the task file's and any other's (decisions.md §6 Markdown pane,
 //! `atelier-review`'s `.md`): the blocks `core::markdown` reads, drawn in the theme's tones.
-//! Headings and fields are 12 px and quiet, the rest 14; strong text is the second weight. ⌘E goes
-//! between it and the text.
+//! Headings as a document's, fields 12 px and quiet, tables lined up, the rest 14; strong text is
+//! the second weight. ⌘E goes between it and the text.
 
 use std::ops::Range;
 
@@ -34,7 +34,6 @@ pub fn pane(
     selector: &'static str,
     focus: &FocusHandle,
     drawn: &[Block],
-    headings: Headings,
     finding: Option<&Finding>,
     scroll: &gpui::ScrollHandle,
     copied: impl Fn(&mut Window, &mut App) + 'static,
@@ -64,7 +63,7 @@ pub fn pane(
         .text_size(px(text::BODY))
         .line_height(relative(layout::PREVIEW_LINE_HEIGHT))
         .text_color(colour::TEXT)
-        .children(blocks(drawn, headings, &mut runs))
+        .children(blocks(drawn, &mut runs))
         .into_any_element()
 }
 
@@ -190,6 +189,10 @@ pub fn run_texts(blocks: &[Block]) -> Vec<String> {
             Block::Heading { text, .. } | Block::Paragraph { text, .. } => texts.push(joined(text)),
             Block::List(items) => texts.extend(items.iter().map(|item| joined(&item.text))),
             Block::Code(code) => texts.extend(code.split('\n').map(code_line)),
+            // Its header's cells, then each row's, as it draws them.
+            Block::Table { header, rows } => {
+                texts.extend(std::iter::once(header).chain(rows).flatten().map(|cell| joined(cell)))
+            }
             Block::Rule => {}
         }
     }
@@ -224,6 +227,23 @@ fn places(text: &str, phrase: &str) -> Vec<Range<usize>> {
         }
     }
     found
+}
+
+/// How a table's columns share its width: each its longest cell's characters, within
+/// `PREVIEW_COLUMN_CHARS`, so a column of long text is the wider and one of a word stays narrow.
+fn column_weights(header: &[Vec<Span>], rows: &[Vec<Vec<Span>>]) -> Vec<f32> {
+    let (least, most) = layout::PREVIEW_COLUMN_CHARS;
+    let chars = |cell: &Vec<Span>| cell.iter().map(|span| span.text.chars().count()).sum::<usize>() as f32;
+    let mut weights: Vec<f32> = Vec::new();
+    for cells in std::iter::once(header).chain(rows.iter().map(Vec::as_slice)) {
+        for (column, cell) in cells.iter().enumerate() {
+            if weights.len() <= column {
+                weights.push(least);
+            }
+            weights[column] = weights[column].max(chars(cell).clamp(least, most));
+        }
+    }
+    weights
 }
 
 /// The scroll offset (GPUI's: 0 at the top, below it as it scrolls down) that brings a line
@@ -278,14 +298,6 @@ pub fn switch(previewing: bool, ids: (&'static str, &'static str)) -> Stateful<g
     crate::hints::hinted(switch, id, crate::keymap::Command::TogglePreview)
 }
 
-/// How a preview draws its headings: the task file's as the quiet labels of its mockup
-/// (`atelier-review`), any other markdown file's as a document's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Headings {
-    Labels,
-    Document,
-}
-
 /// How a heading is drawn: its size, the second weight, the secondary tone, a hairline under it,
 /// and the space over and under it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -297,39 +309,32 @@ struct HeadingLook {
     space: (f32, f32),
 }
 
-/// A heading of `level` as `headings` draw it. A document's, by tone and weight within the two
-/// sizes (decisions.md §16): its title semibold over a hairline, a section semibold, what is deeper
-/// semibold and quieter.
-fn heading_look(level: u8, headings: Headings) -> HeadingLook {
+/// A heading of `level`, as a document's in every preview, the task file's too (David, 9 December
+/// 2026), by tone and weight within the two sizes (decisions.md §16): its title semibold over a
+/// hairline, a section semibold, what is deeper semibold and quieter.
+fn heading_look(level: u8) -> HeadingLook {
     let document = |secondary, rule, space| HeadingLook { size: text::BODY, semibold: true, secondary, rule, space };
-    match (headings, level) {
-        (Headings::Labels, _) => HeadingLook {
-            size: text::META,
-            semibold: false,
-            secondary: true,
-            rule: true,
-            space: (layout::PREVIEW_HEADING_BEFORE, layout::PREVIEW_HEADING_AFTER),
-        },
-        (Headings::Document, 1) => document(false, true, layout::PREVIEW_H1_SPACE),
-        (Headings::Document, 2) => document(false, false, layout::PREVIEW_H2_SPACE),
-        (Headings::Document, _) => document(true, false, layout::PREVIEW_H3_SPACE),
+    match level {
+        1 => document(false, true, layout::PREVIEW_H1_SPACE),
+        2 => document(false, false, layout::PREVIEW_H2_SPACE),
+        _ => document(true, false, layout::PREVIEW_H3_SPACE),
     }
 }
 
 /// Every block, each spaced from the one before as the mockup's CSS spaces them: the larger of
 /// the space under the one and over the other (margins collapse), none over the first.
-fn blocks(blocks: &[Block], headings: Headings, runs: &mut Runs) -> Vec<AnyElement> {
+fn blocks(blocks: &[Block], runs: &mut Runs) -> Vec<AnyElement> {
     let mut after = None;
     let mut drawn_blocks = Vec::with_capacity(blocks.len());
     for (at, block) in blocks.iter().enumerate() {
-        let (before, under) = spacing(block, blocks.get(at + 1), headings);
+        let (before, under) = spacing(block, blocks.get(at + 1));
         let top = after.map_or(0.0, |after: f32| after.max(before));
         after = Some(under);
         drawn_blocks.push(
             div()
                 .debug_selector(move || format!("preview-block-{at}"))
                 .mt(px(top))
-                .child(drawn(block, headings, runs))
+                .child(drawn(block, runs))
                 .into_any_element(),
         );
     }
@@ -337,19 +342,20 @@ fn blocks(blocks: &[Block], headings: Headings, runs: &mut Runs) -> Vec<AnyEleme
 }
 
 /// The space over a block and under it; the quiet line heading a list sits close over it.
-fn spacing(block: &Block, next: Option<&Block>, headings: Headings) -> (f32, f32) {
+fn spacing(block: &Block, next: Option<&Block>) -> (f32, f32) {
     match block {
         Block::Fields(_) => (0.0, layout::PREVIEW_FIELDS_AFTER),
-        Block::Heading { level, .. } => heading_look(*level, headings).space,
+        Block::Heading { level, .. } => heading_look(*level).space,
         Block::Paragraph { quiet: true, .. } if matches!(next, Some(Block::List(_))) => {
             (0.0, layout::PREVIEW_LEAD_AFTER)
         }
         Block::Paragraph { .. } | Block::List(_) | Block::Code(_) => (0.0, layout::PREVIEW_BLOCK_AFTER),
         Block::Rule => (layout::PREVIEW_BLOCK_AFTER, layout::PREVIEW_BLOCK_AFTER),
+        Block::Table { .. } => (0.0, layout::PREVIEW_BLOCK_AFTER),
     }
 }
 
-fn drawn(block: &Block, headings: Headings, runs: &mut Runs) -> AnyElement {
+fn drawn(block: &Block, runs: &mut Runs) -> AnyElement {
     match block {
         Block::Fields(fields) => div()
             .flex()
@@ -360,7 +366,7 @@ fn drawn(block: &Block, headings: Headings, runs: &mut Runs) -> AnyElement {
             .children(fields.iter().map(|(key, value)| div().child(runs.plain(field_text(key, value)))))
             .into_any_element(),
         Block::Heading { level, text: spans } => {
-            let look = heading_look(*level, headings);
+            let look = heading_look(*level);
             div()
                 .when(look.rule, |heading| {
                     heading
@@ -395,6 +401,37 @@ fn drawn(block: &Block, headings: Headings, runs: &mut Runs) -> AnyElement {
             )
             .into_any_element(),
         Block::Rule => div().h(px(layout::HAIRLINE)).bg(colour::HAIRLINE).into_any_element(),
+        Block::Table { header, rows } => {
+            // Every row shares the columns' weights, so they line up.
+            let weights = column_weights(header, rows);
+            let mut drawn_rows = Vec::with_capacity(rows.len() + 1);
+            for (at, cells) in std::iter::once(header).chain(rows).enumerate() {
+                let mut drawn_cells = Vec::with_capacity(cells.len());
+                for (column, cell) in cells.iter().enumerate() {
+                    let selector = format!("preview-cell-{at}-{column}");
+                    drawn_cells.push(
+                        div()
+                            .debug_selector(move || selector)
+                            .flex_basis(px(0.))
+                            .flex_grow(weights.get(column).copied().unwrap_or(1.0))
+                            .min_w_0()
+                            .py(px(layout::PREVIEW_CELL_PAD.0))
+                            .pr(px(layout::PREVIEW_CELL_PAD.1))
+                            .child(runs.styled(cell)),
+                    );
+                }
+                drawn_rows.push(
+                    div()
+                        .flex()
+                        .border_b(px(layout::HAIRLINE))
+                        .border_color(colour::HAIRLINE)
+                        // Its header in the second weight, as a document's headings.
+                        .when(at == 0, |row| row.font_weight(text::SEMIBOLD))
+                        .children(drawn_cells),
+                );
+            }
+            div().flex().flex_col().text_size(px(text::META)).children(drawn_rows).into_any_element()
+        }
     }
 }
 
@@ -436,6 +473,16 @@ mod tests {
     }
 
     #[test]
+    fn a_table_s_columns_share_its_width_by_their_longest_cell() {
+        let row = |cells: &[&str]| cells.iter().map(|cell| plain(cell)).collect::<Vec<_>>();
+        let long = "x".repeat(200);
+        let weights =
+            column_weights(&row(&["Skill", "Pages"]), &[row(&["Org Chart", &long]), row(&["a", "b", "extra"])]);
+        assert_eq!(weights, [9.0, 48.0, 5.0], "its longest, within the most, for every column there is");
+        assert_eq!(column_weights(&row(&["", ""]), &[]), [4.0, 4.0], "an empty column keeps the least");
+    }
+
+    #[test]
     fn find_lights_each_place_in_any_case() {
         assert_eq!(places("Drag the drag, DRAG", "drag"), [0..4, 9..13, 15..19]);
         assert_eq!(places("aaaa", "aa"), [0..2, 2..4], "each place apart");
@@ -471,8 +518,8 @@ mod tests {
     }
 
     #[test]
-    fn a_document_s_headings_follow_type_rules_the_task_file_s_stay_its_labels() {
-        let look = |level| heading_look(level, Headings::Document);
+    fn a_preview_s_headings_follow_type_rules() {
+        let look = heading_look;
         let (title, section, deeper) = (look(1), look(2), look(3));
         for heading in [title, section, deeper, look(6)] {
             assert_eq!(heading.size, text::BODY, "the text's size: two sizes only, hierarchy by tone and weight");
@@ -482,11 +529,5 @@ mod tests {
         assert!(title.rule && !section.rule && !deeper.rule, "the title over a hairline");
         assert!(!title.secondary && !section.secondary && deeper.secondary, "what is deeper is quieter");
         assert!(title.space.0 > section.space.0 && section.space.0 > deeper.space.0, "less room as they go deeper");
-        let label = heading_look(2, Headings::Labels);
-        assert_eq!(
-            (label.size, label.secondary, label.rule, label.semibold),
-            (text::META, true, true, false),
-            "as its mockup"
-        );
     }
 }

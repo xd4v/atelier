@@ -47,6 +47,12 @@ pub enum Block {
     /// A fenced block, verbatim.
     Code(String),
     Rule,
+    /// A table (`| a | b |` over `| --- | --- |`): its header's cells, then each row's, every row
+    /// as many as the header at least (David, 9 December 2026).
+    Table {
+        header: Vec<Vec<Span>>,
+        rows: Vec<Vec<Vec<Span>>>,
+    },
 }
 
 /// A task file's blocks as its preview draws them: its fields, then its body without its title
@@ -85,6 +91,8 @@ struct Gathering {
     paragraph: Vec<String>,
     quote: bool,
     items: Vec<(String, usize, String)>,
+    /// Lines starting with `|`, read as a table once they end.
+    table: Vec<String>,
     title_skipped: bool,
 }
 
@@ -108,7 +116,40 @@ impl Gathering {
         self.blocks.push(Block::List(items.collect()));
     }
 
+    /// The lines starting with `|` gathered: a table when the second is the line under its header
+    /// (`| --- | :---: |`), else a paragraph, as before tables were read.
+    fn end_table(&mut self) {
+        if self.table.is_empty() {
+            return;
+        }
+        let lines = std::mem::take(&mut self.table);
+        let rows: Vec<Vec<String>> = lines.iter().map(|line| cells(line)).collect();
+        let under_header = rows.get(1).is_some_and(|cells| {
+            !cells.is_empty()
+                && cells.iter().all(|cell| {
+                    let dashes = cell.trim_matches(':');
+                    !dashes.is_empty() && dashes.chars().all(|c| c == '-')
+                })
+        });
+        if !under_header {
+            self.paragraph.extend(lines);
+            return self.end_paragraph();
+        }
+        let width = rows[0].len();
+        let row = |cells: &[String]| {
+            let mut row: Vec<Vec<Span>> = cells.iter().map(|cell| spans(cell)).collect();
+            if row.len() < width {
+                row.resize(width, Vec::new());
+            }
+            row
+        };
+        let header = row(&rows[0]);
+        let body = rows[2..].iter().map(|cells| row(cells)).collect();
+        self.blocks.push(Block::Table { header, rows: body });
+    }
+
     fn end(&mut self) {
+        self.end_table();
         self.end_paragraph();
         self.end_list();
     }
@@ -130,6 +171,14 @@ fn blocks(body: &str, untitled: bool) -> Vec<Block> {
             }
             continue;
         }
+        // A table's lines run together; any other ends it.
+        if trimmed.starts_with('|') {
+            at.end_paragraph();
+            at.end_list();
+            at.table.push(trimmed.to_string());
+            continue;
+        }
+        at.end_table();
         if let Some(fence) = ["```", "~~~"].into_iter().find(|fence| trimmed.starts_with(fence)) {
             at.end();
             code = Some((fence.to_string(), Vec::new()));
@@ -173,6 +222,25 @@ fn blocks(body: &str, untitled: bool) -> Vec<Block> {
     }
     at.end();
     at.blocks
+}
+
+/// A table line's cells, trimmed, without its outer pipes; `\|` is a pipe in a cell.
+fn cells(line: &str) -> Vec<String> {
+    let inner = line.trim().strip_prefix('|').unwrap_or(line.trim());
+    let inner = inner.strip_suffix('|').filter(|rest| !rest.ends_with('\\')).unwrap_or(inner);
+    let mut cells = vec![String::new()];
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {
+                chars.next();
+                cells.last_mut().expect("one at least").push('|');
+            }
+            '|' => cells.push(String::new()),
+            c => cells.last_mut().expect("one at least").push(c),
+        }
+    }
+    cells.iter().map(|cell| cell.trim().to_string()).collect()
 }
 
 /// `## Spec`: its level and text.
@@ -298,6 +366,26 @@ fn spans(text: &str) -> Vec<Span> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_table_is_read_as_its_header_and_rows() {
+        use super::*;
+        let cell = |text: &str| spans(text);
+        let raw = "Before.\n\n| Skill | Pages (search) |\n| --- | :---: |\n| Org Chart | **/templates/org** (15k) |\n| Tech Tree |\n\nAfter.\n";
+        let blocks = preview_file(raw);
+        assert_eq!(blocks.len(), 3, "{blocks:?}");
+        let Block::Table { header, rows } = &blocks[1] else { panic!("{:?}", blocks[1]) };
+        assert_eq!(header, &[cell("Skill"), cell("Pages (search)")]);
+        assert_eq!(rows[0], [cell("Org Chart"), cell("**/templates/org** (15k)")], "its cells read as text is");
+        assert_eq!(rows[1], [cell("Tech Tree"), cell("")], "a short row, as many as the header");
+        // Pipes without the line under the header: a paragraph, as before.
+        let loose = preview_file("| not | a table |\n| still not |\n");
+        assert!(matches!(&loose[..], [Block::Paragraph { .. }]), "{loose:?}");
+        // A pipe in a cell, escaped, is text.
+        let escaped = preview_file("| a \\| b | c |\n|---|---|\n");
+        let Block::Table { header, .. } = &escaped[0] else { panic!("{escaped:?}") };
+        assert_eq!(header, &[cell("a | b"), cell("c")]);
+    }
+
     #[test]
     fn a_markdown_file_s_preview_keeps_its_title_the_task_file_s_does_not() {
         let raw = "# Notes\n\nSome text.\n\n## More\n";

@@ -293,9 +293,7 @@ pub mod layout {
     /// Under the fields' line, and between two fields.
     pub const PREVIEW_FIELDS_AFTER: f32 = S16;
     pub const PREVIEW_FIELDS_GAP: f32 = S16;
-    /// A heading: above it (none first), under it, and between its text and its hairline.
-    pub const PREVIEW_HEADING_BEFORE: f32 = S24;
-    pub const PREVIEW_HEADING_AFTER: f32 = S8;
+    /// Between a title's text and its hairline.
     pub const PREVIEW_HEADING_PAD: f32 = 6.0;
     /// A markdown file's headings, as a document's (David, 7 December 2026: the task file's quiet
     /// labels made a file's title look like a caption): the space over and under a title (`#`), a
@@ -310,6 +308,10 @@ pub mod layout {
     pub const PREVIEW_LIST_INDENT: f32 = 22.0;
     pub const PREVIEW_MARKER_GAP: f32 = S8;
     pub const PREVIEW_ITEM_GAP: f32 = 2.0;
+    /// A table's cell: its padding over and under, and after it (the next column's gap).
+    pub const PREVIEW_CELL_PAD: (f32, f32) = (S4, S16);
+    /// A table's columns share its width by their longest cell, in characters, within these.
+    pub const PREVIEW_COLUMN_CHARS: (f32, f32) = (4.0, 48.0);
     /// A fenced block's inset (not drawn: terminal-sized text, inset like a list).
     pub const PREVIEW_CODE_INSET: f32 = S16;
     /// A line: its height, its number's column and the space after it, its `+` / `−` column, the

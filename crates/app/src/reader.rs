@@ -831,9 +831,8 @@ impl Render for ReaderView {
                         .update(cx, |reader, cx| reader.copied.now(|reader: &mut ReaderView| &mut reader.copied, cx));
                 };
                 let finding = self.find.as_ref().map(|finder| finder.finding(cx));
-                let headings = preview::Headings::Document;
                 let scroll = &self.preview_scroll;
-                preview::pane("file-preview-body", &focus, &blocks, headings, finding.as_ref(), scroll, copied)
+                preview::pane("file-preview-body", &focus, &blocks, finding.as_ref(), scroll, copied)
             }
             (None, None) => div()
                 .flex_1()
@@ -1103,6 +1102,31 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("find-bar").is_none());
+    }
+
+    #[gpui::test]
+    fn a_table_is_drawn_as_one_its_columns_lined_up(cx: &mut gpui::TestAppContext) {
+        let dir = TempDir::new();
+        let long = "/templates/org-chart-template (org chart: 15k impressions, position 14.6), and more pages";
+        dir.write(
+            "notes.md",
+            &format!("| Skill | Pages |\n| --- | --- |\n| Org Chart | {long} |\n| Tech Tree | none |\n"),
+        );
+        let (_reader, cx) = opened(&dir, "notes.md", cx);
+        cx.simulate_resize(gpui::size(px(600.), px(600.)));
+        cx.dispatch_action(crate::preview::TogglePreview);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let cell = |row: usize, column: usize, cx: &mut gpui::VisualTestContext| {
+            let selector: &'static str = Box::leak(format!("preview-cell-{row}-{column}").into_boxed_str());
+            cx.debug_bounds(selector).unwrap_or_else(|| panic!("cell {row} {column}"))
+        };
+        let (header, first, second) = (cell(0, 1, cx), cell(1, 1, cx), cell(2, 1, cx));
+        assert!(
+            header.left() == first.left() && first.left() == second.left(),
+            "a column lines up: {header:?} {first:?}"
+        );
+        assert!(cell(1, 0, cx).size.width < first.size.width, "the longer column the wider");
+        assert!(first.size.height > cell(2, 1, cx).size.height, "a long cell wraps in its column");
     }
 
     #[gpui::test]

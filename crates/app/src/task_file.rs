@@ -642,7 +642,6 @@ impl Render for TaskFileView {
                     "task-preview",
                     &self.focus.clone(),
                     &self.preview_blocks_now(cx),
-                    preview::Headings::Labels,
                     self.find.as_ref().map(|finder| finder.finding(cx)).as_ref(),
                     &self.preview_scroll,
                     copied,
@@ -724,6 +723,21 @@ mod tests {
             let (view, cx) = cx.add_window_view(|window, cx| TaskFileView::new(model, id, window, cx));
             assert!(until(cx, |cx| text(&view, cx) == TASK), "the file is shown: {:?}", text(&view, cx));
             (view, cx)
+        }
+
+        #[gpui::test]
+        fn the_task_file_s_preview_draws_its_headings_as_a_document_s(cx: &mut TestAppContext) {
+            // David, 9 December 2026: not the mockup's quiet captions, headings.
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
+            let (view, cx) = pane(cx, &vault);
+            view.update_in(cx, |view, window, cx| view.set_preview(true, window, cx));
+            redraw(cx);
+            let block = |n: usize, cx: &mut VisualTestContext| {
+                let selector: &'static str = Box::leak(format!("preview-block-{n}").into_boxed_str());
+                cx.debug_bounds(selector).unwrap_or_else(|| panic!("block {n}"))
+            };
+            let (spec, paragraph) = (block(1, cx), block(2, cx));
+            assert_eq!(spec.size.height, paragraph.size.height, "a line of its text, no caption over a hairline");
         }
 
         #[gpui::test]
