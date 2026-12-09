@@ -1227,6 +1227,68 @@ mod tests {
         assert!(heard.borrow().clone().unwrap().ends_with("docs/plan.md"));
     }
 
+    #[test]
+    fn command_click_on_a_link_in_a_table_opens_where_it_points() {
+        // David, 9 December 2026: a table's links did not open. The real text system: the test
+        // platform's lays out no text, so where a click lands in a line goes untested on it.
+        use gpui::{Modifiers, MouseButton, point};
+        let text_system = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
+        let mut cx = gpui::TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text_system);
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            cx.text_system().add_fonts(crate::assets::FONTS.map(std::borrow::Cow::Borrowed).to_vec()).unwrap()
+        });
+        let dir = TempDir::new();
+        dir.write("docs/plan.md", "# Plan\n");
+        // Far down a long file, as David's was: read once scrolled to.
+        let above = "A paragraph above the table, long enough to take a line of its own.\n\n".repeat(80);
+        let table = "| Page | Where |\n| --- | --- |\n| [the plan](docs/plan.md) | at the end |\n";
+        dir.write("notes.md", &format!("{above}{table}"));
+        let (reader, cx) = opened(&dir, "notes.md", &mut cx);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let told = heard.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&reader, move |_, open: &crate::terminal_view::OpenFile, _| {
+                *told.borrow_mut() = Some(open.path.clone())
+            })
+            .detach()
+        });
+        cx.dispatch_action(crate::preview::TogglePreview);
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let window = cx.update(|window, _| window.bounds());
+        let middle = point(window.size.width / 2.0, window.size.height / 2.0);
+        for _ in 0..200 {
+            let cell = cx.debug_bounds("preview-cell-1-0").expect("its cell");
+            if cell.bottom() < window.size.height - px(40.) {
+                break;
+            }
+            cx.simulate_event(gpui::ScrollEvent {
+                position: middle,
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-200.))),
+                ..Default::default()
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        // The row under the header: on the `p` of `plan`, its fifth character, at the table's size,
+        // halfway down its cell, where a person clicks.
+        let cell = cx.debug_bounds("preview-cell-1-0").expect("its cell");
+        assert!(cell.top() > px(0.) && cell.bottom() < window.size.height, "scrolled to: {cell:?}");
+        let advance = text::ADVANCE * text::META;
+        let on_plan = point(cell.left() + px(advance * 5.5), cell.center().y);
+        cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
+        cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
+        let opened = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+            heard.borrow().is_some()
+        });
+        assert!(opened, "the file it points at, asked for beside");
+        assert!(heard.borrow().clone().unwrap().ends_with("docs/plan.md"));
+    }
+
     #[gpui::test]
     fn a_file_that_is_not_markdown_has_no_preview(cx: &mut gpui::TestAppContext) {
         let dir = TempDir::new();

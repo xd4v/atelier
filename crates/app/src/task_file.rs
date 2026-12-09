@@ -733,13 +733,22 @@ mod tests {
         const TASK: &str = "---\nstatus: todo\n---\n\n# Fix auth\n\n## Spec\nRefresh tokens.\n";
 
         fn pane<'a>(cx: &'a mut TestAppContext, vault: &TempDir) -> (Entity<TaskFileView>, &'a mut VisualTestContext) {
+            showing(cx, vault, TASK)
+        }
+
+        /// The pane of `fix-auth`, once it shows `file`.
+        fn showing<'a>(
+            cx: &'a mut TestAppContext,
+            vault: &TempDir,
+            file: &str,
+        ) -> (Entity<TaskFileView>, &'a mut VisualTestContext) {
             cx.executor().allow_parking();
             cx.update(gpui_base::init);
             let root = vault.0.clone();
             let model = cx.new(|cx| VaultModel::new(root.clone(), Vault::load(&root).unwrap(), cx));
             let id = TaskId::parse("fix-auth").unwrap();
             let (view, cx) = cx.add_window_view(|window, cx| TaskFileView::new(model, id, window, cx));
-            assert!(until(cx, |cx| text(&view, cx) == TASK), "the file is shown: {:?}", text(&view, cx));
+            assert!(until(cx, |cx| text(&view, cx) == file), "the file is shown: {:?}", text(&view, cx));
             (view, cx)
         }
 
@@ -756,6 +765,38 @@ mod tests {
             };
             let (spec, paragraph) = (block(1, cx), block(2, cx));
             assert_eq!(spec.size.height, paragraph.size.height, "a line of its text, no caption over a hairline");
+        }
+
+        #[gpui::test]
+        fn command_click_on_a_link_in_the_task_file_s_table_opens_it(cx: &mut TestAppContext) {
+            // David, 9 December 2026: a table's links did not open in the task file's preview.
+            use gpui::{Modifiers, MouseButton, point};
+            let task = "---\nstatus: todo\n---\n\n# Fix auth\n\n| Page | Where |\n| --- | --- |\n| [the plan](plan.md) | end |\n";
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", task), ("boards/b/plan.md", "# Plan\n")]);
+            let (view, cx) = showing(cx, &vault, task);
+            let heard = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let told = heard.clone();
+            cx.update(|_, cx| {
+                cx.subscribe(&view, move |_, open: &crate::terminal_view::OpenFile, _| {
+                    *told.borrow_mut() = Some(open.path.clone())
+                })
+                .detach()
+            });
+            view.update_in(cx, |view, window, cx| view.set_preview(true, window, cx));
+            redraw(cx);
+            redraw(cx);
+            // Its table is the block after the fields: the row under the header, on `plan`.
+            let table = cx.debug_bounds("preview-block-1").expect("its table");
+            let advance = crate::theme::text::ADVANCE * crate::theme::text::META;
+            let on_plan = point(table.left() + gpui::px(advance * 5.5), table.top() + table.size.height * 0.75);
+            cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
+            cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
+            let opened = (0..300).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                cx.run_until_parked();
+                heard.borrow().is_some()
+            });
+            assert!(opened, "the file it points at, asked for beside");
         }
 
         #[gpui::test]
