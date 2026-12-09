@@ -275,6 +275,29 @@ fn it_updates_a_task_and_moves_it_to_review_as_any_column() {
 }
 
 #[test]
+fn an_agent_moves_its_task_to_another_board_as_the_board_s_drop_does() {
+    let vault = Vault::new();
+    fs::create_dir_all(vault.0.join("boards/web")).unwrap();
+    fs::write(vault.0.join("boards/web/board.yml"), "columns: [todo, review, done]\n").unwrap();
+    let mut server = vault.server(Some("fix-auth"));
+    let (failed, said) = call(&mut server, "update_task", r#"{"board":"web","title":"Fix the refresh race"}"#);
+    assert!(!failed, "{said}");
+    assert!(!vault.0.join("boards/core/fix-auth.md").exists());
+    let file = vault.read("boards/web/fix-auth.md");
+    assert_eq!(file, "---\nstatus: todo\n---\n\n# Fix the refresh race\n\n## Spec\nRefresh.\n", "web has no doing");
+    let said = Json::parse(&said).unwrap();
+    assert_eq!(said.get("board").and_then(Json::as_str), Some("web"), "{said}");
+    // Its own task still, wherever it is; a column asked for is the new board's.
+    let (failed, why) = call(&mut server, "update_task", r#"{"board":"core","status":"done"}"#);
+    assert!(!failed, "{why}");
+    assert!(vault.read("boards/core/fix-auth.md").contains("status: done"));
+    let (failed, why) = call(&mut server, "update_task", r#"{"board":"web","status":"doing"}"#);
+    assert!(failed && why.contains("todo, review, done"), "{why}");
+    let (failed, why) = call(&mut server, "update_task", r#"{"board":"nope"}"#);
+    assert!(failed && why.contains("nope"), "{why}");
+}
+
+#[test]
 fn a_tool_that_fails_says_why_to_the_agent() {
     let vault = Vault::new();
     let mut server = vault.server(None);

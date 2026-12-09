@@ -17,7 +17,11 @@ impl Vault {
 
     /// Runs `atl` with this vault: (exit code, stdout, stderr).
     fn atl(&self, args: &[&str]) -> (i32, String, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_atl")).args(args).env("ATELIER_VAULT", &self.0).output().unwrap();
+        // Task folders in the vault's `work/`, never this Mac's own; no task but those named, even
+        // run in a task's pane.
+        let mut atl = Command::new(env!("CARGO_BIN_EXE_atl"));
+        atl.env_remove("ATELIER_WORK").env_remove("TASK_ID").current_dir(std::env::temp_dir());
+        let out = atl.args(args).env("ATELIER_VAULT", &self.0).output().unwrap();
         let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
         (out.status.code().unwrap(), text(out.stdout), text(out.stderr))
     }
@@ -124,6 +128,21 @@ fn a_task_made_by_atl_starts_as_the_vault_s_template() {
     vault.ok(&["task", "new", "Undo", "--board", "core", "--spec", "Moves undo."]);
     let shown = vault.ok(&["task", "show", "undo"]);
     assert!(shown.ends_with("# Undo\n\n## Context\nMoves undo.\n\n## Summary\n"), "{shown}");
+}
+
+#[test]
+fn a_task_moves_to_another_board_with_its_folder() {
+    let vault = Vault::new();
+    vault.ok(&["board", "new", "core", "--columns", "todo,doing,done"]);
+    vault.ok(&["board", "new", "web", "--columns", "todo,review,done"]);
+    vault.ok(&["task", "new", "Undo", "--board", "core", "--id", "undo", "--status", "doing"]);
+    fs::create_dir_all(vault.0.join("work/core/undo")).unwrap();
+    assert_eq!(vault.ok(&["task", "move", "undo", "--board", "web"]), "moved undo (web, todo)\n", "web has no doing");
+    assert!(vault.0.join("boards/web/undo.md").is_file() && !vault.0.join("boards/core/undo.md").exists());
+    assert!(vault.0.join("work/web/undo").is_dir(), "its folder went with it");
+    assert_eq!(vault.ok(&["task", "move", "undo", "--board", "core", "--status", "done"]), "moved undo (core, done)\n");
+    let (code, _, err) = vault.atl(&["task", "move", "undo", "--board", "core", "--status", "review"]);
+    assert!(code != 0 && err.contains("todo, doing, done"), "{err}");
 }
 
 #[test]

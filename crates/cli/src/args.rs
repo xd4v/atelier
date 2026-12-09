@@ -18,7 +18,10 @@ usage: atl [--vault <path>] [--json] <command>
                                       none: this pane's task, else this branch's
   task path [<task>]                  the task file's path
   task section <name> [<task>]        one `## <name>` section of it, e.g. Implementation
-  task move <task> <status>
+  task move <task> [<status>] [--board <b>]
+                                      to a column, another board, or both; on
+                                      another board it keeps its column if it can,
+                                      else lands in the first
   task edit <task> [--title <t>] [--set key=value]...
   setup                               this task's copies of its repos set up (repos.yml), and what
                                       they lack said; a new task's first pane runs it
@@ -191,10 +194,19 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
             let task = task.first().map(|task| task.to_string());
             Command::Act(Action::TaskSection { name: name.to_string(), task })
         }
-        ["task", "move", _] => return usage("`task move` needs a status: task move <task> <status>"),
-        ["task", "move", task, status] => {
-            options(&flags, "task move", &[])?;
-            Command::Act(Action::TaskMove { task: task.to_string(), status: status.to_string() })
+        ["task", "move", task, status @ ..] if status.len() <= 1 => {
+            let (mut board, mut status) = (None, status.first().map(|status| status.to_string()));
+            for (flag, value) in options(&flags, "task move", &["--board", "--status"])? {
+                match flag.as_str() {
+                    "--board" => board = Some(value),
+                    _ if status.is_some() => return usage("`task move` takes one status"),
+                    _ => status = Some(value),
+                }
+            }
+            if status.is_none() && board.is_none() {
+                return usage("`task move` needs a status, a board or both: task move <task> <status> [--board <b>]");
+            }
+            Command::Act(Action::TaskMove { task: task.to_string(), status, board })
         }
         ["task", "edit", task] => {
             let mut edits = Vec::new();
@@ -210,7 +222,7 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
             if edits.is_empty() {
                 return usage("nothing to edit: use --title or --set key=value");
             }
-            Command::Act(Action::TaskEdit { task: task.to_string(), edits })
+            Command::Act(Action::TaskEdit { task: task.to_string(), edits, board: None })
         }
         ["board" | "task", sub, ..]
             if !matches!(*sub, "list" | "new" | "show" | "path" | "section" | "move" | "edit") =>
@@ -337,10 +349,17 @@ mod tests {
             "a name of several words, quoted"
         );
         assert!(usage("task section").contains("Implementation"), "names one");
-        assert_eq!(
-            command("task move undo done"),
-            Command::Act(Action::TaskMove { task: "undo".into(), status: "done".into() })
-        );
+        let moving = |status: Option<&str>, board: Option<&str>| {
+            Command::Act(Action::TaskMove {
+                task: "undo".into(),
+                status: status.map(String::from),
+                board: board.map(String::from),
+            })
+        };
+        assert_eq!(command("task move undo done"), moving(Some("done"), None));
+        assert_eq!(command("task move undo --board web"), moving(None, Some("web")), "its column, if web has it");
+        assert_eq!(command("task move undo --board web --status done"), moving(Some("done"), Some("web")));
+        assert_eq!(command("task move undo done --board web"), moving(Some("done"), Some("web")));
         assert_eq!(
             command("task edit undo --set assignee=david --title New --set tags=[a]"),
             Command::Act(Action::TaskEdit {
@@ -350,6 +369,7 @@ mod tests {
                     Change::Title("New".into()),
                     Change::Set("tags".into(), "[a]".into()),
                 ],
+                board: None,
             })
         );
         // The work log and decisions are gone (revamp item 3): the agent writes the file itself.
@@ -364,7 +384,8 @@ mod tests {
         assert!(usage("board new").contains("name"));
         assert!(usage("task new Title").contains("--board"));
         assert!(usage("task new --board core").contains("title"));
-        assert!(usage("task move undo").contains("status"));
+        assert!(usage("task move undo").contains("status") && usage("task move undo").contains("--board"));
+        assert!(usage("task move undo done --status review").contains("one status"));
         assert!(usage("task show a b").contains("b"));
         assert!(usage("task list --nope x").contains("--nope"));
         assert!(usage("task list --board").contains("--board"));

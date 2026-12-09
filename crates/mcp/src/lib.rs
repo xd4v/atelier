@@ -22,7 +22,7 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 macro_rules! about_tasks {
     () => {
         "Atelier keeps tasks as markdown files on boards, one column each. Use these tools to read and \
-         change them (get_task gives a task's file, update_task its fields and column); in an Atelier \
+         change them (get_task gives a task's file, update_task its fields, column and board); in an Atelier \
          pane, `task` defaults to the pane's own task. A task's status is yours to keep true: move it as \
          its work moves, without asking (a column's hooks ask the person before they run). "
     };

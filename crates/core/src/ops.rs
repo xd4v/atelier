@@ -390,6 +390,141 @@ pub fn move_task(root: &Path, vault: &Vault, reference: &str, status: &str) -> R
     edit_task(root, vault, reference, &[Edit::Field("status".into(), Value::Text(status.into()))])
 }
 
+/// A task moved to another board: where from and to, its file there, and what is left to say.
+#[derive(Debug)]
+pub struct MovedToBoard {
+    pub from: String,
+    pub to: String,
+    pub path: PathBuf,
+    pub task: Task,
+    /// The files it changed, as the vault takes them: its old file removed, its new one written.
+    pub changes: Vec<Change>,
+    /// What could not follow it (its folder, its space's), said; the move stands.
+    pub trouble: Option<String>,
+}
+
+/// Moves a task to `board`, whoever asks (a drop, `atl`, an agent): its file as written, its
+/// `status:` line alone rewritten when it must be; then its folder under `work`, its copies told
+/// where they went, and its saved space with it. It keeps its column when `board` has it, else
+/// lands in its first, unless `status` names one of `board`'s. Never over another task's file.
+/// On its board already, only its column moves, if one is asked. Git: off the UI thread.
+pub fn move_to_board(
+    root: &Path,
+    vault: &Vault,
+    work: &Path,
+    reference: &str,
+    board: &str,
+    status: Option<&str>,
+) -> Result<MovedToBoard, OpError> {
+    let (from, summary) = vault.resolve(reference).map_err(|e| OpError::Invalid(format!("`{reference}`: {e}")))?;
+    if from.name() == board {
+        let path = task_path(root, board, &summary.id);
+        let task = match status {
+            Some(status) => move_task(root, vault, reference, status)?,
+            None => Task::load(&path).map_err(OpError::File)?,
+        };
+        let (from, to) = (board.to_string(), board.to_string());
+        return Ok(MovedToBoard { from, to, path, task, changes: Vec::new(), trouble: None });
+    }
+    let mut moved = write_board_move(&check_board_move(root, vault, reference, board, status)?)?;
+    moved.trouble = follow_folder(root, work, &moved.from, &moved.to, &summary.id).err();
+    Ok(moved)
+}
+
+/// A move to another board checked against the vault, ready to write: the task, where it is and
+/// where it goes, and the column it lands in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardMove {
+    pub id: TaskId,
+    pub from: String,
+    pub to: String,
+    pub status: String,
+    old: PathBuf,
+    new: PathBuf,
+}
+
+/// Checks a move to another board without writing anything: checking needs the vault (the UI
+/// thread holds it), writing (`write_board_move`) does not.
+pub fn check_board_move(
+    root: &Path,
+    vault: &Vault,
+    reference: &str,
+    board: &str,
+    status: Option<&str>,
+) -> Result<BoardMove, OpError> {
+    let (from, summary) = vault.resolve(reference).map_err(|e| OpError::Invalid(format!("`{reference}`: {e}")))?;
+    let to = vault.board(board).ok_or_else(|| OpError::Invalid(format!("no board `{board}` in this vault")))?;
+    if from.name() == to.name() {
+        return Err(OpError::Invalid(format!("`{}` is on board `{board}` already", summary.id)));
+    }
+    let columns = &to.config().columns;
+    let landing = match status {
+        Some(status) => {
+            check_column(to, status)?;
+            status
+        }
+        None => summary.status.as_deref().filter(|own| columns.iter().any(|c| c == own)).unwrap_or(&columns[0]),
+    };
+    Ok(BoardMove {
+        id: summary.id.clone(),
+        from: from.name().to_string(),
+        to: to.name().to_string(),
+        status: landing.to_string(),
+        old: task_path(root, from.name(), &summary.id),
+        new: task_path(root, to.name(), &summary.id),
+    })
+}
+
+/// Writes a checked move's file to its new board; its folder and its space follow apart
+/// (`follow_folder`), as they do a move made any other way. Disk: off the UI thread.
+pub fn write_board_move(planned: &BoardMove) -> Result<MovedToBoard, OpError> {
+    let BoardMove { id, from, to, status, old, new } = planned;
+    let raw = std::fs::read_to_string(old).map_err(OpError::Io)?;
+    let mut task = Task::from_raw(&raw);
+    if task.status() != Some(status) {
+        task.set_status(status).map_err(edit_error)?;
+    }
+    write_new(new, task.to_raw().as_bytes()).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => {
+            OpError::Invalid(format!("board `{to}` already has a task `{}`: nothing moved", id.name()))
+        }
+        _ => OpError::Io(e),
+    })?;
+    if let Err(e) = std::fs::remove_file(old) {
+        // Never on two boards: the copy written goes back.
+        let _ = std::fs::remove_file(new);
+        return Err(OpError::Io(e));
+    }
+    let relative = |board: &str| crate::vault::task_path(board, id);
+    let changes = vec![
+        Change::Removed { path: relative(from) },
+        Change::Written {
+            path: relative(to),
+            contents: task.to_raw().to_string(),
+            modified: Some(std::time::SystemTime::now()),
+        },
+    ];
+    Ok(MovedToBoard { from: from.clone(), to: to.clone(), path: new.clone(), task, changes, trouble: None })
+}
+
+/// A task's folder under `work` moved from board `from`'s to `to`'s, and its saved space with it:
+/// what could not be, said. Git: off the UI thread.
+pub fn follow_folder(root: &Path, work: &Path, from: &str, to: &str, id: &TaskId) -> Result<(), String> {
+    let moved = crate::task_folder::move_task(work, from, to, id)
+        .map_err(|why| format!("its folder stayed on {from}: {why}"))?;
+    if !moved {
+        return Ok(());
+    }
+    // Its panes' folders as the system says them (`/private/var`), or as Atelier was given them.
+    let real = work.canonicalize().ok().filter(|real| real != work);
+    for work in std::iter::once(work).chain(real.as_deref()) {
+        let (old, new) = (crate::task_folder::dir(work, from, id), crate::task_folder::dir(work, to, id));
+        crate::space_file::folder_moved(root, id, &old, &new)
+            .map_err(|why| format!("its space reopens in its task folder: {why}"))?;
+    }
+    Ok(())
+}
+
 /// Applies `edits` to a task in one write: all of them, or none if one is refused.
 pub fn edit_task(root: &Path, vault: &Vault, reference: &str, edits: &[Edit]) -> Result<Task, OpError> {
     let (board, summary) = vault.resolve(reference).map_err(|e| OpError::Invalid(format!("`{reference}`: {e}")))?;
@@ -403,17 +538,24 @@ pub fn edit_task(root: &Path, vault: &Vault, reference: &str, edits: &[Edit]) ->
             }
         }
     }
-    let path = task_path(root, board.name(), &summary.id);
-    Task::edit_file(&path, |task| {
-        for edit in edits {
-            match edit {
-                Edit::Title(title) => task.set_title(title)?,
-                Edit::Field(key, value) => task.set_field(key, value.clone())?,
-            }
+    edit_file(&task_path(root, board.name(), &summary.id), edits)
+}
+
+/// Applies `edits` to the task file at `path` in one write: all of them, or none if one is
+/// refused. Its status is not checked against a board: `edit_task` does that.
+pub fn edit_file(path: &Path, edits: &[Edit]) -> Result<Task, OpError> {
+    Task::edit_file(path, |task| apply(task, edits)).map_err(OpError::File)
+}
+
+/// `edits` made to `task` in memory.
+pub fn apply(task: &mut Task, edits: &[Edit]) -> Result<(), EditError> {
+    for edit in edits {
+        match edit {
+            Edit::Title(title) => task.set_title(title)?,
+            Edit::Field(key, value) => task.set_field(key, value.clone())?,
         }
-        Ok(())
-    })
-    .map_err(OpError::File)
+    }
+    Ok(())
 }
 
 fn check_column(board: &Board, status: &str) -> Result<(), OpError> {

@@ -5,6 +5,8 @@ mod common;
 use std::fs;
 
 use atelier_core::ops::{self, Edit, NewTask, OpError};
+use atelier_core::space::PaneId;
+use atelier_core::space_file::{self, SavedPane, SavedSpace};
 use atelier_core::task::{Task, TaskId, Value};
 use atelier_core::vault::Vault;
 use common::TempDir;
@@ -395,4 +397,80 @@ fn a_board_name_is_read_kindly_from_what_was_typed() {
     assert_eq!(board_name_from("Q4 -- plans!"), "q4-plans", "one hyphen at a time, nothing else");
     assert_eq!(board_name_from("caf\u{e9}"), "caf");
     assert_eq!(board_name_from("!!"), "", "nothing a name can hold");
+}
+
+/// `vault_with_a_task`, with board `web` (todo, review, done) beside `core`.
+fn two_boards() -> TempDir {
+    let dir = vault_with_a_task();
+    let columns = ["todo".into(), "review".into(), "done".into()];
+    ops::create_board(&dir.0, &Vault::load(&dir.0).unwrap(), "web", Some(&columns)).unwrap();
+    dir
+}
+
+#[test]
+fn a_task_moved_to_another_board_keeps_its_file_as_written_and_its_column_when_it_can() {
+    let dir = two_boards();
+    let old = dir.0.join("boards/core/undo-task-moves.md");
+    let written = fs::read_to_string(&old).unwrap().replace("# Undo", "<!-- kept -->\n# Undo");
+    fs::write(&old, &written).unwrap();
+    let work = dir.0.join("work");
+    fs::create_dir_all(work.join("core/undo-task-moves/api")).unwrap();
+    let id = TaskId::parse("undo-task-moves").unwrap();
+    let cwd = SavedPane { cwd: Some(work.join("core/undo-task-moves/api")), ..SavedPane::default() };
+    let space = SavedSpace { panes: [(PaneId(0), cwd)].into(), ..space_file::fresh() };
+    space_file::save(&dir.0, &id, &space).unwrap();
+
+    let vault = Vault::load(&dir.0).unwrap();
+    let moved = ops::move_to_board(&dir.0, &vault, &work, "undo-task-moves", "web", None).unwrap();
+    let new = dir.0.join("boards/web/undo-task-moves.md");
+    assert!(!old.exists());
+    assert_eq!(fs::read_to_string(&new).unwrap(), written, "todo is a column of web: not a byte changed");
+    assert_eq!((moved.from.as_str(), moved.to.as_str(), moved.path.as_path()), ("core", "web", new.as_path()));
+    assert_eq!(moved.trouble, None);
+    // Its folder and its space went with it.
+    assert!(work.join("web/undo-task-moves/api").is_dir());
+    let saved = space_file::load(&dir.0, &id).unwrap().unwrap();
+    assert_eq!(saved.panes[&PaneId(0)].cwd, Some(work.join("web/undo-task-moves/api")));
+    // What the app shows at once: gone from one board, on the other.
+    let mut shown = vault;
+    for change in moved.changes {
+        shown.apply(change);
+    }
+    assert_eq!(shown.board_of(&id), Some("web"));
+}
+
+#[test]
+fn a_task_lands_in_the_first_column_of_a_board_without_its_own() {
+    let dir = two_boards();
+    let work = dir.0.join("work");
+    ops::move_task(&dir.0, &Vault::load(&dir.0).unwrap(), "undo-task-moves", "doing").unwrap();
+    let before = fs::read_to_string(dir.0.join("boards/core/undo-task-moves.md")).unwrap();
+    let vault = Vault::load(&dir.0).unwrap();
+    let moved = ops::move_to_board(&dir.0, &vault, &work, "undo-task-moves", "web", None).unwrap();
+    assert_eq!(moved.task.status(), Some("todo"), "web has no doing");
+    let after = fs::read_to_string(dir.0.join("boards/web/undo-task-moves.md")).unwrap();
+    assert_eq!(after, before.replace("status: doing", "status: todo"), "its status line alone");
+    // A column asked for is the new board's, or said.
+    let vault = Vault::load(&dir.0).unwrap();
+    let refused = invalid(ops::move_to_board(&dir.0, &vault, &work, "undo-task-moves", "core", Some("review")));
+    assert!(refused.contains("todo, doing, done"), "{refused}");
+    let moved = ops::move_to_board(&dir.0, &vault, &work, "undo-task-moves", "core", Some("done")).unwrap();
+    assert_eq!(moved.task.status(), Some("done"));
+}
+
+#[test]
+fn a_task_is_never_moved_over_another_or_to_no_board() {
+    let dir = two_boards();
+    let work = dir.0.join("work");
+    let theirs = dir.file("boards/web/undo-task-moves.md", "---\nstatus: todo\n---\n# Another\n");
+    let vault = Vault::load(&dir.0).unwrap();
+    let refused = invalid(ops::move_to_board(&dir.0, &vault, &work, "core/undo-task-moves", "web", None));
+    assert!(refused.contains("already"), "{refused}");
+    assert!(dir.0.join("boards/core/undo-task-moves.md").exists());
+    assert_eq!(fs::read_to_string(theirs).unwrap(), "---\nstatus: todo\n---\n# Another\n");
+    let refused = invalid(ops::move_to_board(&dir.0, &vault, &work, "core/undo-task-moves", "nope", None));
+    assert!(refused.contains("no board `nope`"), "{refused}");
+    // On its board already: only its column, if one is asked.
+    let moved = ops::move_to_board(&dir.0, &vault, &work, "core/undo-task-moves", "core", Some("done")).unwrap();
+    assert_eq!((moved.from.as_str(), moved.to.as_str(), moved.task.status()), ("core", "core", Some("done")));
 }
