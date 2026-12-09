@@ -54,7 +54,8 @@ pub fn pane(
     let Owner { folders, copied, opened, hovered, hover } = owner;
     let (left, left_hovered) = (hover.clone(), hovered.is_some());
     let command_held = hovered.as_ref().is_some_and(|pointed| pointed.command);
-    let pointing = Pointing { hits: hits.clone(), now: hovered, folders: folders.clone(), hover };
+    let pointing =
+        Pointing { hits: hits.clone(), now: hovered, folders: folders.clone(), hover, asked: Default::default() };
     let pointing = Rc::new(pointing);
     let moved = pointing.clone();
 
@@ -153,9 +154,16 @@ struct Pointing {
     now: Hovered,
     folders: crate::file_links::Folders,
     hover: Hover,
+    /// The run and character last asked of the disk, with ⌘ held: a move within it asks nothing.
+    asked: std::cell::Cell<Option<(usize, usize)>>,
 }
 
 impl Pointing {
+    /// Whether the character `index` of run `run` is to be asked of the disk, noting it asked.
+    fn ask(&self, run: usize, index: usize) -> bool {
+        self.asked.replace(Some((run, index))) != Some((run, index))
+    }
+
     /// What the pointer at `position` is on, `command` held or not: a markdown link, said at once;
     /// with ⌘, else the URL or path written there (the disk asked off the UI thread, as a ⌘-click
     /// reads it). Its owner told when it changes.
@@ -177,7 +185,11 @@ impl Pointing {
             return tell(Some(Pointed { run: hit.order, range, command }), cx);
         }
         if !command {
+            self.asked.set(None);
             return tell(None, cx);
+        }
+        if !self.ask(hit.order, hit.index) {
+            return;
         }
         let at = hit.text.char_indices().nth(hit.index).map_or(hit.text.len(), |(at, _)| at);
         let covered = self.now.as_ref().is_some_and(|now| now.run == hit.order && now.range.contains(&at));
@@ -750,6 +762,22 @@ mod tests {
             "heavier and bright, a quiet line's too"
         );
         assert_eq!(span_look(Style::Emphasis, None).unwrap().font_style, Some(gpui::FontStyle::Italic));
+    }
+
+    #[test]
+    fn a_character_under_command_is_asked_of_the_disk_once() {
+        let pointing = Pointing {
+            hits: Rc::default(),
+            now: None,
+            folders: Default::default(),
+            hover: Rc::new(|_, _| {}),
+            asked: Default::default(),
+        };
+        assert!(pointing.ask(0, 5), "the first time");
+        assert!(!pointing.ask(0, 5), "the pointer moved within it");
+        assert!(pointing.ask(0, 6) && pointing.ask(1, 6), "another character, another run");
+        pointing.asked.set(None);
+        assert!(pointing.ask(1, 6), "asked again once ⌘ was let go");
     }
 
     #[test]

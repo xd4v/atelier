@@ -65,10 +65,7 @@ pub fn opens(text: &str, index: usize, address: Option<&str>, folders: &Folders)
     let home = std::env::home_dir();
     let home = home.as_deref();
     let each = folders.each();
-    let mut tried: Vec<Option<&Path>> = each.iter().map(|folder| Some(folder.as_path())).collect();
-    if tried.is_empty() {
-        tried.push(None);
-    }
+    let tried = tried(&each);
     match address {
         Some(address) => {
             tried.iter().find_map(|folder| links::opens_address(address, *folder, home, links::kind_on_disk))
@@ -82,11 +79,15 @@ pub fn opens(text: &str, index: usize, address: Option<&str>, folders: &Folders)
 pub fn found(text: &str, index: usize, folders: &Folders) -> Option<(Range<usize>, Opens)> {
     let home = std::env::home_dir();
     let each = folders.each();
-    let mut tried: Vec<Option<&Path>> = each.iter().map(|folder| Some(folder.as_path())).collect();
-    if tried.is_empty() {
-        tried.push(None);
+    found_in(text, index, &tried(&each), home.as_deref())
+}
+
+/// The folders a path is looked for in, in turn; none known, a path read alone (`~/`, absolute).
+fn tried(each: &[PathBuf]) -> Vec<Option<&Path>> {
+    match each.is_empty() {
+        true => vec![None],
+        false => each.iter().map(|folder| Some(folder.as_path())).collect(),
     }
-    found_in(text, index, &tried, home.as_deref())
 }
 
 fn found_in(text: &str, index: usize, tried: &[Option<&Path>], home: Option<&Path>) -> Option<(Range<usize>, Opens)> {
