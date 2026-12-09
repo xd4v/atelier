@@ -385,7 +385,7 @@ Requirements.
         assert_eq!(
             raw,
             "---\nstatus: todo\ncreated: 2026-12-02\n---\n\n# Undo for task moves\n\n## Spec\nMoves can be undone.\n\n\
-             ## Implementation\n<!-- the agent moves the task to in-progress when it starts the work; its summary of the work goes here, rewritten when it moves the task to review -->\n\n\
+             ## Implementation\n<!-- the agent moves the task as its work goes, without asking: to ongoing when it starts the work, to review with its summary of the work here (rewritten each time), to done when the person says it is merged -->\n\n\
              ## Open questions\n"
         );
         let task = Task::from_raw(&raw);

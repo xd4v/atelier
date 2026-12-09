@@ -8,8 +8,8 @@ use std::path::Path;
 pub const FILE: &str = "template.md";
 
 /// The template when a vault has none: the spec, then the agent's summary of the work (and, asked
-/// of it, the task to in-progress when it starts), then what it asks you.
-pub const DEFAULT: &str = "# {title}\n\n## Spec\n{spec}\n\n## Implementation\n<!-- the agent moves the task to in-progress when it starts the work; its summary of the work goes here, rewritten when it moves the task to review -->\n\n## Open questions\n";
+/// of it, the task moved as its work goes), then what it asks you.
+pub const DEFAULT: &str = "# {title}\n\n## Spec\n{spec}\n\n## Implementation\n<!-- the agent moves the task as its work goes, without asking: to ongoing when it starts the work, to review with its summary of the work here (rewritten each time), to done when the person says it is merged -->\n\n## Open questions\n";
 
 /// The body of a new task from `template`: `{title}` and `{spec}` as given. One without
 /// `{title}` gets the title as its heading first; one without `{spec}`, the spec under it.
@@ -63,9 +63,12 @@ mod tests {
     fn the_default_is_the_spec_then_the_agent_s_summary_then_its_questions() {
         assert_eq!(
             body(DEFAULT, "Undo moves", "Moves undo.\n\n"),
-            "# Undo moves\n\n## Spec\nMoves undo.\n\n## Implementation\n<!-- the agent moves the task to in-progress when it starts the work; its summary of the work goes here, rewritten when it moves the task to review -->\n\n## Open questions\n"
+            "# Undo moves\n\n## Spec\nMoves undo.\n\n## Implementation\n<!-- the agent moves the task as its work goes, without asking: to ongoing when it starts the work, to review with its summary of the work here (rewritten each time), to done when the person says it is merged -->\n\n## Open questions\n"
         );
         assert!(body(DEFAULT, "Undo moves", "").contains("## Spec\n\n## Implementation"), "no spec, the section stays");
+        // The agent moves the task as its work goes (David, 9 December 2026): on to ongoing when
+        // the work starts, done when you say it is merged.
+        assert!(DEFAULT.contains("to ongoing when") && DEFAULT.contains("merged"), "{DEFAULT}");
         assert_eq!(spec_heading(DEFAULT).as_deref(), Some("Spec"));
     }
 

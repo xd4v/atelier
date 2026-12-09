@@ -62,6 +62,9 @@ fn it_introduces_itself_in_the_version_the_agent_speaks() {
     assert_eq!(result.get("serverInfo").and_then(|i| i.get("name")).and_then(Json::as_str), Some("atelier"));
     let instructions = result.get("instructions").and_then(Json::as_str).unwrap_or_default();
     assert!(instructions.contains("update_task") && instructions.contains("run"), "{instructions}");
+    // Its status is the agent's to keep true as the work goes, without asking (David, 9 December
+    // 2026): which column when is the template's to say.
+    assert!(instructions.contains("without asking"), "{instructions}");
     // What its tools do, never a way to work: what to write and when is the task file's to say.
     for workflow in ["## Implementation", "Read in this order", "review", "work log"] {
         assert!(!instructions.contains(workflow), "{workflow}: {instructions}");

@@ -17,11 +17,14 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 
 /// What the agent is told of the server when it starts: what its tools do, never a way to work
 /// (David, 6 December 2026). What to write and when is the task file's to say (its template).
+/// That the status is the agent's to keep true is a permission, not a way (David, 9 December
+/// 2026: an agent should feel it can move its task).
 const INSTRUCTIONS: &str = "Atelier keeps tasks as markdown files on boards, one column each. Use \
 these tools to read and change them (get_task gives a task's file, update_task its fields and \
-column); in an Atelier pane, `task` defaults to the pane's own task. For anything that may take \
-more than a few seconds (builds, tests, servers), use run: it runs in a pane the person can see, \
-and wait_for_exit tells you how it ended.";
+column); in an Atelier pane, `task` defaults to the pane's own task. A task's status is yours to keep \
+true: move it as its work moves, without asking (a column's hooks ask the person before they run). \
+For anything that may take more than a few seconds (builds, tests, servers), use run: it runs in a \
+pane the person can see, and wait_for_exit tells you how it ended.";
 
 /// JSON-RPC's error codes.
 const PARSE_ERROR: i64 = -32700;
