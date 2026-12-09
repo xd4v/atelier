@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs>
+<linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2B2C31"/><stop offset="1" stop-color="#1E1F23"/></linearGradient>
+<linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset=".25" stop-color="#fff" stop-opacity="0"/><stop offset=".85" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></linearGradient>
+<linearGradient id="pit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".55"/><stop offset=".55" stop-color="#000" stop-opacity=".1"/><stop offset="1" stop-color="#fff" stop-opacity=".09"/></linearGradient>
+<radialGradient id="dome" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".16"/></radialGradient>
+<filter id="drop" color-interpolation-filters="sRGB" x="-.2" y="-.2" width="1.4" height="1.5"><feOffset dy="12"/><feGaussianBlur stdDeviation="14"/></filter>
+<filter id="lift" color-interpolation-filters="sRGB" x="-.5" y="-.5" width="2" height="2.2"><feOffset dy="9"/><feGaussianBlur stdDeviation="9"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="#000" fill-opacity=".35" filter="url(#drop)"/>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#body)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#edge)" stroke-width="3"/>
+<circle cx="414" cy="512" r="60" fill="#1B1C20"/><circle cx="414" cy="512" r="60" fill="url(#pit)"/><circle cx="414" cy="708" r="60" fill="#1B1C20"/><circle cx="414" cy="708" r="60" fill="url(#pit)"/><circle cx="610" cy="316" r="60" fill="#1B1C20"/><circle cx="610" cy="316" r="60" fill="url(#pit)"/><circle cx="610" cy="512" r="60" fill="#1B1C20"/><circle cx="610" cy="512" r="60" fill="url(#pit)"/><circle cx="610" cy="708" r="60" fill="#1B1C20"/><circle cx="610" cy="708" r="60" fill="url(#pit)"/>
+<circle cx="414" cy="316" r="60" fill="#000" fill-opacity=".5" filter="url(#lift)"/>
+<circle cx="414" cy="316" r="60" fill="#ECE8DF"/>
+<circle cx="414" cy="316" r="60" fill="url(#dome)"/></svg>
