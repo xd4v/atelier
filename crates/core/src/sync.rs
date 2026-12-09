@@ -336,6 +336,8 @@ fn assigned_by(vault: &Path, before: &str, you: &Finder) -> Vec<String> {
     else {
         return Vec::new();
     };
+    // Who you are, by repo: a pull of many tasks asks git once per repo, not once per task.
+    let by_repo = std::cell::RefCell::new(std::collections::HashMap::new());
     tasks
         .iter()
         .zip(befores.iter().zip(&afters))
@@ -347,7 +349,8 @@ fn assigned_by(vault: &Path, before: &str, you: &Finder) -> Vec<String> {
                     // `boards/<board>/<id>.md`, as git names it.
                     let (board, file) = path.strip_prefix("boards/")?.split_once('/')?;
                     let id = crate::task::TaskId::parse(file.strip_suffix(".md")?).ok()?;
-                    you.of(board, &id, &Task::from_raw(after.as_deref()?))
+                    let repo = you.repo_of(board, &id, &Task::from_raw(after.as_deref()?));
+                    by_repo.borrow_mut().entry(repo).or_insert_with_key(|repo| you.in_dir(repo)).clone()
                 });
                 is_me(assignee, you.as_deref(), name.as_deref(), email.as_deref())
             };

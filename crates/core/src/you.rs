@@ -154,12 +154,18 @@ impl Finder {
     /// You, for task `id` of `board`: as its first repo knows you, in its copy, else its clone,
     /// else (no repo, or none here) as the vault does.
     pub fn of(&self, board: &str, id: &TaskId, task: &Task) -> Option<String> {
+        self.in_dir(&self.repo_of(board, id, task))
+    }
+
+    /// Where task `id` of `board` is asked who you are: its first repo's copy, else its clone,
+    /// else (no repo, or none here) the vault.
+    pub fn repo_of(&self, board: &str, id: &TaskId, task: &Task) -> PathBuf {
         let repos = task.repos();
         let clones = crate::task_folder::load_clones(&self.machine.clones).unwrap_or_default();
         let plan = crate::task_folder::plan(&self.machine.work, board, id, &repos[..repos.len().min(1)], &clones);
         let repo =
             plan.worktrees.into_iter().next().map(|copy| if copy.path.exists() { copy.path } else { copy.clone });
-        self.in_dir(repo.as_deref().unwrap_or(&self.root))
+        repo.unwrap_or_else(|| self.root.clone())
     }
 
     /// The name the host of `dir`'s remote greets you by over SSH, as git reaches it.
