@@ -15,7 +15,7 @@ pub const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/JetBrainsMono-SemiBoldItalic.ttf"),
 ];
 
-/// The app's icon, the lit Grille (decisions.md §2), as the bundle will carry it: every size, the
+/// The app's icon, the Cell (decisions.md §2), as the bundle will carry it: every size, the
 /// small ones hand-tuned, so macOS picks the right one wherever it draws it.
 pub const APP_ICON: &[u8] = include_bytes!("../icon/AppIcon.icns");
 
@@ -95,9 +95,22 @@ mod tests {
             kinds.push(std::str::from_utf8(&APP_ICON[at..at + 4]).unwrap());
             at += be(&APP_ICON[at + 4..at + 8]);
         }
-        // 16 and 32 pt, hand-tuned with fewer holes (icon/README.md), through 512 pt at 2x.
-        for kind in ["icp4", "icp5", "ic07", "ic08", "ic09", "ic10", "ic11", "ic12", "ic13", "ic14"] {
-            assert!(kinds.contains(&kind), "{kind} in {kinds:?}");
+        // 16 and 32 pt, each drawn on its own pixel grid (icon/README.md), through 512 pt at 2x.
+        // `iconutil` stores 16 and 32 px as PNG (`icp4`, `icp5`) or as ARGB (`ic04`, `ic05`),
+        // depending on the macOS that ran it.
+        for kinds_of_a_size in [
+            &["icp4", "ic04"][..],
+            &["icp5", "ic05"],
+            &["ic07"],
+            &["ic08"],
+            &["ic09"],
+            &["ic10"],
+            &["ic11"],
+            &["ic12"],
+            &["ic13"],
+            &["ic14"],
+        ] {
+            assert!(kinds_of_a_size.iter().any(|kind| kinds.contains(kind)), "{kinds_of_a_size:?} in {kinds:?}");
         }
     }
 

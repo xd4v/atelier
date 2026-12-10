@@ -10,6 +10,7 @@ use crate::fs::write_new;
 use crate::space::Preset;
 use crate::task::{EditError, FileError, InvalidId, Task, TaskId, Value, is_slug};
 use crate::vault::{Board, Change, Vault};
+use crate::you::{Assigned, Finder};
 
 #[derive(Debug)]
 pub enum OpError {
@@ -385,9 +386,15 @@ pub fn write_task(ready: &Ready) -> Result<(), OpError> {
     })
 }
 
-/// Moves a task to another column of its board.
-pub fn move_task(root: &Path, vault: &Vault, reference: &str, status: &str) -> Result<Task, OpError> {
-    edit_task(root, vault, reference, &[Edit::Field("status".into(), Value::Text(status.into()))])
+/// Moves a task to another column of its board: started with no assignee, yours (`you`).
+pub fn move_task(
+    root: &Path,
+    vault: &Vault,
+    reference: &str,
+    status: &str,
+    you: &Finder,
+) -> Result<(Task, Assigned), OpError> {
+    edit_task(root, vault, reference, &[Edit::Field("status".into(), Value::Text(status.into()))], you)
 }
 
 /// A task moved to another board: where from and to, its file there, and what is left to say.
@@ -401,6 +408,8 @@ pub struct MovedToBoard {
     pub changes: Vec<Change>,
     /// What could not follow it (its folder, its space's), said; the move stands.
     pub trouble: Option<String>,
+    /// Started by the move with no assignee: yours, in the same write.
+    pub assigned: Assigned,
 }
 
 /// Moves a task to `board`, whoever asks (a drop, `atl`, an agent): its file as written, its
@@ -408,7 +417,9 @@ pub struct MovedToBoard {
 /// where they went, and its saved space with it. It keeps its column when `board` has it, else
 /// lands in its first, unless `status` names one of `board`'s. Never over another task's file.
 /// `edits` (its other changes, not its status) are made in the same write, or nothing moves.
-/// On its board already, only its column and `edits`, if any. Git: off the UI thread.
+/// On its board already, only its column and `edits`, if any. Started by it with no assignee, it
+/// is yours (`you`), as any move. Git: off the UI thread.
+#[allow(clippy::too_many_arguments)]
 pub fn move_to_board(
     root: &Path,
     vault: &Vault,
@@ -417,20 +428,23 @@ pub fn move_to_board(
     board: &str,
     status: Option<&str>,
     edits: &[Edit],
+    you: &Finder,
 ) -> Result<MovedToBoard, OpError> {
     let (from, summary) = vault.resolve(reference).map_err(|e| OpError::Invalid(format!("`{reference}`: {e}")))?;
     if from.name() == board {
         let path = task_path(root, board, &summary.id);
         let column = status.map(|status| Edit::Field("status".into(), Value::Text(status.into())));
         let all: Vec<Edit> = column.into_iter().chain(edits.iter().cloned()).collect();
-        let task = match all.is_empty() {
-            true => Task::load(&path).map_err(OpError::File)?,
-            false => edit_task(root, vault, reference, &all)?,
+        let (task, assigned) = match all.is_empty() {
+            true => (Task::load(&path).map_err(OpError::File)?, Assigned::Kept),
+            false => edit_task(root, vault, reference, &all, you)?,
         };
         let (from, to) = (board.to_string(), board.to_string());
-        return Ok(MovedToBoard { from, to, path, task, changes: Vec::new(), trouble: None });
+        return Ok(MovedToBoard { from, to, path, task, changes: Vec::new(), trouble: None, assigned });
     }
-    let mut moved = write_board_move(&check_board_move(root, vault, reference, board, status)?, edits)?;
+    let planned = check_board_move(root, vault, reference, board, status)?;
+    let me = |task: &Task| you.of(&planned.to, &planned.id, task);
+    let mut moved = write_board_move(&planned, edits, &me)?;
     moved.trouble = follow_folder(root, work, &moved.from, &moved.to, &summary.id).err();
     Ok(moved)
 }
@@ -479,17 +493,29 @@ pub fn check_board_move(
     })
 }
 
-/// Writes a checked move's file to its new board, `edits` made in the same write; its folder and
-/// its space follow apart (`follow_folder`), as they do a move made any other way. Disk: off the
-/// UI thread.
-pub fn write_board_move(planned: &BoardMove, edits: &[Edit]) -> Result<MovedToBoard, OpError> {
+/// Writes a checked move's file to its new board, `edits` made in the same write, and, started by
+/// it with no assignee, `you` (`you::just_started`); its folder and its space follow apart
+/// (`follow_folder`), as they do a move made any other way. Disk: off the UI thread.
+pub fn write_board_move(
+    planned: &BoardMove,
+    edits: &[Edit],
+    you: &dyn Fn(&Task) -> Option<String>,
+) -> Result<MovedToBoard, OpError> {
     let BoardMove { id, from, to, status, old, new } = planned;
     let raw = std::fs::read_to_string(old).map_err(OpError::Io)?;
     let mut task = Task::from_raw(&raw);
+    let was = task.status().map(String::from);
     if task.status() != Some(status) {
         task.set_status(status).map_err(edit_error)?;
     }
     apply(&mut task, edits).map_err(edit_error)?;
+    let assigned = match crate::you::just_started(was.as_deref(), &task) {
+        true => {
+            let me = you(&task);
+            crate::you::assign(&mut task, me).map_err(edit_error)?
+        }
+        false => Assigned::Kept,
+    };
     write_new(new, task.to_raw().as_bytes()).map_err(|e| match e.kind() {
         io::ErrorKind::AlreadyExists => {
             OpError::Invalid(format!("board `{to}` already has a task `{}`: nothing moved", id.name()))
@@ -516,7 +542,7 @@ pub fn write_board_move(planned: &BoardMove, edits: &[Edit]) -> Result<MovedToBo
             modified: Some(std::time::SystemTime::now()),
         },
     ];
-    Ok(MovedToBoard { from: from.clone(), to: to.clone(), path: new.clone(), task, changes, trouble: None })
+    Ok(MovedToBoard { from: from.clone(), to: to.clone(), path: new.clone(), task, changes, trouble: None, assigned })
 }
 
 /// A task's folder under `work` moved from board `from`'s to `to`'s, and its saved space with it:
@@ -537,8 +563,15 @@ pub fn follow_folder(root: &Path, work: &Path, from: &str, to: &str, id: &TaskId
     Ok(())
 }
 
-/// Applies `edits` to a task in one write: all of them, or none if one is refused.
-pub fn edit_task(root: &Path, vault: &Vault, reference: &str, edits: &[Edit]) -> Result<Task, OpError> {
+/// Applies `edits` to a task in one write: all of them, or none if one is refused. One that starts
+/// it, with no assignee, makes it yours in the same write (`you::edit_file`).
+pub fn edit_task(
+    root: &Path,
+    vault: &Vault,
+    reference: &str,
+    edits: &[Edit],
+    you: &Finder,
+) -> Result<(Task, Assigned), OpError> {
     let (board, summary) = vault.resolve(reference).map_err(|e| OpError::Invalid(format!("`{reference}`: {e}")))?;
     for edit in edits {
         if let Edit::Field(key, value) = edit
@@ -551,7 +584,9 @@ pub fn edit_task(root: &Path, vault: &Vault, reference: &str, edits: &[Edit]) ->
         }
     }
     let path = task_path(root, board.name(), &summary.id);
-    Task::edit_file(&path, |task| apply(task, edits)).map_err(OpError::File)
+    // Started by this edit with no assignee: yours, in the same write.
+    let me = |task: &Task| you.of(board.name(), &summary.id, task);
+    crate::you::edit_file(&path, |task| apply(task, edits), &me).map_err(OpError::File)
 }
 
 /// `edits` made to `task` in memory: all of them, or the first refused.

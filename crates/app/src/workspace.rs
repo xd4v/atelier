@@ -1561,7 +1561,12 @@ impl Workspace {
                 return cx.notify();
             }
         };
-        let writing = cx.background_executor().spawn(async move { ops::write_board_move(&planned, &[]) });
+        // Started by the move with no assignee (a board whose first column is one), yours.
+        let you = self.model.read(cx).you().clone();
+        let writing = cx.background_executor().spawn(async move {
+            let me = |task: &atelier_core::task::Task| you.of(&planned.to, &planned.id, task);
+            ops::write_board_move(&planned, &[], &me)
+        });
         let task = task.clone();
         cx.spawn(async move |this, cx| {
             let written = writing.await;
@@ -1570,7 +1575,8 @@ impl Workspace {
                     Ok(moved) => {
                         let said = format!("{task} moved to {}", moved.to);
                         workspace.model.update(cx, |model, cx| model.changed(moved.changes, cx));
-                        Note::Done { said, failed: None }
+                        let unknown = moved.assigned == atelier_core::you::Assigned::Unknown;
+                        Note::Done { said, failed: unknown.then(|| atelier_core::you::UNKNOWN.to_string()) }
                     }
                     Err(why) => not_moved(&task, why.to_string()),
                 });

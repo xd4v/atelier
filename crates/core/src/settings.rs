@@ -35,6 +35,9 @@ pub struct Settings {
     /// Settings › Shortcuts: the keys you chose, each command (by its name) and its keys, in GPUI's
     /// notation (`cmd-shift-d`); a command not here keeps its default.
     pub keys: Vec<(String, String)>,
+    /// Your GitHub username on this Mac (`"username": "xd4v"`): who you are, over what git and
+    /// SSH say (`you`).
+    pub username: Option<String>,
 }
 
 /// Settings › Agents: what agents may do on this Mac.
@@ -152,7 +155,9 @@ fn read(json: &Json, schema: i64) -> Settings {
             .collect(),
         _ => Vec::new(),
     };
-    Settings { vaults: vaults.collect(), current: json.get("current").and_then(path), boards, agents, keys }
+    let username = json.get("username").and_then(Json::as_str).map(str::trim).filter(|name| !name.is_empty());
+    let username = username.map(String::from);
+    Settings { vaults: vaults.collect(), current: json.get("current").and_then(path), boards, agents, keys, username }
 }
 
 impl Boards {
@@ -268,7 +273,7 @@ fn to_json(settings: &Settings) -> Json {
         Json::object([("name", Json::str(&vault.name)), ("path", Json::str(vault.path.to_string_lossy()))])
     });
     let current = settings.current.as_ref().map(|current| current.to_string_lossy().into_owned());
-    Json::object([
+    let json = Json::object([
         ("schema", Json::Int(SCHEMA)),
         ("vaults", Json::Array(vaults.collect())),
         ("current", Json::opt_str(current.as_deref())),
@@ -278,7 +283,14 @@ fn to_json(settings: &Settings) -> Json {
             "keys",
             Json::Object(settings.keys.iter().map(|(command, keys)| (command.clone(), Json::str(keys))).collect()),
         ),
-    ])
+    ]);
+    match (json, &settings.username) {
+        (Json::Object(mut fields), Some(username)) => {
+            fields.push(("username".into(), Json::str(username)));
+            Json::Object(fields)
+        }
+        (json, _) => json,
+    }
 }
 
 /// Where the vault is: `ATELIER_VAULT` if set (a leading `~/` is the home folder), else the one
@@ -405,6 +417,21 @@ mod tests {
         for odd in [r#"{"schema":2}"#, r#"{"schema":2,"agents":"no"}"#, r#"{"schema":2,"agents":{"open_panes":"no"}}"#]
         {
             assert_eq!(read(&Json::parse(odd).unwrap(), 2).agents, Agents::default(), "{odd}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn your_username_is_a_line_of_its_own_kept_through_the_app_s_writes() {
+        let dir = std::env::temp_dir().join(format!("atelier-username-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, r#"{"schema":2,"username":"xd4v"}"#).unwrap();
+        assert_eq!(load(&path).unwrap().username.as_deref(), Some("xd4v"));
+        set_agents(&path, Agents { open_panes: false }).unwrap();
+        assert_eq!(load(&path).unwrap().username.as_deref(), Some("xd4v"), "kept through a switch");
+        for none in [r#"{"schema":2}"#, r#"{"schema":2,"username":"  "}"#, r#"{"schema":2,"username":3}"#] {
+            assert_eq!(read(&Json::parse(none).unwrap(), 2).username, None, "{none}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }

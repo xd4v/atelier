@@ -1,0 +1,2 @@
+⠁ atelier 0.9.0
+A workspace for running coding agents. Every task is a markdown file in git.
