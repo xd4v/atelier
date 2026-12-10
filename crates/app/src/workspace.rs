@@ -777,9 +777,10 @@ impl Workspace {
         // Moved on: its last move's failure is no longer to retry, its output no longer shown, nor
         // said where it took the task back to.
         self.clear_stopped(&entered.task, window, cx);
-        if let Some(mut checks) = self.model.read(cx).checks(&entered.task).cloned()
-            && checks.landed()
-        {
+        // Taken only when there is something to clear: a pull lands thousands of tasks.
+        if let Some(checks) = self.model.read(cx).checks(&entered.task).filter(|checks| checks.back_in.is_some()) {
+            let mut checks = checks.clone();
+            checks.landed();
             self.model.update(cx, |model, cx| model.set_checks(&entered.task, checks, cx));
         }
         self.start_move(&entered.task, &entered.from, &entered.status, entered.here, window, cx);
@@ -3956,14 +3957,8 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
         let status = |vault: &TempDir| read(vault, "boards/b/fix-auth.md").contains("status: done");
-        let column = |cx: &mut VisualTestContext| {
-            workspace.read_with(cx, |w, cx| {
-                let vault = w.model.read(cx).vault();
-                vault.find(&task("fix-auth")).map(|(b, t)| b.column_of(t).to_string()).unwrap_or_default()
-            })
-        };
         you_move(&workspace, cx, "done");
-        assert_eq!(column(cx), "done", "on the board in the frame you let go");
+        assert_eq!(column(&workspace, cx), "done", "on the board in the frame you let go");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         assert!(status(&vault), "written before any hook runs");
         assert_eq!(asked(&workspace, cx).as_deref(), Some("1 of 2 \u{b7} tests"));
@@ -3979,7 +3974,7 @@ mod tests {
         assert_eq!(card, Some(atelier_core::checks::Card::Said("1 of 2 checks ran".into())));
         let back_in_doing = |cx: &mut VisualTestContext| {
             std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
-            assert!(until(cx, &|cx| column(cx) == "doing"));
+            assert!(until(cx, &|cx| column(&workspace, cx) == "doing"));
         };
         // Again, the first trusted on the way: the second asked, then run.
         back_in_doing(cx);
