@@ -3773,7 +3773,8 @@ mod tests {
 
     #[gpui::test]
     fn a_hook_that_fails_while_the_next_move_waits_leaves_nothing_to_retry(cx: &mut TestAppContext) {
-        let doing = "until test -f $ATELIER_VAULT/go; do sleep 0.05; done; exit 1";
+        // Ends with its vault too: a test that fails before saying go leaves nothing running.
+        let doing = "until test -f $ATELIER_VAULT/go || ! test -d $ATELIER_VAULT; do sleep 0.05; done; exit 1";
         let review = "touch $ATELIER_VAULT/ran-review";
         let config = format!(
             "columns: [todo, doing, review]\nhooks:\n  on_status:\n    doing: [\"{doing}\"]\n    review: [\"{review}\"]\n"
@@ -3913,8 +3914,8 @@ mod tests {
 
     #[gpui::test]
     fn while_its_hooks_run_a_task_breathes_violet_in_its_new_column_whoever_moved_it(cx: &mut TestAppContext) {
-        // Runs until told to end: never past its test.
-        let hook = "until test -f $ATELIER_VAULT/go; do sleep 0.05; done";
+        // Runs until told to end, or its vault is gone: never past its test.
+        let hook = "until test -f $ATELIER_VAULT/go || ! test -d $ATELIER_VAULT; do sleep 0.05; done";
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
