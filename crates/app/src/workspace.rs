@@ -2168,7 +2168,7 @@ fn load_diff(
             Ok(diffs) if diffs.is_empty() && range.is_some() => {
                 let range = range.expect("matched");
                 let shown = |path: &str| crate::diff_pane::shown_path(several.then_some(worktree.repo.as_str()), path);
-                let read = brought(&range, &worktree.path, &shown, boards, &mut files, &mut note);
+                let read = brought(&range, Some(&worktree.path), &marks, &shown, boards, &mut files, &mut note);
                 trouble = read.err().map(|why| format!("{repo}: {why}")).or(trouble);
             }
             Ok(diffs) => {
@@ -2205,7 +2205,7 @@ fn load_diff(
     // Kept for a repo with no worktree now (its repo unlinked, or no longer the task's): still shown.
     for range in kept {
         let shown = |path: &str| crate::diff_pane::shown_path(Some(range.repo.as_str()), path);
-        let read = brought(&range, &range.git.clone(), &shown, boards, &mut files, &mut note);
+        let read = brought(&range, None, &marks, &shown, boards, &mut files, &mut note);
         trouble = read.err().map(|why| format!("{}: {why}", range.repo)).or(trouble);
     }
     if plan.worktrees.is_empty() && files.is_empty() && note.is_none() {
@@ -2214,11 +2214,13 @@ fn load_diff(
     crate::diff_pane::Loaded { branch: plan.branch.clone(), base, files, trouble, note }
 }
 
-/// What a task brought to a repo, as kept, read into `files` (shown by `shown`, marked from `dir`);
-/// its commits gone from git, its counts said in `note` instead; why git could not read it else.
+/// What a task brought to a repo, as kept, read into `files` (shown by `shown`), each file as it
+/// stands since you marked it viewed (`marks`) in its worktree, `worktree`, while it has one; its
+/// commits gone from git, its counts said in `note` instead; why git could not read it else.
 fn brought(
     range: &atelier_core::kept::Range,
-    dir: &Path,
+    worktree: Option<&Path>,
+    marks: &atelier_core::looked::Marks,
     shown: &dyn Fn(&str) -> String,
     boards: atelier_core::settings::Boards,
     files: &mut Vec<crate::diff_pane::Changed>,
@@ -2230,16 +2232,19 @@ fn brought(
         return Ok(());
     }
     let diffs = atelier_core::diff::read_range(&range.git, &range.fork, &range.tip, atelier_core::diff::MAX_LINES)?;
-    files.extend(diffs.into_iter().map(|diff| {
-        let folded = atelier_core::review::fold_reason(&diff.path, false).filter(|why| boards.folds(why));
-        crate::diff_pane::Changed {
-            shown: shown(&diff.path),
-            worktree: dir.to_path_buf(),
-            path: diff.path.clone(),
-            diff,
-            since: atelier_core::looked::Since::Never,
-            folded,
+    let shown: Vec<String> = diffs.iter().map(|diff| shown(&diff.path)).collect();
+    let since = match worktree {
+        Some(dir) => {
+            let asked: Vec<(&str, Option<&atelier_core::looked::Mark>)> =
+                diffs.iter().zip(&shown).map(|(diff, shown)| (diff.path.as_str(), marks.get(shown))).collect();
+            atelier_core::looked::since(dir, &asked)
         }
+        None => diffs.iter().map(|_| atelier_core::looked::Since::Never).collect(),
+    };
+    let dir = worktree.unwrap_or(&range.git).to_path_buf();
+    files.extend(diffs.into_iter().zip(shown).zip(since).map(|((diff, shown), since)| {
+        let folded = atelier_core::review::fold_reason(&diff.path, false).filter(|why| boards.folds(why));
+        crate::diff_pane::Changed { shown, worktree: dir.clone(), path: diff.path.clone(), diff, since, folded }
     }));
     Ok(())
 }
@@ -3332,6 +3337,14 @@ mod tests {
         let view = diff_shown(&workspace, cx);
         let headers: Vec<String> = (0..2).map(|at| view.read_with(cx, |view, _| view.header_text(at))).collect();
         assert_eq!(headers, ["long.txt +1 \u{2212}1", "new.rs +1"], "what it brought, not `nothing changed`");
+        // Marked viewed: as for any diff.
+        let viewed = cx.debug_bounds("diff-viewed-0").expect("a file to mark").center();
+        cx.simulate_click(viewed, gpui::Modifiers::default());
+        let marked = crate::test_support::until(|| {
+            settle(cx);
+            view.read_with(cx, |view, _| view.header_words(0)) == "no change since you looked"
+        });
+        assert!(marked, "{}", view.read_with(cx, |view, _| view.header_words(0)));
         // Git let its commits go: its counts said, in grey.
         let mut ranges = atelier_core::kept::load(&vault.0, &task("api-task")).unwrap();
         (ranges[0].fork, ranges[0].tip) = ("1".repeat(40), "2".repeat(40));
