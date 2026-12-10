@@ -46,6 +46,7 @@ pub fn pane(
         scroll: scroll.clone(),
         hits: hits.clone(),
         size: text::BODY,
+        line_height: layout::PREVIEW_LINE_HEIGHT,
         links: Vec::new(),
         hovered: owner.hovered.clone(),
         written: owner.written.clone(),
@@ -276,13 +277,14 @@ pub type Copied = Box<dyn Fn(&mut Window, &mut App)>;
 /// Asked by a preview to open what a ⌘-clicked link names.
 pub type Opened = Rc<dyn Fn(Opens, &mut App)>;
 
-/// A run as last drawn: where, its text, its size, and its links (`[text](address)`) by where
-/// they are in its text. What a ⌘-click is read against.
+/// A run as last drawn: where, its text, its size and line height, and its links
+/// (`[text](address)`) by where they are in its text. What a ⌘-click is read against.
 struct DrawnRun {
     order: usize,
     bounds: gpui::Bounds<gpui::Pixels>,
     text: SharedString,
     size: f32,
+    line_height: f32,
     links: Vec<(Range<usize>, LinkTo)>,
 }
 
@@ -309,7 +311,7 @@ fn link_at(hits: &[DrawnRun], position: gpui::Point<gpui::Pixels>, window: &mut 
         underline: None,
         strikethrough: None,
     };
-    let line_height = px(run.size * layout::PREVIEW_LINE_HEIGHT);
+    let line_height = px(run.size * run.line_height);
     let lines = window
         .text_system()
         .shape_text(run.text.clone(), px(run.size), &[style], Some(run.bounds.size.width), None)
@@ -364,10 +366,11 @@ struct Runs {
     found: Found,
     /// The preview's scroll, which the place find shows is brought into.
     scroll: gpui::ScrollHandle,
-    /// Where each run is drawn, for ⌘-click; the size of the block drawing now, and the links of
-    /// the run drawing next.
+    /// Where each run is drawn, for ⌘-click; the size and line height of the block drawing now, and
+    /// the links of the run drawing next.
     hits: Hits,
     size: f32,
+    line_height: f32,
     links: Vec<(Range<usize>, LinkTo)>,
     /// The link under the pointer, drawn without its underline.
     hovered: Hovered,
@@ -436,8 +439,9 @@ impl Runs {
     /// A run of `text`, selectable, its `styles` with find's places washed over them (the shown one
     /// as a selection is, and brought into view), as a terminal's find lights them.
     fn run(&mut self, text: String, styles: &[(Range<usize>, HighlightStyle)]) -> AnyElement {
-        // Where it is drawn, its text, size and links: what a ⌘-click is read against.
-        let (hits, shared, size) = (self.hits.clone(), SharedString::from(text.clone()), self.size);
+        // Where it is drawn, its text, size, line height and links: what a ⌘-click is read against.
+        let (hits, shared, size, line_height) =
+            (self.hits.clone(), SharedString::from(text.clone()), self.size, self.line_height);
         let mut links = std::mem::take(&mut self.links);
         let drawn_order = self.next as usize;
         // The URLs and paths written plain in it, drawn as links (not over a markdown link's).
@@ -469,7 +473,14 @@ impl Runs {
         let drawn = gpui::canvas(
             |_, _, _| (),
             move |bounds, (), _, _| {
-                let run = DrawnRun { order: drawn_order, bounds, text: shared.clone(), size, links: links.clone() };
+                let run = DrawnRun {
+                    order: drawn_order,
+                    bounds,
+                    text: shared.clone(),
+                    size,
+                    line_height,
+                    links: links.clone(),
+                };
                 hits.borrow_mut().push(run);
             },
         )
@@ -678,26 +689,40 @@ pub fn switch(previewing: bool, ids: (&'static str, &'static str)) -> Stateful<g
     crate::hints::hinted(switch, id, crate::keymap::Command::TogglePreview)
 }
 
-/// How a heading is drawn: its size, the second weight, the secondary tone, a hairline under it,
-/// and the space over and under it.
+/// How a heading is drawn: its size and line height (a multiple of it), whether it wraps at the
+/// paragraphs' measure, the second weight, the secondary tone, and the space over and under it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct HeadingLook {
     size: f32,
+    line_height: f32,
+    measured: bool,
     semibold: bool,
     secondary: bool,
-    rule: bool,
     space: (f32, f32),
 }
 
 /// A heading of `level`, as a document's in every preview, the task file's too (David, 9 December
-/// 2026), by tone and weight within the two sizes (decisions.md §16): its title semibold over a
-/// hairline, a section semibold, what is deeper semibold and quieter.
+/// 2026): its title semibold at the one third size and the paragraphs' measure (David, 10 December
+/// 2026, decisions.md §16); a section and what is deeper at the text's size, by weight and tone, a
+/// section semibold, what is deeper semibold and quieter.
 fn heading_look(level: u8) -> HeadingLook {
-    let document = |secondary, rule, space| HeadingLook { size: text::BODY, semibold: true, secondary, rule, space };
+    let section = |secondary, space| HeadingLook {
+        size: text::BODY,
+        line_height: layout::PREVIEW_LINE_HEIGHT,
+        measured: false,
+        semibold: true,
+        secondary,
+        space,
+    };
     match level {
-        1 => document(false, true, layout::PREVIEW_H1_SPACE),
-        2 => document(false, false, layout::PREVIEW_H2_SPACE),
-        _ => document(true, false, layout::PREVIEW_H3_SPACE),
+        1 => HeadingLook {
+            size: text::PREVIEW_TITLE,
+            line_height: text::PREVIEW_TITLE_LINE_HEIGHT,
+            measured: true,
+            ..section(false, layout::PREVIEW_H1_SPACE)
+        },
+        2 => section(false, layout::PREVIEW_H2_SPACE),
+        _ => section(true, layout::PREVIEW_H3_SPACE),
     }
 }
 
@@ -736,10 +761,14 @@ fn spacing(block: &Block, next: Option<&Block>) -> (f32, f32) {
 }
 
 fn drawn(block: &Block, runs: &mut Runs) -> AnyElement {
-    // The size its runs are drawn at, for what a ⌘-click lays out again.
-    runs.size = match block {
-        Block::Fields(_) | Block::Code(_) | Block::Table { .. } => text::META,
-        _ => text::BODY,
+    // The size and line height its runs are drawn at, for what a ⌘-click lays out again.
+    (runs.size, runs.line_height) = match block {
+        Block::Fields(_) | Block::Code(_) | Block::Table { .. } => (text::META, layout::PREVIEW_LINE_HEIGHT),
+        Block::Heading { level, .. } => {
+            let look = heading_look(*level);
+            (look.size, look.line_height)
+        }
+        _ => (text::BODY, layout::PREVIEW_LINE_HEIGHT),
     };
     match block {
         Block::Fields(fields) => div()
@@ -753,13 +782,10 @@ fn drawn(block: &Block, runs: &mut Runs) -> AnyElement {
         Block::Heading { level, text: spans } => {
             let look = heading_look(*level);
             div()
-                .when(look.rule, |heading| {
-                    heading
-                        .pb(px(layout::PREVIEW_HEADING_PAD))
-                        .border_b(px(layout::HAIRLINE))
-                        .border_color(colour::HAIRLINE)
-                })
+                .when(*level == 1, |title| title.debug_selector(|| "preview-title".into()))
+                .when(look.measured, |heading| heading.max_w(px(layout::PREVIEW_MEASURE)))
                 .text_size(px(look.size))
+                .line_height(relative(look.line_height))
                 .when(look.semibold, |heading| heading.font_weight(text::SEMIBOLD))
                 .text_color(if look.secondary { colour::TEXT_SECONDARY } else { colour::TEXT })
                 .child(runs.styled(spans))
@@ -966,11 +992,16 @@ mod tests {
         let look = heading_look;
         let (title, section, deeper) = (look(1), look(2), look(3));
         for heading in [title, section, deeper, look(6)] {
-            assert_eq!(heading.size, text::BODY, "the text's size: two sizes only, hierarchy by tone and weight");
             assert!(heading.semibold);
             assert!(heading.space.0 > heading.space.1, "more over than under: it sits with what it heads");
         }
-        assert!(title.rule && !section.rule && !deeper.rule, "the title over a hairline");
+        // David, 10 December 2026: the title larger, by size and space, no hairline; the rest
+        // within the two sizes, by tone and weight.
+        assert_eq!((title.size, title.line_height), (text::PREVIEW_TITLE, text::PREVIEW_TITLE_LINE_HEIGHT));
+        assert!(title.measured, "the title wraps at the paragraphs' measure");
+        for heading in [section, deeper, look(6)] {
+            assert_eq!((heading.size, heading.line_height), (text::BODY, layout::PREVIEW_LINE_HEIGHT));
+        }
         assert!(!title.secondary && !section.secondary && deeper.secondary, "what is deeper is quieter");
         assert!(title.space.0 > section.space.0 && section.space.0 > deeper.space.0, "less room as they go deeper");
     }

@@ -1089,15 +1089,11 @@ esac
     }
 
     fn settle(view: &Entity<SettingsView>, cx: &mut VisualTestContext, done: impl Fn(&SettingsView) -> bool) -> bool {
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
-            if view.read_with(cx, |view, _| done(view)) {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        false
+            view.read_with(cx, |view, _| done(view))
+        })
     }
 
     fn click(cx: &mut VisualTestContext, selector: &'static str) {
@@ -1109,19 +1105,15 @@ esac
 
     /// Waits for the settings file to say `confirm_hooks`.
     fn kept(file: &std::path::Path, confirm_hooks: bool, cx: &mut VisualTestContext) -> bool {
-        (0..300).any(|_| {
+        crate::test_support::until(|| {
             cx.run_until_parked();
             let read = atelier_core::settings::load(file).map(|settings| settings.boards.confirm_hooks);
-            read.is_ok_and(|read| read == confirm_hooks) || {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                false
-            }
+            read.is_ok_and(|read| read == confirm_hooks)
         })
     }
 
     #[gpui::test]
     fn a_switch_on_the_boards_page_changes_its_setting_at_once_and_keeps_it(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let home = TempDir::new();
         let file = home.0.join("support/settings.json");
         atelier_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
@@ -1139,7 +1131,6 @@ esac
 
     #[gpui::test]
     fn agents_opening_panes_is_switched_on_the_agents_page_and_kept(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let home = TempDir::new();
         let file = home.0.join("support/settings.json");
         atelier_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
@@ -1150,8 +1141,7 @@ esac
         assert!(cx.update(|_, cx| crate::prefs::agents(cx).open_panes), "on, as before");
         click(cx, "setting-agents-open-panes");
         assert!(!cx.update(|_, cx| crate::prefs::agents(cx).open_panes), "at once");
-        let kept = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let kept = crate::test_support::until(|| {
             cx.run_until_parked();
             atelier_core::settings::load(&file).is_ok_and(|settings| !settings.agents.open_panes)
         });
@@ -1162,7 +1152,6 @@ esac
     #[gpui::test]
     fn a_shortcut_clicked_takes_the_keys_pressed_or_says_why_not(cx: &mut TestAppContext) {
         use crate::keymap::{self, Command};
-        cx.executor().allow_parking();
         let home = TempDir::new();
         let file = home.0.join("support/settings.json");
         atelier_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
@@ -1176,15 +1165,12 @@ esac
         let setup = setup(&home);
         let (view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
         let kept = |cx: &mut VisualTestContext, wanted: &[(&str, &str)]| {
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 cx.run_until_parked();
                 let keys = atelier_core::settings::load(&file).map(|settings| settings.keys).unwrap_or_default();
                 let wanted: Vec<(String, String)> =
                     wanted.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-                keys == wanted || {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                    false
-                }
+                keys == wanted
             })
         };
         let refused =
@@ -1223,7 +1209,6 @@ esac
     #[gpui::test]
     fn with_no_agent_found_it_says_where_to_read_and_looks_again(cx: &mut TestAppContext) {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        cx.executor().allow_parking();
         cx.update(|cx| {
             gpui_base::init(cx);
             let bindings = crate::keymap::key_bindings(crate::command_action, cx);
@@ -1258,7 +1243,6 @@ esac
 
     #[gpui::test]
     fn each_switch_changes_its_own_setting_and_only_it(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let home = TempDir::new();
         cx.update(|cx| crate::prefs::know(Default::default(), None, cx));
         let setup = setup(&home);
@@ -1284,7 +1268,6 @@ esac
 
     #[gpui::test]
     fn each_profile_is_a_row_that_connects_and_disconnects_exactly(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let home = TempDir::new();
         home.write(".claude/settings.json", YOURS);
         home.write(".claude-personal/settings.json", YOURS);
@@ -1338,7 +1321,6 @@ esac
 
     #[gpui::test]
     fn without_atl_beside_atelier_nothing_connects_and_it_says_why(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let home = TempDir::new();
         home.write(".claude/settings.json", YOURS);
         let mut setup = setup(&home);
@@ -1352,7 +1334,6 @@ esac
 
     #[gpui::test]
     fn hooks_in_but_tools_not_reads_out_of_date_and_says_why(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let home = TempDir::new();
         home.write(".claude-personal/settings.json", YOURS);
         let mut setup = setup(&home);
@@ -1371,7 +1352,6 @@ esac
 
     #[gpui::test]
     fn a_config_that_cannot_be_read_says_why_and_stays(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let home = TempDir::new();
         home.write(".claude/settings.json", "{ broken");
         let setup = setup(&home);

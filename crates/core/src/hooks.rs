@@ -158,7 +158,7 @@ pub fn run_one(step: Step, runner: &Runner) -> Ran {
     if let Some(repo) = &step.place.repo {
         command.env("REPO", repo);
     }
-    let mut child = match command.spawn() {
+    let mut child = match crate::process::spawn(&mut command) {
         Ok(child) => child,
         Err(e) => {
             let why = format!("cannot start {} in {}: {e}", runner.shell.display(), dir.display());

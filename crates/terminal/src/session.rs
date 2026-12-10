@@ -65,8 +65,9 @@ pub struct Session {
     /// The next frame carries every row: set after an edit alacritty's damage does not see.
     redraw_all: AtomicBool,
     /// Our own handle on the PTY's controlling side, to ask which program is in the foreground.
-    /// A duplicate, so it stays valid however the event loop's copy ends.
-    controller: std::fs::File,
+    /// A duplicate, so it stays valid however the event loop's copy ends; let go of once the
+    /// program ends (`Listener`), so the terminal goes back to the system.
+    controller: Controller,
     /// The images its program placed, shared with the reader thread.
     images: Arc<Mutex<graphics::Store>>,
 }
@@ -363,7 +364,12 @@ struct Listener {
     wakeup: Wakeup,
     state: Arc<Mutex<State>>,
     clearing: Arc<Clearing>,
+    controller: Controller,
 }
+
+/// The session's handle on the PTY's controlling side, until its program ends. macOS has a few
+/// hundred terminals in all: a pane kept open on a program that ended never holds one.
+type Controller = Arc<Mutex<Option<std::fs::File>>>;
 
 /// ⌘K at one of our prompts, from the key sent to the history emptied. The shell's screen clear
 /// pushes the old screen into history as it is parsed, so the history is emptied after that: the
@@ -404,6 +410,7 @@ impl EventListener for Listener {
             Event::ChildExit(status) => {
                 state.exit_code = Some(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)));
                 drop(state);
+                lock(&self.controller).take();
                 self.wakeup.signal();
                 self.wakeup.close();
                 return;
@@ -519,7 +526,7 @@ impl Session {
         };
         let pty = tty::new(&tty_options, window, 0)?;
         let pid = pty.child().id();
-        let controller = pty.file().try_clone()?;
+        let controller = Arc::new(Mutex::new(Some(pty.file().try_clone()?)));
 
         let wakeup = Wakeup::new();
         let state = Arc::new(Mutex::new(State {
@@ -537,7 +544,12 @@ impl Session {
             last_output: Instant::now(),
         }));
         let clearing = Arc::new(Clearing::default());
-        let listener = Listener { wakeup: wakeup.clone(), state: state.clone(), clearing: clearing.clone() };
+        let listener = Listener {
+            wakeup: wakeup.clone(),
+            state: state.clone(),
+            clearing: clearing.clone(),
+            controller: controller.clone(),
+        };
         let mut term = screen::new_term(options.size.columns, options.size.lines, options.scrollback, listener.clone());
         // What it showed before, read before the program starts: nothing of it reaches the program.
         if !options.restore.is_empty() {
@@ -699,8 +711,9 @@ impl Session {
     /// The process leading the foreground job: the program running, or the shell at its prompt.
     fn foreground(&self) -> Option<u32> {
         use std::os::fd::AsRawFd;
-        // SAFETY: a plain query on a descriptor this session owns for its whole life.
-        let group = unsafe { libc::tcgetpgrp(self.controller.as_raw_fd()) };
+        let controller = lock(&self.controller);
+        // SAFETY: a plain query on a descriptor this session holds, its lock held.
+        let group = unsafe { libc::tcgetpgrp(controller.as_ref()?.as_raw_fd()) };
         u32::try_from(group).ok().filter(|group| *group > 0)
     }
 

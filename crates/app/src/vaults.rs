@@ -594,16 +594,14 @@ mod tests {
     #[gpui::test]
     fn the_links_moves_left_go_as_a_vault_opens(cx: &mut gpui::TestAppContext) {
         // What ran in them ended with the Atelier that moved their tasks.
-        cx.executor().allow_parking();
         let vault = crate::test_support::TempDir::vault(&[("boards/web/fix.md", "---\nstatus: todo\n---\n")]);
         let work = vault.0.join("work");
         std::fs::create_dir_all(work.join("web/fix")).unwrap();
         std::fs::create_dir_all(work.join("core")).unwrap();
         std::os::unix::fs::symlink("../web/fix", work.join("core/fix")).unwrap();
         cx.update(|cx| open(&vault.0, cx));
-        let swept = (0..200).any(|_| {
+        let swept = crate::test_support::until(|| {
             cx.run_until_parked();
-            std::thread::sleep(std::time::Duration::from_millis(5));
             work.join("core/fix").symlink_metadata().is_err()
         });
         assert!(swept && work.join("web/fix").is_dir());

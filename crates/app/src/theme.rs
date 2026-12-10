@@ -108,6 +108,11 @@ pub mod text {
     pub const SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
     /// Line height as a multiple of the size.
     pub const LINE_HEIGHT: f32 = 1.5;
+    /// The one exception to two sizes (David, 10 December 2026): a markdown preview's title (`#`),
+    /// two steps of the 7:6 between them up from body text, on the 4 px grid. Tighter leading, as
+    /// display type wants: a title that wraps stays one block.
+    pub const PREVIEW_TITLE: f32 = 20.0;
+    pub const PREVIEW_TITLE_LINE_HEIGHT: f32 = 1.3;
     /// A character's width as a multiple of the size: the family is monospaced, its advance 0.6
     /// em. What a measure in characters, or a text's width before it is laid out, is made of.
     pub const ADVANCE: f32 = 0.6;
@@ -302,8 +307,6 @@ pub mod layout {
     /// Under the fields' line, and between two fields.
     pub const PREVIEW_FIELDS_AFTER: f32 = S16;
     pub const PREVIEW_FIELDS_GAP: f32 = S16;
-    /// Between a title's text and its hairline.
-    pub const PREVIEW_HEADING_PAD: f32 = 6.0;
     /// A markdown file's headings, as a document's (David, 7 December 2026: the task file's quiet
     /// labels made a file's title look like a caption): the space over and under a title (`#`), a
     /// section (`##`) and what is deeper. More over than under, so each sits with what it heads.
@@ -884,6 +887,7 @@ mod tests {
         assert_eq!((text::BODY, text::META), (14.0, 12.0));
         assert_eq!((text::REGULAR, text::SEMIBOLD), (FontWeight::NORMAL, FontWeight::SEMIBOLD));
         assert_eq!(text::LINE_HEIGHT, 1.5);
+        assert_eq!((text::PREVIEW_TITLE, text::PREVIEW_TITLE_LINE_HEIGHT), (20.0, 1.3), "the one exception");
     }
 
     #[test]
