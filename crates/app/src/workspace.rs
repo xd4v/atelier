@@ -1308,6 +1308,17 @@ impl Workspace {
         self.go(Location::Space(task.clone()), window, cx);
     }
 
+    /// Opens the space of a task named in a pane or a file (⌘-click its id): found as the pointer
+    /// came, it may be gone by the click, which is then said, no space made for it.
+    fn open_named(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.read(cx).vault().find(task).is_ok() {
+            self.open_task(task, window, cx);
+        } else {
+            self.note = Some(Note::Done { said: "not opened".into(), failed: Some(format!("{task} is gone")) });
+            cx.notify();
+        }
+    }
+
     /// Opens a task's space with `pane` focused, now or once the space has started.
     pub fn open_task_at(&mut self, task: TaskId, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         self.open_task(&task, window, cx);
@@ -2060,7 +2071,7 @@ impl Workspace {
                 workspace._subscriptions.push(cx.subscribe_in(
                     &space,
                     window,
-                    |workspace, _, open: &OpenTask, window, cx| workspace.open_task(&open.0, window, cx),
+                    |workspace, _, open: &OpenTask, window, cx| workspace.open_named(&open.0, window, cx),
                 ));
                 workspace._subscriptions.push(cx.subscribe(&space, |workspace, _, failed: &NotPasted, cx| {
                     workspace.note =
@@ -4073,6 +4084,16 @@ mod tests {
         cx.simulate_keystrokes("cmd-[");
         settle(cx);
         assert_eq!(here(&workspace, cx), Location::Space(task("drag-cards")), "back where you were");
+        // Found under ⌘, then gone before the click: said, no space made for nothing.
+        space.update(cx, |_, cx| cx.emit(OpenTask(task("gone-meanwhile"))));
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("drag-cards")));
+        assert!(workspace.read_with(cx, |w, _| w.space(&task("gone-meanwhile")).is_none()));
+        let said = workspace.read_with(cx, |w, _| w.note.clone());
+        assert!(
+            matches!(&said, Some(Note::Done { failed: Some(why), .. }) if why.contains("gone-meanwhile")),
+            "{said:?}"
+        );
     }
 
     #[gpui::test]
