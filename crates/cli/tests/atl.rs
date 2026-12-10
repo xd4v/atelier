@@ -287,6 +287,36 @@ fn a_move_says_what_its_column_s_hooks_do() {
 }
 
 #[test]
+fn a_move_says_what_of_its_hooks_could_not_be_read() {
+    let vault = Vault::new();
+    fs::create_dir_all(vault.0.join("boards/core")).unwrap();
+    fs::write(vault.0.join("boards/core/board.yml"), HOOKED).unwrap();
+    fs::write(vault.0.join("boards/core/fix-auth.md"), "---\nstatus: doing\nassignee: xd4v\n---\n\n# Fix auth\n")
+        .unwrap();
+    fs::create_dir_all(vault.0.join(".atelier")).unwrap();
+    fs::write(vault.0.join(".atelier/hooks-trusted.json"), "not json").unwrap();
+    let home = vault.0.join("home");
+    let support = home.join("Library/Application Support/Atelier");
+    fs::create_dir_all(&support).unwrap();
+    fs::write(support.join("hooks.yml"), "hooks: [nope\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+        .args(["task", "move", "fix-auth", "done"])
+        .env("ATELIER_VAULT", &vault.0)
+        .env("HOME", &home)
+        .env_remove("TASK_ID")
+        .output()
+        .unwrap();
+    let out = String::from_utf8(out.stdout).unwrap();
+    // As the app takes them: the board's hooks, each asked about; what could not be read, said.
+    assert!(
+        out.contains("done's hooks run once the person confirms them in Atelier, in order: push, cargo test\n"),
+        "{out}"
+    );
+    assert!(out.contains("the app's default hooks are not read: "), "{out}");
+    assert!(out.contains("the hooks you trusted are not read: "), "{out}");
+}
+
+#[test]
 fn failures_say_why_with_the_right_exit_code() {
     let vault = Vault::new();
     let (code, _, err) = vault.atl(&["task", "list"]);

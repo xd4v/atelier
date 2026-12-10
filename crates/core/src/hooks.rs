@@ -239,6 +239,14 @@ pub fn load_defaults(path: &std::path::Path) -> Result<Option<BoardConfig>, Stri
     BoardConfig::from_raw(&text).map(Some).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The hooks `status` runs on this Mac (`hooks_for`), the app's defaults read from `defaults`;
+/// and, when they cannot be read, why, the board's own hooks still said. Disk: off the UI thread.
+pub fn column_hooks(defaults: &Path, board: &BoardConfig, status: &str) -> (Vec<Hook>, Option<String>) {
+    let defaults = load_defaults(defaults);
+    let trouble = defaults.as_ref().err().map(|why| format!("the app's default hooks are not read: {why}"));
+    (hooks_for(board, defaults.ok().flatten().as_ref(), status), trouble)
+}
+
 /// A column's hooks to run for a task: what was entered, and what to know off the UI thread.
 pub struct Run {
     pub board: String,
@@ -283,9 +291,7 @@ pub fn not_started(hook: &Hook, why: &str) -> Ran {
 /// `run`'s hooks, prepared where the task works, with its environment, in this Mac's login shell
 /// (decisions.md §11): disk and git, off the UI thread.
 pub fn prepare(root: &Path, machine: &Machine, run: &Run) -> Prepared {
-    let defaults = load_defaults(&machine.hook_defaults);
-    let trouble = defaults.as_ref().err().map(|why| format!("the app's default hooks are not read: {why}"));
-    let hooks = hooks_for(&run.config, defaults.ok().flatten().as_ref(), &run.status);
+    let (hooks, trouble) = column_hooks(&machine.hook_defaults, &run.config, &run.status);
     if hooks.is_empty() {
         return Prepared { hooks, places: Vec::new(), runner: None, trouble };
     }
@@ -336,7 +342,18 @@ mod tests {
         assert_eq!(cmds(hooks_for(&defaults, None, "review")), ["cargo test"]);
         std::fs::write(dir.join("bad.yml"), "hooks: [nope\n").unwrap();
         assert!(load_defaults(&dir.join("bad.yml")).is_err_and(|why| why.contains("bad.yml")));
+        // A column's hooks on this Mac: the defaults where the board says none, and what could
+        // not be read said, the board's own still run.
+        let own = board("hooks:\n  on_status:\n    done: [\"git push\"]\n");
+        assert_eq!(column_hooks(&dir.join("hooks.yml"), &own, "review"), (vec![hook("cargo test")], None));
+        let (hooks, trouble) = column_hooks(&dir.join("bad.yml"), &own, "done");
+        assert_eq!(hooks, [hook("git push")]);
+        assert!(trouble.is_some_and(|why| why.starts_with("the app's default hooks are not read: ")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn hook(cmd: &str) -> Hook {
+        Hook { name: None, cmd: cmd.into() }
     }
 
     #[test]
