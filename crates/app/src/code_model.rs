@@ -41,8 +41,10 @@ pub struct CodeModel {
     burst: Option<(Instant, Instant)>,
     reading: bool,
     trouble: Option<SharedString>,
-    /// Why what a task brought was not kept, or not read.
+    /// Why what a task brought was not kept as its code was last read: gone once one is.
     unkept: Option<SharedString>,
+    /// Why what tasks brought was not read at launch, or not found in git: said until next launch.
+    unread: Option<SharedString>,
     _timer: Option<Task<()>>,
     _follow: Option<Task<()>>,
     _watchers: Vec<Watcher>,
@@ -74,6 +76,7 @@ impl CodeModel {
             reading: false,
             trouble: None,
             unkept: None,
+            unread: None,
             _timer: None,
             _follow: None,
             _watchers: Vec::new(),
@@ -109,7 +112,7 @@ impl CodeModel {
             let _ = this.update(cx, |model, cx| {
                 // Read before any code is, so a range kept is never counted again.
                 model.kept = kept.into_iter().collect();
-                model.unkept = unread.into_iter().next().map(SharedString::from);
+                model.unread = unread.into_iter().next().map(SharedString::from);
                 model.follow(unmade, work, gits, cx);
                 model.backfill(cx);
             });
@@ -139,7 +142,7 @@ impl CodeModel {
                     model.kept.entry(task).or_insert(ranges);
                 }
                 if let Some(said) = said.into_iter().next() {
-                    model.unkept = Some(format!("what done tasks brought is not all found: {said}").into());
+                    model.unread = Some(format!("what done tasks brought is not all found: {said}").into());
                 }
                 cx.notify();
             });
@@ -307,7 +310,7 @@ impl CodeModel {
 
     /// Why tasks' code is not followed, or what they brought not kept, for the status bar.
     pub fn trouble(&self) -> Option<SharedString> {
-        self.trouble.clone().or_else(|| self.unkept.clone())
+        self.trouble.clone().or_else(|| self.unkept.clone()).or_else(|| self.unread.clone())
     }
 
     /// How many times `task`'s code was read after its files moved: what follows its whole text
@@ -428,6 +431,24 @@ mod tests {
         // Deleted: nothing of it stays for a task made again with its id.
         model.update(cx, |model, cx| model.forget(&task, cx));
         assert_eq!(card(cx), None);
+    }
+
+    #[gpui::test]
+    fn a_kept_diff_not_read_at_launch_stays_said_while_others_are_kept(cx: &mut TestAppContext) {
+        let (dir, clone, work, tree) = worktree();
+        let vault = dir.0.join("vault");
+        let broken = atelier_core::kept::path(&vault, &TaskId::parse("other").unwrap());
+        std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+        std::fs::write(&broken, "{").unwrap();
+        let model = cx.new(|cx| CodeModel::new(work, dir.0.join("repos.json"), vault, vec![], cx));
+        let said = |cx: &mut TestAppContext| model.read_with(cx, |model, _| model.trouble()).map(|s| s.to_string());
+        settle(cx);
+        assert!(said(cx).is_some_and(|said| said.contains("other")), "{:?}", said(cx));
+        write(tree.join("a.rs"), "two\n");
+        commit(&tree, &clone, "task/drag-cards", &["commit", "-q", "-am", "two"]);
+        settle(cx);
+        assert!(model.read_with(cx, |model, _| !model.kept(&TaskId::parse("drag-cards").unwrap()).is_empty()));
+        assert!(said(cx).is_some_and(|said| said.contains("other")), "still unread: {:?}", said(cx));
     }
 
     #[gpui::test]
