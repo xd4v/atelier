@@ -4163,7 +4163,7 @@ mod tests {
         let pane = found(cx, format!("pane-{}", file.0)).unwrap();
         cx.simulate_click(pane.center(), Modifiers::default());
         settle(cx);
-        std::fs::remove_file(&path).unwrap();
+        crate::test_support::remove(&path);
         assert!((0..300).any(|_| {
             settle_quick(cx);
             std::thread::sleep(Duration::from_millis(10));
@@ -4180,7 +4180,7 @@ mod tests {
         let vault = TempDir::new();
         let (space, _reader, path, cx) = a_file_open(cx, &vault, "plan.md", "# Plan\n");
         let file = space.read_with(cx, |space, _| space.file_pane(true)).unwrap();
-        std::fs::remove_file(&path).unwrap();
+        crate::test_support::remove(&path);
         // Its reader says it is gone: no text to type in.
         assert!((0..300).any(|_| {
             settle_quick(cx);
@@ -4291,7 +4291,7 @@ mod tests {
         settle(cx);
         assert!(!unsaved(&space, cx));
         // Saved, it follows the disk again.
-        std::fs::write(&path, "fn dragged() {}\n").unwrap();
+        crate::test_support::write(&path, "fn dragged() {}\n");
         assert!(until_read(&space, cx, "fn dragged() {}\n"));
         assert!(reader.read_with(cx, |reader, _| reader.clash().is_none()));
     }
@@ -4335,14 +4335,14 @@ mod tests {
         assert_eq!((text.as_str(), unsaved, clash), ("// fn drag() {}\n", true, false), "yours, not saved yet");
         // Kept again, then the file changed meanwhile (an agent): back, and the change said.
         quit(&again, &drafts, cx);
-        std::fs::write(&path, "fn dragged() {}\n").unwrap();
+        crate::test_support::write(&path, "fn dragged() {}\n");
         let third = reopened(&path, cx);
         let (text, clash) =
             third.read_with(cx, |reader, cx| (reader.editor().read(cx).value().to_string(), reader.clash().is_some()));
         assert_eq!((text.as_str(), clash), ("// fn drag() {}\n", true), "your text, and the change on disk said");
         // Kept again, and the same change saved elsewhere meanwhile: nothing left unsaved.
         quit(&third, &drafts, cx);
-        std::fs::write(&path, "// fn drag() {}\n").unwrap();
+        crate::test_support::write(&path, "// fn drag() {}\n");
         let fourth = reopened(&path, cx);
         let (unsaved, clash) = fourth.read_with(cx, |reader, _| (reader.unsaved(), reader.clash().is_some()));
         assert_eq!((unsaved, clash), (false, false), "the file says it already");
@@ -4354,7 +4354,7 @@ mod tests {
         let (space, reader, path, cx) = a_file_open(cx, &vault, "a.txt", "a\n");
         cx.simulate_input("mine ");
         settle(cx);
-        std::fs::write(&path, "theirs\n").unwrap();
+        crate::test_support::write(&path, "theirs\n");
         let said = (0..300).any(|_| {
             settle_quick(cx);
             reader.read_with(cx, |reader, _| reader.clash().is_some())
@@ -4381,7 +4381,7 @@ mod tests {
         settle(cx);
         // Written behind the reader's back, unseen yet: as if its watcher had not told it.
         reader.update(cx, |reader, _| reader.stop_following());
-        std::fs::write(&path, "theirs\n").unwrap();
+        crate::test_support::write(&path, "theirs\n");
         cx.simulate_keystrokes("cmd-s");
         let refused = (0..300).any(|_| {
             settle_quick(cx);
@@ -4593,7 +4593,7 @@ mod tests {
         );
         assert!(cx.debug_bounds("reader-said").is_none());
         // An agent takes the screenshot again: the tab follows.
-        std::fs::write(&path, png(TALL)).unwrap();
+        crate::test_support::write(&path, png(TALL));
         let followed = (0..300).any(|_| {
             settle_quick(cx);
             reader
@@ -4637,7 +4637,7 @@ mod tests {
             })
         };
         let before = place(cx);
-        std::fs::write(&path, numbered(301)).unwrap();
+        crate::test_support::write(&path, numbered(301));
         assert!(until_read(&space, cx, &numbered(301)));
         assert_eq!(place(cx), before, "the same line, the same scroll");
         assert!(before.1 < px(0.), "scrolled to line 120 in the first place");
@@ -4664,7 +4664,7 @@ mod tests {
             let (space, cx) = saved_space(cx, &vault.0, &vault.0);
             space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path.clone(), None, None, window, cx));
             assert!(until_read(&space, cx, "before\n"));
-            std::fs::write(&path, "after, by an agent\n").unwrap();
+            crate::test_support::write(&path, "after, by an agent\n");
             assert!(until_read(&space, cx, "after, by an agent\n"), "it follows the file");
             space.update(cx, |space, cx| space.save_now(cx));
         }
@@ -5005,7 +5005,7 @@ mod tests {
         settle_quick(cx);
         assert!(in_view(cx), "shown after ten seconds");
         assert_eq!(space.read_with(cx, |space, _| space.layout.focused()), PaneId(0), "without taking focus");
-        std::fs::write(&gate, "").unwrap();
+        crate::test_support::write(&gate, "");
         assert!(said(&answer, cx).starts_with("failed \u{b7} exit 3"));
         let terminal = space.read_with(cx, |space, _| space.panes[&pane].clone());
         assert!(terminal.read_with(cx, |terminal, _| terminal.header_failed()), "its header says so, in coral");
@@ -5020,12 +5020,12 @@ mod tests {
         assert!(!space.read_with(cx, |space, _| space.panes.contains_key(&quick)), "let go");
 
         // An ok run that was shown folds away when the turn ends.
-        std::fs::remove_file(&gate).unwrap();
+        crate::test_support::remove(&gate);
         let ok = run_from_agent(&space, &format!("while [ ! -e '{}' ]; do sleep 0.05; done", gate.display()), cx);
         cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
         settle_quick(cx);
         assert!(space.read_with(cx, |space, _| space.layout.tabs().contains(&ok)));
-        std::fs::write(&gate, "").unwrap();
+        crate::test_support::write(&gate, "");
         assert!(said(&wait(&space, ok, cx), cx).starts_with("ok"));
         turn_ends(&agents, cx);
         assert!(!space.read_with(cx, |space, _| space.layout.tabs().contains(&ok)), "folded away");

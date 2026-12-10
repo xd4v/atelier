@@ -594,7 +594,6 @@ mod tests {
     #[gpui::test]
     fn the_links_moves_left_go_as_a_vault_opens(cx: &mut gpui::TestAppContext) {
         // What ran in them ended with the Atelier that moved their tasks.
-        cx.executor().allow_parking();
         let vault = crate::test_support::TempDir::vault(&[("boards/web/fix.md", "---\nstatus: todo\n---\n")]);
         let work = vault.0.join("work");
         std::fs::create_dir_all(work.join("web/fix")).unwrap();

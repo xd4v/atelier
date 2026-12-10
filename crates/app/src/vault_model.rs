@@ -12,12 +12,12 @@ use atelier_core::moving::Crossings;
 use atelier_core::task::{Task as TaskFile, TaskId};
 use atelier_core::task_names::TaskNames;
 use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for, task_file_at, task_path};
-use atelier_core::watch::{Event, Watcher};
 use atelier_core::you::{Assigned, UNKNOWN};
 use atelier_terminal::wakeup::Wakeup;
 use gpui::{AppContext, Context, Entity, EventEmitter, SharedString, Task};
 
 use crate::agents_model::AgentsModel;
+use crate::watch::{Event, Watcher};
 
 /// A board changed (its name), or the whole vault was read again (`None`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -695,23 +695,15 @@ pub mod tests {
     use crate::test_support::TempDir;
     use atelier_core::vault::NO_STATUS;
     use gpui::{AppContext, Entity, TestAppContext};
-    use std::time::Duration;
 
-    /// Lets the watcher and the background executor run until `done` holds, for up to five
-    /// seconds.
-    pub fn settle_until(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) -> bool {
-        for _ in 0..500 {
-            cx.run_until_parked();
-            if done(cx) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        false
+    /// Runs what the files told set off, and a removal's wait for the file to come back.
+    fn settle(cx: &mut TestAppContext) {
+        cx.run_until_parked();
+        cx.executor().advance_clock(crate::theme::motion::REMOVED_SETTLE);
+        cx.run_until_parked();
     }
 
     fn model(cx: &mut TestAppContext, vault: &TempDir) -> Entity<VaultModel> {
-        cx.executor().allow_parking();
         let loaded = Vault::load(&vault.0).unwrap();
         let root = vault.0.clone();
         cx.new(|cx| VaultModel::new(root, loaded, cx))
@@ -855,38 +847,29 @@ pub mod tests {
         cx.update(|cx| {
             cx.subscribe(&model, move |_, said: &TaskRemoved, _| heard.borrow_mut().push(said.0.to_string())).detach()
         });
-        let wait = |cx: &mut TestAppContext| {
-            for _ in 0..30 {
-                cx.run_until_parked();
-                cx.executor().advance_clock(crate::theme::motion::REMOVED_SETTLE);
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        };
         // Broken by a hand edit: still a task, in no status, never gone.
-        std::fs::write(vault.0.join("boards/b/two.md"), "---\nstatus: [\n").unwrap();
-        let in_no_status = |cx: &mut TestAppContext| {
-            model.read_with(cx, |model, _| {
-                let vault = model.vault();
-                vault.find(&TaskId::parse("two").unwrap()).is_ok_and(|(board, task)| board.column_of(task) == NO_STATUS)
-            })
-        };
-        assert!(settle_until(cx, in_no_status));
+        vault.write("boards/b/two.md", "---\nstatus: [\n");
+        settle(cx);
+        let in_no_status = model.read_with(cx, |model, _| {
+            let vault = model.vault();
+            vault.find(&TaskId::parse("two").unwrap()).is_ok_and(|(board, task)| board.column_of(task) == NO_STATUS)
+        });
+        assert!(in_no_status);
         // Moved to another board: removed here, written there.
-        std::fs::create_dir_all(vault.0.join("boards/c")).unwrap();
-        std::fs::rename(vault.0.join("boards/b/three.md"), vault.0.join("boards/c/three.md")).unwrap();
-        wait(cx);
+        vault.rename("boards/b/three.md", "boards/c/three.md");
+        settle(cx);
         assert!(gone.borrow().is_empty(), "{:?}", gone.borrow());
-        std::fs::remove_file(vault.0.join("boards/b/one.md")).unwrap();
-        assert!(settle_until(cx, |cx| {
-            cx.executor().advance_clock(crate::theme::motion::REMOVED_SETTLE);
-            !gone.borrow().is_empty()
-        }));
+        vault.remove("boards/b/one.md");
+        cx.run_until_parked();
+        assert!(gone.borrow().is_empty(), "not before it has had its while to come back");
+        settle(cx);
         assert_eq!(*gone.borrow(), ["one"]);
         // Atelier's own delete: off the board and said at once, before the watcher.
         model.update(cx, |model, cx| model.removed("boards/c/three.md".into(), cx));
         assert_eq!(*gone.borrow(), ["one", "three"]);
         assert!(model.read_with(cx, |model, _| model.vault().find(&TaskId::parse("three").unwrap()).is_err()));
-        wait(cx);
+        vault.remove("boards/c/three.md");
+        settle(cx);
         assert_eq!(gone.borrow().len(), 2, "said once");
     }
 
@@ -903,8 +886,8 @@ pub mod tests {
             .detach()
         });
         // In Finder, by `mv`, by an agent: one rename.
-        std::fs::rename(vault.0.join("boards/b/one.md"), vault.0.join("boards/c/one.md")).unwrap();
-        assert!(settle_until(cx, |_| !heard.borrow().is_empty()));
+        vault.rename("boards/b/one.md", "boards/c/one.md");
+        settle(cx);
         assert_eq!(*heard.borrow(), [("one".to_string(), "b".to_string(), "c".to_string())]);
         // Atelier's own (a drop): the files it changed, at once, heard the same.
         let changes = vec![
@@ -915,11 +898,12 @@ pub mod tests {
         assert_eq!(heard.borrow().last(), Some(&("two".to_string(), "b".to_string(), "c".to_string())));
         // Written again where it is, or gone: no crossing.
         heard.borrow_mut().clear();
-        std::fs::write(vault.0.join("boards/c/one.md"), TASK.replace("todo", "review")).unwrap();
-        assert!(settle_until(cx, |cx| status(&model, cx, "one").as_deref() == Some("review")));
-        std::fs::remove_file(vault.0.join("boards/c/one.md")).unwrap();
-        assert!(settle_until(cx, |cx| model
-            .read_with(cx, |model, _| model.vault().board_of(&TaskId::parse("one").unwrap()).is_none())));
+        vault.write("boards/c/one.md", &TASK.replace("todo", "review"));
+        settle(cx);
+        assert_eq!(status(&model, cx, "one").as_deref(), Some("review"));
+        vault.remove("boards/c/one.md");
+        settle(cx);
+        assert!(model.read_with(cx, |model, _| model.vault().board_of(&TaskId::parse("one").unwrap()).is_none()));
         assert!(heard.borrow().is_empty(), "{:?}", heard.borrow());
     }
 
@@ -932,7 +916,8 @@ pub mod tests {
         assert_eq!(status(&model, cx, "one").as_deref(), Some("review"), "before anything is written");
         let file = vault.0.join("boards/b/one.md");
         let written = || std::fs::read_to_string(&file).unwrap();
-        assert!(settle_until(cx, |_| written() != TASK), "written");
+        settle(cx);
+        assert_ne!(written(), TASK, "written");
         let (before, after): (Vec<&str>, String) = (TASK.lines().collect(), written());
         let changed: Vec<(&str, &str)> = before.iter().copied().zip(after.lines()).filter(|(a, b)| a != b).collect();
         assert_eq!(changed, [("status: todo # where it is", "status: review # where it is")]);
@@ -958,20 +943,24 @@ pub mod tests {
         let file = |id: &str| std::fs::read_to_string(vault.0.join(format!("boards/b/{id}.md"))).unwrap();
         let unassigned = |cx: &mut TestAppContext| model.read_with(cx, |model, _| model.unassigned());
         model.update(cx, |model, cx| model.move_task(&TaskId::parse("one").unwrap(), "ongoing", cx));
-        assert!(settle_until(cx, |cx| unassigned(cx).is_some()), "said");
+        settle(cx);
+        assert!(unassigned(cx).is_some(), "said");
         assert_eq!(file("one"), task.replace("todo", "ongoing"), "moved all the same");
         assert_eq!(unassigned(cx).as_deref(), Some(UNKNOWN));
         model.update(cx, |model, cx| model.move_task(&TaskId::parse("two").unwrap(), "ongoing", cx));
-        assert!(settle_until(cx, |_| file("two").contains("ongoing")));
+        settle(cx);
+        assert!(file("two").contains("ongoing"));
         cx.run_until_parked();
         assert_eq!(unassigned(cx), None, "said once");
         let settings = vault.0.join("support/settings.json");
         vault.write("support/settings.json", r#"{"schema":2,"username":"xd4v"}"#);
         model.update(cx, |model, _| model.set_you(finder(Some(settings))));
         model.update(cx, |model, cx| model.move_task(&TaskId::parse("one").unwrap(), "todo", cx));
-        assert!(settle_until(cx, |_| file("one").contains("todo")));
+        settle(cx);
+        assert!(file("one").contains("todo"));
         model.update(cx, |model, cx| model.move_task(&TaskId::parse("one").unwrap(), "ongoing", cx));
-        assert!(settle_until(cx, |_| file("one").contains("ongoing")));
+        settle(cx);
+        assert!(file("one").contains("ongoing"));
         assert_eq!(file("one"), "---\nstatus: ongoing\nassignee: xd4v\n---\n\n# One\n");
         let assignee = model.read_with(cx, |model, _| {
             model.vault().find(&TaskId::parse("one").unwrap()).ok().and_then(|(_, task)| task.assignee.clone())
@@ -1071,7 +1060,8 @@ pub mod tests {
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
         let id = TaskId::parse("one").unwrap();
         model.update(cx, |model, cx| model.move_task(&id, "done", cx));
-        let back = settle_until(cx, |cx| status(&model, cx, "one").as_deref() == Some("todo"));
+        settle(cx);
+        let back = status(&model, cx, "one").as_deref() == Some("todo");
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(back, "the task goes back to what its file says");
         let trouble = model.read_with(cx, |model, _| model.trouble()).expect("said");
@@ -1088,8 +1078,8 @@ pub mod tests {
         assert_eq!(titles(&model, cx), ["One, renamed"], "before anything is written");
         let file = vault.0.join("boards/b/one.md");
         let written = || std::fs::read_to_string(&file).unwrap();
-        assert!(settle_until(cx, |_| written() != TASK), "written");
-        assert_eq!(written(), TASK.replace("# One\n", "# One, renamed\n"));
+        settle(cx);
+        assert_eq!(written(), TASK.replace("# One\n", "# One, renamed\n"), "written");
         cx.run_until_parked();
         assert_eq!(titles(&model, cx), ["One, renamed"], "once written");
         assert_eq!(model.read_with(cx, |model, _| model.trouble()), None);
@@ -1104,7 +1094,8 @@ pub mod tests {
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
         let id = TaskId::parse("one").unwrap();
         model.update(cx, |model, cx| model.retitle(&id, "One, renamed", cx));
-        let back = settle_until(cx, |cx| titles(&model, cx) == ["One"]);
+        settle(cx);
+        let back = titles(&model, cx) == ["One"];
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(back, "the task goes back to what its file says");
         let trouble = model.read_with(cx, |model, _| model.trouble()).expect("said");
@@ -1116,9 +1107,6 @@ pub mod tests {
     fn a_file_changed_elsewhere_reaches_the_board(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/one.md", "---\nstatus: todo\n---\n# One\n")]);
         let model = model(cx, &vault);
-        // Making the vault a moment ago may still be reported; listen from a quiet start.
-        std::thread::sleep(Duration::from_millis(200));
-        cx.run_until_parked();
         let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let log = heard.clone();
         cx.update(|cx| {
@@ -1126,19 +1114,23 @@ pub mod tests {
         });
 
         vault.write("boards/b/two.md", "---\nstatus: todo\n---\n# Two\n");
-        assert!(settle_until(cx, |cx| titles(&model, cx).len() == 2), "{:?}", titles(&model, cx));
+        settle(cx);
+        assert_eq!(titles(&model, cx).len(), 2, "{:?}", titles(&model, cx));
         assert!(heard.borrow().contains(&VaultChanged(Some("b".into()))));
 
         vault.write("boards/b/one.md", "---\nstatus: todo\n---\n# One, renamed\n");
-        assert!(settle_until(cx, |cx| titles(&model, cx).contains(&"One, renamed".to_string())));
+        settle(cx);
+        assert!(titles(&model, cx).contains(&"One, renamed".to_string()));
 
-        std::fs::remove_file(vault.0.join("boards/b/two.md")).unwrap();
-        assert!(settle_until(cx, |cx| titles(&model, cx) == ["One, renamed"]), "{:?}", titles(&model, cx));
+        vault.remove("boards/b/two.md");
+        settle(cx);
+        assert_eq!(titles(&model, cx), ["One, renamed"]);
 
         vault.write("boards/new/three.md", "---\nstatus: todo\n---\n# Three\n");
         let has_new = |cx: &mut TestAppContext| {
             model.read_with(cx, |m, _| m.vault().board("new").is_some_and(|b| b.tasks().count() == 1))
         };
-        assert!(settle_until(cx, has_new), "a new board folder");
+        settle(cx);
+        assert!(has_new(cx), "a new board folder");
     }
 }

@@ -3302,7 +3302,7 @@ mod tests {
         assert!(cx.debug_bounds("diff-hunk-0-0").is_none(), "viewed: closed");
         // The agent's next round, not committed: only that is to look at.
         let long = std::fs::read_to_string(worktree.join("long.txt")).unwrap();
-        std::fs::write(worktree.join("long.txt"), long.replace("line 30\n", "line thirty\n")).unwrap();
+        crate::test_support::write(worktree.join("long.txt"), long.replace("line 30\n", "line thirty\n"));
         view.update(cx, |view, cx| view.read(cx));
         assert!(until(cx, "+1 \u{2212}1 since you looked"), "{}", words(&view, cx));
         assert!(cx.debug_bounds("diff-hunk-0-0").is_some() && cx.debug_bounds("diff-hunk-0-1").is_none(), "one hunk");
@@ -3647,7 +3647,7 @@ mod tests {
         let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
         atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (_workspace, cx) = workspace(cx, &vault, None);
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         assert!(until(cx, &|_| read(&vault, "socket").ends_with('\n')), "the hook ran");
         assert_eq!(read(&vault, "socket").trim_end(), dir.socket().to_str().unwrap());
     }
@@ -3666,7 +3666,7 @@ mod tests {
         let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
         atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (_workspace, cx) = workspace(cx, &vault, None);
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         assert!(until(cx, &|_| read(&vault, "path").ends_with('\n')), "the hook ran");
         let bin = crate::shell::atl().parent().unwrap().to_string_lossy().into_owned();
         let path = read(&vault, "path");
@@ -3691,11 +3691,11 @@ mod tests {
         atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (workspace, cx) = workspace(cx, &vault, None);
         // Moved by someone else (atl, an agent, a pull, an editor): its hooks run all the same.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n");
         assert!(until(cx, &|_| read(&vault, "ran-doing").ends_with('\n')), "doing's ran unasked");
         assert_eq!(asked(&workspace, cx), None);
         // done's is not trusted: asked first, and trusted once you say so.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()), "asked");
         assert!(!vault.0.join("ran-done").exists(), "not before you say");
         click_on(cx, "hook-confirm-trust");
@@ -3704,7 +3704,7 @@ mod tests {
         let trust = atelier_core::hook_trust::load(&vault.0).unwrap();
         assert!(trust.trusts("b", "done", "echo $TASK_ID > $ATELIER_VAULT/ran-done"), "not asked again");
         // review's first fails: the rest do not run, and it is said.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         assert_eq!(asked(&workspace, cx).as_deref(), Some("1 of 2 \u{b7} echo broke; exit 4"));
         click_on(cx, "hook-confirm-run");
@@ -3725,7 +3725,7 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, None);
         let boards = atelier_core::settings::Boards { confirm_hooks: false, ..Default::default() };
         cx.update(|_, cx| crate::prefs::know(boards, None, cx));
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| vault.0.join("ran-done").exists() || asked(&workspace, cx).is_some()));
         assert_eq!(asked(&workspace, cx), None, "never asked");
         assert!(vault.0.join("ran-done").exists(), "it just ran");
@@ -3747,7 +3747,7 @@ mod tests {
             cx.update(|window, cx| confirm.read(cx).focus_handle(cx).is_focused(window))
         };
         // An agent moves it: asked, your keys stay where they were.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         assert!(!confirm_has_keys(cx), "an agent's move");
         click_on(cx, "hook-confirm");
@@ -3755,7 +3755,7 @@ mod tests {
         click_on(cx, "hook-confirm-cancel");
         settle(cx);
         // You move it: you are expecting the question, so it takes them.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, cx| {
             w.model.read(cx).vault().find(&task("fix-auth")).is_ok_and(|(_, t)| t.status.as_deref() == Some("todo"))
                 && !w.is_moving(&task("fix-auth"))
@@ -3782,7 +3782,7 @@ mod tests {
         assert!(until(cx, &|cx| asked(&workspace, cx).as_deref() == Some(doing)));
         assert!(read(&vault, "boards/b/fix-auth.md").contains("status: doing"), "moved before its hooks");
         // Meanwhile its agent moves it to review: a move like yours, its hooks after yours.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         for _ in 0..10 {
             settle(cx);
         }
@@ -3817,9 +3817,9 @@ mod tests {
         you_move(&workspace, cx, "doing");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")))));
         // Its agent moves it on while doing's hook runs; then that hook fails.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.moves_next.contains_key(&task("fix-auth")))));
-        std::fs::write(vault.0.join("go"), "").unwrap();
+        crate::test_support::write(vault.0.join("go"), "");
         assert!(until(cx, &|_| vault.0.join("ran-review").exists()), "review's ran, in its turn");
         assert!(
             workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_none()),
@@ -3848,18 +3848,18 @@ mod tests {
         // Yours to doing, its hook running; its agent moves it there too: one move, one run.
         you_move(&workspace, cx, "doing");
         assert!(until(cx, &|cx| !idle(cx)));
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n");
         assert!(until(cx, &idle));
         assert_eq!(read(&vault, "ran-doing"), "x\n", "run once");
         // Back to todo, yours again; moved to review while doing's hook runs.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| idle(cx)
             && workspace.read_with(cx, |w, cx| {
                 w.model.read(cx).vault().find(&task("fix-auth")).is_ok_and(|(_, t)| t.status.as_deref() == Some("todo"))
             })));
         you_move(&workspace, cx, "doing");
         assert!(until(cx, &|cx| !idle(cx)));
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         let review = "1 of 1 \u{b7} touch $ATELIER_VAULT/ran-review";
         assert!(until(cx, &|cx| asked(&workspace, cx).as_deref() == Some(review)));
         // Doing's hook ends meanwhile: the agent's move asks, its hook never skipped.
@@ -3906,7 +3906,7 @@ mod tests {
         let card = workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).unwrap().card("done"));
         assert_eq!(card, Some(atelier_core::checks::Card::Said("1 of 2 checks ran".into())));
         let back_in_doing = |cx: &mut VisualTestContext| {
-            std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
+            crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n");
             assert!(until(cx, &|cx| column(cx) == "doing"));
         };
         // Again, the first trusted on the way: the second asked, then run.
@@ -3963,8 +3963,10 @@ mod tests {
             std::fs::remove_file(vault.0.join("go")).ok();
             match mover {
                 "you" => you_move(&workspace, cx, "done"),
-                _ => std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n")
-                    .unwrap(),
+                _ => crate::test_support::write(
+                    vault.0.join("boards/b/fix-auth.md"),
+                    "---\nstatus: done\n---\n# Fix auth\n",
+                ),
             }
             assert!(until(cx, &|cx| card(&workspace, cx).0 == RowState::Automating), "{mover}: violet");
             assert!(in_done(cx), "{mover}: in done while its hook runs");
@@ -3980,9 +3982,9 @@ mod tests {
             agents.update(cx, |agents, cx| agents.quit(&task("fix-auth"), PaneId(3), cx));
             assert!(until(cx, &|cx| card(&workspace, cx).0 == RowState::Automating), "{mover}: violet again");
             // The hook ends: quiet (done, the last column).
-            std::fs::write(vault.0.join("go"), "").unwrap();
+            crate::test_support::write(vault.0.join("go"), "");
             assert!(until(cx, &|cx| card(&workspace, cx).0 == RowState::Done), "{mover}: quiet once it ended");
-            std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
+            crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n");
             assert!(until(cx, &|cx| !in_done(cx) && !workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")))));
         }
     }
@@ -4029,7 +4031,7 @@ mod tests {
         let output = space.read_with(cx, |space, cx| space.check_output(cx));
         assert!(output.is_some_and(|output| output.contains("broke")), "its output, as a tab");
         // Fixed, then ⌘↵, retry: from the hook that failed, not the first.
-        std::fs::write(vault.0.join("fixed"), "").unwrap();
+        crate::test_support::write(vault.0.join("fixed"), "");
         cx.simulate_keystrokes("cmd-enter");
         assert!(until(cx, &|_| vault.0.join("third-ran").exists()), "the rest ran");
         assert_eq!(read(&vault, "first-ran"), "x\n", "the first ran once");
@@ -4049,7 +4051,7 @@ mod tests {
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
         let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
         assert!(space.read_with(cx, |space, cx| space.check_output(cx)).is_some());
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_none())));
         assert_eq!(space.read_with(cx, |space, cx| space.check_output(cx)), None, "nothing left to retry");
     }
@@ -4094,8 +4096,8 @@ mod tests {
         // You are writing a new task: its ⌘↵ must never run a hook.
         cx.simulate_keystrokes("cmd-n");
         settle(cx);
-        std::fs::write(vault.0.join("boards/b/one.md"), "---\nstatus: done\n---\n# One\n").unwrap();
-        std::fs::write(vault.0.join("boards/b/two.md"), "---\nstatus: done\n---\n# Two\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/one.md"), "---\nstatus: done\n---\n# One\n");
+        crate::test_support::write(vault.0.join("boards/b/two.md"), "---\nstatus: done\n---\n# Two\n");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.is_moving(&task("one")) && w.is_moving(&task("two")))));
         for _ in 0..30 {
             settle(cx);
@@ -4464,16 +4466,11 @@ mod tests {
             board
                 .read_with(cx, |board, _| board.columns().get(1).map(|column| (column.name.clone(), column.rows.len())))
         };
-        assert!(
-            // Real time between looks: the watcher's report is the system's, three seconds at most.
-            (0..300).any(|_| {
-                settle(cx);
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                doing(cx) == Some(("doing".into(), 1))
-            }),
-            "the board follows its files: {:?}",
-            doing(cx)
-        );
+        // What it wrote comes back through the watcher: the board follows its files.
+        crate::watch::changed(&vault.0.join("boards/b/board.yml"));
+        crate::watch::changed(&vault.0.join("boards/b/drag-cards.md"));
+        settle(cx);
+        assert_eq!(doing(cx), Some(("doing".into(), 1)));
     }
 
     #[gpui::test]
@@ -5005,7 +5002,7 @@ mod tests {
         assert!(space.read_with(cx, |space, _| space.focused_terminal().is_some()));
         drop(agents);
         // Moved by hand (Finder, an agent's `mv`): its folder follows it all the same.
-        std::fs::rename(vault.0.join("boards/other/drag-cards.md"), vault.0.join("boards/b/drag-cards.md")).unwrap();
+        crate::test_support::rename(vault.0.join("boards/other/drag-cards.md"), vault.0.join("boards/b/drag-cards.md"));
         // The watcher's time is real.
         assert!((0..300).any(|_| {
             settle(cx);
@@ -5014,7 +5011,7 @@ mod tests {
         }));
         assert_eq!(space.read_with(cx, |space, _| space.env()["BOARD"].clone()), "b");
         // Refused (a board with a task of its name): nothing moves, and why is said.
-        std::fs::write(vault.0.join("boards/other/drag-cards.md"), FILES[0].1).unwrap();
+        crate::test_support::write(vault.0.join("boards/other/drag-cards.md"), FILES[0].1);
         assert!((0..300).any(|_| {
             settle(cx);
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -5380,8 +5377,7 @@ mod tests {
     fn a_task_deleted_under_its_open_space_gives_way_to_its_board(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("export-md"))));
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        std::fs::remove_file(vault.0.join("boards/b/export-md.md")).unwrap();
+        crate::test_support::remove(vault.0.join("boards/b/export-md.md"));
         for _ in 0..300 {
             settle(cx);
             if here(&workspace, cx) == Location::Board("b".into()) {

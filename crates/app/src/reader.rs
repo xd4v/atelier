@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use atelier_core::drafts;
-use atelier_core::watch::Watcher;
 use atelier_terminal::wakeup::Wakeup;
 use gpui::Subscription;
 use gpui::{
@@ -25,6 +24,7 @@ use crate::images::{self, Decoded};
 use crate::pane;
 use crate::preview::{self, Previewed, TogglePreview};
 use crate::theme::{colour, layout, space, terminal, text};
+use crate::watch::Watcher;
 
 /// The largest file the reader loads: past it, it says how large and offers Finder. Reading and
 /// laying out a huge log would stall opening, which must feel instant.
@@ -1184,7 +1184,6 @@ mod tests {
     #[gpui::test]
     fn command_click_in_a_file_s_text_opens_the_path_there(cx: &mut gpui::TestAppContext) {
         use gpui::{Modifiers, MouseButton};
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("docs/plan.md", "# Plan\n");
         dir.write("notes.txt", "first\nsee docs/plan.md here\n");
@@ -1260,7 +1259,6 @@ mod tests {
     #[gpui::test]
     fn command_click_on_a_link_in_a_preview_opens_where_it_points(cx: &mut gpui::TestAppContext) {
         use gpui::{Modifiers, MouseButton, point};
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("docs/plan.md", "# Plan\n");
         dir.write("notes.md", "See [the plan](docs/plan.md) now.\n");
@@ -1381,7 +1379,6 @@ mod tests {
     fn command_over_a_path_in_a_file_s_text_is_found_for_the_editor_to_underline(cx: &mut gpui::TestAppContext) {
         // David, 9 December 2026: ⌘ held over what a click opens underlines it, with a pointing
         // hand; the editor's own go-to-definition draws both, the link the definition it finds.
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("docs/plan.md", "# Plan\n");
         dir.write("notes.txt", "see docs/plan.md here\n");
@@ -1421,7 +1418,6 @@ mod tests {
         // David, 9 December 2026: in a preview, links and file paths are blue and underlined,
         // and a click opens them, as a document's links.
         use gpui::{Modifiers, MouseButton, point};
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("docs/plan.md", "# Plan\n");
         dir.write("docs/notes.md", "# Notes\n");
@@ -1495,7 +1491,6 @@ mod tests {
     #[gpui::test]
     fn command_click_on_a_task_s_id_in_a_file_s_text_opens_its_space(cx: &mut gpui::TestAppContext) {
         use gpui::{Modifiers, MouseButton};
-        cx.executor().allow_parking();
         let dir = TempDir::vault(TASKS);
         dir.write("notes.txt", "next: export-md, then staff\n");
         let (reader, cx) = opened(&dir, "notes.txt", cx);
@@ -1519,7 +1514,6 @@ mod tests {
     #[gpui::test]
     fn a_task_s_id_in_a_preview_is_a_link_to_its_space(cx: &mut gpui::TestAppContext) {
         use gpui::{Modifiers, MouseButton, point};
-        cx.executor().allow_parking();
         let dir = TempDir::vault(TASKS);
         dir.write("notes.md", "See export-md now.\n");
         let (reader, cx) = opened(&dir, "notes.md", cx);
@@ -1548,7 +1542,6 @@ mod tests {
     #[gpui::test]
     fn a_task_made_after_a_preview_was_read_becomes_a_link(cx: &mut gpui::TestAppContext) {
         use gpui::{Modifiers, point};
-        cx.executor().allow_parking();
         let dir = TempDir::vault(TASKS);
         dir.write("notes.md", "See later-one now.\n");
         let (reader, cx) = opened(&dir, "notes.md", cx);
@@ -1579,7 +1572,6 @@ mod tests {
         // hand; a word naming a file there too (one with no `/` nor extension is no link without
         // ⌘), as in a terminal.
         use gpui::{Modifiers, point};
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("Makefile", "all:\n");
         dir.write("notes.md", "See Makefile now.\n");
@@ -1615,7 +1607,6 @@ mod tests {
     fn a_link_in_a_preview_loses_its_underline_under_the_pointer(cx: &mut gpui::TestAppContext) {
         // David, 9 December 2026: underlined, as a hyperlink is, and not under the pointer.
         use gpui::{Modifiers, point};
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("notes.md", "See [the plan](docs/plan.md) now.\n");
         let (reader, cx) = opened(&dir, "notes.md", cx);

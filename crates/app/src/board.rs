@@ -1383,7 +1383,6 @@ mod tests {
         vault: &TempDir,
         width: f32,
     ) -> (Entity<BoardView>, &'a mut VisualTestContext) {
-        cx.executor().allow_parking();
         let root = vault.0.clone();
         let loaded = Vault::load(&root).unwrap();
         let model = cx.new(|cx| VaultModel::new(root, loaded, cx));
@@ -1565,33 +1564,28 @@ mod tests {
         view.read_with(cx, |view, _| view.columns[column].rows.iter().map(|r| r.id.to_string()).collect())
     }
 
-    /// Lets the watcher, the background reads and the board run until `done` holds (5 s at most).
-    fn until(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) -> bool {
-        for _ in 0..500 {
-            cx.run_until_parked();
-            if done(cx) {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        false
+    /// Runs what was set off (the watcher's events, the background reads and writes), then asks
+    /// `done`.
+    fn settled(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) -> bool {
+        cx.run_until_parked();
+        done(cx)
     }
 
     #[gpui::test]
     fn the_board_follows_its_files(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (view, cx) = board(cx, &vault, 1000.);
-        std::thread::sleep(std::time::Duration::from_millis(200));
         vault.write("boards/b/fresh.md", "---\nstatus: todo\n---\n# Fresh\n");
         assert!(
-            until(cx, |cx| ids(&view, cx, 0).first().map(String::as_str) == Some("fresh")),
+            settled(cx, |cx| ids(&view, cx, 0).first().map(String::as_str) == Some("fresh")),
             "{:?}",
             ids(&view, cx, 0)
         );
         vault.write("boards/b/fresh.md", "---\nstatus: review\n---\n# Fresh\n");
-        assert!(until(cx, |cx| ids(&view, cx, 2).contains(&"fresh".to_string())), "moved by hand to review");
+        assert!(settled(cx, |cx| ids(&view, cx, 2).contains(&"fresh".to_string())), "moved by hand to review");
         std::fs::remove_dir_all(vault.0.join("boards/b")).unwrap();
-        assert!(until(cx, |cx| view.read_with(cx, |v, _| v.board() == Some("other"))), "a board that is gone");
+        crate::watch::changed(&vault.0.join("boards/b"));
+        assert!(settled(cx, |cx| view.read_with(cx, |v, _| v.board() == Some("other"))), "a board that is gone");
     }
 
     /// A frame of a 1,000-task board, drawn with the real macOS text system and the bundled font
@@ -2035,9 +2029,9 @@ mod tests {
         right_click(cx, row);
         click(cx, "task-menu-Delete task");
         assert_eq!(*said.borrow(), ["open export-md", "delete export-md"]);
-        until(cx, |_| {
+        assert!(settled(cx, |_| {
             std::fs::read_to_string(vault.0.join("boards/b/export-md.md")).unwrap().contains("status: review")
-        });
+        }));
     }
 
     #[gpui::test]
@@ -2054,9 +2048,9 @@ mod tests {
         assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("done"));
         assert_eq!(status(&view, cx, "pane-layout").as_deref(), Some("review"));
         assert_eq!(selected(&view, cx).as_deref(), Some("drag-cards"));
-        until(cx, |_| {
+        assert!(settled(cx, |_| {
             std::fs::read_to_string(vault.0.join("boards/b/drag-cards.md")).unwrap().contains("status: done")
-        });
+        }));
     }
 
     #[gpui::test]
@@ -2066,8 +2060,8 @@ mod tests {
         cx.simulate_keystrokes("down");
         let (first, second) =
             view.read_with(cx, |view, _| (view.columns[0].rows[0].id.clone(), view.columns[0].rows[1].id.clone()));
-        std::fs::remove_file(vault.0.join(format!("boards/b/{first}.md"))).unwrap();
-        until(cx, |cx| selected(&view, cx).as_deref() == Some(second.as_str()));
+        vault.remove(&format!("boards/b/{first}.md"));
+        cx.run_until_parked();
         assert_eq!(selected(&view, cx).as_deref(), Some(second.as_str()));
     }
 
@@ -2096,9 +2090,9 @@ mod tests {
         cx.simulate_keystrokes("alt-right");
         assert_eq!(status(&view, cx, "pane-layout").as_deref(), Some("done"), "the pointer moved: its row now");
         assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("todo"));
-        until(cx, |_| {
+        assert!(settled(cx, |_| {
             std::fs::read_to_string(vault.0.join("boards/b/drag-cards.md")).unwrap().contains("status: todo")
-        });
+        }));
     }
 
     /// Presses on a row, drags it over a column, and lets go there (or not, if `escape` first).
@@ -2127,7 +2121,7 @@ mod tests {
         assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("review"));
         assert!(view.read_with(cx, |view, _| view.dragging.is_none()), "the drag is over");
         let file = vault.0.join("boards/b/drag-cards.md");
-        assert!(until(cx, |_| std::fs::read_to_string(&file).unwrap().contains("status: review")));
+        assert!(settled(cx, |_| std::fs::read_to_string(&file).unwrap().contains("status: review")));
     }
 
     #[gpui::test]
@@ -2145,7 +2139,7 @@ mod tests {
         assert_eq!(status(&view, cx, "drag-cards").as_deref(), Some("todo"), "none is put in no status");
         drag(cx, "row-notes", "column-1", false);
         let file = vault.0.join("boards/b/notes.md");
-        let written = until(cx, |_| {
+        let written = settled(cx, |_| {
             std::fs::read_to_string(&file).unwrap() == "---\nstatus: todo\n---\n# Notes\n\nNo frontmatter.\n"
         });
         assert!(written, "its status written at its top, the rest as it was: {:?}", std::fs::read_to_string(&file));
@@ -2191,19 +2185,17 @@ mod tests {
     fn our_own_write_coming_back_redraws_nothing(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (view, cx) = board(cx, &vault, 1400.);
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        cx.run_until_parked();
         let id = atelier_core::task::TaskId::parse("drag-cards").unwrap();
         let model = view.read_with(cx, |view, _| view.model.clone());
         model.update(cx, |model, cx| model.move_task(&id, "review", cx));
         let file = vault.0.join("boards/b/drag-cards.md");
-        assert!(until(cx, |_| std::fs::read_to_string(&file).unwrap().contains("status: review")));
+        assert!(settled(cx, |_| std::fs::read_to_string(&file).unwrap().contains("status: review")));
         cx.run_until_parked();
         let redraws = std::rc::Rc::new(std::cell::Cell::new(0));
         let count = redraws.clone();
         let _watch = cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
         // The watcher reports the write a few milliseconds later; the board is already as it says.
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        crate::watch::changed(&file);
         cx.run_until_parked();
         assert_eq!(redraws.get(), 0, "the board was already as the file says");
     }

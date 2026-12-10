@@ -320,7 +320,6 @@ mod tests {
 
     /// A vault in a repository, its first commit made, and its committer.
     fn committed_vault(cx: &mut TestAppContext, repo: bool) -> (TempDir, Entity<VaultModel>, Entity<Committer>) {
-        cx.executor().allow_parking();
         let vault = TempDir::vault(&[
             ("boards/b/board.yml", "columns: [todo, doing, done]\n"),
             ("boards/b/old.md", "---\nstatus: todo\n---\n# Old\n"),
@@ -339,7 +338,8 @@ mod tests {
         let model = cx.new(|cx| VaultModel::new(root.clone(), Vault::load(&root).unwrap(), cx));
         let committer = cx.new(|cx| Committer::new(model.clone(), cx));
         // Its launch job (a commit of what waited, a sync) done before the test changes anything.
-        assert!(until(cx, |cx| committer.read_with(cx, |committer, _| !committer.busy)));
+        cx.run_until_parked();
+        assert!(committer.read_with(cx, |committer, _| !committer.busy));
         (vault, model, committer)
     }
 
@@ -370,15 +370,6 @@ mod tests {
         git(&sam.0, &["push", "-q"]);
     }
 
-    /// Lets real time pass, the test clock still, until `done` (git runs on real threads).
-    fn until(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) -> bool {
-        (0..500).any(|_| {
-            std::thread::sleep(Duration::from_millis(10));
-            cx.run_until_parked();
-            done(cx)
-        })
-    }
-
     fn said(committer: &Entity<Committer>, cx: &mut TestAppContext) -> Option<Said> {
         committer.read_with(cx, |committer, _| committer.said())
     }
@@ -389,12 +380,11 @@ mod tests {
         let (remote, sam) = with_remote(&vault);
         write_heard(cx, &model, &vault, "boards/b/old.md", "---\nstatus: doing\n---\n# Old\n");
         pass(cx, SETTLE.as_secs() + 2);
-        let pushed = |_: &mut TestAppContext| git(&remote.0, &["rev-list", "--count", "HEAD"]).trim() == "2";
-        assert!(until(cx, pushed), "pushed once committed");
+        assert_eq!(git(&remote.0, &["rev-list", "--count", "HEAD"]).trim(), "2", "pushed once committed");
         pushed_by(&sam, "boards/b/sam.md", "---\nstatus: todo\n---\n# Sam\n");
         committer.update(cx, |committer, cx| committer.activated(true, cx));
-        assert!(until(cx, |_| vault.0.join("boards/b/sam.md").exists()), "pulled on focus");
-        assert!(until(cx, |cx| said(&committer, cx).is_some()));
+        cx.run_until_parked();
+        assert!(vault.0.join("boards/b/sam.md").exists(), "pulled on focus");
         let pulled = Some(Said::Pulled { changes: 1, assigned: vec![] });
         assert_eq!(said(&committer, cx), pulled);
         // What the pull wrote wakes a job of its own, which finds nothing new: the note stays,
@@ -402,8 +392,12 @@ mod tests {
         let fetched = || std::fs::metadata(vault.0.join(".git/FETCH_HEAD")).unwrap().modified().unwrap();
         let before = fetched();
         std::thread::sleep(Duration::from_millis(20));
+        let heard = heard_by(cx, &model);
+        crate::watch::changed(&vault.0.join("boards/b/sam.md"));
+        cx.run_until_parked();
+        assert!(heard.get(), "the vault's model hears the pull's write");
         pass(cx, SETTLE.as_secs() + 1);
-        assert!(until(cx, |cx| committer.read_with(cx, |committer, _| !committer.busy)));
+        assert!(committer.read_with(cx, |committer, _| !committer.busy));
         assert_eq!(said(&committer, cx), pulled, "said for its while, not until the next sync");
         assert_eq!(fetched(), before, "nothing committed: no sync");
         cx.executor().advance_clock(atelier_core::sync::PULLED_FADE);
@@ -416,12 +410,15 @@ mod tests {
         let (vault, _model, committer) = committed_vault(cx, true);
         let (_remote, sam) = with_remote(&vault);
         committer.update(cx, |committer, cx| committer.activated(true, cx));
-        assert!(until(cx, |cx| committer.read_with(cx, |committer, _| !committer.busy)));
+        cx.run_until_parked();
+        assert!(committer.read_with(cx, |committer, _| !committer.busy));
         pushed_by(&sam, "boards/b/one.md", "---\nstatus: todo\n---\n");
         committer.update(cx, |committer, cx| committer.activated(true, cx));
-        assert!(!until(cx, |_| vault.0.join("boards/b/one.md").exists()), "focus again at once: no sync");
+        cx.run_until_parked();
+        assert!(!vault.0.join("boards/b/one.md").exists(), "focus again at once: no sync");
         cx.executor().advance_clock(atelier_core::sync::SYNC_INTERVAL);
-        assert!(until(cx, |_| vault.0.join("boards/b/one.md").exists()), "the interval syncs");
+        cx.run_until_parked();
+        assert!(vault.0.join("boards/b/one.md").exists(), "the interval syncs");
     }
 
     #[gpui::test]
@@ -433,7 +430,6 @@ mod tests {
         pushed_by(&sam, "boards/b/old.md", "---\nstatus: done\n---\n# Old\n");
         write_heard(cx, &model, &vault, "boards/b/old.md", "---\nstatus: doing\n---\n# Old\n");
         pass(cx, SETTLE.as_secs() + 2);
-        assert!(until(cx, |cx| said(&committer, cx).is_some()));
         let clash = Clash { file: "boards/b/old.md".into(), who: "Sam".into(), kind: ClashKind::BothChanged };
         assert_eq!(said(&committer, cx), Some(Said::Clashed(vec![clash])));
         assert!(std::fs::read_to_string(vault.0.join("boards/b/old.md")).unwrap().contains("doing"), "yours kept");
@@ -441,34 +437,36 @@ mod tests {
         cx.run_until_parked();
         assert!(said(&committer, cx).is_some(), "away: still said");
         committer.update(cx, |committer, cx| committer.activated(true, cx));
-        assert!(until(cx, |cx| !committer.read_with(cx, |committer, _| committer.busy)));
+        cx.run_until_parked();
+        assert!(!committer.read_with(cx, |committer, _| committer.busy));
         assert!(said(&committer, cx).is_some(), "back: said for its while");
         cx.executor().advance_clock(atelier_core::sync::PULLED_FADE);
         cx.run_until_parked();
-        assert!(until(cx, |cx| said(&committer, cx).is_none()), "seen: it goes");
+        assert!(said(&committer, cx).is_none(), "seen: it goes");
     }
 
-    /// Writes `contents` to `path` in the vault and waits, the test clock still, until its model has
-    /// heard it: the clock then runs from when the change reached the committer, however late the
-    /// system told of it.
-    fn write_heard(cx: &mut TestAppContext, model: &Entity<VaultModel>, vault: &TempDir, path: &str, contents: &str) {
+    /// Whether `model` has said its files or its `repos.yml` changed, from now.
+    fn heard_by(cx: &mut TestAppContext, model: &Entity<VaultModel>) -> std::rc::Rc<std::cell::Cell<bool>> {
         let heard = std::rc::Rc::new(std::cell::Cell::new(false));
         let (files, repos) = (heard.clone(), heard.clone());
-        let listening = cx.update(|cx| {
-            [
-                cx.subscribe(model, move |_, _: &VaultChanged, _| files.set(true)),
-                cx.subscribe(model, move |_, _: &ReposChanged, _| repos.set(true)),
-            ]
+        cx.update(|cx| {
+            cx.subscribe(model, move |_, _: &VaultChanged, _| files.set(true)).detach();
+            cx.subscribe(model, move |_, _: &ReposChanged, _| repos.set(true)).detach();
         });
-        std::fs::write(vault.0.join(path), contents).unwrap();
-        assert!(until(cx, |_| heard.get()), "the vault's model hears {path}");
-        drop(listening);
+        heard
     }
 
-    /// Lets real time and the test clock run, `seconds` of the clock, in small steps.
+    /// Writes `contents` to `path` in the vault, its watcher told, and its model hears it.
+    fn write_heard(cx: &mut TestAppContext, model: &Entity<VaultModel>, vault: &TempDir, path: &str, contents: &str) {
+        let heard = heard_by(cx, model);
+        vault.write(path, contents);
+        cx.run_until_parked();
+        assert!(heard.get(), "the vault's model hears {path}");
+    }
+
+    /// Lets the test clock run `seconds`, in small steps.
     fn pass(cx: &mut TestAppContext, seconds: u64) {
         for _ in 0..seconds * 10 {
-            std::thread::sleep(Duration::from_millis(5));
             cx.executor().advance_clock(Duration::from_millis(100));
             cx.run_until_parked();
         }
@@ -478,7 +476,7 @@ mod tests {
     fn a_burst_of_moves_is_one_commit_once_the_vault_holds_still(cx: &mut TestAppContext) {
         let (vault, model, _committer) = committed_vault(cx, true);
         for n in 0..20 {
-            std::fs::write(vault.0.join(format!("boards/b/new-{n}.md")), "---\nstatus: todo\n---\n# New\n").unwrap();
+            vault.write(&format!("boards/b/new-{n}.md"), "---\nstatus: todo\n---\n# New\n");
         }
         model.update(cx, |model, cx| model.move_task(&atelier_core::task::TaskId::parse("old").unwrap(), "doing", cx));
         pass(cx, 2);

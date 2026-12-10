@@ -1,6 +1,6 @@
 //! What the app's tests share.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A test app on the real macOS text system, the app's fonts in it: the test platform's lays out
@@ -39,11 +39,23 @@ impl TempDir {
         vault
     }
 
-    /// Writes `text` at `path`, relative to the folder, making its folders.
+    /// Writes `text` at `path`, relative to the folder, making its folders; its watchers told.
     pub fn write(&self, path: &str, text: &str) {
         let path = self.0.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        write(path, text);
+    }
+
+    /// Removes the file at `path`, relative to the folder; its watchers told.
+    pub fn remove(&self, path: &str) {
+        remove(self.0.join(path));
+    }
+
+    /// Moves `from` to `to`, relative to the folder, making `to`'s folders; its watchers told.
+    pub fn rename(&self, from: &str, to: &str) {
+        let to = self.0.join(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        rename(self.0.join(from), to);
     }
 }
 
@@ -51,6 +63,26 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Writes `contents` at `path`, as an agent or an editor does: the app's watchers told, as the
+/// system would tell them (`crate::watch`).
+pub fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
+    std::fs::write(&path, contents).unwrap();
+    crate::watch::changed(path.as_ref());
+}
+
+/// Removes the file at `path`; the app's watchers told.
+pub fn remove(path: impl AsRef<Path>) {
+    std::fs::remove_file(&path).unwrap();
+    crate::watch::changed(path.as_ref());
+}
+
+/// Moves `from` to `to`; the app's watchers told of both.
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) {
+    std::fs::rename(&from, &to).unwrap();
+    crate::watch::changed(from.as_ref());
+    crate::watch::changed(to.as_ref());
 }
 
 /// A fresh folder with a short path, for sockets: a socket's path must fit in 104 bytes, and the

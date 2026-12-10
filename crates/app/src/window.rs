@@ -1898,10 +1898,10 @@ mod tests {
         };
         assert!(until(cx, &|cx| cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2));
         // An agent moves the task in the vault not shown: the trusted hook runs there.
-        std::fs::write(work.0.join("boards/team/x.md"), "---\nstatus: done\n---\n# X\n").unwrap();
+        crate::test_support::write(work.0.join("boards/team/x.md"), "---\nstatus: done\n---\n# X\n");
         assert!(until(cx, &|_| work.0.join("ran-done").exists()), "its hook ran, the vault not shown");
         // One not trusted waits to be asked: never over the vault you are looking at.
-        std::fs::write(work.0.join("boards/team/x.md"), "---\nstatus: review\n---\n# X\n").unwrap();
+        crate::test_support::write(work.0.join("boards/team/x.md"), "---\nstatus: review\n---\n# X\n");
         let shown = cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[0].workspace.clone().unwrap().1);
         let behind = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[1].workspace.clone().map(|(_, w)| w))
@@ -1955,7 +1955,7 @@ mod tests {
         assert!(until(cx, &|cx| cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2));
         assert!(bounds(cx, "stopped-elsewhere-x").is_none());
         // An agent moves the task in the vault not shown: its trusted hook fails there.
-        std::fs::write(work.0.join("boards/team/x.md"), "---\nstatus: done\n---\n# X\n").unwrap();
+        crate::test_support::write(work.0.join("boards/team/x.md"), "---\nstatus: done\n---\n# X\n");
         assert!(until(cx, &|cx| bounds(cx, "stopped-elsewhere-x").is_some()), "said in the vault shown");
         let said = cx.update(|_, cx| crate::window::stopped_elsewhere_words(cx));
         assert_eq!(said, [("work".to_string(), x.clone(), "tests failed".to_string())]);

@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 use atelier_core::code_state::{self, Affected, RepoCode};
 use atelier_core::task::TaskId;
 use atelier_core::task_folder;
-use atelier_core::watch::Watcher;
 use atelier_terminal::wakeup::Wakeup;
 use gpui::{Context, SharedString, Task};
+
+use crate::watch::Watcher;
 
 pub struct CodeModel {
     work: PathBuf,
@@ -246,11 +247,10 @@ impl CodeModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TempDir;
+    use crate::test_support::{TempDir, write};
     use atelier_core::code_state::{card_words, status_words};
     use gpui::{AppContext, TestAppContext};
     use std::path::Path;
-    use std::time::Duration;
 
     fn git(dir: &Path, args: &[&str]) {
         let out = std::process::Command::new("git")
@@ -291,52 +291,57 @@ mod tests {
         (dir, clone, work, tree)
     }
 
-    fn until(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) -> bool {
-        (0..400).any(|_| {
-            std::thread::sleep(Duration::from_millis(10));
-            cx.executor().advance_clock(Duration::from_millis(100));
-            cx.run_until_parked();
-            done(cx)
-        })
+    /// Runs what the files told set off, through the burst's wait: read again.
+    fn settle(cx: &mut TestAppContext) {
+        cx.run_until_parked();
+        cx.executor().advance_clock(code_state::CODE_SETTLE);
+        cx.run_until_parked();
+    }
+
+    /// `git commit` in `dir`, its branch's ref moved in `clone`'s git folder: its watcher told.
+    fn commit(dir: &Path, clone: &Path, branch: &str, args: &[&str]) {
+        git(dir, args);
+        crate::watch::changed(&clone.join(".git/refs/heads").join(branch));
     }
 
     #[gpui::test]
     fn a_work_folder_that_cannot_be_followed_is_said(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         std::fs::write(dir.0.join("a-file"), "not a folder").unwrap();
         let work = dir.0.join("a-file/work");
         let model = cx.new(|cx| CodeModel::new(work, dir.0.join("repos.json"), cx));
-        assert!(until(cx, |cx| model.read_with(cx, |model, _| model.trouble().is_some())));
+        settle(cx);
         let said = model.read_with(cx, |model, _| model.trouble()).unwrap();
         assert!(said.contains("code is not followed"), "{said}");
     }
 
     #[gpui::test]
     fn an_edit_keeping_the_counts_still_moves_the_task(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let (dir, _clone, work, tree) = worktree();
         let model = cx.new(|cx| CodeModel::new(work, dir.0.join("repos.json"), cx));
         let task = TaskId::parse("drag-cards").unwrap();
         let card = |cx: &mut TestAppContext| model.read_with(cx, |model, _| card_words(model.of(&task)));
-        std::fs::write(tree.join("a.rs"), "two\n").unwrap();
-        assert!(until(cx, |cx| card(cx).is_some()), "the first edit read");
+        settle(cx);
+        write(tree.join("a.rs"), "two\n");
+        settle(cx);
+        assert!(card(cx).is_some(), "the first edit read");
         let before = model.read_with(cx, |model, _| model.moved(&task));
-        std::fs::write(tree.join("a.rs"), "three\n").unwrap();
-        assert!(until(cx, |cx| model.read_with(cx, |model, _| model.moved(&task)) > before), "read again");
+        write(tree.join("a.rs"), "three\n");
+        settle(cx);
+        assert!(model.read_with(cx, |model, _| model.moved(&task)) > before, "read again");
         assert_eq!(card(cx).as_deref(), Some("+1 \u{2212}1"), "its counts as they were");
     }
 
     #[gpui::test]
     fn a_clone_linked_after_launch_is_followed_from_then(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let (dir, clone, work, _tree) = worktree();
         let clones = dir.0.join("repos.json");
         std::fs::remove_file(&clones).unwrap();
         let model = cx.new(|cx| CodeModel::new(work, clones.clone(), cx));
         let task = TaskId::parse("drag-cards").unwrap();
         let words = |cx: &mut TestAppContext| model.read_with(cx, |model, _| status_words(model.of(&task)));
-        assert!(until(cx, |cx| words(cx) == ["task/drag-cards"]), "{:?}", words(cx));
+        settle(cx);
+        assert_eq!(words(cx), ["task/drag-cards"]);
         // Linked now, as a task's space links a clone it finds or makes.
         let known = [("github.com/o/api".to_string(), clone.clone())].into();
         atelier_core::task_folder::save_clones(&clones, &known).unwrap();
@@ -344,31 +349,31 @@ mod tests {
         cx.run_until_parked();
         std::fs::write(clone.join("c.rs"), "main's\n").unwrap();
         git(&clone, &["add", "."]);
-        git(&clone, &["commit", "-q", "-m", "main moves"]);
-        assert!(until(cx, |cx| words(cx) == ["task/drag-cards \u{b7} 1 behind main"]), "{:?}", words(cx));
+        commit(&clone, &clone, "main", &["commit", "-q", "-m", "main moves"]);
+        settle(cx);
+        assert_eq!(words(cx), ["task/drag-cards \u{b7} 1 behind main"]);
     }
 
     #[gpui::test]
     fn a_commit_in_a_worktree_and_main_moving_show_without_a_refresh(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let (dir, clone, work, tree) = worktree();
         let clones = dir.0.join("repos.json");
         let model = cx.new(|cx| CodeModel::new(work, clones, cx));
         let task = TaskId::parse("drag-cards").unwrap();
         let words = |cx: &mut TestAppContext| model.read_with(cx, |model, _| status_words(model.of(&task)));
         let card = |cx: &mut TestAppContext| model.read_with(cx, |model, _| card_words(model.of(&task)));
-        assert!(until(cx, |cx| words(cx) == ["task/drag-cards"]), "read at launch: {:?}", words(cx));
-        std::fs::write(tree.join("a.rs"), "one\ntwo\n").unwrap();
-        assert!(until(cx, |cx| card(cx).as_deref() == Some("+1")), "an edit not committed yet counts");
-        git(&tree, &["commit", "-q", "-am", "two"]);
-        assert!(until(cx, |cx| words(cx) == ["task/drag-cards \u{b7} 1 ahead"]), "{:?}", words(cx));
+        settle(cx);
+        assert_eq!(words(cx), ["task/drag-cards"], "read at launch");
+        write(tree.join("a.rs"), "one\ntwo\n");
+        settle(cx);
+        assert_eq!(card(cx).as_deref(), Some("+1"), "an edit not committed yet counts");
+        commit(&tree, &clone, "task/drag-cards", &["commit", "-q", "-am", "two"]);
+        settle(cx);
+        assert_eq!(words(cx), ["task/drag-cards \u{b7} 1 ahead"]);
         std::fs::write(clone.join("c.rs"), "main's\n").unwrap();
         git(&clone, &["add", "."]);
-        git(&clone, &["commit", "-q", "-m", "main moves"]);
-        assert!(
-            until(cx, |cx| words(cx) == ["task/drag-cards \u{b7} 1 ahead \u{b7} 1 behind main"]),
-            "{:?}",
-            words(cx)
-        );
+        commit(&clone, &clone, "main", &["commit", "-q", "-m", "main moves"]);
+        settle(cx);
+        assert_eq!(words(cx), ["task/drag-cards \u{b7} 1 ahead \u{b7} 1 behind main"]);
     }
 }
