@@ -44,7 +44,8 @@ struct Move {
     /// Made in Atelier's window; else by a file (an agent, `atl`, a pull, an editor): not said.
     by_person: bool,
     hooks: Vec<Check>,
-    /// Where the output of the hook that failed is, said as a path.
+    /// Where the output of the hook that failed can be read (`pane 7 of your space, read_pane
+    /// reads it`): never stored, never pasted.
     output: Option<String>,
 }
 
@@ -285,12 +286,12 @@ mod tests {
             &task(),
             &checks("done", &[("check", State::Failed, Some("40 passed, 3 failed")), ("push", State::NotRun, None)]),
         );
-        news.output(&task(), "done", "/v/.atelier/hook-output/fix-auth.log");
+        news.output(&task(), "done", "pane 7 of your space, read_pane reads it");
         assert_eq!(
             news.turn(&task(), PaneId(1)).as_deref(),
             Some(
                 "Since your last turn, in Atelier: your task moved from review to done; its hooks: check failed \
-                 (3 failed; its output: /v/.atelier/hook-output/fix-auth.log), push not run."
+                 (3 failed; its output: pane 7 of your space, read_pane reads it), push not run."
             )
         );
         // Retried: what failed is no longer there, nor its output.
