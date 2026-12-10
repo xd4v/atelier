@@ -1063,6 +1063,22 @@ mod tests {
         assert_eq!(headings(&reader, cx), 3, "{:?}", reader.read_with(cx, |reader, _| reader.preview_blocks()));
     }
 
+    #[gpui::test]
+    fn a_preview_s_title_is_larger_with_no_hairline_under_it(cx: &mut gpui::TestAppContext) {
+        let dir = TempDir::new();
+        dir.write("notes.md", "# Title\n\ntext\n");
+        let (_reader, cx) = opened(&dir, "notes.md", cx);
+        cx.dispatch_action(crate::preview::TogglePreview);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let title = cx.debug_bounds("preview-title").expect("its title");
+        // One line of the title's size at its own line height, and nothing under it.
+        let line = text::PREVIEW_TITLE * text::PREVIEW_TITLE_LINE_HEIGHT;
+        assert_eq!(title.size.height, px(line), "{title:?}");
+        assert!(title.size.width <= px(layout::PREVIEW_MEASURE.ceil()), "the preview's measure: {title:?}");
+        let paragraph = cx.debug_bounds("preview-block-1").expect("its paragraph");
+        assert_eq!(paragraph.top(), title.bottom() + px(layout::PREVIEW_H1_SPACE.1), "the space under it, no line");
+    }
+
     /// A window as the app's: the selection layer first, then the reader.
     struct Windowed(Entity<ReaderView>);
 
@@ -1358,6 +1374,45 @@ mod tests {
         assert!(cell.top() > px(0.) && cell.bottom() < window.size.height, "scrolled to: {cell:?}");
         let advance = text::ADVANCE * text::META;
         let on_plan = point(cell.left() + px(advance * 5.5), cell.center().y);
+        cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
+        cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
+        let opened = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+            heard.borrow().is_some()
+        });
+        assert!(opened, "the file it points at, asked for beside");
+        assert!(heard.borrow().clone().unwrap().ends_with("docs/plan.md"));
+    }
+
+    #[test]
+    fn command_click_on_a_title_s_second_line_opens_its_link() {
+        // The title is laid out again at its own size and line height, not a paragraph's.
+        use gpui::{Modifiers, MouseButton, point};
+        let mut cx = crate::test_support::real_text();
+        let dir = TempDir::new();
+        dir.write("docs/plan.md", "# Plan\n");
+        let title = "# A title that wraps [the plan for the documentation and its pages](docs/plan.md)";
+        dir.write("notes.md", &format!("{title}\n\ntext\n"));
+        let (reader, cx) = opened(&dir, "notes.md", &mut cx);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let told = heard.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&reader, move |_, open: &crate::terminal_view::OpenFile, _| {
+                *told.borrow_mut() = Some(open.path.clone())
+            })
+            .detach()
+        });
+        cx.dispatch_action(crate::preview::TogglePreview);
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        // At the measure, the link goes on: its second line is the link's, from its start.
+        let title = cx.debug_bounds("preview-title").expect("its title");
+        let line = text::PREVIEW_TITLE * text::PREVIEW_TITLE_LINE_HEIGHT;
+        assert_eq!(title.size.height, px(line * 2.0), "two lines: {title:?}");
+        let advance = text::ADVANCE * text::PREVIEW_TITLE;
+        let on_plan = point(title.left() + px(advance * 1.5), title.top() + px(line + 4.));
         cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
         cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
         let opened = (0..300).any(|_| {
