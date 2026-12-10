@@ -1437,10 +1437,9 @@ mod tests {
             cx.debug_bounds("row-avatar-initial-nobody").is_none()
                 && cx.debug_bounds("row-avatar-picture-nobody").is_none()
         );
-        let shown = (0..300).any(|_| {
+        let shown = crate::test_support::until(|| {
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
-            std::thread::sleep(std::time::Duration::from_millis(5));
             cx.debug_bounds("row-avatar-picture-mine").is_some()
         });
         assert!(shown, "xd4v's picture, once loaded");

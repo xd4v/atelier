@@ -1089,15 +1089,11 @@ esac
     }
 
     fn settle(view: &Entity<SettingsView>, cx: &mut VisualTestContext, done: impl Fn(&SettingsView) -> bool) -> bool {
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
-            if view.read_with(cx, |view, _| done(view)) {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        false
+            view.read_with(cx, |view, _| done(view))
+        })
     }
 
     fn click(cx: &mut VisualTestContext, selector: &'static str) {
@@ -1109,13 +1105,10 @@ esac
 
     /// Waits for the settings file to say `confirm_hooks`.
     fn kept(file: &std::path::Path, confirm_hooks: bool, cx: &mut VisualTestContext) -> bool {
-        (0..300).any(|_| {
+        crate::test_support::until(|| {
             cx.run_until_parked();
             let read = atelier_core::settings::load(file).map(|settings| settings.boards.confirm_hooks);
-            read.is_ok_and(|read| read == confirm_hooks) || {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                false
-            }
+            read.is_ok_and(|read| read == confirm_hooks)
         })
     }
 
@@ -1148,8 +1141,7 @@ esac
         assert!(cx.update(|_, cx| crate::prefs::agents(cx).open_panes), "on, as before");
         click(cx, "setting-agents-open-panes");
         assert!(!cx.update(|_, cx| crate::prefs::agents(cx).open_panes), "at once");
-        let kept = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let kept = crate::test_support::until(|| {
             cx.run_until_parked();
             atelier_core::settings::load(&file).is_ok_and(|settings| !settings.agents.open_panes)
         });
@@ -1173,15 +1165,12 @@ esac
         let setup = setup(&home);
         let (view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
         let kept = |cx: &mut VisualTestContext, wanted: &[(&str, &str)]| {
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 cx.run_until_parked();
                 let keys = atelier_core::settings::load(&file).map(|settings| settings.keys).unwrap_or_default();
                 let wanted: Vec<(String, String)> =
                     wanted.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-                keys == wanted || {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                    false
-                }
+                keys == wanted
             })
         };
         let refused =

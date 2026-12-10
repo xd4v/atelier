@@ -600,9 +600,8 @@ mod tests {
         std::fs::create_dir_all(work.join("core")).unwrap();
         std::os::unix::fs::symlink("../web/fix", work.join("core/fix")).unwrap();
         cx.update(|cx| open(&vault.0, cx));
-        let swept = (0..200).any(|_| {
+        let swept = crate::test_support::until(|| {
             cx.run_until_parked();
-            std::thread::sleep(std::time::Duration::from_millis(5));
             work.join("core/fix").symlink_metadata().is_err()
         });
         assert!(swept && work.join("web/fix").is_dir());

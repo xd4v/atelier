@@ -842,8 +842,7 @@ mod tests {
         }
 
         fn until_heard(heard: &Rc<std::cell::RefCell<Option<PathBuf>>>, cx: &mut VisualTestContext) -> Option<PathBuf> {
-            (0..300).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::test_support::until(|| {
                 cx.run_until_parked();
                 heard.borrow().is_some()
             });
@@ -891,12 +890,7 @@ mod tests {
             for at in [task.find("README").unwrap() + 2, task.find("other/README").unwrap() + 2] {
                 editor.update(cx, |editor, cx| editor.set_selected_range(at..at, cx));
                 cx.simulate_mouse_up(text.center(), MouseButton::Left, Modifiers::command());
-                let count = heard.borrow().len();
-                (0..300).any(|_| {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                    cx.run_until_parked();
-                    heard.borrow().len() > count
-                });
+                cx.run_until_parked();
             }
             assert_eq!(*heard.borrow(), ["b/README", "other/README"], "its own board's, then the one named");
         }
@@ -942,8 +936,7 @@ mod tests {
             let on_plan = point(table.left() + gpui::px(advance * 5.5), table.top() + table.size.height * 0.75);
             cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
             cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
-            let opened = (0..300).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            let opened = crate::test_support::until(|| {
                 cx.run_until_parked();
                 heard.borrow().is_some()
             });

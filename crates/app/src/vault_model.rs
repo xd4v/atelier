@@ -805,7 +805,7 @@ pub mod tests {
         let earlier = Checks::started("review", std::time::SystemTime::UNIX_EPOCH, &["cargo test".into()]);
         checks::save(&vault.0, &one, &earlier).unwrap();
         let model = model(cx, &vault);
-        let read = (0..200).any(|_| {
+        let read = crate::test_support::until(|| {
             cx.run_until_parked();
             model.read_with(cx, |model, _| model.checks(&one).is_some())
         });
@@ -814,7 +814,7 @@ pub mod tests {
         now.stopped();
         model.update(cx, |model, cx| model.set_checks(&one, now.clone(), cx));
         assert_eq!(model.read_with(cx, |model, _| model.checks(&one).cloned()), Some(now.clone()), "at once");
-        let kept = (0..200).any(|_| {
+        let kept = crate::test_support::until(|| {
             cx.run_until_parked();
             checks::load_all(&vault.0).0.get(&one) == Some(&now)
         });
@@ -823,14 +823,14 @@ pub mod tests {
         std::fs::remove_dir_all(vault.0.join(".atelier/checks")).unwrap();
         std::fs::write(vault.0.join(".atelier/checks"), "a file where the folder goes").unwrap();
         model.update(cx, |model, cx| model.set_checks(&one, now.clone(), cx));
-        let said = (0..200).any(|_| {
+        let said = crate::test_support::until(|| {
             cx.run_until_parked();
             model.read_with(cx, |model, _| model.trouble().is_some_and(|said| said.contains("checks not kept")))
         });
         assert!(said, "said");
         std::fs::remove_file(vault.0.join(".atelier/checks")).unwrap();
         model.update(cx, |model, cx| model.set_checks(&one, now.clone(), cx));
-        let cleared = (0..200).any(|_| {
+        let cleared = crate::test_support::until(|| {
             cx.run_until_parked();
             model.read_with(cx, |model, _| model.trouble().is_none())
         });
