@@ -435,6 +435,8 @@ pub struct Folder {
 /// thread):
 /// the plan, how the folder stands, and where its panes open.
 pub fn make(root: &Path, machine: &Machine, board: &str, task: &TaskId, repos: &[String]) -> (Plan, Folder, PathBuf) {
+    // Its copies being taken away (a done task's, landed): made again once they have gone.
+    crate::lighten::wait_for(&machine.work, task);
     let mut folder = Folder::default();
     let unreadable = |e: StateFileError| format!("the clones this Mac knows are unreadable: {e}");
     let mut clones = load_clones(&machine.clones).unwrap_or_else(|e| {
@@ -538,6 +540,7 @@ fn is_link(path: &Path) -> bool {
 /// a shell) keeps working until Atelier next starts (`sweep_links`). `false`: nothing to move
 /// (never made, or moved already). Git: off the UI thread.
 pub fn move_task(work: &Path, from: &str, to: &str, task: &TaskId) -> Result<bool, String> {
+    crate::lighten::wait_for(work, task);
     let (old, new) = (dir(work, from, task), dir(work, to, task));
     if is_link(&old) || !old.is_dir() {
         return Ok(false);

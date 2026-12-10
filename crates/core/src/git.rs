@@ -119,7 +119,16 @@ pub fn run_waiting(dir: &Path, args: &[&str], timeout: Duration) -> Result<Strin
     output(dir, args, timeout).map(|out| out.trim().to_string())
 }
 
+/// `run`, `input` given to git as it reads (`git patch-id`).
+pub fn run_given(dir: &Path, args: &[&str], input: Vec<u8>) -> Result<String, String> {
+    output_given(dir, args, Some(input), TIMEOUT).map(|out| out.trim().to_string())
+}
+
 fn output(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    output_given(dir, args, None, timeout)
+}
+
+fn output_given(dir: &Path, args: &[&str], input: Option<Vec<u8>>, timeout: Duration) -> Result<String, String> {
     let mut git = Command::new("git");
     git.arg("-C")
         .arg(dir)
@@ -127,7 +136,7 @@ fn output(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String
         .env("GIT_TERMINAL_PROMPT", "0")
         // SSH never asks either (a host key, a passphrase helper), unless you set its command.
         .env("GIT_SSH_COMMAND", std::env::var("GIT_SSH_COMMAND").unwrap_or_else(|_| "ssh -o BatchMode=yes".into()));
-    match crate::process::output_within(git, timeout) {
+    match crate::process::output_given(git, input, timeout) {
         Ok(Some(out)) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
         Ok(Some(out)) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
         Ok(None) => Err(format!("git {} took longer than {} s and was stopped", args.join(" "), timeout.as_secs())),
