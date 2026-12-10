@@ -48,8 +48,8 @@ pub struct VaultModel {
     /// this launch: it is said once.
     unassigned: Option<SharedString>,
     said_unassigned: bool,
-    /// Moves being written, by file: the status each should end at.
-    moves: HashMap<PathBuf, String>,
+    /// Moves being written, by file.
+    moves: HashMap<PathBuf, Pending>,
     /// Files changed by someone else while a move was being written: read again after it.
     read_after_move: HashSet<PathBuf>,
     /// The number of the last read applied, by file; and of the last whole reload.
@@ -95,6 +95,8 @@ impl EventEmitter<VaultChanged> for VaultModel {}
 pub struct Entered {
     pub board: String,
     pub task: TaskId,
+    /// The column it came from: where a hook that fails takes it back to.
+    pub from: String,
     pub status: String,
     /// Moved in this app (a drag, a menu, ⌥← →), not seen in its file: its hooks' confirmation
     /// takes the keys.
@@ -102,6 +104,14 @@ pub struct Entered {
 }
 
 impl EventEmitter<Entered> for VaultModel {}
+
+/// A move being written: the status it should end at, the column it came from, and whether it
+/// is said (`Entered`) once written.
+struct Pending {
+    status: String,
+    from: String,
+    quiet: bool,
+}
 
 /// A task went to another board, its file moved there (a drop, `atl`, an agent, Finder, a pull):
 /// its folder and its open space follow.
@@ -294,9 +304,10 @@ impl VaultModel {
                         });
                     }
                     if let Some((board, task, column)) = after
-                        && before.is_some_and(|before| before != column)
+                        && let Some(from) = before.filter(|before| *before != column)
                     {
-                        cx.emit(Entered { board: board.name().to_string(), task, status: column, here: false });
+                        let board = board.name().to_string();
+                        cx.emit(Entered { board, task, from, status: column, here: false });
                     }
                 }
                 for (name, from, to) in crossed {
@@ -348,6 +359,7 @@ impl VaultModel {
                             arrived.push(Entered {
                                 board: board.name().to_string(),
                                 task: task.id.clone(),
+                                from: was_on.column_of(was).to_string(),
                                 status: column.to_string(),
                                 here: false,
                             });
@@ -392,8 +404,19 @@ impl VaultModel {
     /// `status:` line rewritten off the UI thread. If the write fails, the task goes back to
     /// what its file says and the status bar says why.
     pub fn move_task(&mut self, id: &TaskId, status: &str, cx: &mut Context<Self>) {
+        self.move_to(id, status, false, cx);
+    }
+
+    /// Moves a task as `move_task` does, without saying it entered its column (`Entered`), so it
+    /// sets nothing off: a failed hook's move back, retry and move anyway.
+    pub fn move_task_quietly(&mut self, id: &TaskId, status: &str, cx: &mut Context<Self>) {
+        self.move_to(id, status, true, cx);
+    }
+
+    fn move_to(&mut self, id: &TaskId, status: &str, quiet: bool, cx: &mut Context<Self>) {
         let Ok((board, task)) = self.vault.find(id) else { return };
-        if board.column_of(task) == status || !board.config().columns.iter().any(|column| column == status) {
+        let column = board.column_of(task).to_string();
+        if column == status || !board.config().columns.iter().any(|column| column == status) {
             return;
         }
         let path = task_path(board.name(), id);
@@ -402,9 +425,15 @@ impl VaultModel {
             cx.notify();
         }
         // One write in flight per file; a move asked meanwhile waits as the status wanted, so
-        // quick moves end where the last one said, written in order.
-        let writing = self.moves.contains_key(&path);
-        self.moves.insert(path.clone(), status.to_string());
+        // quick moves end where the last one said, written in order, from where the first of
+        // them that is said took it.
+        let writing = self.moves.get(&path);
+        let from = match writing {
+            Some(pending) if !pending.quiet => pending.from.clone(),
+            _ => column,
+        };
+        let writing = writing.is_some();
+        self.moves.insert(path.clone(), Pending { status: status.to_string(), from, quiet });
         if !writing {
             self.write_status(id.clone(), path, status.to_string(), cx);
         }
@@ -490,17 +519,18 @@ impl VaultModel {
         cx.spawn(async move |this, cx| {
             let (failed, unknown, (change, unreadable)) = write.await;
             let _ = this.update(cx, |model, cx| {
-                let wanted = model.moves.get(&path).cloned();
+                let wanted = model.moves.get(&path).map(|pending| pending.status.clone());
                 match (failed, wanted) {
                     (None, Some(wanted)) if wanted != status => model.write_status(id, path, wanted, cx),
                     (failed, _) => {
-                        model.moves.remove(&path);
+                        let pending = model.moves.remove(&path);
                         // Written: the task is in its column now, by its file.
                         if failed.is_none()
+                            && let Some(Pending { from, quiet: false, .. }) = pending
                             && let Some((board, _, _)) = model.vault.column_at(&path)
                         {
                             let board = board.name().to_string();
-                            cx.emit(Entered { board, task: id.clone(), status: status.clone(), here: true });
+                            cx.emit(Entered { board, task: id.clone(), from, status: status.clone(), here: true });
                         }
                         let unreadable = unreadable.into_iter().collect();
                         model.apply(Update::Files { changes: vec![change], unreadable }, cx);
@@ -1020,13 +1050,54 @@ pub mod tests {
         let told = heard.clone();
         cx.update(|cx| {
             cx.subscribe(&model, move |_, entered: &Entered, _| {
-                told.borrow_mut().push((entered.task.to_string(), entered.status.clone(), entered.here))
+                told.borrow_mut().push((entered.task.to_string(), entered.from.clone(), entered.status.clone()))
             })
             .detach()
         });
         std::fs::write(vault.0.join("boards/b/one.md"), TASK.replace("status: todo", "status: done")).unwrap();
         model.update(cx, |model, cx| model.apply(Update::Reload(Vault::load(&vault.0), next_read()), cx));
-        assert_eq!(*heard.borrow(), [("one".to_string(), "done".to_string(), false)], "two stayed: not said");
+        assert_eq!(*heard.borrow(), [("one".to_string(), "todo".to_string(), "done".to_string())], "two stayed");
+    }
+
+    #[gpui::test]
+    fn a_task_arriving_says_where_it_came_from_and_one_moved_quietly_says_nothing(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
+        let model = model(cx, &vault);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let told = heard.clone();
+        cx.update(|cx| {
+            cx.subscribe(&model, move |_, entered: &Entered, _| {
+                told.borrow_mut()
+                    .push(format!("{} {} -> {} {}", entered.task, entered.from, entered.status, entered.here))
+            })
+            .detach()
+        });
+        let id = TaskId::parse("one").unwrap();
+        // Moved here.
+        model.update(cx, |model, cx| model.move_task(&id, "done", cx));
+        cx.run_until_parked();
+        assert_eq!(*heard.borrow(), ["one todo -> done true"]);
+        // Its file changed elsewhere (an agent, an editor).
+        let review = TASK.replace("status: todo", "status: review");
+        let change = Change::Written { path: "boards/b/one.md".into(), contents: review.clone(), modified: None };
+        std::fs::write(vault.0.join("boards/b/one.md"), &review).unwrap();
+        model.update(cx, |model, cx| model.changed(vec![change], cx));
+        assert_eq!(heard.borrow().last().map(String::as_str), Some("one done -> review false"));
+        // Moved quietly (a failed hook's move back, retry, move anyway): written, nothing set off.
+        heard.borrow_mut().clear();
+        model.update(cx, |model, cx| model.move_task_quietly(&id, "todo", cx));
+        assert_eq!(status(&model, cx, "one").as_deref(), Some("todo"), "at once");
+        cx.run_until_parked();
+        let written = std::fs::read_to_string(vault.0.join("boards/b/one.md")).unwrap();
+        assert!(written.contains("status: todo"), "{written}");
+        assert!(heard.borrow().is_empty(), "{:?}", heard.borrow());
+        // Quiet, then moved by you while it is written: yours is said, from where you took it.
+        model.update(cx, |model, cx| {
+            model.move_task_quietly(&id, "review", cx);
+            model.move_task(&id, "done", cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*heard.borrow(), ["one review -> done true"]);
     }
 
     #[gpui::test]

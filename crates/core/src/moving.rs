@@ -91,10 +91,31 @@ pub fn failed_words(title: &str, ran: &Ran) -> String {
     }
 }
 
-/// What a failure left, after its words: what ran besides it. Nothing of where: the task moved
-/// before its hooks ran, and stays.
-pub fn left_words(ran_before: usize) -> &'static str {
-    if ran_before == 0 { "nothing else ran" } else { "nothing after it ran" }
+/// Where a move whose hook failed takes the task back to: `from`, the column it came from, while
+/// it is still `now_in` the column `to` the move put it in (a move made since wins) and `from` is
+/// still one of the board's `columns`.
+pub fn back_to<'a>(from: &'a str, to: &str, now_in: Option<&str>, columns: &[String]) -> Option<&'a str> {
+    let still_there = now_in == Some(to) && from != to;
+    (still_there && columns.iter().any(|column| column == from)).then_some(from)
+}
+
+/// What a failure is headed by in the status bar: `Not moved to done:` when it took the task
+/// back, else `In done:`, where it stays (moved on since, or nowhere to go back to).
+pub fn failed_heading(to: &str, back: bool) -> String {
+    match back {
+        true => format!("Not moved to {to}:"),
+        false => format!("In {to}:"),
+    }
+}
+
+/// What a failure left, after its words: where the task went back to, then what ran besides it
+/// (`back in review · nothing else ran`).
+pub fn left_words(back: Option<&str>, ran_before: usize) -> String {
+    let after = if ran_before == 0 { "nothing else ran" } else { "nothing after it ran" };
+    match back {
+        Some(back) => format!("back in {back} \u{b7} {after}"),
+        None => after.to_string(),
+    }
 }
 
 /// How a hook's run ended, at its output's foot: `exit 101 · 6.2s`.
@@ -111,11 +132,13 @@ pub fn ended_words(ran: &Ran) -> String {
 }
 
 /// What a move an agent or `atl` made sets off, said in its answer (decisions.md §10): the hooks
-/// of `column` on `board`, in order, and whether they run now or wait for the person
-/// (`Trust::asks`, as the app decides it).
+/// of `column` on `board`, in order, whether they run now or wait for the person
+/// (`Trust::asks`, as the app decides it), and that one failing takes the task back `from` where
+/// it came.
 pub fn hooks_said(
     board: &str,
     column: &str,
+    from: Option<&str>,
     hooks: &[Hook],
     trust: &crate::hook_trust::Trust,
     confirm: bool,
@@ -131,7 +154,7 @@ pub fn hooks_said(
     let all = hooks.iter().map(title).collect::<Vec<_>>().join(", ");
     let asked: Vec<String> =
         hooks.iter().filter(|hook| trust.asks(confirm, board, column, &hook.cmd)).map(title).collect();
-    match asked.as_slice() {
+    let when = match asked.as_slice() {
         [] => format!("{column}'s hooks run now, in order: {all}"),
         _ if asked.len() == hooks.len() => {
             format!("{column}'s hooks run once the person confirms them in Atelier, in order: {all}")
@@ -141,6 +164,10 @@ pub fn hooks_said(
             "{column}'s hooks run in order: {all}; {} and {last} wait for the person to confirm them in Atelier",
             several.join(", ")
         ),
+    };
+    match from {
+        Some(from) => format!("{when}; if one fails, the task goes back to {from}"),
+        None => when,
     }
 }
 
@@ -203,8 +230,25 @@ mod tests {
 
     #[test]
     fn what_a_failure_left_is_said_after_it() {
-        assert_eq!(left_words(0), "nothing else ran", "moved already: nothing of where");
-        assert_eq!(left_words(2), "nothing after it ran");
+        assert_eq!(left_words(Some("review"), 0), "back in review \u{b7} nothing else ran");
+        assert_eq!(left_words(Some("review"), 2), "back in review \u{b7} nothing after it ran");
+        assert_eq!(left_words(None, 0), "nothing else ran", "not moved back: nothing of where");
+    }
+
+    #[test]
+    fn a_failure_is_headed_by_whether_the_task_went_back() {
+        assert_eq!(failed_heading("done", true), "Not moved to done:");
+        assert_eq!(failed_heading("done", false), "In done:");
+    }
+
+    #[test]
+    fn a_failed_move_goes_back_where_it_came_from_only_if_the_task_is_still_where_it_went() {
+        let columns = ["todo".to_string(), "review".into(), "done".into()];
+        assert_eq!(back_to("review", "done", Some("done"), &columns), Some("review"));
+        assert_eq!(back_to("review", "done", Some("todo"), &columns), None, "moved on meanwhile: that wins");
+        assert_eq!(back_to("review", "done", None, &columns), None, "gone, or moved on and not yet seen");
+        assert_eq!(back_to("qa", "done", Some("done"), &columns), None, "a column no longer there");
+        assert_eq!(back_to("done", "done", Some("done"), &columns), None, "nowhere else to go");
     }
 
     /// What a move to `column` of the board `yaml` says, `trusted` its trusted commands.
@@ -214,7 +258,7 @@ mod tests {
         for cmd in trusted {
             trust.add("b", column, cmd);
         }
-        hooks_said("b", column, &crate::hooks::hooks_for(&config, None, column), &trust, confirm)
+        hooks_said("b", column, None, &crate::hooks::hooks_for(&config, None, column), &trust, confirm)
     }
 
     const BOARD: &str = "columns: [todo, review, done]\nhooks:\n  on_status:\n    done:\n      - name: bring main in\n        cmd: git merge main\n      - cargo xtask check\n      - name: push\n        cmd: git push\n";
@@ -252,9 +296,18 @@ mod tests {
     }
 
     #[test]
+    fn a_move_says_where_a_failing_hook_takes_the_task_back_to() {
+        let hooks = [Hook { name: Some("push".into()), cmd: "git push".into() }];
+        let said = hooks_said("b", "done", Some("review"), &hooks, &Trust::default(), false);
+        assert_eq!(said, "done's hooks run now, in order: push; if one fails, the task goes back to review");
+        let none = hooks_said("b", "todo", Some("review"), &[], &Trust::default(), false);
+        assert_eq!(none, "no hooks run for todo", "nothing to fail");
+    }
+
+    #[test]
     fn a_hook_without_a_name_is_said_by_its_command_on_one_line() {
         let hooks = [Hook { name: None, cmd: "git push &&\n  gh pr create".into() }];
-        let said = hooks_said("b", "done", &hooks, &Trust::default(), false);
+        let said = hooks_said("b", "done", None, &hooks, &Trust::default(), false);
         assert_eq!(said, "done's hooks run now, in order: git push && \u{2026}");
     }
 

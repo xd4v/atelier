@@ -256,7 +256,7 @@ fn a_move_says_what_its_column_s_hooks_do() {
     assert_eq!(
         atl(&["task", "move", "fix-auth", "done"]),
         "moved fix-auth (core, done)\ndone's hooks run once the person confirms them in Atelier, in order: push, \
-         cargo test\n"
+         cargo test; if one fails, the task goes back to doing\n"
     );
     assert_eq!(
         atl(&["task", "move", "fix-auth", "review"]),
@@ -271,7 +271,8 @@ fn a_move_says_what_its_column_s_hooks_do() {
     let trusted = r#"{"schema":1,"trusted":[{"board":"core","column":"done","cmd":"git push"},{"board":"core","column":"done","cmd":"cargo test"}]}"#;
     fs::create_dir_all(vault.0.join(".atelier")).unwrap();
     fs::write(vault.0.join(".atelier/hooks-trusted.json"), trusted).unwrap();
-    let now = "moved fix-auth (core, done)\ndone's hooks run now, in order: push, cargo test\n";
+    let now = "moved fix-auth (core, done)\ndone's hooks run now, in order: push, cargo test; if one fails, the task \
+               goes back to review\n";
     assert_eq!(atl(&["task", "move", "fix-auth", "done"]), now);
     fs::remove_file(vault.0.join(".atelier/hooks-trusted.json")).unwrap();
     let settings = home.join("Library/Application Support/Atelier/settings.json");
@@ -309,7 +310,10 @@ fn a_move_says_what_of_its_hooks_could_not_be_read() {
     let out = String::from_utf8(out.stdout).unwrap();
     // As the app takes them: the board's hooks, each asked about; what could not be read, said.
     assert!(
-        out.contains("done's hooks run once the person confirms them in Atelier, in order: push, cargo test\n"),
+        out.contains(
+            "done's hooks run once the person confirms them in Atelier, in order: push, cargo test; if one fails, \
+             the task goes back to doing\n"
+        ),
         "{out}"
     );
     assert!(out.contains("the app's default hooks are not read: "), "{out}");

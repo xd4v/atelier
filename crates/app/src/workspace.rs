@@ -774,9 +774,15 @@ impl Workspace {
     /// run after it, whoever moved it (you, an agent, `atl`, a pull, an editor).
     pub fn entered(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
         self.lay_out_arrived(entered, window, cx);
-        // Moved on: its last move's failure is no longer to retry, its output no longer shown.
+        // Moved on: its last move's failure is no longer to retry, its output no longer shown, nor
+        // said where it took the task back to.
         self.clear_stopped(&entered.task, window, cx);
-        self.start_move(&entered.task, &entered.status, entered.here, window, cx);
+        if let Some(mut checks) = self.model.read(cx).checks(&entered.task).cloned()
+            && checks.landed()
+        {
+            self.model.update(cx, |model, cx| model.set_checks(&entered.task, checks, cx));
+        }
+        self.start_move(&entered.task, &entered.from, &entered.status, entered.here, window, cx);
     }
 
     /// ⌘↵: the hook that failed for the task on screen is retried.
@@ -787,18 +793,40 @@ impl Workspace {
         }
     }
 
-    /// retry: the move's hooks go on from the one that failed (those before it ran: a push does
-    /// not run twice), unasked for it, as you asked already.
+    /// retry: the task moved again where the move put it, and its hooks go on from the one that
+    /// failed (those before it ran: a push does not run twice), unasked for it, as you asked
+    /// already.
     pub fn retry_move(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Stopped { moving, .. }) = self.clear_stopped(task, window, cx) else { return };
+        let Some(Stopped { moving, back, .. }) = self.clear_stopped(task, window, cx) else { return };
         let (column, at) = (moving.to.clone(), moving.at);
+        if back.is_some() {
+            self.model.update(cx, |model, cx| model.move_task_quietly(task, &column, cx));
+        }
         self.change_checks(task, &column, |checks| checks.retrying(at), cx);
         self.moves.insert(task.clone(), moving);
         self.step_move(task, window, cx);
         cx.notify();
     }
 
-    /// A stopped move let go, its output's tab with it: retried, or its task moved on.
+    /// move anyway: the task put where the move put it before its hook failed, the rest of its
+    /// hooks not run.
+    pub fn move_anyway(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Stopped { moving, back: Some(_), .. }) = self.clear_stopped(task, window, cx) else { return };
+        self.model.update(cx, |model, cx| model.move_task_quietly(task, &moving.to, cx));
+        self.change_checks(
+            task,
+            &moving.to,
+            |checks| {
+                checks.landed();
+            },
+            cx,
+        );
+        self.note = Some(Note::Done { said: format!("{task} moved to {} anyway", moving.to), failed: None });
+        cx.notify();
+    }
+
+    /// A stopped move let go, its output's tab with it: retried, moved anyway, or its task moved
+    /// on.
     fn clear_stopped(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) -> Option<Stopped> {
         let stopped = self.stopped.remove(task)?;
         if let Some(space) = self.spaces.get(task).cloned() {
@@ -815,8 +843,9 @@ impl Workspace {
         let (title, cmd) = hook.map(|hook| (hook.title().to_string(), hook.cmd)).unwrap_or_default();
         let ended = atelier_core::moving::ended_words(&stopped.ran);
         let output = stopped.ran.tail.clone();
+        let back = stopped.back.as_ref().map(|back| format!(", so it went back to {back}")).unwrap_or_default();
         let message = format!(
-            "The hook `{cmd}` failed ({ended}) when this task moved to {}. Its output ends:\n\n{output}",
+            "The hook `{cmd}` failed ({ended}) when this task moved to {}{back}. Its output ends:\n\n{output}",
             stopped.moving.to
         );
         space.update(cx, |space, cx| space.show_check(title, output, ended, message, window, cx));
@@ -847,7 +876,15 @@ impl Workspace {
     /// Starts the hooks of a move written already: prepared off the UI thread (git, the disk:
     /// where the task works made first), then run one by one. One for a task already moving waits
     /// its turn.
-    fn start_move(&mut self, task: &TaskId, to: &str, yours: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_move(
+        &mut self,
+        task: &TaskId,
+        from: &str,
+        to: &str,
+        yours: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Seen again going where the move under way goes: the same move, run once.
         if self.moves.get(task).is_some_and(|current| current.to == to) {
             return;
@@ -863,6 +900,7 @@ impl Workspace {
             task: task.clone(),
             title: summary.title.clone().unwrap_or_else(|| task.to_string()),
             yours,
+            from: from.to_string(),
             to: to.to_string(),
             from_board: config.on_status.iter().any(|(column, _)| column == to),
             prepared: None,
@@ -1107,16 +1145,45 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A hook failed: the task stays where it moved, coral, the rest of its hooks not run; said,
-    /// until retried or moved on.
+    /// A hook failed: the task goes back where it came from (a second surgical write, setting
+    /// nothing off), coral there, the rest of its hooks not run; said, until retried, moved anyway
+    /// or moved on. Moved on since, it is left where the later move put it.
     fn stop_move(&mut self, task: &TaskId, ran: hooks::Ran, window: &mut Window, cx: &mut Context<Self>) {
         let Some(moving) = self.moves.remove(task) else { return };
+        let back = {
+            let vault = self.model.read(cx).vault();
+            // A move seen since, waiting its turn, wins even before it shows.
+            let moved_since = self.moves_next.contains_key(task);
+            let found = vault.find(task).ok().filter(|(board, _)| board.name() == moving.board);
+            found.and_then(|(board, summary)| {
+                let now_in = (!moved_since).then(|| board.column_of(summary));
+                atelier_core::moving::back_to(&moving.from, &moving.to, now_in, &board.config().columns)
+                    .map(String::from)
+            })
+        };
+        if let Some(back) = &back {
+            self.model.update(cx, |model, cx| model.move_task_quietly(task, back, cx));
+        }
         let title = moving.hook().map(|hook| hook.title().to_string()).unwrap_or_default();
-        let said = format!("{task} in {}", moving.to);
+        let said = match back {
+            Some(_) => format!("{task} not moved to {}", moving.to),
+            None => format!("{task} in {}", moving.to),
+        };
         let failed = atelier_core::moving::failed_words(&title, &ran);
         self.note = Some(Note::Done { said, failed: Some(failed) });
-        self.change_checks(task, &moving.to, |checks| checks.stopped(), cx);
-        self.stopped.insert(task.clone(), Stopped { moving, ran });
+        let went_back = back.clone();
+        self.change_checks(
+            task,
+            &moving.to,
+            |checks| {
+                checks.stopped();
+                if let Some(back) = &went_back {
+                    checks.went_back(back);
+                }
+            },
+            cx,
+        );
+        self.stopped.insert(task.clone(), Stopped { moving, ran, back });
         self.show_check(task, window, cx);
         self.next_move(task, window, cx);
         // Behind another vault, it is said in that vault's window: drawn again now.
@@ -1155,7 +1222,7 @@ impl Workspace {
     fn next_move(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(next) = self.moves_next.remove(task) {
             self.clear_stopped(task, window, cx);
-            self.start_move(task, &next.to, next.yours, window, cx);
+            self.start_move(task, &next.from, &next.to, next.yours, window, cx);
         }
     }
 
@@ -3825,6 +3892,7 @@ mod tests {
             workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_none()),
             "moved on: doing's failure is not to retry over review's"
         );
+        assert!(read(&vault, "boards/b/fix-auth.md").contains("status: review"), "the later move wins: not moved back");
     }
 
     #[gpui::test]
@@ -4011,35 +4079,91 @@ mod tests {
         (vault, workspace, cx)
     }
 
+    /// `fix-auth`'s column, as the board shows it.
+    fn column(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+        workspace.read_with(cx, |w, cx| {
+            let vault = w.model.read(cx).vault();
+            vault.find(&task("fix-auth")).map(|(b, t)| b.column_of(t).to_string()).unwrap_or_default()
+        })
+    }
+
     #[gpui::test]
-    fn a_failed_hook_leaves_the_task_moved_coral_and_retry_goes_on_from_it(cx: &mut TestAppContext) {
+    fn a_failed_hook_moves_the_task_back_coral_there_and_retry_moves_it_again_from_that_hook(cx: &mut TestAppContext) {
         let (vault, workspace, cx) = failing_move(cx);
-        let in_done = |vault: &TempDir| read(vault, "boards/b/fix-auth.md").contains("status: done");
-        you_move(&workspace, cx, "done");
-        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
-        assert!(in_done(&vault) && !vault.0.join("third-ran").exists(), "it stays moved, the rest not run");
-        assert_eq!(card(&workspace, cx).0, RowState::Failed, "coral, in done");
+        let status =
+            |vault: &TempDir, column: &str| read(vault, "boards/b/fix-auth.md").contains(&format!("status: {column}"));
         let lines = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).map(|checks| checks.lines()))
         };
-        let failed = lines(&workspace, cx).unwrap();
-        assert_eq!(failed.iter().map(|(_, failed)| *failed).collect::<Vec<_>>(), [false, true, false]);
-        assert!(failed[0].0.starts_with('\u{2713}') && failed[2].0.ends_with("not run"), "{failed:?}");
         let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
-        let output = space.read_with(cx, |space, cx| space.check_output(cx));
-        assert!(output.is_some_and(|output| output.contains("broke")), "its output, as a tab");
-        // Fixed, then ⌘↵, retry: from the hook that failed, not the first.
-        std::fs::write(vault.0.join("fixed"), "").unwrap();
-        cx.simulate_keystrokes("cmd-enter");
-        assert!(until(cx, &|_| vault.0.join("third-ran").exists()), "the rest ran");
-        assert_eq!(read(&vault, "first-ran"), "x\n", "the first ran once");
-        let said = |cx: &mut VisualTestContext| {
-            workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).and_then(|c| c.card("done")))
+        for mover in ["you", "an agent"] {
+            for file in ["first-ran", "third-ran", "fixed"] {
+                std::fs::remove_file(vault.0.join(file)).ok();
+            }
+            match mover {
+                "you" => you_move(&workspace, cx, "done"),
+                _ => std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n")
+                    .unwrap(),
+            }
+            assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
+            assert!(until(cx, &|_| status(&vault, "doing")), "{mover}: written back where it came from");
+            assert_eq!(column(&workspace, cx), "doing", "{mover}: on the board too");
+            assert!(!vault.0.join("third-ran").exists(), "{mover}: the rest not run");
+            assert_eq!(card(&workspace, cx).0, RowState::Failed, "{mover}: coral, back in doing");
+            let back = workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).and_then(|s| s.back.clone()));
+            assert_eq!(back.as_deref(), Some("doing"));
+            for _ in 0..10 {
+                settle(cx);
+            }
+            assert_eq!(asked(&workspace, cx), None, "{mover}: going back sets nothing off");
+            assert!(!workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth"))));
+            let failed = lines(&workspace, cx).unwrap();
+            assert_eq!(failed.iter().map(|(_, failed)| *failed).collect::<Vec<_>>(), [false, true, false]);
+            assert!(failed[0].0.starts_with('\u{2713}') && failed[2].0.ends_with("not run"), "{failed:?}");
+            let output = space.read_with(cx, |space, cx| space.check_output(cx));
+            assert!(output.is_some_and(|output| output.contains("broke")), "{mover}: its output, as a tab");
+            // Fixed, then ⌘↵, retry: moved to done again, on from the hook that failed.
+            std::fs::write(vault.0.join("fixed"), "").unwrap();
+            cx.simulate_keystrokes("cmd-enter");
+            assert!(until(cx, &|_| vault.0.join("third-ran").exists()), "{mover}: the rest ran");
+            assert!(until(cx, &|_| status(&vault, "done")), "{mover}: moved again");
+            assert_eq!(read(&vault, "first-ran"), "x\n", "{mover}: the first ran once");
+            let said = |cx: &mut VisualTestContext| {
+                workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).and_then(|c| c.card("done")))
+            };
+            let passed = Some(atelier_core::checks::Card::Said("\u{2713} 3 checks".into()));
+            assert!(until(cx, &|cx| said(cx) == passed), "{mover}: retried, all passed");
+            assert_eq!(card(&workspace, cx).0, RowState::Done, "{mover}: quiet");
+            assert_eq!(space.read_with(cx, |space, cx| space.check_output(cx)), None, "{mover}: its output let go");
+            // Back in doing, for the next mover.
+            std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
+            assert!(until(cx, &|cx| column(&workspace, cx) == "doing"
+                && !workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")))));
+        }
+    }
+
+    #[gpui::test]
+    fn move_anyway_puts_the_task_where_it_was_moved_and_runs_nothing_more(cx: &mut TestAppContext) {
+        let (vault, workspace, cx) = failing_move(cx);
+        you_move(&workspace, cx, "done");
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
+        assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: doing")), "back");
+        workspace.update_in(cx, |w, window, cx| w.move_anyway(&task("fix-auth"), window, cx));
+        assert_eq!(column(&workspace, cx), "done", "at once");
+        assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: done")), "written");
+        for _ in 0..10 {
+            settle(cx);
+        }
+        assert!(!vault.0.join("third-ran").exists(), "the rest not run");
+        assert_eq!(read(&vault, "first-ran"), "x\n", "nor the first again");
+        assert!(!workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth"))), "nothing set off");
+        assert!(workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_none()), "let go");
+        // What failed is said where they ran, no longer in doing.
+        let card_in = |column: &'static str, cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).unwrap().card(column))
         };
-        let passed = Some(atelier_core::checks::Card::Said("\u{2713} 3 checks".into()));
-        assert!(until(cx, &|cx| said(cx) == passed), "retried: all passed");
-        assert_eq!(card(&workspace, cx).0, RowState::Done, "quiet");
-        assert_eq!(space.read_with(cx, |space, cx| space.check_output(cx)), None, "its output let go");
+        assert!(matches!(card_in("done", cx), Some(atelier_core::checks::Card::Failed(_))));
+        assert_eq!(card_in("doing", cx), None);
     }
 
     #[gpui::test]
