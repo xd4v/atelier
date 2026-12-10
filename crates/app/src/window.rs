@@ -310,18 +310,16 @@ pub fn first_run_window(
     Chrome { main: Some(main), padded: false, bare: true, ..Chrome::default() }
 }
 
-/// A hook that failed after a move, as the status bar says it: at its left, `● In done: cargo test
-/// failed  nothing else ran`; at its right, `retry ⌘↵`.
+/// A hook that failed after a move, as the status bar says it: at its left, `● Not moved to done:
+/// cargo test failed  back in review · nothing else ran`; at its right, `retry ⌘↵` and, for a task
+/// it took back, `move anyway`.
 fn stopped_elements(
     workspace: &Entity<Workspace>,
     task: &atelier_core::task::TaskId,
     cx: &App,
 ) -> Option<(gpui::AnyElement, gpui::AnyElement)> {
     let stopped = workspace.read(cx).stopped(task)?;
-    let moving = &stopped.moving;
-    let failed = stopped.failed();
-    let left = atelier_core::moving::left_words(moving.at);
-    let heading = format!("In {}:", moving.to);
+    let (heading, failed, left) = (stopped.heading(), stopped.failed(), stopped.left());
     let said = div()
         .debug_selector(|| "move-stopped".into())
         .flex()
@@ -333,6 +331,7 @@ fn stopped_elements(
         .child(div().pl(px(layout::STATUS_NOTE_GAP)).text_color(colour::TEXT_SECONDARY).child(left))
         .into_any_element();
     let (retry, to_retry) = (task.clone(), workspace.clone());
+    let (anyway, to_move) = (task.clone(), workspace.clone());
     let actions = div()
         .flex()
         .items_center()
@@ -351,6 +350,16 @@ fn stopped_elements(
                 .child("retry")
                 .child(crate::chrome::key_hint(crate::keymap::shown(crate::keymap::Command::RetryMove))),
         )
+        .children(stopped.back.is_some().then(|| {
+            div()
+                .id("move-anyway")
+                .debug_selector(|| "move-anyway".into())
+                .cursor_pointer()
+                .text_color(colour::TEXT_SECONDARY)
+                .hover(|link| link.text_color(colour::TEXT))
+                .on_click(move |_, window, cx| to_move.update(cx, |w, cx| w.move_anyway(&anyway, window, cx)))
+                .child("move anyway")
+        }))
         .into_any_element();
     Some((said, actions))
 }
@@ -753,7 +762,7 @@ fn timeline_crumb(workspace: &Entity<Workspace>, board: &str, cx: &mut gpui::App
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TempDir;
+    use crate::test_support::{Run, TempDir};
     use atelier_core::windows::{self, Location};
     use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 
@@ -826,7 +835,7 @@ mod tests {
         });
         let cx = open(cx, &vault);
         cx.simulate_keystrokes("down cmd-backspace");
-        let failed = (0..300).any(|_| {
+        let failed = crate::test_support::until(|| {
             redraw(cx);
             bounds(cx, "delete-retry").is_some()
         });
@@ -835,7 +844,7 @@ mod tests {
         refuse.store(false, Ordering::SeqCst);
         let retry = bounds(cx, "delete-retry").unwrap().center();
         cx.simulate_click(retry, gpui::Modifiers::default());
-        let done = (0..300).any(|_| {
+        let done = crate::test_support::until(|| {
             redraw(cx);
             bounds(cx, "delete-done").is_some()
         });
@@ -845,7 +854,7 @@ mod tests {
     }
 
     fn git(dir: &std::path::Path, args: &[&str]) {
-        let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).run();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
@@ -896,8 +905,7 @@ mod tests {
         cx.simulate_keystrokes("cmd-shift-p");
         cx.simulate_input("sync now");
         cx.simulate_keystrokes("enter");
-        let pulled = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        let pulled = crate::test_support::until(|| {
             redraw(cx);
             vault.0.join("boards/alpha/new.md").exists()
         });
@@ -917,8 +925,7 @@ mod tests {
             cx.bind_keys(bindings);
         });
         let cx = open(cx, &vault);
-        let said = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        let said = crate::test_support::until(|| {
             redraw(cx);
             bounds(cx, "sync-assigned").is_some()
         });
@@ -943,7 +950,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_hook_that_failed_after_a_move_is_said_with_retry(cx: &mut TestAppContext) {
+    fn a_hook_that_failed_after_a_move_is_said_with_retry_and_move_anyway(cx: &mut TestAppContext) {
         let config = "columns: [doing, done]\nhooks:\n  on_status:\n    done: [\"exit 3\"]\n";
         let vault = TempDir::vault(&[
             ("boards/alpha/board.yml", config),
@@ -959,14 +966,17 @@ mod tests {
         redraw(cx);
         let model = workspace.read_with(cx, |w, _| w.model().clone());
         model.update(cx, |model, cx| model.move_task(&task, "done", cx));
-        let stopped = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        let stopped = crate::test_support::until(|| {
             redraw(cx);
             bounds(cx, "move-stopped").is_some()
         });
-        assert!(stopped, "in done: exit 3 failed");
-        assert!(bounds(cx, "move-retry").is_some(), "retry");
-        assert!(bounds(cx, "move-anyway").is_none(), "nothing to move anyway: it moved");
+        assert!(stopped, "not moved to done: exit 3 failed");
+        let said = cx.update(|_, cx| {
+            let stopped = workspace.read(cx).stopped(&task).unwrap();
+            (stopped.heading(), stopped.left())
+        });
+        assert_eq!(said, ("Not moved to done:".to_string(), "back in doing \u{b7} nothing else ran".to_string()));
+        assert!(bounds(cx, "move-retry").is_some() && bounds(cx, "move-anyway").is_some(), "retry, move anyway");
     }
 
     #[gpui::test]
@@ -1035,7 +1045,7 @@ mod tests {
                 report: Report::Working,
                 detail: Default::default(),
             };
-            atelier_core::socket::call(&path, &request.into(), std::time::Duration::from_secs(2))
+            atelier_core::socket::call(&path, &request.into(), crate::test_support::HANG)
         });
         while !hook.is_finished() {
             cx.run_until_parked();
@@ -1085,8 +1095,7 @@ mod tests {
         std::fs::create_dir_all(&busy).unwrap();
         std::fs::write(busy.join("main.rs"), "fn main() {}\n").unwrap();
         cx.update(|window, cx| crate::vaults::open_folder(busy.clone(), window, cx));
-        let said = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let said = crate::test_support::until(|| {
             redraw(cx);
             cx.update(|_, cx| crate::vaults::trouble(cx)).is_some_and(|said| said.contains("not empty"))
         });
@@ -1096,8 +1105,7 @@ mod tests {
         let folder = elsewhere.0.join("open-source");
         std::fs::create_dir_all(&folder).unwrap();
         cx.update(|window, cx| crate::vaults::open_folder(folder.clone(), window, cx));
-        let switched = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let switched = crate::test_support::until(|| {
             redraw(cx);
             bounds(cx, &*Box::leak(format!("crumb-{}", crate::first_run::FIRST_BOARD).into_boxed_str())).is_some()
         });
@@ -1157,7 +1165,7 @@ mod tests {
         let here = shown_workspace(cx).read_with(cx, |w, _| w.current().clone());
         assert_eq!(here, atelier_core::windows::Location::Space(TaskId::parse("one").unwrap()), "where it waits");
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 redraw(cx);
                 cx.dismissed_system_notifications().iter().any(|tag| tag == "one")
             }),
@@ -1192,8 +1200,7 @@ mod tests {
         let workspace = shown_workspace(cx);
         let board = workspace.read_with(cx, |w, _| w.board().clone());
         board.update(cx, |_, cx| cx.emit(crate::board::EditBoardFile("alpha".into())));
-        let shown = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let shown = crate::test_support::until(|| {
             redraw(cx);
             bounds(cx, "crumb-board-file").is_some()
         });
@@ -1206,8 +1213,7 @@ mod tests {
         let vault = TempDir::vault(FILES);
         let cx = open(cx, &vault);
         cx.dispatch_action(crate::workspace::EditReposFile);
-        let shown = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let shown = crate::test_support::until(|| {
             redraw(cx);
             bounds(cx, "crumb-repos-file").is_some()
         });
@@ -1256,8 +1262,7 @@ mod tests {
             vault.find(&one).ok().and_then(|(_, task)| task.title.clone())
         };
         assert_eq!(shown(cx).as_deref(), Some("One, renamed"), "said at once");
-        let written = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let written = crate::test_support::until(|| {
             redraw(cx);
             on_disk() == "---\nstatus: todo\n---\n# One, renamed\n"
         });
@@ -1286,8 +1291,7 @@ mod tests {
         click_name(cx);
         cx.simulate_input("Engine Room");
         cx.simulate_keystrokes("enter");
-        let renamed = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let renamed = crate::test_support::until(|| {
             redraw(cx);
             bounds(cx, "crumb-engine-room").is_some()
         });
@@ -1376,8 +1380,7 @@ mod tests {
         });
         let cx = open(cx, &personal);
         cx.update(|_, cx| crate::vaults::open_others(cx));
-        assert!((0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(crate::test_support::until(|| {
             redraw(cx);
             cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2
         }));
@@ -1392,8 +1395,7 @@ mod tests {
         cx.simulate_input("work");
         redraw(cx);
         cx.simulate_keystrokes("enter");
-        let switched = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let switched = crate::test_support::until(|| {
             redraw(cx);
             bounds(cx, "crumb-team").is_some()
         });
@@ -1435,8 +1437,7 @@ mod tests {
         assert_eq!(cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()), 1, "and let go");
         assert!(atelier_core::vault::is_vault(&work.0), "its folder stays");
         assert!(
-            (0..300).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::test_support::until(|| {
                 redraw(cx);
                 atelier_core::settings::load(&settings).unwrap().vaults.len() == 1
             }),
@@ -1448,6 +1449,150 @@ mod tests {
         // Its own menu, out past the switcher's now that it has one row, still takes clicks.
         click(cx, "vault-rename");
         assert!(bounds(cx, "vault-rename-field").is_some(), "its items work wherever the menu falls");
+    }
+
+    /// Opens the switcher's menu, presses on vault row `from` and drags it into the top quarter of
+    /// row `to`; lets go there, unless `escape` first.
+    fn drag_vault(cx: &mut VisualTestContext, from: usize, to: usize, escape: bool) {
+        use gpui::MouseButton;
+        if bounds(cx, "vault-menu").is_none() {
+            click(cx, "vault-switcher");
+        }
+        let row = |cx: &mut VisualTestContext, at: usize| {
+            let selector: &'static str = Box::leak(format!("vault-row-{at}").into_boxed_str());
+            bounds(cx, selector).expect("its row")
+        };
+        let start = row(cx, from).center();
+        let over = row(cx, to);
+        let end = gpui::point(over.center().x, over.top() + over.size.height / 4.0);
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        for step in 1..=4 {
+            cx.simulate_mouse_move(
+                start + (end - start) * (step as f32 / 4.0),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+            redraw(cx);
+        }
+        assert!(cx.update(|_, cx| cx.has_active_drag()), "dragging");
+        assert!(bounds(cx, "vault-veil").is_some(), "its row veiled where it was");
+        assert!(bounds(cx, "vault-landing").is_some(), "the blue hairline where it lands");
+        if escape {
+            cx.simulate_keystrokes("escape");
+            redraw(cx);
+            assert!(!cx.update(|_, cx| cx.has_active_drag()), "Escape let go of it");
+        }
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        redraw(cx);
+    }
+
+    fn vault_names(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|_, cx| crate::vaults::known(cx).iter().map(|vault| vault.name.clone()).collect())
+    }
+
+    #[gpui::test]
+    fn a_vault_dragged_above_another_takes_its_place_and_its_key(cx: &mut TestAppContext) {
+        let (_personal, work, settings, cx) = two_vaults(cx);
+        drag_vault(cx, 1, 0, false);
+        assert_eq!(vault_names(cx), ["work", "personal"]);
+        assert!(bounds(cx, "vault-menu").is_some(), "the menu stays open");
+        assert!(bounds(cx, "vault-veil").is_none() && bounds(cx, "vault-landing").is_none(), "the drag is over");
+        // `personal` is shown: its check moves down with it, `work` is ⌃⌘1 now.
+        assert!(bounds(cx, "vault-key-0").is_some() && bounds(cx, "vault-check-1").is_some());
+        let written = crate::test_support::until(|| {
+            redraw(cx);
+            atelier_core::settings::load(&settings).unwrap().vaults.first().map(|v| v.path.clone())
+                == Some(work.0.clone())
+        });
+        assert!(written, "this Mac's order");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "⌃⌘1 switches to it");
+    }
+
+    #[gpui::test]
+    fn the_vault_menu_closed_gives_the_keyboard_back(cx: &mut TestAppContext) {
+        // Escape, or a click away from it: the window's keys work at once, no other click needed.
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        click(cx, "vault-switcher");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "after Escape");
+        click(cx, "vault-switcher");
+        let away = bounds(cx, "vault-switcher").unwrap().center() + gpui::point(px(0.), px(600.));
+        cx.simulate_click(away, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "vault-menu").is_none());
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-alpha").is_some(), "after a click away");
+    }
+
+    #[gpui::test]
+    fn a_vault_switched_to_from_the_menu_comes_back_with_its_keys(cx: &mut TestAppContext) {
+        // Switched away by a click in the menu, then back with the keys: the keys still work.
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        click(cx, "vault-switcher");
+        click(cx, "vault-row-1");
+        assert!(bounds(cx, "crumb-team").is_some(), "switched by the menu");
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-alpha").is_some(), "back with the keys");
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "and the keys work there");
+    }
+
+    #[gpui::test]
+    fn a_vault_renamed_gives_the_keyboard_back_to_its_menu(cx: &mut TestAppContext) {
+        // Return keeps the name, Escape leaves it; either way the menu has the keys again, so
+        // Escape closes it and the window's keys work.
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        for (key, name) in [("enter", "personalhome"), ("escape", "personalhome")] {
+            vault_menu(cx, 0);
+            click(cx, "vault-rename");
+            cx.simulate_input("home");
+            cx.simulate_keystrokes(key);
+            redraw(cx);
+            assert_eq!(vault_names(cx)[0], name, "{key}");
+            assert!(bounds(cx, "vault-menu").is_some(), "{key}: the menu stays");
+            cx.simulate_keystrokes("escape");
+            redraw(cx);
+            assert!(bounds(cx, "vault-menu").is_none(), "{key}: then Escape closes it");
+        }
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "the window's keys work");
+    }
+
+    #[gpui::test]
+    fn a_vault_let_go_with_escape_stays_where_it_was(cx: &mut TestAppContext) {
+        let (_personal, _work, settings, cx) = two_vaults(cx);
+        let before = std::fs::read_to_string(&settings).unwrap();
+        drag_vault(cx, 1, 0, true);
+        assert_eq!(vault_names(cx), ["personal", "work"], "Escape: where it started");
+        assert!(bounds(cx, "vault-veil").is_none(), "no longer veiled");
+        assert!(bounds(cx, "vault-menu").is_some(), "Escape let go of the drag, not the menu");
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), before, "nothing written");
+    }
+
+    #[gpui::test]
+    fn an_order_that_cannot_be_written_goes_back_and_says_why(cx: &mut TestAppContext) {
+        let (_personal, _work, settings, cx) = two_vaults(cx);
+        std::fs::write(&settings, "not json").unwrap();
+        drag_vault(cx, 1, 0, false);
+        let back = crate::test_support::until(|| {
+            redraw(cx);
+            vault_names(cx) == ["personal", "work"]
+        });
+        assert!(back, "put back");
+        let said = cx.update(|_, cx| crate::vaults::trouble(cx)).unwrap_or_default();
+        assert!(said.contains("could not keep the vaults' order"), "{said}");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "not json", "left as it was");
     }
 
     #[gpui::test]
@@ -1464,14 +1609,11 @@ mod tests {
             workspace.read_with(cx, |w, cx| w.space(&x)?.read(cx).focused_terminal()?.read(cx).pid())
         };
         let mut pid = None;
-        for _ in 0..300 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        crate::test_support::until(|| {
             redraw(cx);
             pid = started(cx);
-            if pid.is_some() {
-                break;
-            }
-        }
+            pid.is_some()
+        });
         let pid = pid.expect("its shell runs");
         cx.simulate_keystrokes("ctrl-cmd-1");
         redraw(cx);
@@ -1481,12 +1623,11 @@ mod tests {
         cx.simulate_keystrokes("cmd-backspace");
         // Still there: a process that has ended but is not reaped yet (a zombie) counts as gone.
         let alive = |pid: u32| {
-            let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+            let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).run();
             let stat = String::from_utf8_lossy(&out.stdout);
             !stat.trim().is_empty() && !stat.trim().starts_with('Z')
         };
-        let ended = (0..400).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        let ended = crate::test_support::until(|| {
             redraw(cx);
             !alive(pid)
         });
@@ -1503,14 +1644,11 @@ mod tests {
         let x = TaskId::parse("x").unwrap();
         workspace.update_in(cx, |w, window, cx| w.open_task(&x, window, cx));
         let mut view = None;
-        for _ in 0..300 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        crate::test_support::until(|| {
             redraw(cx);
             view = workspace.read_with(cx, |w, cx| w.space(&x).and_then(|space| space.read(cx).task_file().cloned()));
-            if view.is_some() {
-                break;
-            }
-        }
+            view.is_some()
+        });
         let view = view.expect("its task file open");
         // Typed, and the vault removed before the text has held still long enough to save itself.
         let editor = view.read_with(cx, |view, _| view.editor().clone());
@@ -1524,8 +1662,7 @@ mod tests {
         vault_menu(cx, 1);
         click(cx, "vault-remove");
         cx.simulate_keystrokes("cmd-backspace");
-        let saved = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let saved = crate::test_support::until(|| {
             redraw(cx);
             std::fs::read_to_string(work.0.join("boards/team/x.md"))
                 .is_ok_and(|text| text.contains("written just before"))
@@ -1556,8 +1693,7 @@ mod tests {
         redraw(cx);
         assert_eq!(cx.update(|_, cx| crate::vaults::known(cx)[1].name.clone()), "team");
         assert!(
-            (0..300).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::test_support::until(|| {
                 redraw(cx);
                 atelier_core::settings::load(&settings).unwrap().vaults[1].name == "team"
             }),
@@ -1581,8 +1717,7 @@ mod tests {
         vault_menu(cx, 1);
         click(cx, "vault-remove");
         assert!(
-            (0..300).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::test_support::until(|| {
                 redraw(cx);
                 bounds(cx, "remove-vault-unpushed").is_some()
             }),
@@ -1590,8 +1725,7 @@ mod tests {
         );
         click(cx, "remove-vault-push");
         assert!(
-            (0..500).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::test_support::until(|| {
                 redraw(cx);
                 let mut said = |selector| bounds(cx, selector).is_some();
                 !said("remove-vault-unpushed") && !said("remove-vault-pushing") && said("remove-vault")
@@ -1640,8 +1774,7 @@ mod tests {
         });
         let cx = open(cx, &personal);
         cx.update(|_, cx| crate::vaults::open_others(cx));
-        assert!((0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(crate::test_support::until(|| {
             redraw(cx);
             cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2
         }));
@@ -1696,8 +1829,7 @@ mod tests {
         });
         let cx = open(cx, &personal);
         cx.update(|_, cx| crate::vaults::open_others(cx));
-        let opened = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let opened = crate::test_support::until(|| {
             redraw(cx);
             cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2
         });
@@ -1720,10 +1852,11 @@ mod tests {
         let workspace = cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[0].workspace.clone().unwrap().1);
         let one = TaskId::parse("one").unwrap();
         workspace.update_in(cx, |w, window, cx| w.open_task(&one, window, cx));
-        let space = (0..300).find_map(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let mut space = None;
+        crate::test_support::until(|| {
             redraw(cx);
-            workspace.read_with(cx, |w, _| w.space(&one).cloned())
+            space = workspace.read_with(cx, |w, _| w.space(&one).cloned());
+            space.is_some()
         });
         let space = space.expect("its space");
         let view = match space.read_with(cx, |space, _| space.task_file().cloned()) {
@@ -1782,8 +1915,7 @@ mod tests {
         cx.update(|window, _| window.activate_window());
         let one = TaskId::parse("one").unwrap();
         first.update_in(cx, |w, window, cx| w.open_task(&one, window, cx));
-        let started = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let started = crate::test_support::until(|| {
             redraw(cx);
             first.read_with(cx, |w, _| w.space(&one).is_some())
         });
@@ -1890,18 +2022,17 @@ mod tests {
         let cx = open(cx, &personal);
         cx.update(|_, cx| crate::vaults::open_others(cx));
         let until = |cx: &mut VisualTestContext, done: &dyn Fn(&mut VisualTestContext) -> bool| {
-            (0..400).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::test_support::until(|| {
                 redraw(cx);
                 done(cx)
             })
         };
         assert!(until(cx, &|cx| cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2));
         // An agent moves the task in the vault not shown: the trusted hook runs there.
-        std::fs::write(work.0.join("boards/team/x.md"), "---\nstatus: done\n---\n# X\n").unwrap();
+        crate::test_support::write(work.0.join("boards/team/x.md"), "---\nstatus: done\n---\n# X\n");
         assert!(until(cx, &|_| work.0.join("ran-done").exists()), "its hook ran, the vault not shown");
         // One not trusted waits to be asked: never over the vault you are looking at.
-        std::fs::write(work.0.join("boards/team/x.md"), "---\nstatus: review\n---\n# X\n").unwrap();
+        crate::test_support::write(work.0.join("boards/team/x.md"), "---\nstatus: review\n---\n# X\n");
         let shown = cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[0].workspace.clone().unwrap().1);
         let behind = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[1].workspace.clone().map(|(_, w)| w))
@@ -1946,8 +2077,7 @@ mod tests {
         let cx = open(cx, &personal);
         cx.update(|_, cx| crate::vaults::open_others(cx));
         let until = |cx: &mut VisualTestContext, done: &dyn Fn(&mut VisualTestContext) -> bool| {
-            (0..400).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::test_support::until(|| {
                 redraw(cx);
                 done(cx)
             })
@@ -1955,7 +2085,7 @@ mod tests {
         assert!(until(cx, &|cx| cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()) == 2));
         assert!(bounds(cx, "stopped-elsewhere-x").is_none());
         // An agent moves the task in the vault not shown: its trusted hook fails there.
-        std::fs::write(work.0.join("boards/team/x.md"), "---\nstatus: done\n---\n# X\n").unwrap();
+        crate::test_support::write(work.0.join("boards/team/x.md"), "---\nstatus: done\n---\n# X\n");
         assert!(until(cx, &|cx| bounds(cx, "stopped-elsewhere-x").is_some()), "said in the vault shown");
         let said = cx.update(|_, cx| crate::window::stopped_elsewhere_words(cx));
         assert_eq!(said, [("work".to_string(), x.clone(), "tests failed".to_string())]);
@@ -1980,8 +2110,7 @@ mod tests {
         let cx = open(cx, &vault);
         cx.update(|_, cx| crate::crashes::look(&crashes.0, cx));
         let until = |cx: &mut VisualTestContext, done: &dyn Fn(&mut VisualTestContext) -> bool| {
-            (0..300).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::test_support::until(|| {
                 redraw(cx);
                 done(cx)
             })
@@ -2021,7 +2150,7 @@ mod tests {
             })
         };
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 redraw(cx);
                 shown(cx) == Some(vec![TaskId::parse("recent").unwrap()])
             }),
@@ -2154,8 +2283,7 @@ mod tests {
             Request::Status { task: two.clone(), pane: PaneId(0), report: Report::Working, detail: Default::default() };
         let sent = Sent { vault: Some(other.0.clone()), request: status };
         let path = dir.socket();
-        let call =
-            std::thread::spawn(move || atelier_core::socket::call(&path, &sent, std::time::Duration::from_secs(5)));
+        let call = std::thread::spawn(move || atelier_core::socket::call(&path, &sent, crate::test_support::HANG));
         while !call.is_finished() {
             cx.run_until_parked();
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -2312,16 +2440,12 @@ mod tests {
         cx
     }
 
-    /// Redraws until `selector` is on screen, or a few seconds pass.
+    /// Redraws until `selector` is on screen (`test_support::until`).
     fn wait_for(cx: &mut VisualTestContext, selector: &'static str) -> bool {
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             redraw(cx);
-            if bounds(cx, selector).is_some() {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        false
+            bounds(cx, selector).is_some()
+        })
     }
 
     #[gpui::test]
@@ -2383,8 +2507,7 @@ mod tests {
                 .arg(&team)
                 .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
                 .args(args)
-                .output()
-                .unwrap();
+                .run();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         }
         let mine = dir.0.join("mine");
@@ -2472,13 +2595,10 @@ mod tests {
         assert!(bounds(cx, "toggle-task-file").is_none(), "on a board: no task file to toggle");
         let row = bounds(cx, "row-one").expect("a task");
         cx.simulate_click(row.center(), Modifiers::default());
-        for _ in 0..50 {
+        crate::test_support::until(|| {
             redraw(cx);
-            if bounds(cx, "task-file").is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+            bounds(cx, "task-file").is_some()
+        });
         assert!(bounds(cx, "task-file").is_some(), "the space opens with its task file");
         let toggle = bounds(cx, "toggle-task-file").expect("the toggle, in a space");
         let title_bar = bounds(cx, "title-bar").unwrap();
@@ -2500,13 +2620,10 @@ mod tests {
         let cx = open(cx, &vault);
         let row = bounds(cx, "row-one").expect("a task");
         cx.simulate_click(row.center(), Modifiers::default());
-        for _ in 0..100 {
+        crate::test_support::until(|| {
             redraw(cx);
-            if bounds(cx, "missing-github.com/org/nowhere-at-all").is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+            bounds(cx, "missing-github.com/org/nowhere-at-all").is_some()
+        });
         let status = bounds(cx, "status-bar").unwrap();
         let missing = bounds(cx, "missing-github.com/org/nowhere-at-all").expect("said in the status bar");
         assert!(status.contains(&missing.origin));
@@ -2535,9 +2652,8 @@ mod tests {
         drag(cx, "row-one", "sidebar-alpha");
         assert!(vault.0.join("boards/alpha/one.md").is_file());
         drag(cx, "row-one", "sidebar-beta");
-        let moved = (0..300).any(|_| {
+        let moved = crate::test_support::until(|| {
             redraw(cx);
-            std::thread::sleep(std::time::Duration::from_millis(5));
             vault.0.join("boards/beta/one.md").is_file()
         });
         assert!(moved && !vault.0.join("boards/alpha/one.md").exists());

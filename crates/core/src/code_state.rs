@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::changes::{Changes, counts_words};
+use crate::changes::Changes;
 use crate::task::TaskId;
 
 /// A task's code is read again once its files have held still this long,
@@ -43,13 +43,6 @@ pub fn of_clone<'a>(code: impl IntoIterator<Item = (&'a TaskId, &'a [RepoCode])>
         .filter(|(_, repos)| repos.iter().any(|repo| repo.clone.as_deref() == Some(git)))
         .map(|(task, _)| task.clone())
         .collect()
-}
-
-/// The card's word for a task's code: every worktree's lines added and removed (`+184 −22`);
-/// nothing while it has changed nothing.
-pub fn card_words(code: &[RepoCode]) -> Option<String> {
-    let (added, removed) = code.iter().map(|repo| repo.changes.totals()).fold((0, 0), |(a, r), (x, y)| (a + x, r + y));
-    (added + removed > 0).then(|| counts_words(Some(added), Some(removed)))
 }
 
 /// The space's status bar words: per worktree, its branch and how it stands against its default
@@ -154,6 +147,8 @@ mod tests {
             base: "main".into(),
             commits: ahead,
             behind,
+            fork: "f".into(),
+            tip: "t".into(),
             files: if lines == (0, 0) { vec![] } else { files },
             uncommitted: false,
         };
@@ -173,15 +168,6 @@ mod tests {
         assert_eq!(of_clone(code, Path::new("/code/api/.git")), [a.clone(), b.clone()]);
         assert_eq!(of_clone(code, Path::new("/code/web/.git")), std::slice::from_ref(&b));
         assert_eq!(of_clone(code, Path::new("/code/other/.git")), Vec::<TaskId>::new());
-    }
-
-    #[test]
-    fn a_card_says_what_the_task_s_code_changed_and_nothing_before_it_has() {
-        assert_eq!(card_words(&[]), None);
-        assert_eq!(card_words(&[repo("api", 0, 0, (0, 0))]), None);
-        assert_eq!(card_words(&[repo("api", 2, 0, (184, 22))]).as_deref(), Some("+184 \u{2212}22"));
-        let both = [repo("api", 1, 0, (100, 2)), repo("web", 1, 0, (84, 20))];
-        assert_eq!(card_words(&both).as_deref(), Some("+184 \u{2212}22"), "summed over its repos");
     }
 
     #[test]

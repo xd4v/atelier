@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use atelier_core::drafts;
-use atelier_core::watch::Watcher;
 use atelier_terminal::wakeup::Wakeup;
 use gpui::Subscription;
 use gpui::{
@@ -25,6 +24,7 @@ use crate::images::{self, Decoded};
 use crate::pane;
 use crate::preview::{self, Previewed, TogglePreview};
 use crate::theme::{colour, layout, space, terminal, text};
+use crate::watch::Watcher;
 
 /// The largest file the reader loads: past it, it says how large and offers Finder. Reading and
 /// laying out a huge log would stall opening, which must feel instant.
@@ -1063,6 +1063,22 @@ mod tests {
         assert_eq!(headings(&reader, cx), 3, "{:?}", reader.read_with(cx, |reader, _| reader.preview_blocks()));
     }
 
+    #[gpui::test]
+    fn a_preview_s_title_is_larger_with_no_hairline_under_it(cx: &mut gpui::TestAppContext) {
+        let dir = TempDir::new();
+        dir.write("notes.md", "# Title\n\ntext\n");
+        let (_reader, cx) = opened(&dir, "notes.md", cx);
+        cx.dispatch_action(crate::preview::TogglePreview);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let title = cx.debug_bounds("preview-title").expect("its title");
+        // One line of the title's size at its own line height, and nothing under it.
+        let line = text::PREVIEW_TITLE * text::PREVIEW_TITLE_LINE_HEIGHT;
+        assert_eq!(title.size.height, px(line), "{title:?}");
+        assert!(title.size.width <= px(layout::PREVIEW_MEASURE.ceil()), "the preview's measure: {title:?}");
+        let paragraph = cx.debug_bounds("preview-block-1").expect("its paragraph");
+        assert_eq!(paragraph.top(), title.bottom() + px(layout::PREVIEW_H1_SPACE.1), "the space under it, no line");
+    }
+
     /// A window as the app's: the selection layer first, then the reader.
     struct Windowed(Entity<ReaderView>);
 
@@ -1205,7 +1221,6 @@ mod tests {
     #[gpui::test]
     fn command_click_in_a_file_s_text_opens_the_path_there(cx: &mut gpui::TestAppContext) {
         use gpui::{Modifiers, MouseButton};
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("docs/plan.md", "# Plan\n");
         dir.write("notes.txt", "first\nsee docs/plan.md here\n");
@@ -1223,8 +1238,7 @@ mod tests {
         editor.update(cx, |editor, cx| editor.set_selected_range(15..15, cx));
         let text = cx.debug_bounds("file-reader-text").expect("its text");
         cx.simulate_mouse_up(text.center(), MouseButton::Left, Modifiers::command());
-        let opened = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let opened = crate::test_support::until(|| {
             cx.run_until_parked();
             heard.borrow().is_some()
         });
@@ -1234,7 +1248,6 @@ mod tests {
         // Without ⌘, a click is a click.
         *heard.borrow_mut() = None;
         cx.simulate_mouse_up(text.center(), MouseButton::Left, Modifiers::default());
-        std::thread::sleep(std::time::Duration::from_millis(50));
         cx.run_until_parked();
         assert!(heard.borrow().is_none());
     }
@@ -1268,8 +1281,7 @@ mod tests {
             .expect("the text is laid out");
         cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
         cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
-        let opened = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let opened = crate::test_support::until(|| {
             cx.run_until_parked();
             heard.borrow().is_some()
         });
@@ -1281,7 +1293,6 @@ mod tests {
     #[gpui::test]
     fn command_click_on_a_link_in_a_preview_opens_where_it_points(cx: &mut gpui::TestAppContext) {
         use gpui::{Modifiers, MouseButton, point};
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("docs/plan.md", "# Plan\n");
         dir.write("notes.md", "See [the plan](docs/plan.md) now.\n");
@@ -1304,8 +1315,7 @@ mod tests {
         let on_plan = point(line.left() + px(advance * 8.5), line.center().y);
         cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
         cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
-        let opened = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let opened = crate::test_support::until(|| {
             cx.run_until_parked();
             heard.borrow().is_some()
         });
@@ -1360,6 +1370,44 @@ mod tests {
         let on_plan = point(cell.left() + px(advance * 5.5), cell.center().y);
         cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
         cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
+        let opened = crate::test_support::until(|| {
+            cx.run_until_parked();
+            heard.borrow().is_some()
+        });
+        assert!(opened, "the file it points at, asked for beside");
+        assert!(heard.borrow().clone().unwrap().ends_with("docs/plan.md"));
+    }
+
+    #[test]
+    fn command_click_on_a_title_s_second_line_opens_its_link() {
+        // The title is laid out again at its own size and line height, not a paragraph's.
+        use gpui::{Modifiers, MouseButton, point};
+        let mut cx = crate::test_support::real_text();
+        let dir = TempDir::new();
+        dir.write("docs/plan.md", "# Plan\n");
+        let title = "# A title that wraps [the plan for the documentation and its pages](docs/plan.md)";
+        dir.write("notes.md", &format!("{title}\n\ntext\n"));
+        let (reader, cx) = opened(&dir, "notes.md", &mut cx);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let told = heard.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&reader, move |_, open: &crate::terminal_view::OpenFile, _| {
+                *told.borrow_mut() = Some(open.path.clone())
+            })
+            .detach()
+        });
+        cx.dispatch_action(crate::preview::TogglePreview);
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        // At the measure, the link goes on: its second line is the link's, from its start.
+        let title = cx.debug_bounds("preview-title").expect("its title");
+        let line = text::PREVIEW_TITLE * text::PREVIEW_TITLE_LINE_HEIGHT;
+        assert_eq!(title.size.height, px(line * 2.0), "two lines: {title:?}");
+        let advance = text::ADVANCE * text::PREVIEW_TITLE;
+        let on_plan = point(title.left() + px(advance * 1.5), title.top() + px(line + 4.));
+        cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
+        cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
         let opened = (0..300).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(5));
             cx.run_until_parked();
@@ -1389,8 +1437,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(pointed(cx), None, "no ⌘, nothing looked for");
         cx.simulate_modifiers_change(Modifiers::command());
-        let found = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let found = crate::test_support::until(|| {
             cx.run_until_parked();
             pointed(cx).is_some()
         });
@@ -1402,7 +1449,6 @@ mod tests {
     fn command_over_a_path_in_a_file_s_text_is_found_for_the_editor_to_underline(cx: &mut gpui::TestAppContext) {
         // David, 9 December 2026: ⌘ held over what a click opens underlines it, with a pointing
         // hand; the editor's own go-to-definition draws both, the link the definition it finds.
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("docs/plan.md", "# Plan\n");
         dir.write("notes.txt", "see docs/plan.md here\n");
@@ -1442,7 +1488,6 @@ mod tests {
         // David, 9 December 2026: in a preview, links and file paths are blue and underlined,
         // and a click opens them, as a document's links.
         use gpui::{Modifiers, MouseButton, point};
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("docs/plan.md", "# Plan\n");
         dir.write("docs/notes.md", "# Notes\n");
@@ -1465,8 +1510,7 @@ mod tests {
         let on_plan = point(line.left() + px(advance * 9.5), line.center().y);
         let hovered = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.link_hovered.clone());
         // The paths written plain are found off the UI thread: once found, under the pointer, a link.
-        let found = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let found = crate::test_support::until(|| {
             cx.run_until_parked();
             draw(cx);
             cx.simulate_mouse_move(on_plan, None, Modifiers::default());
@@ -1477,10 +1521,7 @@ mod tests {
         let click = |at, cx: &mut gpui::VisualTestContext| {
             cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
             cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
-            (0..100).for_each(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-                cx.run_until_parked();
-            });
+            cx.run_until_parked();
         };
         click(on_plan, cx);
         assert!(heard.borrow().last().is_some_and(|path| path.ends_with("docs/plan.md")), "{:?}", heard.borrow());
@@ -1516,7 +1557,6 @@ mod tests {
     #[gpui::test]
     fn command_click_on_a_task_s_id_in_a_file_s_text_opens_its_space(cx: &mut gpui::TestAppContext) {
         use gpui::{Modifiers, MouseButton};
-        cx.executor().allow_parking();
         let dir = TempDir::vault(TASKS);
         dir.write("notes.txt", "next: export-md, then staff\n");
         let (reader, cx) = opened(&dir, "notes.txt", cx);
@@ -1526,10 +1566,7 @@ mod tests {
         let click_at = |at: usize, cx: &mut gpui::VisualTestContext| {
             editor.update(cx, |editor, cx| editor.set_selected_range(at..at, cx));
             cx.simulate_mouse_up(text.center(), MouseButton::Left, Modifiers::command());
-            (0..100).for_each(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-                cx.run_until_parked();
-            });
+            cx.run_until_parked();
         };
         click_at(9, cx);
         assert_eq!(*heard.borrow(), ["export-md"], "its space asked for");
@@ -1540,7 +1577,6 @@ mod tests {
     #[gpui::test]
     fn a_task_s_id_in_a_preview_is_a_link_to_its_space(cx: &mut gpui::TestAppContext) {
         use gpui::{Modifiers, MouseButton, point};
-        cx.executor().allow_parking();
         let dir = TempDir::vault(TASKS);
         dir.write("notes.md", "See export-md now.\n");
         let (reader, cx) = opened(&dir, "notes.md", cx);
@@ -1551,8 +1587,7 @@ mod tests {
         let on_task = point(line.left() + px(text::ADVANCE * text::BODY * 6.5), line.center().y);
         let hovered = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.link_hovered.clone());
         // Found with the paths written plain, off the UI thread: a link without ⌘, as they are.
-        let found = (0..300).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        let found = crate::test_support::until(|| {
             cx.run_until_parked();
             draw(cx);
             cx.simulate_mouse_move(on_task, None, Modifiers::default());
@@ -1569,7 +1604,6 @@ mod tests {
     #[gpui::test]
     fn a_task_made_after_a_preview_was_read_becomes_a_link(cx: &mut gpui::TestAppContext) {
         use gpui::{Modifiers, point};
-        cx.executor().allow_parking();
         let dir = TempDir::vault(TASKS);
         dir.write("notes.md", "See later-one now.\n");
         let (reader, cx) = opened(&dir, "notes.md", cx);
@@ -1579,14 +1613,13 @@ mod tests {
         let line = cx.debug_bounds("preview-block-0").expect("its paragraph");
         let on_task = point(line.left() + px(text::ADVANCE * text::BODY * 6.5), line.center().y);
         let hovered = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.link_hovered.clone());
+        // The paths written plain are found off the UI thread: settled, then pointed at.
         let found = |cx: &mut gpui::VisualTestContext| {
-            (0..100).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                cx.run_until_parked();
-                draw(cx);
-                cx.simulate_mouse_move(on_task, None, Modifiers::default());
-                hovered(cx).is_some()
-            })
+            cx.run_until_parked();
+            draw(cx);
+            cx.simulate_mouse_move(on_task, None, Modifiers::default());
+            cx.run_until_parked();
+            hovered(cx).is_some()
         };
         assert!(!found(cx), "no such task yet");
         let model = reader.read_with(cx, |reader, _| reader.links.tasks().expect("its scope").model);
@@ -1600,7 +1633,6 @@ mod tests {
         // hand; a word naming a file there too (one with no `/` nor extension is no link without
         // ⌘), as in a terminal.
         use gpui::{Modifiers, point};
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("Makefile", "all:\n");
         dir.write("notes.md", "See Makefile now.\n");
@@ -1614,8 +1646,7 @@ mod tests {
         let on_plan = point(line.left() + px(advance * 6.5), line.center().y);
         let hovered = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.link_hovered.clone());
         let until_pointed = |cx: &mut gpui::VisualTestContext| {
-            (0..300).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::test_support::until(|| {
                 cx.run_until_parked();
                 hovered(cx).is_some()
             })
@@ -1636,7 +1667,6 @@ mod tests {
     fn a_link_in_a_preview_loses_its_underline_under_the_pointer(cx: &mut gpui::TestAppContext) {
         // David, 9 December 2026: underlined, as a hyperlink is, and not under the pointer.
         use gpui::{Modifiers, point};
-        cx.executor().allow_parking();
         let dir = TempDir::new();
         dir.write("notes.md", "See [the plan](docs/plan.md) now.\n");
         let (reader, cx) = opened(&dir, "notes.md", cx);

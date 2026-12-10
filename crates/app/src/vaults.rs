@@ -109,6 +109,7 @@ fn opened(root: PathBuf, loaded: std::io::Result<Vault>, cx: &mut App) -> usize 
         notes.push(format!("cannot read the vault at {}: {e}", root.display()).into());
         Vault::default()
     });
+    let done = done_tasks(&vault);
     let model = cx.new(|cx| VaultModel::new(root.clone(), vault, cx));
     cx.subscribe(&model, |model, entered: &Entered, cx| arrived_behind(&model, entered, cx)).detach();
     let git = cx.new(|cx| Committer::new(model.clone(), cx));
@@ -120,11 +121,24 @@ fn opened(root: PathBuf, loaded: std::io::Result<Vault>, cx: &mut App) -> usize 
         let work = machine.work.clone();
         cx.background_executor().spawn(async move { atelier_core::task_folder::sweep_links(&work) }).detach();
     }
-    let code = cx.new(|cx| CodeModel::new(machine.work.clone(), machine.clones.clone(), cx));
+    let code = cx.new(|cx| CodeModel::new(machine.work.clone(), machine.clones.clone(), root.clone(), done, cx));
     // Mutable through GPUI, which tells what follows the list (the switcher).
     let vaults = cx.default_global::<Vaults>();
     vaults.open.push(Open { root, model, git, code, machine, workspace: None, notes, arriving: None });
     vaults.open.len() - 1
+}
+
+/// Each board's tasks in its last column, with their board and repos: what they brought is looked
+/// for in git when nothing of it is kept (`core::kept::backfill`).
+fn done_tasks(vault: &Vault) -> Vec<(String, atelier_core::task::TaskId, Vec<String>)> {
+    vault
+        .boards()
+        .flat_map(|board| {
+            let done = board.config().done().unwrap_or_default();
+            let there = board.tasks().filter(move |task| board.column_of(task) == done);
+            there.map(|task| (board.name().to_string(), task.id.clone(), task.repos.clone()))
+        })
+        .collect()
 }
 
 /// A task landed in a column of a vault no window has shown yet: its workspace is made behind the
@@ -322,6 +336,50 @@ pub fn rename(path: &Path, name: &str, cx: &mut App) {
         })
         .detach();
     }
+}
+
+/// The vault at `from` in the switcher's order, let go at `slot` (the gap before the vault there):
+/// this Mac's vaults in their new order at once, their keys with them (the menu, ⌃⌘1 to ⌃⌘9);
+/// written to settings off the UI thread. Where it was, nothing is written; an order that cannot
+/// be written goes back, and says why.
+pub fn reorder(from: usize, slot: usize, cx: &mut App) {
+    let vaults = cx.default_global::<Vaults>();
+    let Some(to) = atelier_core::settings::moved_to(from, slot, vaults.known.len()) else { return };
+    let before = order_of(vaults);
+    let known = vaults.known.remove(from);
+    vaults.known.insert(to, known);
+    let real = vaults.real.remove(from);
+    vaults.real.insert(to, real);
+    let Some(settings) = vaults.settings.clone() else { return };
+    let written = order_of(vaults);
+    let order = written.clone();
+    let writing = cx.background_executor().spawn(async move { atelier_core::settings::order(&settings, &order) });
+    cx.spawn(async move |cx| {
+        if let Err(e) = writing.await {
+            cx.update(|cx| {
+                let vaults = cx.default_global::<Vaults>();
+                // Unless another drop has ordered them since: that one is what you see.
+                if order_of(vaults) == written {
+                    put_in_order(vaults, &before);
+                }
+                say(format!("this Mac could not keep the vaults' order: {e}"), cx);
+            });
+        }
+    })
+    .detach();
+}
+
+/// This Mac's vaults' folders, in the switcher's order.
+fn order_of(vaults: &Vaults) -> Vec<PathBuf> {
+    vaults.known.iter().map(|vault| vault.path.clone()).collect()
+}
+
+/// This Mac's vaults in `order` (by folder), each with its real path; one it does not name (added
+/// since) keeps its place after them.
+fn put_in_order(vaults: &mut Vaults, order: &[PathBuf]) {
+    let mut both: Vec<_> = vaults.known.drain(..).zip(vaults.real.drain(..)).collect();
+    both.sort_by_key(|(known, _)| atelier_core::settings::place_in(order, &known.path));
+    (vaults.known, vaults.real) = both.into_iter().unzip();
 }
 
 /// What removing a vault needs: its name, its real path, and its agents and git when it is open.
@@ -594,19 +652,61 @@ mod tests {
     #[gpui::test]
     fn the_links_moves_left_go_as_a_vault_opens(cx: &mut gpui::TestAppContext) {
         // What ran in them ended with the Atelier that moved their tasks.
-        cx.executor().allow_parking();
         let vault = crate::test_support::TempDir::vault(&[("boards/web/fix.md", "---\nstatus: todo\n---\n")]);
         let work = vault.0.join("work");
         std::fs::create_dir_all(work.join("web/fix")).unwrap();
         std::fs::create_dir_all(work.join("core")).unwrap();
         std::os::unix::fs::symlink("../web/fix", work.join("core/fix")).unwrap();
         cx.update(|cx| open(&vault.0, cx));
-        let swept = (0..200).any(|_| {
+        let swept = crate::test_support::until(|| {
             cx.run_until_parked();
-            std::thread::sleep(std::time::Duration::from_millis(5));
             work.join("core/fix").symlink_metadata().is_err()
         });
         assert!(swept && work.join("web/fix").is_dir());
+    }
+
+    #[gpui::test]
+    fn a_done_task_s_row_says_what_it_brought_its_branch_landed_and_its_worktree_gone(cx: &mut gpui::TestAppContext) {
+        use crate::test_support::Run;
+        let vault = crate::test_support::TempDir::vault(&[
+            ("boards/b/board.yml", "columns: [todo, done]\n"),
+            ("boards/b/landed.md", "---\nstatus: done\nrepos: [github.com/org/api]\n---\n# Landed\n"),
+        ]);
+        // Done before Atelier kept anything: fast-forwarded into main, its worktree long gone.
+        let clone = vault.0.join("src/api");
+        std::fs::create_dir_all(&clone).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&clone)
+                .args(["-c", "user.name=T", "-c", "user.email=t@x", "-c", "init.defaultBranch=main"])
+                .args(args)
+                .run();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q"]);
+        std::fs::write(clone.join("README"), "x\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "first"]);
+        git(&["checkout", "-q", "-b", "task/landed"]);
+        std::fs::write(clone.join("README"), "x\ny\n").unwrap();
+        git(&["commit", "-q", "-am", "y"]);
+        git(&["checkout", "-q", "main"]);
+        git(&["merge", "-q", "--ff-only", "task/landed"]);
+        let clones = [("github.com/org/api".to_string(), clone.clone())].into();
+        atelier_core::task_folder::save_clones(&vault.0.join("clones.json"), &clones).unwrap();
+        let at = cx.update(|cx| open(&vault.0, cx));
+        let model = cx.update(|cx| cx.global::<Vaults>().get(at).unwrap().model.clone());
+        let (timeline, cx) =
+            cx.add_window_view(|window, cx| crate::timeline::TimelineView::new(model, "b".into(), window, cx));
+        let task = atelier_core::task::TaskId::parse("landed").unwrap();
+        let code = |cx: &mut gpui::VisualTestContext| timeline.read_with(cx, |view, _| view.code_shown(&task));
+        let said = crate::test_support::until(|| {
+            cx.run_until_parked();
+            code(cx).is_some()
+        });
+        assert!(said, "found in git after the row was laid out, and shown");
+        assert_eq!(code(cx).as_deref(), Some("+1"));
     }
 
     #[gpui::test]

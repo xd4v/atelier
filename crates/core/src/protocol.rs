@@ -160,6 +160,8 @@ impl Request {
                 fields.extend(detail.exit.map(|exit| ("exit", Json::Int(i64::from(exit)))));
                 let duration = detail.duration_ms.and_then(|ms| i64::try_from(ms).ok());
                 fields.extend(duration.map(|ms| ("duration_ms", Json::Int(ms))));
+                // A turn's start, answered with its task's news: an app before it answers `noted`.
+                fields.extend(detail.turn.then_some(("turn", Json::Bool(true))));
             }
             Request::Run { task, caller, pane, command, name, now } => {
                 fields.extend([("kind", Json::str("run")), ("task", Json::str(task.as_str()))]);
@@ -296,6 +298,7 @@ impl Request {
                     ended: said("ended"),
                     exit: json.get("exit").and_then(Json::as_i64).and_then(|exit| i32::try_from(exit).ok()),
                     duration_ms: json.get("duration_ms").and_then(Json::as_i64).and_then(|ms| u64::try_from(ms).ok()),
+                    turn: json.get("turn") == Some(&Json::Bool(true)),
                 };
                 Ok(Request::Status { task, pane, report, detail })
             }
@@ -543,11 +546,17 @@ mod tests {
             exit: Some(101),
             duration_ms: Some(72_514),
             ended: Some("cargo test".into()),
+            turn: false,
         };
         let status = Request::Status { task: task.clone(), pane: PaneId(3), report: Report::Working, detail };
         assert_eq!(Request::from_line(&status.to_line()), Ok(status));
+        let turn = Detail { turn: true, ..Detail::default() };
+        let starts = Request::Status { task: task.clone(), pane: PaneId(3), report: Report::Working, detail: turn };
+        assert!(starts.to_line().contains("\"turn\":true"), "{}", starts.to_line());
+        assert_eq!(Request::from_line(&starts.to_line()), Ok(starts));
         let bare = Request::Status { task, pane: PaneId(3), report: Report::Done, detail: Detail::default() };
         assert!(!bare.to_line().contains("harness"), "nothing said, nothing written: {}", bare.to_line());
+        assert!(!bare.to_line().contains("turn"), "not a turn's start, not written: {}", bare.to_line());
     }
 
     #[test]

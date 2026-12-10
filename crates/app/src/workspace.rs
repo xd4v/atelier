@@ -785,10 +785,23 @@ impl Workspace {
     /// A task landed in a column, its file saying so: laid out as the column says, and its hooks
     /// run after it, whoever moved it (you, an agent, `atl`, a pull, an editor).
     pub fn entered(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
+        // Told to its agents' next turns, once a move (seen again going where the move under way
+        // goes, it is the same one).
+        if !self.moves.get(&entered.task).is_some_and(|moving| moving.to == entered.status) {
+            let (from, by_person) = (Some(entered.from.as_str()), entered.here);
+            self.tell_news(cx, |news| news.moved(&entered.task, from, &entered.status, by_person));
+        }
         self.lay_out_arrived(entered, window, cx);
-        // Moved on: its last move's failure is no longer to retry, its output no longer shown.
+        // Moved on: its last move's failure is no longer to retry, its output no longer shown, nor
+        // said where it took the task back to.
         self.clear_stopped(&entered.task, window, cx);
-        self.start_move(&entered.task, &entered.status, entered.here, window, cx);
+        // Taken only when there is something to clear: a pull lands thousands of tasks.
+        if let Some(checks) = self.model.read(cx).checks(&entered.task).filter(|checks| checks.back_in.is_some()) {
+            let mut checks = checks.clone();
+            checks.landed();
+            self.model.update(cx, |model, cx| model.set_checks(&entered.task, checks, cx));
+        }
+        self.start_move(&entered.task, &entered.from, &entered.status, entered.here, window, cx);
     }
 
     /// ⌘↵: the hook that failed for the task on screen is retried.
@@ -799,18 +812,44 @@ impl Workspace {
         }
     }
 
-    /// retry: the move's hooks go on from the one that failed (those before it ran: a push does
-    /// not run twice), unasked for it, as you asked already.
+    /// retry: the task moved again where the move put it, and its hooks go on from the one that
+    /// failed (those before it ran: a push does not run twice), unasked for it, as you asked
+    /// already.
     pub fn retry_move(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Stopped { moving, .. }) = self.clear_stopped(task, window, cx) else { return };
+        let Some(Stopped { moving, back, .. }) = self.clear_stopped(task, window, cx) else { return };
         let (column, at) = (moving.to.clone(), moving.at);
+        if back.is_some() {
+            self.model.update(cx, |model, cx| model.move_task_quietly(task, &column, cx));
+        }
         self.change_checks(task, &column, |checks| checks.retrying(at), cx);
         self.moves.insert(task.clone(), moving);
         self.step_move(task, window, cx);
         cx.notify();
     }
 
-    /// A stopped move let go, its output's tab with it: retried, or its task moved on.
+    /// move anyway: the task put where the move put it before its hook failed, the rest of its
+    /// hooks not run.
+    pub fn move_anyway(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
+        // Only for a task the failure took back: one still where the move put it keeps it, to retry.
+        if !self.stopped.get(task).is_some_and(|stopped| stopped.back.is_some()) {
+            return;
+        }
+        let Some(Stopped { moving, .. }) = self.clear_stopped(task, window, cx) else { return };
+        self.model.update(cx, |model, cx| model.move_task_quietly(task, &moving.to, cx));
+        self.change_checks(
+            task,
+            &moving.to,
+            |checks| {
+                checks.landed();
+            },
+            cx,
+        );
+        self.note = Some(Note::Done { said: format!("{task} moved to {} anyway", moving.to), failed: None });
+        cx.notify();
+    }
+
+    /// A stopped move let go, its output's tab with it: retried, moved anyway, or its task moved
+    /// on.
     fn clear_stopped(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) -> Option<Stopped> {
         let stopped = self.stopped.remove(task)?;
         if let Some(space) = self.spaces.get(task).cloned() {
@@ -827,11 +866,22 @@ impl Workspace {
         let (title, cmd) = hook.map(|hook| (hook.title().to_string(), hook.cmd)).unwrap_or_default();
         let ended = atelier_core::moving::ended_words(&stopped.ran);
         let output = stopped.ran.tail.clone();
+        let back = stopped.back.as_ref().map(|back| format!(", so it went back to {back}")).unwrap_or_default();
         let message = format!(
-            "The hook `{cmd}` failed ({ended}) when this task moved to {}. Its output ends:\n\n{output}",
+            "The hook `{cmd}` failed ({ended}) when this task moved to {}{back}. Its output ends:\n\n{output}",
             stopped.moving.to
         );
-        space.update(cx, |space, cx| space.show_check(title, output, ended, message, window, cx));
+        let column = stopped.moving.to.clone();
+        let tab = space.update(cx, |space, cx| space.show_check(title, output, ended, message, window, cx));
+        // Named to the agent's next turn: never stored, read from the tab (decisions.md §8).
+        let place = format!("pane {} of your space, read_pane reads it", tab.0);
+        self.tell_news(cx, |news| news.output(task, &column, &place));
+    }
+
+    /// What happened to a task, told to its agents' next turns (`core::news`).
+    fn tell_news(&self, cx: &mut Context<Self>, tell: impl FnOnce(&mut atelier_core::news::News)) {
+        let agents = self.model.read(cx).agents().clone();
+        agents.update(cx, |agents, _| tell(agents.news()));
     }
 
     /// Whether a task's move is under way: its hooks prepared, asked about or running.
@@ -859,7 +909,15 @@ impl Workspace {
     /// Starts the hooks of a move written already: prepared off the UI thread (git, the disk:
     /// where the task works made first), then run one by one. One for a task already moving waits
     /// its turn.
-    fn start_move(&mut self, task: &TaskId, to: &str, yours: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_move(
+        &mut self,
+        task: &TaskId,
+        from: &str,
+        to: &str,
+        yours: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Seen again going where the move under way goes: the same move, run once.
         if self.moves.get(task).is_some_and(|current| current.to == to) {
             return;
@@ -875,6 +933,7 @@ impl Workspace {
             task: task.clone(),
             title: summary.title.clone().unwrap_or_else(|| task.to_string()),
             yours,
+            from: from.to_string(),
             to: to.to_string(),
             from_board: config.on_status.iter().any(|(column, _)| column == to),
             prepared: None,
@@ -1119,16 +1178,45 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A hook failed: the task stays where it moved, coral, the rest of its hooks not run; said,
-    /// until retried or moved on.
+    /// A hook failed: the task goes back where it came from (a second surgical write, setting
+    /// nothing off), coral there, the rest of its hooks not run; said, until retried, moved anyway
+    /// or moved on. Moved on since, it is left where the later move put it.
     fn stop_move(&mut self, task: &TaskId, ran: hooks::Ran, window: &mut Window, cx: &mut Context<Self>) {
         let Some(moving) = self.moves.remove(task) else { return };
+        let back = {
+            let vault = self.model.read(cx).vault();
+            // A move seen since, waiting its turn, wins even before it shows.
+            let moved_since = self.moves_next.contains_key(task);
+            let found = vault.find(task).ok().filter(|(board, _)| board.name() == moving.board);
+            found.and_then(|(board, summary)| {
+                let now_in = (!moved_since).then(|| board.column_of(summary));
+                atelier_core::moving::back_to(&moving.from, &moving.to, now_in, &board.config().columns)
+                    .map(String::from)
+            })
+        };
+        if let Some(back) = &back {
+            self.model.update(cx, |model, cx| model.move_task_quietly(task, back, cx));
+        }
         let title = moving.hook().map(|hook| hook.title().to_string()).unwrap_or_default();
-        let said = format!("{task} in {}", moving.to);
+        let said = match back {
+            Some(_) => format!("{task} not moved to {}", moving.to),
+            None => format!("{task} in {}", moving.to),
+        };
         let failed = atelier_core::moving::failed_words(&title, &ran);
         self.note = Some(Note::Done { said, failed: Some(failed) });
-        self.change_checks(task, &moving.to, |checks| checks.stopped(), cx);
-        self.stopped.insert(task.clone(), Stopped { moving, ran });
+        let went_back = back.clone();
+        self.change_checks(
+            task,
+            &moving.to,
+            |checks| {
+                checks.stopped();
+                if let Some(back) = &went_back {
+                    checks.went_back(back);
+                }
+            },
+            cx,
+        );
+        self.stopped.insert(task.clone(), Stopped { moving, ran, back });
         self.show_check(task, window, cx);
         self.next_move(task, window, cx);
         // Behind another vault, it is said in that vault's window: drawn again now.
@@ -1167,7 +1255,7 @@ impl Workspace {
     fn next_move(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(next) = self.moves_next.remove(task) {
             self.clear_stopped(task, window, cx);
-            self.start_move(task, &next.to, next.yours, window, cx);
+            self.start_move(task, &next.from, &next.to, next.yours, window, cx);
         }
     }
 
@@ -1514,6 +1602,10 @@ impl Workspace {
                 }
                 // Gone: off the board in this frame, and its space with its programs.
                 workspace.model.update(cx, |model, cx| model.removed(relative, cx));
+                // What its code brought goes with it (its file to the Trash, below).
+                if let Some(code) = crate::vaults::code(workspace.model.read(cx).root(), cx) {
+                    code.update(cx, |code, cx| code.forget(&task, cx));
+                }
                 let rest = plan.rest().to_vec();
                 // What its shell panes showed goes for good, not to the Trash: it may hold secrets.
                 let histories = cx.try_global::<crate::space_view::Histories>().map(|histories| {
@@ -2194,7 +2286,9 @@ impl Workspace {
 
 /// A task's diff, read for its diff pane: its worktrees made where they are not, as opening its
 /// space does, then each one's changes on its branch, how each file stands since you marked it
-/// viewed, whether it folds (tests, generated, as `boards` says), by path. Git: off the UI thread.
+/// viewed, whether it folds (tests, generated, as `boards` says), by path. A repo whose branch has
+/// nothing of its own now (landed) shows what it brought, as kept (`core::kept`). Git: off the UI
+/// thread.
 fn load_diff(
     root: &Path,
     machine: &Machine,
@@ -2210,9 +2304,23 @@ fn load_diff(
         trouble = Some(format!("what you viewed is not read: {why}"));
         Default::default()
     });
+    let mut kept = atelier_core::kept::load(root, task).unwrap_or_else(|why| {
+        trouble = Some(format!("what it brought is not read: {why}"));
+        Vec::new()
+    });
+    let mut note = None;
     for worktree in plan.worktrees.iter().filter(|worktree| worktree.path.exists()) {
         let repo = worktree.repo.rsplit('/').next().unwrap_or(&worktree.repo).to_string();
+        let folder = worktree.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let range = kept.iter().position(|range| range.repo == folder).map(|at| kept.remove(at));
         match atelier_core::diff::read(&worktree.path, atelier_core::diff::MAX_LINES) {
+            // Nothing of its own now: what it brought.
+            Ok(diffs) if diffs.is_empty() && range.is_some() => {
+                let range = range.expect("matched");
+                let shown = |path: &str| crate::diff_pane::shown_path(several.then_some(worktree.repo.as_str()), path);
+                let read = brought(&range, Some(&worktree.path), &marks, &shown, boards, &mut files, &mut note);
+                trouble = read.err().map(|why| format!("{repo}: {why}")).or(trouble);
+            }
             Ok(diffs) => {
                 let shown: Vec<String> = diffs
                     .iter()
@@ -2244,10 +2352,51 @@ fn load_diff(
         }
         base = base.or_else(|| atelier_core::changes::base(&worktree.path).ok().map(|(default, _)| default));
     }
-    if plan.worktrees.is_empty() {
+    // Kept for a repo with no worktree now (its repo unlinked, or no longer the task's): still shown.
+    for range in kept {
+        let shown = |path: &str| crate::diff_pane::shown_path(Some(range.repo.as_str()), path);
+        let read = brought(&range, None, &marks, &shown, boards, &mut files, &mut note);
+        trouble = read.err().map(|why| format!("{}: {why}", range.repo)).or(trouble);
+    }
+    if plan.worktrees.is_empty() && files.is_empty() && note.is_none() {
         trouble = Some("this task works in no repo: there is no code to compare".into());
     }
-    crate::diff_pane::Loaded { branch: plan.branch.clone(), base, files, trouble }
+    crate::diff_pane::Loaded { branch: plan.branch.clone(), base, files, trouble, note }
+}
+
+/// What a task brought to a repo, as kept, read into `files` (shown by `shown`), each file as it
+/// stands since you marked it viewed (`marks`) in its worktree, `worktree`, while it has one; its
+/// commits gone from git, its counts said in `note` instead; why git could not read it else.
+fn brought(
+    range: &atelier_core::kept::Range,
+    worktree: Option<&Path>,
+    marks: &atelier_core::looked::Marks,
+    shown: &dyn Fn(&str) -> String,
+    boards: atelier_core::settings::Boards,
+    files: &mut Vec<crate::diff_pane::Changed>,
+    note: &mut Option<String>,
+) -> Result<(), String> {
+    if atelier_core::kept::gone(range) {
+        let counts = atelier_core::changes::counts_words(Some(range.added), Some(range.removed));
+        *note = Some(format!("its commits are gone from git: it changed {counts}"));
+        return Ok(());
+    }
+    let diffs = atelier_core::diff::read_range(&range.git, &range.fork, &range.tip, atelier_core::diff::MAX_LINES)?;
+    let shown: Vec<String> = diffs.iter().map(|diff| shown(&diff.path)).collect();
+    let since = match worktree {
+        Some(dir) => {
+            let asked: Vec<(&str, Option<&atelier_core::looked::Mark>)> =
+                diffs.iter().zip(&shown).map(|(diff, shown)| (diff.path.as_str(), marks.get(shown))).collect();
+            atelier_core::looked::since(dir, &asked)
+        }
+        None => diffs.iter().map(|_| atelier_core::looked::Since::Never).collect(),
+    };
+    let dir = worktree.unwrap_or(&range.git).to_path_buf();
+    files.extend(diffs.into_iter().zip(shown).zip(since).map(|((diff, shown), since)| {
+        let folded = atelier_core::review::fold_reason(&diff.path, false).filter(|why| boards.folds(why));
+        crate::diff_pane::Changed { shown, worktree: dir.clone(), path: diff.path.clone(), diff, since, folded }
+    }));
+    Ok(())
 }
 
 /// What a column renamed says: `renamed ongoing to doing, with its 2 tasks`.
@@ -2454,7 +2603,7 @@ fn board_beside(boards: &[&str], current: &str, down: bool) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TempDir;
+    use crate::test_support::{Run, TempDir};
     use atelier_core::board_view::RowState;
     use atelier_core::vault::Vault;
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -2501,8 +2650,7 @@ mod tests {
             .arg(dir)
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main"])
             .args(args)
-            .output()
-            .unwrap();
+            .run();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
@@ -2523,14 +2671,13 @@ mod tests {
 
     /// Lets the task folder be made and the space start: git runs for real.
     fn until_started(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str) -> Entity<SpaceView> {
-        for _ in 0..300 {
+        let mut space = None;
+        crate::test_support::until(|| {
             settle(cx);
-            if let Some(space) = workspace.read_with(cx, |w, _| w.space(&task(id)).cloned()) {
-                return space;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        panic!("the space never started");
+            space = workspace.read_with(cx, |w, _| w.space(&task(id)).cloned());
+            space.is_some()
+        });
+        space.expect("the space never started")
     }
 
     fn sheet_is_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
@@ -2615,7 +2762,7 @@ mod tests {
     fn written_task(vault: &TempDir, id: &str, cx: &mut VisualTestContext) -> String {
         let file = vault.0.join(format!("boards/b/{id}.md"));
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle(cx);
                 file.exists()
             }),
@@ -2646,7 +2793,7 @@ mod tests {
         assert!(cx.did_prompt_for_paths(), "the folder chooser");
         cx.simulate_path_prompt_response(|_| Some(vec![folder.clone()]));
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle(cx);
                 field_text(&workspace, cx, "repo") == "github.com/xd4v/atelier"
             }),
@@ -2674,7 +2821,7 @@ mod tests {
         assert!(cx.debug_bounds("new-board").is_some(), "New board: its sheet");
         cx.simulate_input("ideas");
         cx.simulate_keystrokes("cmd-enter");
-        let shown = (0..300).any(|_| {
+        let shown = crate::test_support::until(|| {
             settle(cx);
             here(&workspace, cx) == Location::Board("ideas".into())
         });
@@ -2693,7 +2840,7 @@ mod tests {
         assert!(sheet_is_open(&workspace, cx), "New task: its sheet");
         cx.simulate_input("First");
         cx.simulate_keystrokes("cmd-enter");
-        let filled = (0..300).any(|_| {
+        let filled = crate::test_support::until(|| {
             settle(cx);
             cx.debug_bounds("board-empty").is_none()
         });
@@ -2758,7 +2905,7 @@ mod tests {
         let rows = |cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| w.timeline().map(|t| t.read(cx).rows_shown()).unwrap_or_default())
         };
-        let listed = (0..300).any(|_| {
+        let listed = crate::test_support::until(|| {
             settle(cx);
             rows(cx).len() == 2
         });
@@ -2810,15 +2957,14 @@ mod tests {
         settle(cx);
         let before = laid_out(cx);
         vault.write("boards/b/two.md", "---\nstatus: done\n---\n# Two\n");
-        let heard = (0..300).any(|_| {
+        let heard = crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(5));
             workspace.read_with(cx, |w, cx| w.model.read(cx).vault().find(&task("two")).is_ok())
         });
         assert!(heard, "the vault has it");
         assert_eq!(laid_out(cx), before, "out of view: nothing done");
         workspace.update_in(cx, |w, window, cx| w.open_timeline(window, cx));
-        let caught_up = (0..300).any(|_| {
+        let caught_up = crate::test_support::until(|| {
             settle(cx);
             timeline.read_with(cx, |t, _| t.rows_shown().len()) == 2
         });
@@ -2839,8 +2985,7 @@ mod tests {
                 .current_dir(&vault.0)
                 .env("GIT_COMMITTER_DATE", format!("@{at} +0000"))
                 .env("GIT_AUTHOR_DATE", format!("@{at} +0000"))
-                .output()
-                .unwrap();
+                .run();
             assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
         };
         git(&["init", "-q"]);
@@ -2857,9 +3002,8 @@ mod tests {
         let day = |cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| w.timeline().and_then(|t| t.read(cx).first_day()))
         };
-        let read = (0..300).any(|_| {
+        let read = crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(2));
             day(cx).is_some_and(|day| !day.starts_with("today"))
         });
         assert!(read, "three days ago, not today: {:?}", day(cx));
@@ -2876,7 +3020,7 @@ mod tests {
         cx.simulate_keystrokes("tab cmd-a");
         cx.simulate_input("todo, done");
         cx.simulate_keystrokes("cmd-enter");
-        let shown = (0..300).any(|_| {
+        let shown = crate::test_support::until(|| {
             settle(cx);
             here(&workspace, cx) == Location::Board("ideas".into())
         });
@@ -2903,7 +3047,7 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, None);
         cx.simulate_keystrokes("cmd-n");
         cx.simulate_input("Undo moves");
-        let said = (0..300).any(|_| {
+        let said = crate::test_support::until(|| {
             settle(cx);
             field_text(&workspace, cx, "spec-where") == " \u{b7} goes under ## Context in undo-moves.md"
         });
@@ -2929,7 +3073,7 @@ mod tests {
         assert!(cx.debug_bounds("new-task-agent-said").is_none());
         assert_eq!(field_text(&workspace, cx, "spec-where"), " \u{b7} goes under ## Spec in undo-moves.md");
         cx.simulate_keystrokes("cmd-enter");
-        let shell = (0..300).any(|_| {
+        let shell = crate::test_support::until(|| {
             settle(cx);
             let space = workspace.read_with(cx, |w, _| w.space(&task("undo-moves")).cloned());
             let screen = space.and_then(|space| {
@@ -2997,9 +3141,8 @@ mod tests {
         let offered = |cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| w.sheet().unwrap().read(cx).offered().to_vec())
         };
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
             offered(cx).contains(&"github.com/org/obsidian-plugin".to_string())
         }));
     }
@@ -3051,19 +3194,15 @@ mod tests {
         assert_eq!(field_text(&workspace, cx, "repo"), "github.com/org/api", "the board's last");
         cx.simulate_keystrokes("cmd-enter");
         let path = vault.0.join("boards/b/more-api.md");
-        for _ in 0..100 {
+        crate::test_support::until(|| {
             settle(cx);
-            if path.exists() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+            path.exists()
+        });
         let file = std::fs::read_to_string(&path).unwrap();
         assert!(file.contains("repos: [github.com/org/api]"), "{file}");
         // And listed in repos.yml, so the vault knows how its repos are set up: it fills itself.
-        let listed = (0..100).any(|_| {
+        let listed = crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
             std::fs::read_to_string(vault.0.join("repos.yml")).is_ok_and(|raw| raw == "github.com/org/api:\n")
         });
         assert!(listed, "{:?}", std::fs::read_to_string(vault.0.join("repos.yml")));
@@ -3080,9 +3219,8 @@ mod tests {
         cx.simulate_input("More api");
         settle(cx);
         cx.simulate_keystrokes("cmd-enter");
-        let said = (0..100).any(|_| {
+        let said = crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
             workspace.read_with(
                 cx,
                 |w, _| matches!(w.note(), Some(Note::Done { failed: Some(why), .. }) if why.contains("repos.yml")),
@@ -3109,9 +3247,8 @@ mod tests {
             let sheet = workspace.read_with(cx, |w, _| w.sheet().cloned()).expect("the sheet");
             sheet.read_with(cx, |sheet, _| sheet.offered().to_vec())
         };
-        let listed = (0..100).any(|_| {
+        let listed = crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
             offered(cx).contains(&"github.com/me/listed".to_string())
         });
         assert!(listed, "{:?}", offered(cx));
@@ -3169,13 +3306,10 @@ mod tests {
             sheet.set_spec("Refresh tokens.", window, cx);
             sheet.create(false, window, cx);
         });
-        for _ in 0..100 {
+        crate::test_support::until(|| {
             settle(cx);
-            if !sheet_is_open(&workspace, cx) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+            !sheet_is_open(&workspace, cx)
+        });
         assert!(!sheet_is_open(&workspace, cx), "{:?}", sheet.read_with(cx, |s, _| s.error()));
         let file = std::fs::read_to_string(vault.0.join("boards/b/fix-auth.md")).unwrap();
         assert!(
@@ -3196,13 +3330,10 @@ mod tests {
         cx.simulate_input("Ship it");
         cx.simulate_keystrokes("cmd-enter");
         let opened = |cx: &mut VisualTestContext| here(&workspace, cx) == Location::Space(task("ship-it"));
-        for _ in 0..100 {
+        crate::test_support::until(|| {
             settle(cx);
-            if opened(cx) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+            opened(cx)
+        });
         assert!(opened(cx));
     }
 
@@ -3260,9 +3391,8 @@ mod tests {
         workspace.update_in(cx, |w, window, cx| w.open_task(&task("api-task"), window, cx));
         let space = until_started(&workspace, cx, "api-task");
         let mark = root_work(&vault).join("b/api-task/api/set-up-here");
-        let ran = (0..300).any(|_| {
+        let ran = crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
             mark.exists()
         });
         assert!(ran, "run in the first pane, in the copy");
@@ -3293,15 +3423,15 @@ mod tests {
 
     /// The task's diff pane in its space, once it has read the branch.
     fn diff_shown(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<crate::diff_pane::DiffPane> {
-        for _ in 0..300 {
+        let mut shown = None;
+        crate::test_support::until(|| {
             settle(cx);
             let space = workspace.read_with(cx, |w, _| w.space(&task("api-task")).cloned());
             let view = space.and_then(|space| space.read_with(cx, |space, _| space.diff_view().cloned()));
-            if let Some(view) = view.filter(|view| view.read_with(cx, |view, _| view.is_loaded())) {
-                return view;
-            }
-        }
-        panic!("the diff never showed");
+            shown = view.filter(|view| view.read_with(cx, |view, _| view.is_loaded()));
+            shown.is_some()
+        });
+        shown.expect("the diff never showed")
     }
 
     #[gpui::test]
@@ -3338,6 +3468,48 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_landed_task_s_diff_is_what_it_brought_and_its_commits_gone_are_said(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[("boards/b/api-task.md", "---\nstatus: done\nrepos: [github.com/org/api]\n---\n# Api\n")]);
+        let worktree = a_task_with_changes(&vault);
+        git(&worktree, &["add", "."]);
+        git(&worktree, &["commit", "-q", "-m", "new"]);
+        let folder = worktree.parent().unwrap();
+        let code = atelier_core::code_state::read_task(folder);
+        atelier_core::kept::record(&vault.0, &task("api-task"), &code, &[]).unwrap();
+        // Landed, and its worktree cleaned away: opening its space makes it again, at main.
+        let clone = code[0].clone.clone().unwrap();
+        git(clone.parent().unwrap(), &["merge", "-q", "--ff-only", "task/api-task"]);
+        git(clone.parent().unwrap(), &["worktree", "remove", worktree.to_str().unwrap()]);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("api-task"))));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-shift-g");
+        let view = diff_shown(&workspace, cx);
+        let headers: Vec<String> = (0..2).map(|at| view.read_with(cx, |view, _| view.header_text(at))).collect();
+        assert_eq!(headers, ["long.txt +1 \u{2212}1", "new.rs +1"], "what it brought, not `nothing changed`");
+        // Marked viewed: as for any diff.
+        let viewed = cx.debug_bounds("diff-viewed-0").expect("a file to mark").center();
+        cx.simulate_click(viewed, gpui::Modifiers::default());
+        let marked = crate::test_support::until(|| {
+            settle(cx);
+            view.read_with(cx, |view, _| view.header_words(0)) == "no change since you looked"
+        });
+        assert!(marked, "{}", view.read_with(cx, |view, _| view.header_words(0)));
+        // Git let its commits go: its counts said, in grey.
+        let mut ranges = atelier_core::kept::load(&vault.0, &task("api-task")).unwrap();
+        (ranges[0].fork, ranges[0].tip) = ("1".repeat(40), "2".repeat(40));
+        let json = format!("{}\n", atelier_core::kept::to_json(&ranges));
+        std::fs::write(atelier_core::kept::path(&vault.0, &task("api-task")), json).unwrap();
+        view.update(cx, |view, cx| view.read(cx));
+        assert!(crate::test_support::until(|| {
+            settle(cx);
+            cx.debug_bounds("diff-gone").is_some()
+        }));
+        let said = view.read_with(cx, |view, _| view.note());
+        assert_eq!(said.as_deref(), Some("its commits are gone from git: it changed +2 \u{2212}1"));
+    }
+
+    #[gpui::test]
     fn a_file_viewed_shows_only_what_changed_since_you_looked(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[(
             "boards/b/api-task.md",
@@ -3355,7 +3527,7 @@ mod tests {
         let viewed = cx.debug_bounds("diff-viewed-0").unwrap().center();
         cx.simulate_click(viewed, gpui::Modifiers::default());
         let until = |cx: &mut VisualTestContext, wanted: &str| {
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle(cx);
                 words(&view, cx) == wanted
             })
@@ -3364,7 +3536,7 @@ mod tests {
         assert!(cx.debug_bounds("diff-hunk-0-0").is_none(), "viewed: closed");
         // The agent's next round, not committed: only that is to look at.
         let long = std::fs::read_to_string(worktree.join("long.txt")).unwrap();
-        std::fs::write(worktree.join("long.txt"), long.replace("line 30\n", "line thirty\n")).unwrap();
+        crate::test_support::write(worktree.join("long.txt"), long.replace("line 30\n", "line thirty\n"));
         view.update(cx, |view, cx| view.read(cx));
         assert!(until(cx, "+1 \u{2212}1 since you looked"), "{}", words(&view, cx));
         assert!(cx.debug_bounds("diff-hunk-0-0").is_some() && cx.debug_bounds("diff-hunk-0-1").is_none(), "one hunk");
@@ -3474,7 +3646,7 @@ mod tests {
         // The agent's tab in front, to read what it got.
         let space = workspace.read_with(cx, |w, _| w.space(&task("api-task")).cloned().unwrap());
         space.update_in(cx, |space, window, cx| space.focus_pane_at(PaneId(0), window, cx));
-        let typed = (0..300).any(|_| {
+        let typed = crate::test_support::until(|| {
             settle(cx);
             let screen: String = terminal.read_with(cx, |t, _| t.screen_text()).lines().map(str::trim_end).collect();
             screen.contains("long.txt:20\u{2013}21 Why here?")
@@ -3534,13 +3706,10 @@ mod tests {
         let linked = |cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, _| w.folder(&task("web-task")).is_some_and(|f| f.missing.is_empty()))
         };
-        for _ in 0..200 {
+        crate::test_support::until(|| {
             settle(cx);
-            if linked(cx) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+            linked(cx)
+        });
         assert!(linked(cx), "{:?}", workspace.read_with(cx, |w, _| w.folder(&task("web-task")).cloned()));
         assert!(root_work(&vault).join("b/web-task/web/README").is_file(), "its worktree added");
     }
@@ -3716,16 +3885,12 @@ mod tests {
         }
     }
 
-    /// Waits for `done`, settling, up to five seconds.
+    /// Waits for `done`, settling (`test_support::until`).
     fn until(cx: &mut VisualTestContext, done: &dyn Fn(&mut VisualTestContext) -> bool) -> bool {
-        for _ in 0..500 {
-            if done(cx) {
-                return true;
-            }
+        crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        false
+            done(cx)
+        })
     }
 
     /// A file of the vault, read; empty when it is not there.
@@ -3742,6 +3907,43 @@ mod tests {
     fn you_move(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, to: &str) {
         let model = workspace.read_with(cx, |w, _| w.model.clone());
         model.update(cx, |model, cx| model.move_task(&task("fix-auth"), to, cx));
+    }
+
+    #[gpui::test]
+    fn the_agent_s_next_turn_hears_where_its_task_went_and_how_its_hooks_ended(cx: &mut TestAppContext) {
+        use atelier_core::agents::{Detail, Report};
+        use atelier_core::protocol::Reply;
+        let (_vault, workspace, cx) = failing_move(cx);
+        let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
+        let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
+        let turn = |cx: &mut VisualTestContext| {
+            let detail = Detail { turn: true, ..Detail::default() };
+            let now = std::time::SystemTime::now();
+            agents.update(cx, |agents, cx| {
+                agents.report_with(&task("fix-auth"), PaneId(0), Report::Working, detail, now, cx)
+            })
+        };
+        assert_eq!(turn(cx), Ok(Reply::Noted), "nothing happened yet");
+        you_move(&workspace, cx, "done");
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
+        let Ok(Reply::Said { text }) = turn(cx) else { panic!("said nothing") };
+        let (said, place) = text.split_once("failed (its output: pane ").unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(
+            said,
+            "Since your last turn, in Atelier: your task moved from doing to done, by the person; its hooks: \
+             echo x >> $ATELIER_VAULT/first-ran ok, echo broke; test -f $ATELIER_VAULT/fixed "
+        );
+        let (pane, rest) = place.split_once(' ').unwrap();
+        assert_eq!(
+            rest,
+            "of your space, read_pane reads it), touch $ATELIER_VAULT/third-ran not run; so it went back to doing.",
+            "and that it went back"
+        );
+        // Never stored: read from the tab that shows it.
+        let pane = PaneId(pane.parse().unwrap());
+        let read = space.read_with(cx, |space, cx| space.read_pane(Some(PaneId(0)), Some(pane), 100, cx));
+        assert!(matches!(&read, Ok(Reply::Said { text }) if text.contains("broke")), "{read:?}");
+        assert_eq!(turn(cx), Ok(Reply::Noted), "once");
     }
 
     #[gpui::test]
@@ -3787,7 +3989,7 @@ mod tests {
         let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
         atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (_workspace, cx) = workspace(cx, &vault, None);
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         assert!(until(cx, &|_| read(&vault, "socket").ends_with('\n')), "the hook ran");
         assert_eq!(read(&vault, "socket").trim_end(), dir.socket().to_str().unwrap());
     }
@@ -3806,7 +4008,7 @@ mod tests {
         let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
         atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (_workspace, cx) = workspace(cx, &vault, None);
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         assert!(until(cx, &|_| read(&vault, "path").ends_with('\n')), "the hook ran");
         let bin = crate::shell::atl().parent().unwrap().to_string_lossy().into_owned();
         let path = read(&vault, "path");
@@ -3831,11 +4033,11 @@ mod tests {
         atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (workspace, cx) = workspace(cx, &vault, None);
         // Moved by someone else (atl, an agent, a pull, an editor): its hooks run all the same.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n");
         assert!(until(cx, &|_| read(&vault, "ran-doing").ends_with('\n')), "doing's ran unasked");
         assert_eq!(asked(&workspace, cx), None);
         // done's is not trusted: asked first, and trusted once you say so.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()), "asked");
         assert!(!vault.0.join("ran-done").exists(), "not before you say");
         click_on(cx, "hook-confirm-trust");
@@ -3844,7 +4046,7 @@ mod tests {
         let trust = atelier_core::hook_trust::load(&vault.0).unwrap();
         assert!(trust.trusts("b", "done", "echo $TASK_ID > $ATELIER_VAULT/ran-done"), "not asked again");
         // review's first fails: the rest do not run, and it is said.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         assert_eq!(asked(&workspace, cx).as_deref(), Some("1 of 2 \u{b7} echo broke; exit 4"));
         click_on(cx, "hook-confirm-run");
@@ -3865,7 +4067,7 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, None);
         let boards = atelier_core::settings::Boards { confirm_hooks: false, ..Default::default() };
         cx.update(|_, cx| crate::prefs::know(boards, None, cx));
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| vault.0.join("ran-done").exists() || asked(&workspace, cx).is_some()));
         assert_eq!(asked(&workspace, cx), None, "never asked");
         assert!(vault.0.join("ran-done").exists(), "it just ran");
@@ -3887,7 +4089,7 @@ mod tests {
             cx.update(|window, cx| confirm.read(cx).focus_handle(cx).is_focused(window))
         };
         // An agent moves it: asked, your keys stay where they were.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         assert!(!confirm_has_keys(cx), "an agent's move");
         click_on(cx, "hook-confirm");
@@ -3895,7 +4097,7 @@ mod tests {
         click_on(cx, "hook-confirm-cancel");
         settle(cx);
         // You move it: you are expecting the question, so it takes them.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, cx| {
             w.model.read(cx).vault().find(&task("fix-auth")).is_ok_and(|(_, t)| t.status.as_deref() == Some("todo"))
                 && !w.is_moving(&task("fix-auth"))
@@ -3922,7 +4124,7 @@ mod tests {
         assert!(until(cx, &|cx| asked(&workspace, cx).as_deref() == Some(doing)));
         assert!(read(&vault, "boards/b/fix-auth.md").contains("status: doing"), "moved before its hooks");
         // Meanwhile its agent moves it to review: a move like yours, its hooks after yours.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         for _ in 0..10 {
             settle(cx);
         }
@@ -3957,14 +4159,15 @@ mod tests {
         you_move(&workspace, cx, "doing");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")))));
         // Its agent moves it on while doing's hook runs; then that hook fails.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.moves_next.contains_key(&task("fix-auth")))));
-        std::fs::write(vault.0.join("go"), "").unwrap();
+        crate::test_support::write(vault.0.join("go"), "");
         assert!(until(cx, &|_| vault.0.join("ran-review").exists()), "review's ran, in its turn");
         assert!(
             workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_none()),
             "moved on: doing's failure is not to retry over review's"
         );
+        assert!(read(&vault, "boards/b/fix-auth.md").contains("status: review"), "the later move wins: not moved back");
     }
 
     #[gpui::test]
@@ -3988,18 +4191,18 @@ mod tests {
         // Yours to doing, its hook running; its agent moves it there too: one move, one run.
         you_move(&workspace, cx, "doing");
         assert!(until(cx, &|cx| !idle(cx)));
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n");
         assert!(until(cx, &idle));
         assert_eq!(read(&vault, "ran-doing"), "x\n", "run once");
         // Back to todo, yours again; moved to review while doing's hook runs.
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| idle(cx)
             && workspace.read_with(cx, |w, cx| {
                 w.model.read(cx).vault().find(&task("fix-auth")).is_ok_and(|(_, t)| t.status.as_deref() == Some("todo"))
             })));
         you_move(&workspace, cx, "doing");
         assert!(until(cx, &|cx| !idle(cx)));
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         let review = "1 of 1 \u{b7} touch $ATELIER_VAULT/ran-review";
         assert!(until(cx, &|cx| asked(&workspace, cx).as_deref() == Some(review)));
         // Doing's hook ends meanwhile: the agent's move asks, its hook never skipped.
@@ -4024,14 +4227,8 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
         let status = |vault: &TempDir| read(vault, "boards/b/fix-auth.md").contains("status: done");
-        let column = |cx: &mut VisualTestContext| {
-            workspace.read_with(cx, |w, cx| {
-                let vault = w.model.read(cx).vault();
-                vault.find(&task("fix-auth")).map(|(b, t)| b.column_of(t).to_string()).unwrap_or_default()
-            })
-        };
         you_move(&workspace, cx, "done");
-        assert_eq!(column(cx), "done", "on the board in the frame you let go");
+        assert_eq!(column(&workspace, cx), "done", "on the board in the frame you let go");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         assert!(status(&vault), "written before any hook runs");
         assert_eq!(asked(&workspace, cx).as_deref(), Some("1 of 2 \u{b7} tests"));
@@ -4046,8 +4243,8 @@ mod tests {
         let card = workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).unwrap().card("done"));
         assert_eq!(card, Some(atelier_core::checks::Card::Said("1 of 2 checks ran".into())));
         let back_in_doing = |cx: &mut VisualTestContext| {
-            std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
-            assert!(until(cx, &|cx| column(cx) == "doing"));
+            crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n");
+            assert!(until(cx, &|cx| column(&workspace, cx) == "doing"));
         };
         // Again, the first trusted on the way: the second asked, then run.
         back_in_doing(cx);
@@ -4103,8 +4300,10 @@ mod tests {
             std::fs::remove_file(vault.0.join("go")).ok();
             match mover {
                 "you" => you_move(&workspace, cx, "done"),
-                _ => std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n")
-                    .unwrap(),
+                _ => crate::test_support::write(
+                    vault.0.join("boards/b/fix-auth.md"),
+                    "---\nstatus: done\n---\n# Fix auth\n",
+                ),
             }
             assert!(until(cx, &|cx| card(&workspace, cx).0 == RowState::Automating), "{mover}: violet");
             assert!(in_done(cx), "{mover}: in done while its hook runs");
@@ -4120,9 +4319,9 @@ mod tests {
             agents.update(cx, |agents, cx| agents.quit(&task("fix-auth"), PaneId(3), cx));
             assert!(until(cx, &|cx| card(&workspace, cx).0 == RowState::Automating), "{mover}: violet again");
             // The hook ends: quiet (done, the last column).
-            std::fs::write(vault.0.join("go"), "").unwrap();
+            crate::test_support::write(vault.0.join("go"), "");
             assert!(until(cx, &|cx| card(&workspace, cx).0 == RowState::Done), "{mover}: quiet once it ended");
-            std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n").unwrap();
+            crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n");
             assert!(until(cx, &|cx| !in_done(cx) && !workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")))));
         }
     }
@@ -4151,35 +4350,129 @@ mod tests {
         (vault, workspace, cx)
     }
 
+    /// `fix-auth`'s column, as the board shows it.
+    fn column(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+        workspace.read_with(cx, |w, cx| {
+            let vault = w.model.read(cx).vault();
+            vault.find(&task("fix-auth")).map(|(b, t)| b.column_of(t).to_string()).unwrap_or_default()
+        })
+    }
+
     #[gpui::test]
-    fn a_failed_hook_leaves_the_task_moved_coral_and_retry_goes_on_from_it(cx: &mut TestAppContext) {
+    fn a_failed_hook_moves_the_task_back_coral_there_and_retry_moves_it_again_from_that_hook(cx: &mut TestAppContext) {
         let (vault, workspace, cx) = failing_move(cx);
-        let in_done = |vault: &TempDir| read(vault, "boards/b/fix-auth.md").contains("status: done");
-        you_move(&workspace, cx, "done");
-        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
-        assert!(in_done(&vault) && !vault.0.join("third-ran").exists(), "it stays moved, the rest not run");
-        assert_eq!(card(&workspace, cx).0, RowState::Failed, "coral, in done");
+        let status =
+            |vault: &TempDir, column: &str| read(vault, "boards/b/fix-auth.md").contains(&format!("status: {column}"));
         let lines = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).map(|checks| checks.lines()))
         };
-        let failed = lines(&workspace, cx).unwrap();
-        assert_eq!(failed.iter().map(|(_, failed)| *failed).collect::<Vec<_>>(), [false, true, false]);
-        assert!(failed[0].0.starts_with('\u{2713}') && failed[2].0.ends_with("not run"), "{failed:?}");
         let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
-        let output = space.read_with(cx, |space, cx| space.check_output(cx));
-        assert!(output.is_some_and(|output| output.contains("broke")), "its output, as a tab");
-        // Fixed, then ⌘↵, retry: from the hook that failed, not the first.
-        std::fs::write(vault.0.join("fixed"), "").unwrap();
-        cx.simulate_keystrokes("cmd-enter");
-        assert!(until(cx, &|_| vault.0.join("third-ran").exists()), "the rest ran");
-        assert_eq!(read(&vault, "first-ran"), "x\n", "the first ran once");
-        let said = |cx: &mut VisualTestContext| {
-            workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).and_then(|c| c.card("done")))
+        for mover in ["you", "an agent"] {
+            for file in ["first-ran", "third-ran", "fixed"] {
+                std::fs::remove_file(vault.0.join(file)).ok();
+            }
+            match mover {
+                "you" => you_move(&workspace, cx, "done"),
+                _ => crate::test_support::write(
+                    vault.0.join("boards/b/fix-auth.md"),
+                    "---\nstatus: done\n---\n# Fix auth\n",
+                ),
+            }
+            assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
+            assert!(until(cx, &|_| status(&vault, "doing")), "{mover}: written back where it came from");
+            assert_eq!(column(&workspace, cx), "doing", "{mover}: on the board too");
+            assert!(!vault.0.join("third-ran").exists(), "{mover}: the rest not run");
+            assert_eq!(card(&workspace, cx).0, RowState::Failed, "{mover}: coral, back in doing");
+            let back = workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).and_then(|s| s.back.clone()));
+            assert_eq!(back.as_deref(), Some("doing"));
+            for _ in 0..10 {
+                settle(cx);
+            }
+            assert_eq!(asked(&workspace, cx), None, "{mover}: going back sets nothing off");
+            assert!(!workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth"))));
+            let failed = lines(&workspace, cx).unwrap();
+            assert_eq!(failed.iter().map(|(_, failed)| *failed).collect::<Vec<_>>(), [false, true, false]);
+            assert!(failed[0].0.starts_with('\u{2713}') && failed[2].0.ends_with("not run"), "{failed:?}");
+            let output = space.read_with(cx, |space, cx| space.check_output(cx));
+            assert!(output.is_some_and(|output| output.contains("broke")), "{mover}: its output, as a tab");
+            // Fixed, then ⌘↵, retry: moved to done again, on from the hook that failed.
+            crate::test_support::write(vault.0.join("fixed"), "");
+            cx.simulate_keystrokes("cmd-enter");
+            assert!(until(cx, &|_| vault.0.join("third-ran").exists()), "{mover}: the rest ran");
+            assert!(until(cx, &|_| status(&vault, "done")), "{mover}: moved again");
+            assert_eq!(read(&vault, "first-ran"), "x\n", "{mover}: the first ran once");
+            let said = |cx: &mut VisualTestContext| {
+                workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).and_then(|c| c.card("done")))
+            };
+            let passed = Some(atelier_core::checks::Card::Said("\u{2713} 3 checks".into()));
+            assert!(until(cx, &|cx| said(cx) == passed), "{mover}: retried, all passed");
+            assert_eq!(card(&workspace, cx).0, RowState::Done, "{mover}: quiet");
+            assert_eq!(space.read_with(cx, |space, cx| space.check_output(cx)), None, "{mover}: its output let go");
+            // Back in doing, for the next mover.
+            crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n");
+            assert!(until(cx, &|cx| column(&workspace, cx) == "doing"
+                && !workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")))));
+        }
+    }
+
+    #[gpui::test]
+    fn move_anyway_puts_the_task_where_it_was_moved_and_runs_nothing_more(cx: &mut TestAppContext) {
+        let (vault, workspace, cx) = failing_move(cx);
+        you_move(&workspace, cx, "done");
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
+        assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: doing")), "back");
+        workspace.update_in(cx, |w, window, cx| w.move_anyway(&task("fix-auth"), window, cx));
+        assert_eq!(column(&workspace, cx), "done", "at once");
+        assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: done")), "written");
+        for _ in 0..10 {
+            settle(cx);
+        }
+        assert!(!vault.0.join("third-ran").exists(), "the rest not run");
+        assert_eq!(read(&vault, "first-ran"), "x\n", "nor the first again");
+        assert!(!workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth"))), "nothing set off");
+        assert!(workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_none()), "let go");
+        // What failed is said where they ran, no longer in doing.
+        let card_in = |column: &'static str, cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).unwrap().card(column))
         };
-        let passed = Some(atelier_core::checks::Card::Said("\u{2713} 3 checks".into()));
-        assert!(until(cx, &|cx| said(cx) == passed), "retried: all passed");
-        assert_eq!(card(&workspace, cx).0, RowState::Done, "quiet");
-        assert_eq!(space.read_with(cx, |space, cx| space.check_output(cx)), None, "its output let go");
+        assert!(matches!(card_in("done", cx), Some(atelier_core::checks::Card::Failed(_))));
+        assert_eq!(card_in("doing", cx), None);
+    }
+
+    #[gpui::test]
+    fn a_failed_move_with_nowhere_to_go_back_to_stays_said_and_move_anyway_leaves_it(cx: &mut TestAppContext) {
+        let hook = "until test -f $ATELIER_VAULT/go; do sleep 0.05; done; exit 1";
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                &*format!("columns: [todo, doing, done]\nhooks:\n  on_status:\n    done: [\"{hook}\"]\n"),
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: doing\n---\n# Fix auth\n"),
+        ]);
+        let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: hook.into() };
+        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
+        you_move(&workspace, cx, "done");
+        assert!(until(cx, &|cx| card(&workspace, cx).0 == RowState::Automating), "its hook runs");
+        // doing goes from the board while the hook runs: nowhere to go back to.
+        vault.write(
+            "boards/b/board.yml",
+            &format!("columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"{hook}\"]\n"),
+        );
+        let columns = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.model.read(cx).vault().board("b").map(|b| b.config().columns.len()))
+        };
+        assert!(until(cx, &|cx| columns(cx) == Some(2)));
+        crate::test_support::write(vault.0.join("go"), "");
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
+        let stopped = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).map(|s| (s.heading(), s.back.clone())))
+        };
+        assert_eq!(stopped(cx), Some(("In done:".to_string(), None)), "it stays, and says so");
+        assert_eq!(column(&workspace, cx), "done");
+        // Nothing to move anyway: the failure stays, to retry.
+        workspace.update_in(cx, |w, window, cx| w.move_anyway(&task("fix-auth"), window, cx));
+        assert_eq!(stopped(cx), Some(("In done:".to_string(), None)), "not let go");
     }
 
     #[gpui::test]
@@ -4189,7 +4482,7 @@ mod tests {
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
         let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
         assert!(space.read_with(cx, |space, cx| space.check_output(cx)).is_some());
-        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: todo\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_none())));
         assert_eq!(space.read_with(cx, |space, cx| space.check_output(cx)), None, "nothing left to retry");
     }
@@ -4234,8 +4527,8 @@ mod tests {
         // You are writing a new task: its ⌘↵ must never run a hook.
         cx.simulate_keystrokes("cmd-n");
         settle(cx);
-        std::fs::write(vault.0.join("boards/b/one.md"), "---\nstatus: done\n---\n# One\n").unwrap();
-        std::fs::write(vault.0.join("boards/b/two.md"), "---\nstatus: done\n---\n# Two\n").unwrap();
+        crate::test_support::write(vault.0.join("boards/b/one.md"), "---\nstatus: done\n---\n# One\n");
+        crate::test_support::write(vault.0.join("boards/b/two.md"), "---\nstatus: done\n---\n# Two\n");
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.is_moving(&task("one")) && w.is_moving(&task("two")))));
         for _ in 0..30 {
             settle(cx);
@@ -4281,14 +4574,14 @@ mod tests {
         vault.write("boards/b/board.yml", "columns: [todo, ongoing, review, done]\nlayouts:\n  review: review\n");
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
         let model = workspace.read_with(cx, |w, _| w.model.clone());
-        let opened = (0..300).any(|_| {
+        let opened = crate::test_support::until(|| {
             settle(cx);
             workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).is_some())
         });
         assert!(opened);
         // Its space open: arranged at once, the diff beside.
         model.update(cx, |model, cx| model.move_task(&task("drag-cards"), "review", cx));
-        let arranged = (0..300).any(|_| {
+        let arranged = crate::test_support::until(|| {
             settle(cx);
             let space = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned().unwrap());
             space.read_with(cx, |space, _| space.diff_pane().is_some())
@@ -4296,7 +4589,7 @@ mod tests {
         assert!(arranged, "laid out for review");
         // Its space not open: arranged when it next opens.
         model.update(cx, |model, cx| model.move_task(&task("export-md"), "review", cx));
-        let asked = (0..300).any(|_| {
+        let asked = crate::test_support::until(|| {
             settle(cx);
             atelier_core::space_file::load(&vault.0, &task("export-md"))
                 .ok()
@@ -4312,7 +4605,7 @@ mod tests {
         workspace.update(cx, |w, cx| {
             w.set_layout(&crate::board::SetLayout { column: "todo".into(), layout: Some(Preset::AgentTask) }, cx)
         });
-        let written = (0..300).any(|_| {
+        let written = crate::test_support::until(|| {
             settle(cx);
             std::fs::read_to_string(vault.0.join("boards/b/board.yml"))
                 .is_ok_and(|raw| raw.contains("todo: agent-task"))
@@ -4464,7 +4757,7 @@ mod tests {
         assert_eq!(workspace.read_with(cx, |w, _| w.recent.first().cloned()), Some(task("export-md")), "remembered");
         let saved = atelier_core::goto::load_recent(&vault.0);
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle(cx);
                 atelier_core::goto::load_recent(&vault.0).first() == Some(&task("export-md"))
             }),
@@ -4498,7 +4791,7 @@ mod tests {
             workspace
                 .read_with(cx, |w, cx| w.space(&task("drag-cards")).map(|space| space.read(cx).shown_panes().len()))
         };
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             panes(cx).is_some()
         }));
@@ -4604,16 +4897,11 @@ mod tests {
             board
                 .read_with(cx, |board, _| board.columns().get(1).map(|column| (column.name.clone(), column.rows.len())))
         };
-        assert!(
-            // Real time between looks: the watcher's report is the system's, three seconds at most.
-            (0..300).any(|_| {
-                settle(cx);
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                doing(cx) == Some(("doing".into(), 1))
-            }),
-            "the board follows its files: {:?}",
-            doing(cx)
-        );
+        // What it wrote comes back through the watcher: the board follows its files.
+        crate::watch::changed(&vault.0.join("boards/b/board.yml"));
+        crate::watch::changed(&vault.0.join("boards/b/drag-cards.md"));
+        settle(cx);
+        assert_eq!(doing(cx), Some(("doing".into(), 1)));
     }
 
     #[gpui::test]
@@ -4637,7 +4925,7 @@ mod tests {
         let board = workspace.read_with(cx, |w, _| w.board.clone());
         board.update(cx, |_, cx| cx.emit(crate::board::EditBoardFile("b".into())));
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle(cx);
                 here(workspace, cx) == Location::BoardFile("b".into())
             }),
@@ -4658,7 +4946,7 @@ mod tests {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
         cx.dispatch_action(EditReposFile);
-        let opened = (0..300).any(|_| {
+        let opened = crate::test_support::until(|| {
             settle(cx);
             here(&workspace, cx) == Location::ReposFile("b".into())
         });
@@ -4670,14 +4958,14 @@ mod tests {
                 reader.read(cx).content().is_some().then(|| reader.read(cx).editor().read(cx).value().to_string())
             })
         };
-        let read = (0..300).any(|_| {
+        let read = crate::test_support::until(|| {
             settle(cx);
             text(cx).is_some_and(|text| text.starts_with("# How each repo") && file.exists())
         });
         assert!(read, "made, saying how a setup is written, read into Atelier's editor");
         cx.simulate_input("github.com/me/b:\n");
         cx.simulate_keystrokes("cmd-s");
-        let saved = (0..300).any(|_| {
+        let saved = crate::test_support::until(|| {
             settle(cx);
             std::fs::read_to_string(&file).is_ok_and(|text| text.starts_with("github.com/me/b:\n# How"))
         });
@@ -4721,7 +5009,7 @@ mod tests {
         settle(cx);
         cx.simulate_input("board.yml");
         cx.simulate_keystrokes("enter");
-        let opened = (0..300).any(|_| {
+        let opened = crate::test_support::until(|| {
             settle(cx);
             here(&workspace, cx) == Location::BoardFile("b".into())
         });
@@ -4736,9 +5024,8 @@ mod tests {
         let space = until_started(&workspace, cx, "drag-cards");
         cx.dispatch_action(EditBoardYml);
         let file = vault.0.join("boards/b/board.yml");
-        let opened = (0..300).any(|_| {
+        let opened = crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(5));
             space.read_with(cx, |space, cx| space.has_file_open(&file, cx))
         });
         assert!(opened, "a tab in its pane, the task's board's");
@@ -4752,9 +5039,8 @@ mod tests {
         let space = until_started(&workspace, cx, "drag-cards");
         cx.dispatch_action(EditReposFile);
         let file = vault.0.join("repos.yml");
-        let opened = (0..300).any(|_| {
+        let opened = crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(5));
             space.read_with(cx, |space, cx| space.has_file_open(&file, cx))
         });
         assert!(opened, "a tab in its pane");
@@ -4769,7 +5055,7 @@ mod tests {
         edit_board_file(&workspace, cx);
         let defaults = "columns: [todo, ongoing, review, done]\n";
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle(cx);
                 board_file_text(&workspace, cx).as_deref() == Some(defaults)
             }),
@@ -4779,7 +5065,7 @@ mod tests {
         cx.simulate_keystrokes("cmd-s");
         let file = vault.0.join("boards/b/board.yml");
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle(cx);
                 std::fs::read_to_string(&file).is_ok_and(|text| text == format!("# ours\n{defaults}"))
             }),
@@ -4801,7 +5087,7 @@ mod tests {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
         edit_board_file(&workspace, cx);
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             board_file_text(&workspace, cx).is_some()
         }));
@@ -4823,7 +5109,7 @@ mod tests {
         std::fs::write(vault.0.join("repos.yml"), "github.com/me/b:\n").unwrap();
         let (workspace, cx) = workspace(cx, &vault, Some(Location::ReposFile("b".into())));
         assert_eq!(here(&workspace, cx), Location::ReposFile("b".into()));
-        let read = (0..300).any(|_| {
+        let read = crate::test_support::until(|| {
             settle(cx);
             workspace.read_with(cx, |w, cx| {
                 w.repos_file
@@ -4843,7 +5129,7 @@ mod tests {
         std::fs::write(vault.0.join("boards/b/board.yml"), "columns: [todo, done]\n").unwrap();
         let (workspace, cx) = workspace(cx, &vault, Some(Location::BoardFile("b".into())));
         assert_eq!(here(&workspace, cx), Location::BoardFile("b".into()));
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             board_file_text(&workspace, cx).as_deref() == Some("columns: [todo, done]\n")
         }));
@@ -4908,7 +5194,7 @@ mod tests {
         assert!(cx.debug_bounds("search-line-1-0").is_some(), "each task with the line it is found on");
         // Typed further, searched again: the latest phrase is what shows.
         cx.simulate_input(" per pane");
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             searched(&workspace, cx).as_deref() == Some("1 match in 1 task \u{b7} 1 board")
         }));
@@ -4927,7 +5213,7 @@ mod tests {
             workspace
                 .read_with(cx, |w, cx| w.space(&task("export-md")).and_then(|s| s.read(cx).focused_terminal().cloned()))
         };
-        let ready = (0..300).any(|_| {
+        let ready = crate::test_support::until(|| {
             settle(cx);
             terminal(cx).is_some_and(|t| t.read_with(cx, |t, _| !t.tail_text(3).trim().is_empty()))
         });
@@ -4936,7 +5222,7 @@ mod tests {
         cx.update(|window, cx| window.focus(&pane.focus_handle(cx), cx));
         cx.simulate_input("echo nvm use 22");
         cx.simulate_keystrokes("enter");
-        let ran = (0..300).any(|_| {
+        let ran = crate::test_support::until(|| {
             settle(cx);
             pane.read_with(cx, |t, _| t.tail_text(5).matches("nvm use 22").count() == 2)
         });
@@ -4952,7 +5238,7 @@ mod tests {
         assert_eq!(counted.as_deref(), Some("2 matches in 1 task \u{b7} 1 board"), "the line typed and its output");
         cx.simulate_keystrokes("enter");
         let selected = |cx: &mut VisualTestContext| pane.read_with(cx, |t, _| t.selected_text());
-        let shown = (0..300).any(|_| {
+        let shown = crate::test_support::until(|| {
             settle(cx);
             selected(cx).as_deref() == Some("nvm")
         });
@@ -4980,7 +5266,7 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, None);
         cx.simulate_keystrokes("cmd-shift-f");
         cx.simulate_input("worktree");
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             cx.debug_bounds("search-line-0-0").is_some()
         }));
@@ -5015,7 +5301,7 @@ mod tests {
         }
         cx.simulate_keystrokes("cmd-shift-f");
         cx.simulate_input("worktree");
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             cx.debug_bounds("search-line-0-0").is_some()
         }));
@@ -5084,7 +5370,7 @@ mod tests {
             workspace.read_with(cx, |w, _| w.current() == &Location::Board("engine".into()))
         };
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle(cx);
                 renamed(cx)
             }),
@@ -5107,7 +5393,7 @@ mod tests {
         assert_eq!(workspace.read_with(cx, |w, _| w.note().cloned()), Some(said));
         // A name a board cannot take: nothing changes, and why is said.
         workspace.update_in(cx, |w, window, cx| w.rename_board("engine".into(), "other".into(), window, cx));
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             workspace.read_with(cx, |w, _| matches!(w.note(), Some(Note::Done { failed: Some(_), .. })))
         }));
@@ -5129,7 +5415,7 @@ mod tests {
         let moved = |cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| w.model().read(cx).vault().board_of(&task("drag-cards")) == Some("other"))
         };
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             moved(cx) && work.join("other/drag-cards").is_dir()
         }));
@@ -5145,19 +5431,17 @@ mod tests {
         assert!(space.read_with(cx, |space, _| space.focused_terminal().is_some()));
         drop(agents);
         // Moved by hand (Finder, an agent's `mv`): its folder follows it all the same.
-        std::fs::rename(vault.0.join("boards/other/drag-cards.md"), vault.0.join("boards/b/drag-cards.md")).unwrap();
+        crate::test_support::rename(vault.0.join("boards/other/drag-cards.md"), vault.0.join("boards/b/drag-cards.md"));
         // The watcher's time is real.
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
             work.join("b/drag-cards").symlink_metadata().is_ok_and(|meta| meta.is_dir())
         }));
         assert_eq!(space.read_with(cx, |space, _| space.env()["BOARD"].clone()), "b");
         // Refused (a board with a task of its name): nothing moves, and why is said.
-        std::fs::write(vault.0.join("boards/other/drag-cards.md"), FILES[0].1).unwrap();
-        assert!((0..300).any(|_| {
+        crate::test_support::write(vault.0.join("boards/other/drag-cards.md"), FILES[0].1);
+        assert!(crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
             workspace.read_with(cx, |w, cx| {
                 w.model().read(cx).vault().board("other").is_some_and(|b| b.tasks().count() == 2)
             })
@@ -5239,9 +5523,8 @@ mod tests {
         cx.update(|_, cx| cx.set_global(crate::space_view::Histories(support.0.clone())));
         let sent = fake_trash(cx, vault.0.join("../trash-of-the-histories-test"), Default::default());
         workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
-        let forgot = (0..300).any(|_| {
+        let forgot = crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(5));
             !dir.exists()
         });
         assert!(forgot, "gone from Atelier's folder");
@@ -5264,13 +5547,12 @@ mod tests {
         let gone = |cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| w.model.read(cx).vault().find(&task("export-md")).is_err())
         };
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(5));
             gone(cx)
         }));
         let file = vault.0.join("boards/b/export-md.md");
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             sent.lock().unwrap().len() == 3
         }));
@@ -5300,9 +5582,8 @@ mod tests {
         assert_eq!(branches(), "task/api-task");
         let sent = fake_trash(cx, vault.0.join(".test-trash"), Default::default());
         workspace.update_in(cx, |w, window, cx| w.delete_task(&task("api-task"), window, cx));
-        let gone = (0..300).any(|_| {
+        let gone = crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(5));
             branches().is_empty()
         });
         assert!(gone, "its branch deleted (David: everything goes)");
@@ -5323,7 +5604,7 @@ mod tests {
         let sent = fake_trash(cx, vault.0.join(".test-trash"), Default::default());
         workspace.update_in(cx, |w, window, cx| w.delete_board("b", window, cx));
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle(cx);
                 workspace.read_with(cx, |w, _| w.delete_sheet.is_some())
             }),
@@ -5335,7 +5616,7 @@ mod tests {
         cx.simulate_keystrokes("cmd-backspace");
         let said = Note::Done { said: "board b deleted".into(), failed: None };
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle(cx);
                 note(&workspace, cx) == Some(said.clone())
             }),
@@ -5365,7 +5646,7 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Board("empty".into())));
         let sent = fake_trash(cx, vault.0.join(".test-trash"), Default::default());
         workspace.update_in(cx, |w, window, cx| w.delete_board("empty", window, cx));
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             !sent.lock().unwrap().is_empty()
         }));
@@ -5388,7 +5669,7 @@ mod tests {
                 .unwrap();
         });
         let asked = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle(cx);
                 workspace.read_with(cx, |w, _| w.delete_sheet.is_some())
             })
@@ -5414,7 +5695,7 @@ mod tests {
         workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
         assert!(asked(&workspace, cx));
         cx.simulate_keystrokes("cmd-backspace");
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             !sent.lock().unwrap().is_empty()
         }));
@@ -5436,7 +5717,7 @@ mod tests {
         });
         cx.update(|_, cx| cx.set_global(crate::trash::Trash(call)));
         workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             matches!(note(&workspace, cx), Some(Note::Done { .. }))
         }));
@@ -5454,7 +5735,7 @@ mod tests {
         let refuse = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let sent = fake_trash(cx, vault.0.join(".test-trash"), refuse.clone());
         workspace.update_in(cx, |w, window, cx| w.delete_task(&task("export-md"), window, cx));
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             note(&workspace, cx).is_some()
         }));
@@ -5470,7 +5751,7 @@ mod tests {
         );
         refuse.store(false, std::sync::atomic::Ordering::SeqCst);
         workspace.update_in(cx, |w, window, cx| w.retry_delete(window, cx));
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             sent.lock().unwrap().len() == 1
         }));
@@ -5488,17 +5769,15 @@ mod tests {
             })
         };
         let mut pid = None;
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle(cx);
             pid = started(cx);
-            if pid.is_some() {
-                break;
-            }
-        }
+            pid.is_some()
+        });
         let pid = pid.expect("its shell runs");
         // Still there: a process that has ended but is not reaped yet (a zombie) counts as gone.
         let alive = |pid: u32| {
-            let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+            let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).run();
             let stat = String::from_utf8_lossy(&out.stdout);
             !stat.trim().is_empty() && !stat.trim().starts_with('Z')
         };
@@ -5508,9 +5787,8 @@ mod tests {
         settle(cx);
         assert!(workspace.read_with(cx, |w, _| w.space(&task("export-md")).is_none()), "its space is let go");
         // Hung up at once; killed after a grace if anything lingers.
-        let ended = (0..300).any(|_| {
+        let ended = crate::test_support::until(|| {
             settle(cx);
-            std::thread::sleep(std::time::Duration::from_millis(10));
             !alive(pid)
         });
         assert!(ended, "and its programs end with it");
@@ -5520,15 +5798,11 @@ mod tests {
     fn a_task_deleted_under_its_open_space_gives_way_to_its_board(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("export-md"))));
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        std::fs::remove_file(vault.0.join("boards/b/export-md.md")).unwrap();
-        for _ in 0..300 {
+        crate::test_support::remove(vault.0.join("boards/b/export-md.md"));
+        crate::test_support::until(|| {
             settle(cx);
-            if here(&workspace, cx) == Location::Board("b".into()) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+            here(&workspace, cx) == Location::Board("b".into())
+        });
         assert_eq!(here(&workspace, cx), Location::Board("b".into()));
     }
 }

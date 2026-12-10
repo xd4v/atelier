@@ -6,7 +6,7 @@ use std::time::SystemTime;
 /// Today as `YYYY-MM-DD`, in local time: asked of the system's `date`, which knows the time zone.
 /// If that fails, the UTC date, which is the local one for most of the day.
 pub fn today() -> String {
-    let local = Command::new("date").arg("+%Y-%m-%d").output().ok().filter(|out| out.status.success());
+    let local = crate::process::output(Command::new("date").arg("+%Y-%m-%d")).ok().filter(|out| out.status.success());
     if let Some(date) = local.and_then(|out| String::from_utf8(out.stdout).ok()).map(|d| d.trim().to_string())
         && date.len() == 10
     {

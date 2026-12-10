@@ -2,12 +2,13 @@
 //! files as editors, agents and git change them. Our own small binding to the system frameworks,
 //! not a crate (CLAUDE.md, dependencies).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, OsStr, c_char, c_void};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// What changed: a path under the watched folder (its real path, symlinks resolved).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,13 +41,42 @@ struct Hub {
     delivered: Option<u64>,
 }
 
-/// A watcher in the hub: its folder, its callback, and the last change it was told, by the
-/// system's id. Streams overlap as one replaces another and a new one replays: each change
-/// under its folder reaches it once, whatever the other folders' changes are.
+/// A watcher in the hub: its folder, its callback, and what it was told.
 struct Watching {
     root: PathBuf,
     callback: Callback,
-    told: Option<u64>,
+    told: Told,
+}
+
+/// What a watcher was told, by the system's event ids: nothing from before it was watched, and
+/// each change since once, whichever stream tells it and in whatever order. Streams overlap as one
+/// replaces another and a new one replays: one may tell a change after the other told a later one.
+struct Told {
+    since: u64,
+    /// The latest ids told, to know a change told again. Bounded, the oldest forgotten: one told
+    /// again past them is read twice, never lost.
+    ids: BTreeSet<u64>,
+}
+
+/// How many ids a watcher keeps: far more than streams overlapping ever tell twice.
+const TOLD_KEPT: usize = 4096;
+
+impl Told {
+    /// Told everything up to `since`, the system's event id as it starts being watched: its
+    /// folder's past, replayed for the others, is not news to it.
+    fn since(since: u64) -> Told {
+        Told { since, ids: BTreeSet::new() }
+    }
+
+    /// What of `events` (each with the system's id) it was not told yet; told from now on.
+    fn fresh(&mut self, events: Vec<(u64, Event)>) -> Vec<Event> {
+        let fresh = events.into_iter().filter(|(id, _)| *id > self.since && self.ids.insert(*id));
+        let fresh = fresh.map(|(_, event)| event).collect();
+        while self.ids.len() > TOLD_KEPT {
+            self.ids.pop_first();
+        }
+        fresh
+    }
 }
 
 static HUB: Mutex<Hub> = Mutex::new(Hub { next: 0, watchers: BTreeMap::new(), stream: None, delivered: None });
@@ -61,6 +91,26 @@ fn hub() -> MutexGuard<'static, Hub> {
 
 fn changing() -> MutexGuard<'static, ()> {
     CHANGING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// How many streams may wait to be stopped: a burst of watchers waits for the oldest rather than
+/// hold more streams than the system allows.
+const RETIRING: usize = 32;
+
+/// Stops a stream replaced or no longer needed on a thread of its own: telling what it still holds
+/// waits on the system, never on whoever changed the watchers (the UI thread, often). Stopped here
+/// if that thread cannot start.
+fn retire(stream: Stream) {
+    static RETIRE: OnceLock<SyncSender<Stream>> = OnceLock::new();
+    let retire = RETIRE.get_or_init(|| {
+        let (send, streams) = mpsc::sync_channel::<Stream>(RETIRING);
+        let _ =
+            std::thread::Builder::new().name("atelier-watch".into()).spawn(move || streams.into_iter().for_each(drop));
+        send
+    });
+    if let Err(mpsc::SendError(stream)) = retire.send(stream) {
+        drop(stream);
+    }
 }
 
 impl Watcher {
@@ -79,8 +129,8 @@ impl Watcher {
             let mut hub = hub();
             let id = hub.next;
             hub.next += 1;
-            // Told up to now: its folder's past, replayed for the others, is not news to it.
-            hub.watchers.insert(id, Watching { root: root.clone(), callback: Box::new(on_events), told: Some(now) });
+            hub.watchers
+                .insert(id, Watching { root: root.clone(), callback: Box::new(on_events), told: Told::since(now) });
             let mut roots: Vec<PathBuf> = hub.watchers.values().map(|watching| watching.root.clone()).collect();
             roots.sort();
             roots.dedup();
@@ -88,7 +138,8 @@ impl Watcher {
             (id, roots, hub.delivered.map_or(now, |delivered| delivered.min(now)))
         };
         // The new stream starts where the old one had delivered up to, and runs before the old one
-        // stops: no change falls between them (what comes twice is told once).
+        // stops, telling what it still holds first: no change falls between them (what comes twice
+        // is told once).
         let Some(stream) = Stream::start(&roots, since) else {
             hub().watchers.remove(&id);
             return Err(io::Error::other(format!("cannot watch {}", root.display())));
@@ -98,7 +149,9 @@ impl Watcher {
             hub.delivered = hub.delivered.max(Some(since));
             hub.stream.replace(stream)
         };
-        drop(old);
+        if let Some(old) = old {
+            retire(old);
+        }
         Ok(Watcher { id })
     }
 }
@@ -118,7 +171,9 @@ impl Drop for Watcher {
                 None
             }
         };
-        drop(idle);
+        if let Some(idle) = idle {
+            retire(idle);
+        }
     }
 }
 
@@ -133,7 +188,6 @@ struct Stream {
 unsafe impl Send for Stream {}
 
 impl Stream {
-    /// A stream started over `roots`, or `None` if the system will not start it.
     /// A stream started over `roots`, from the system's event `since` (what came after it is told
     /// first), or `None` if the system will not start it.
     fn start(roots: &[PathBuf], since: u64) -> Option<Stream> {
@@ -192,9 +246,12 @@ impl Stream {
 impl Drop for Stream {
     /// Never with the hub held: a callback already running takes it, and this waits for it.
     fn drop(&mut self) {
-        // SAFETY: the stream is stopped and invalidated before it is released, and a barrier on
-        // its queue waits out a callback already running.
+        // SAFETY: the stream is flushed, stopped and invalidated before it is released, and a
+        // barrier on its queue waits out a callback already running.
         unsafe {
+            // What it holds back for its latency is told first: the stream replacing it replays
+            // only after what was told, and another folder's later change may have been.
+            ffi::FSEventStreamFlushSync(self.stream);
             ffi::FSEventStreamStop(self.stream);
             ffi::FSEventStreamInvalidate(self.stream);
             ffi::dispatch_sync_f(self.queue, std::ptr::null_mut(), nothing);
@@ -237,21 +294,11 @@ extern "C" fn deliver(
     let last = events.iter().map(|(id, _)| *id).max();
     hub.delivered = hub.delivered.max(last);
     for watching in hub.watchers.values_mut() {
-        let (batch, told) = fresh(routed(&events, &watching.root), watching.told);
-        watching.told = told;
+        let batch = watching.told.fresh(routed(&events, &watching.root));
         if !batch.is_empty() {
             (watching.callback)(batch);
         }
     }
-}
-
-/// What of a watcher's `events` (each with the system's id, in order) it was not told yet, given
-/// it was told everything up to `delivered`, and what it is told up to once they are. Two streams
-/// overlap while one replaces the other, and a new one replays: each change is told once.
-fn fresh(events: Vec<(u64, Event)>, delivered: Option<u64>) -> (Vec<Event>, Option<u64>) {
-    let last = events.iter().map(|(id, _)| *id).max().max(delivered);
-    let told = events.into_iter().filter(|(id, _)| delivered.is_none_or(|delivered| *id > delivered));
-    (told.map(|(_, event)| event).collect(), last)
 }
 
 /// What of `events` a watcher of `root` hears: what is under it, and a rescan over it (the system
@@ -332,6 +379,7 @@ mod ffi {
         ) -> FSEventStreamRef;
         pub fn FSEventStreamSetDispatchQueue(stream: FSEventStreamRef, queue: DispatchQueue);
         pub fn FSEventStreamStart(stream: FSEventStreamRef) -> u8;
+        pub fn FSEventStreamFlushSync(stream: FSEventStreamRef);
         pub fn FSEventStreamStop(stream: FSEventStreamRef);
         pub fn FSEventStreamInvalidate(stream: FSEventStreamRef);
         pub fn FSEventStreamRelease(stream: FSEventStreamRef);
@@ -356,11 +404,30 @@ mod tests {
 
     #[test]
     fn a_change_two_streams_tell_is_told_once() {
+        let mut told = Told::since(9);
         let batch = vec![(10, event("/a")), (11, event("/b"))];
-        assert_eq!(fresh(batch, None), (vec![event("/a"), event("/b")], Some(11)), "nothing told yet");
+        assert_eq!(told.fresh(batch), [event("/a"), event("/b")], "nothing told yet");
         let replayed = vec![(10, event("/a")), (11, event("/b")), (12, event("/c"))];
-        assert_eq!(fresh(replayed, Some(11)), (vec![event("/c")], Some(12)), "up to 11 was told");
-        assert_eq!(fresh(vec![(9, event("/z"))], Some(11)), (vec![], Some(11)), "never back");
-        assert_eq!(fresh(vec![], Some(11)), (vec![], Some(11)));
+        assert_eq!(told.fresh(replayed), [event("/c")], "10 and 11 were told");
+        assert_eq!(told.fresh(vec![(9, event("/z"))]), [], "from before it was watched");
+        assert_eq!(told.fresh(vec![]), []);
+    }
+
+    #[test]
+    fn a_change_one_stream_tells_after_another_told_a_later_one_is_still_told() {
+        // Found by core's watch tests, 10 December 2026: a new stream replaying told w10 before the
+        // old one told w6, and w6 was dropped as told already.
+        let mut told = Told::since(10);
+        assert_eq!(told.fresh(vec![(12, event("/later"))]), [event("/later")]);
+        assert_eq!(told.fresh(vec![(11, event("/earlier")), (12, event("/later"))]), [event("/earlier")]);
+    }
+
+    #[test]
+    fn what_a_watcher_keeps_of_what_it_was_told_is_bounded() {
+        let mut told = Told::since(0);
+        let many: Vec<(u64, Event)> = (1..=TOLD_KEPT as u64 + 10).map(|id| (id, event("/a"))).collect();
+        assert_eq!(told.fresh(many).len(), TOLD_KEPT + 10);
+        assert_eq!(told.ids.len(), TOLD_KEPT, "the oldest forgotten");
+        assert_eq!(told.fresh(vec![(TOLD_KEPT as u64 + 10, event("/a"))]), [], "the latest still known");
     }
 }

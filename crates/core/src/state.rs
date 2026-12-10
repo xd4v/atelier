@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 use crate::json::JsonError;
+use crate::task::TaskId;
 
 pub const STATE_DIR: &str = ".atelier";
 
@@ -18,6 +19,27 @@ pub fn prepare(vault: &Path, relative: &Path) -> io::Result<PathBuf> {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
         _ => Ok(path),
     }
+}
+
+/// The task files in `.atelier/<folder>/`, by task: `<task>.json`, a name on several boards in
+/// its board's folder (`infra/README.json`). What names no task is left out.
+pub fn task_files(vault: &Path, folder: &str) -> Vec<(TaskId, PathBuf)> {
+    let Ok(entries) = fs::read_dir(vault.join(STATE_DIR).join(folder)) else { return Vec::new() };
+    let name = |path: &Path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned());
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        // The listing says what each entry is: no look at a file to learn it is one.
+        match entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            true => {
+                let board = entry.file_name().to_string_lossy().into_owned();
+                let inner = fs::read_dir(&path).into_iter().flatten().flatten().map(|file| file.path());
+                files.extend(inner.filter_map(|file| Some((file.clone(), format!("{board}/{}", name(&file)?)))));
+            }
+            false => files.extend(name(&path).map(|name| (path, name))),
+        }
+    }
+    files.into_iter().filter_map(|(path, name)| Some((TaskId::parse(&name).ok()?, path))).collect()
 }
 
 /// A state file that could not be read or written.

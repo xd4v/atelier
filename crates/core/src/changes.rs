@@ -25,6 +25,10 @@ pub struct Changes {
     pub commits: u64,
     /// Commits on `base` since: how far behind.
     pub behind: u64,
+    /// The commit it left `base` at (their merge base), and its own last one (`HEAD`): its
+    /// committed work is `fork..tip`.
+    pub fork: String,
+    pub tip: String,
     pub files: Vec<FileChange>,
     /// Work not committed yet (edits, new files): part of what is reviewed.
     pub uncommitted: bool,
@@ -33,10 +37,15 @@ pub struct Changes {
 impl Changes {
     /// Lines added and removed in all.
     pub fn totals(&self) -> (u64, u64) {
-        self.files.iter().fold((0, 0), |(added, removed), file| {
-            (added + file.added.unwrap_or(0), removed + file.removed.unwrap_or(0))
-        })
+        totals(&self.files)
     }
+}
+
+/// Files' lines added and removed in all: a binary file counts none.
+pub fn totals(files: &[FileChange]) -> (u64, u64) {
+    files
+        .iter()
+        .fold((0, 0), |(added, removed), file| (added + file.added.unwrap_or(0), removed + file.removed.unwrap_or(0)))
 }
 
 /// `git diff --numstat`'s lines: `added<TAB>removed<TAB>path`, `-` for a binary file's counts.
@@ -118,8 +127,13 @@ pub fn read(dir: &Path) -> Result<Changes, String> {
     let behind = git::run(dir, &["rev-list", "--count", &format!("HEAD..{default}")])?;
     let behind = behind.parse().map_err(|_| format!("git counted `{behind}` commits"))?;
     // Named as you know it: `main`, whether it was read locally or as `origin/main`.
-    let base = default.strip_prefix("origin/").unwrap_or(&default).to_string();
-    Ok(Changes { branch, base, commits, behind, files, uncommitted })
+    let name = default.strip_prefix("origin/").unwrap_or(&default).to_string();
+    // Read from git's files, no process: a git call only when they cannot say.
+    let tip = match git::head(dir) {
+        Some(tip) => tip,
+        None => git::run(dir, &["rev-parse", "HEAD"])?,
+    };
+    Ok(Changes { branch, base: name, commits, behind, fork: base, tip, files, uncommitted })
 }
 
 /// The default branch `dir`'s work is measured against, and the commit its branch left it at.
@@ -130,7 +144,7 @@ pub fn base(dir: &Path) -> Result<(String, String), String> {
 }
 
 /// The repo's default branch: what `origin/HEAD` names, else `main`, else `master`.
-fn default_branch(dir: &Path) -> Result<String, String> {
+pub fn default_branch(dir: &Path) -> Result<String, String> {
     if let Ok(remote) = git::run(dir, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]) {
         return Ok(remote);
     }
@@ -170,8 +184,16 @@ mod tests {
                 file("src/{old.rs => new.rs}", Some(3), Some(1)),
             ]
         );
-        let changes =
-            Changes { branch: "task/x".into(), base: "main".into(), commits: 4, behind: 0, files, uncommitted: false };
+        let changes = Changes {
+            branch: "task/x".into(),
+            base: "main".into(),
+            commits: 4,
+            behind: 0,
+            fork: "f".into(),
+            tip: "t".into(),
+            files,
+            uncommitted: false,
+        };
         assert_eq!(changes.totals(), (160, 5), "binary files count no lines");
     }
 
