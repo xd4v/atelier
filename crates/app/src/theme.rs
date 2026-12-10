@@ -887,6 +887,7 @@ mod tests {
         assert_eq!((text::BODY, text::META), (14.0, 12.0));
         assert_eq!((text::REGULAR, text::SEMIBOLD), (FontWeight::NORMAL, FontWeight::SEMIBOLD));
         assert_eq!(text::LINE_HEIGHT, 1.5);
+        assert_eq!((text::PREVIEW_TITLE, text::PREVIEW_TITLE_LINE_HEIGHT), (20.0, 1.3), "the one exception");
     }
 
     #[test]

@@ -689,24 +689,27 @@ pub fn switch(previewing: bool, ids: (&'static str, &'static str)) -> Stateful<g
     crate::hints::hinted(switch, id, crate::keymap::Command::TogglePreview)
 }
 
-/// How a heading is drawn: its size and line height (a multiple of it), the second weight, the
-/// secondary tone, and the space over and under it.
+/// How a heading is drawn: its size and line height (a multiple of it), whether it wraps at the
+/// paragraphs' measure, the second weight, the secondary tone, and the space over and under it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct HeadingLook {
     size: f32,
     line_height: f32,
+    measured: bool,
     semibold: bool,
     secondary: bool,
     space: (f32, f32),
 }
 
 /// A heading of `level`, as a document's in every preview, the task file's too (David, 9 December
-/// 2026): its title semibold at the one third size (David, 10 December 2026, decisions.md §16),
-/// a section semibold, what is deeper semibold and quieter, both by tone and weight.
+/// 2026): its title semibold at the one third size and the paragraphs' measure (David, 10 December
+/// 2026, decisions.md §16); a section and what is deeper at the text's size, by weight and tone, a
+/// section semibold, what is deeper semibold and quieter.
 fn heading_look(level: u8) -> HeadingLook {
     let section = |secondary, space| HeadingLook {
         size: text::BODY,
         line_height: layout::PREVIEW_LINE_HEIGHT,
+        measured: false,
         semibold: true,
         secondary,
         space,
@@ -715,6 +718,7 @@ fn heading_look(level: u8) -> HeadingLook {
         1 => HeadingLook {
             size: text::PREVIEW_TITLE,
             line_height: text::PREVIEW_TITLE_LINE_HEIGHT,
+            measured: true,
             ..section(false, layout::PREVIEW_H1_SPACE)
         },
         2 => section(false, layout::PREVIEW_H2_SPACE),
@@ -778,10 +782,8 @@ fn drawn(block: &Block, runs: &mut Runs) -> AnyElement {
         Block::Heading { level, text: spans } => {
             let look = heading_look(*level);
             div()
-                // The title at the paragraphs' measure: about 43 characters a line at its size.
-                .when(*level == 1, |title| {
-                    title.debug_selector(|| "preview-title".into()).max_w(px(layout::PREVIEW_MEASURE))
-                })
+                .when(*level == 1, |title| title.debug_selector(|| "preview-title".into()))
+                .when(look.measured, |heading| heading.max_w(px(layout::PREVIEW_MEASURE)))
                 .text_size(px(look.size))
                 .line_height(relative(look.line_height))
                 .when(look.semibold, |heading| heading.font_weight(text::SEMIBOLD))
@@ -996,6 +998,7 @@ mod tests {
         // David, 10 December 2026: the title larger, by size and space, no hairline; the rest
         // within the two sizes, by tone and weight.
         assert_eq!((title.size, title.line_height), (text::PREVIEW_TITLE, text::PREVIEW_TITLE_LINE_HEIGHT));
+        assert!(title.measured, "the title wraps at the paragraphs' measure");
         for heading in [section, deeper, look(6)] {
             assert_eq!((heading.size, heading.line_height), (text::BODY, layout::PREVIEW_LINE_HEIGHT));
         }
