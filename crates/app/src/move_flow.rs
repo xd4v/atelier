@@ -106,6 +106,8 @@ pub struct ConfirmHook {
     count: usize,
     from_board: bool,
     hook: Hook,
+    /// Its command as the sheet shows it (`shown`), made once.
+    command: SharedString,
     after: String,
     trust: bool,
     focus: FocusHandle,
@@ -123,6 +125,7 @@ impl ConfirmHook {
             number: moving.at + 1,
             count,
             from_board: moving.from_board,
+            command: moving.hook().map(shown).unwrap_or_default().into(),
             hook: moving.hook().cloned().unwrap_or_else(|| Hook { name: None, cmd: String::new() }),
             after,
             trust: false,
@@ -141,10 +144,10 @@ impl ConfirmHook {
     }
 }
 
-/// A command as the confirmation shows it: as written, its last line breaks gone and a tab four
+/// A hook's command as the confirmation shows it: as written (`Hook::written`), a tab four
 /// spaces, as the sheet draws no tab stops.
-fn shown(cmd: &str) -> String {
-    cmd.trim_end_matches(['\n', '\r']).replace('\t', "    ")
+fn shown(hook: &Hook) -> String {
+    hook.written().replace('\t', "    ")
 }
 
 impl Focusable for ConfirmHook {
@@ -176,7 +179,7 @@ impl Render for ConfirmHook {
             .max_h(px(layout::HOOK_CONFIRM_COMMAND_MAX))
             .overflow_y_scroll()
             .when(self.hook.name.is_some(), |command| command.text_color(colour::TEXT_SECONDARY))
-            .child(shown(&self.hook.cmd));
+            .child(self.command.clone());
         let hook = div()
             .debug_selector(|| "hook-confirm-hook".into())
             .flex()
@@ -282,6 +285,7 @@ mod tests {
 
     #[test]
     fn a_command_is_shown_as_written_without_its_last_line_break() {
+        let shown = |cmd: &str| shown(&Hook { name: None, cmd: cmd.into() });
         assert_eq!(shown("git push"), "git push");
         assert_eq!(shown("for i in 1 2; do\n\techo $i\ndone\n\n"), "for i in 1 2; do\n    echo $i\ndone");
     }

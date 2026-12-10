@@ -140,6 +140,12 @@ impl Hook {
         let first = lines.next().unwrap_or_default();
         if lines.next().is_some() { format!("{first} \u{2026}") } else { first.to_string() }
     }
+
+    /// Its command as written, less its last line breaks (a `|` block ends with one): what is
+    /// shown of it, every line.
+    pub fn written(&self) -> &str {
+        self.cmd.trim_end_matches(['\n', '\r'])
+    }
 }
 
 /// A list of hooks as written (`[a, b]`, one command, or `- ` items, plain or as keys); the ones
@@ -546,6 +552,14 @@ mod tests {
         assert_eq!(hook(None, "git push").title(), "git push");
         assert_eq!(hook(None, "cargo test\n").title(), "cargo test", "a block of one line");
         assert_eq!(hook(None, "\nm=main  \nfor i in 1 2 3; do\n").title(), "m=main \u{2026}", "more lines");
+    }
+
+    #[test]
+    fn a_hook_s_command_is_shown_as_written_less_its_last_line_breaks() {
+        let hook = |cmd: &str| Hook { name: None, cmd: cmd.into() };
+        assert_eq!(hook("git push").written(), "git push");
+        assert_eq!(hook("for i in 1; do\n  x\ndone\n\n").written(), "for i in 1; do\n  x\ndone");
+        assert_eq!(hook("x\r\n").written(), "x");
     }
 
     #[test]

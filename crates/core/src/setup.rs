@@ -123,7 +123,7 @@ pub fn bar(ink: &Ink) -> String {
 pub fn announced(ink: &Ink, copy: &Copy, hook: &Hook) -> String {
     let Ink { secondary, quiet, reset, .. } = ink;
     let (bar, file) = (bar(ink), crate::repos_file::FILE);
-    let mut lines = hook.cmd.trim_end_matches(['\n', '\r']).lines();
+    let mut lines = hook.written().lines();
     let first = lines.next().unwrap_or_default();
     let mut said = format!("{bar} {secondary}{} \u{b7}{reset} {first}  {quiet}{file}{reset}\n", copy.name);
     let under = " ".repeat(copy.name.chars().count() + " \u{b7} ".chars().count());
