@@ -309,7 +309,8 @@ fn hooks_note(root: &Path, vault: &Vault, board: &str, was: Option<&str>, moved:
     // Unreadable, the Settings' defaults, as the app takes them.
     let settings = std::env::home_dir().map(|home| crate::settings::file(&home));
     let settings = settings.and_then(|path| crate::settings::load(&path).ok()).unwrap_or_default();
-    let said = crate::moving::hooks_said(board.name(), column, &hooks, &trust, settings.boards.confirm_hooks);
+    let confirm = settings.boards.confirm_hooks;
+    let said = crate::moving::hooks_said(board.name(), column, was, &hooks, &trust, confirm);
     let lines: Vec<String> = std::iter::once(said).chain(defaults_unread).chain(trust_unread).collect();
     Some(lines.join("\n"))
 }

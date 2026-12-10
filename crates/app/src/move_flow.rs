@@ -1,7 +1,8 @@
 //! Moving a task on (revamp item 6, `mockups/atelier-move-confirm.html`; decisions.md §9): a
 //! column's hooks run hook by hook once a task has landed in it, each asked about first until you
 //! trust it (David: per hook, asked again once its command changes). Whoever moved it (you, an
-//! agent, `atl`, a pull, an editor), the move is written first and its hooks run after.
+//! agent, `atl`, a pull, an editor), the move is written first and its hooks run after; one that
+//! fails takes the task back where it came from.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -29,6 +30,8 @@ pub struct Moving {
     pub title: String,
     /// Made here (a drag, the menu, ⌥← →): you are expecting its confirmation, which takes the keys.
     pub yours: bool,
+    /// The column it came from: where a hook that fails takes it back to.
+    pub from: String,
     pub to: String,
     /// Whether the hooks are the board's own (`board.yml`) or this Mac's defaults.
     pub from_board: bool,
@@ -59,10 +62,12 @@ impl Moving {
     }
 }
 
-/// A move whose hook failed: what it was, and how the hook ended.
+/// A move whose hook failed: what it was, how the hook ended, and the column it took the task
+/// back to (none when the task had moved on since, or had nowhere to go back to).
 pub struct Stopped {
     pub moving: Moving,
     pub ran: Ran,
+    pub back: Option<String>,
 }
 
 impl Stopped {
@@ -70,6 +75,16 @@ impl Stopped {
     pub fn failed(&self) -> String {
         let title = self.moving.hook().map(|hook| hook.title().to_string()).unwrap_or_default();
         atelier_core::moving::failed_words(&title, &self.ran)
+    }
+
+    /// What it is headed by: `Not moved to done:`, or `In done:` where the task stayed.
+    pub fn heading(&self) -> String {
+        atelier_core::moving::failed_heading(&self.moving.to, self.back.is_some())
+    }
+
+    /// What it left: `back in review · nothing else ran`.
+    pub fn left(&self) -> String {
+        atelier_core::moving::left_words(self.back.as_deref(), self.moving.at)
     }
 }
 
@@ -101,7 +116,7 @@ impl ConfirmHook {
         let count = moving.prepared.as_ref().map_or(0, |prepared| prepared.hooks.len());
         let heading = format!("Moved to {}", moving.to);
         let line = format!("{} \u{b7} {}", moving.title, moving.task);
-        let after = format!("If it fails, the task stays in {} and the rest don\u{2019}t run.", moving.to);
+        let after = format!("If it fails, the task goes back to {} and the rest don\u{2019}t run.", moving.from);
         ConfirmHook {
             heading,
             line,

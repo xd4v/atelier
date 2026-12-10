@@ -48,7 +48,7 @@ impl CheckPane {
         }
     }
 
-    #[cfg(test)]
+    /// What the hook printed, its last lines (`read_pane` reads it).
     pub fn output(&self) -> &str {
         &self.output
     }

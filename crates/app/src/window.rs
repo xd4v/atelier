@@ -310,18 +310,16 @@ pub fn first_run_window(
     Chrome { main: Some(main), padded: false, bare: true, ..Chrome::default() }
 }
 
-/// A hook that failed after a move, as the status bar says it: at its left, `● In done: cargo test
-/// failed  nothing else ran`; at its right, `retry ⌘↵`.
+/// A hook that failed after a move, as the status bar says it: at its left, `● Not moved to done:
+/// cargo test failed  back in review · nothing else ran`; at its right, `retry ⌘↵` and, for a task
+/// it took back, `move anyway`.
 fn stopped_elements(
     workspace: &Entity<Workspace>,
     task: &atelier_core::task::TaskId,
     cx: &App,
 ) -> Option<(gpui::AnyElement, gpui::AnyElement)> {
     let stopped = workspace.read(cx).stopped(task)?;
-    let moving = &stopped.moving;
-    let failed = stopped.failed();
-    let left = atelier_core::moving::left_words(moving.at);
-    let heading = format!("In {}:", moving.to);
+    let (heading, failed, left) = (stopped.heading(), stopped.failed(), stopped.left());
     let said = div()
         .debug_selector(|| "move-stopped".into())
         .flex()
@@ -333,6 +331,7 @@ fn stopped_elements(
         .child(div().pl(px(layout::STATUS_NOTE_GAP)).text_color(colour::TEXT_SECONDARY).child(left))
         .into_any_element();
     let (retry, to_retry) = (task.clone(), workspace.clone());
+    let (anyway, to_move) = (task.clone(), workspace.clone());
     let actions = div()
         .flex()
         .items_center()
@@ -351,6 +350,16 @@ fn stopped_elements(
                 .child("retry")
                 .child(crate::chrome::key_hint(crate::keymap::shown(crate::keymap::Command::RetryMove))),
         )
+        .children(stopped.back.is_some().then(|| {
+            div()
+                .id("move-anyway")
+                .debug_selector(|| "move-anyway".into())
+                .cursor_pointer()
+                .text_color(colour::TEXT_SECONDARY)
+                .hover(|link| link.text_color(colour::TEXT))
+                .on_click(move |_, window, cx| to_move.update(cx, |w, cx| w.move_anyway(&anyway, window, cx)))
+                .child("move anyway")
+        }))
         .into_any_element();
     Some((said, actions))
 }
@@ -941,7 +950,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_hook_that_failed_after_a_move_is_said_with_retry(cx: &mut TestAppContext) {
+    fn a_hook_that_failed_after_a_move_is_said_with_retry_and_move_anyway(cx: &mut TestAppContext) {
         let config = "columns: [doing, done]\nhooks:\n  on_status:\n    done: [\"exit 3\"]\n";
         let vault = TempDir::vault(&[
             ("boards/alpha/board.yml", config),
@@ -961,9 +970,13 @@ mod tests {
             redraw(cx);
             bounds(cx, "move-stopped").is_some()
         });
-        assert!(stopped, "in done: exit 3 failed");
-        assert!(bounds(cx, "move-retry").is_some(), "retry");
-        assert!(bounds(cx, "move-anyway").is_none(), "nothing to move anyway: it moved");
+        assert!(stopped, "not moved to done: exit 3 failed");
+        let said = cx.update(|_, cx| {
+            let stopped = workspace.read(cx).stopped(&task).unwrap();
+            (stopped.heading(), stopped.left())
+        });
+        assert_eq!(said, ("Not moved to done:".to_string(), "back in doing \u{b7} nothing else ran".to_string()));
+        assert!(bounds(cx, "move-retry").is_some() && bounds(cx, "move-anyway").is_some(), "retry, move anyway");
     }
 
     #[gpui::test]
