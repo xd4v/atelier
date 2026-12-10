@@ -265,8 +265,9 @@ impl OnResize for Pty {
 impl Drop for Pty {
     /// Hangs up its program and waits for it (`Tapped` saw that its processes ended first).
     fn drop(&mut self) {
-        if let Ok(pid) = libc::pid_t::try_from(self.child.id()) {
-            // SAFETY: a signal to the program this PTY started.
+        // Only while it runs: once waited for, its pid may be another program's.
+        if let (Ok(None), Ok(pid)) = (self.child.try_wait(), libc::pid_t::try_from(self.child.id())) {
+            // SAFETY: a signal to the program this PTY started, not yet waited for.
             unsafe { libc::kill(pid, libc::SIGHUP) };
         }
         let _ = self.child.wait();
