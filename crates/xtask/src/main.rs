@@ -105,6 +105,12 @@ fn run_check(all: bool, since: Option<&str>) -> Result<(), String> {
         println!("check: {label}: ok, {took:.1}s");
         Ok(())
     };
+    // Its tests inherit it: never a check failed by where it ran. Not raised is said, not fatal.
+    match xtask::limits::raise_open_files() {
+        Ok(Some((from, to))) => println!("check: open files limit raised from {from} to {to} for the tests"),
+        Ok(None) => {}
+        Err(why) => println!("check: {why}; the tests may fail with `Too many open files`"),
+    }
     step("fmt", &["fmt", "--check"])?;
     step("clippy", &["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])?;
     if all {
