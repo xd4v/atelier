@@ -109,6 +109,19 @@ pub fn changed(status: &str) -> Vec<String> {
     paths
 }
 
+/// What a branch changed since it left a ref (`git diff --name-only -z <ref>...HEAD`), then what
+/// is not committed (`changed`), each path once: a branch signed off is all committed, so its
+/// status alone says nothing changed.
+pub fn changed_since(diff: &str, status: &str) -> Vec<String> {
+    let mut paths: Vec<String> = diff.split('\0').filter(|path| !path.is_empty()).map(String::from).collect();
+    for path in changed(status) {
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +133,18 @@ mod tests {
 
     fn runs(changed: &[&str]) -> Vec<String> {
         plan(changed, &packages()).into_iter().map(|run| run.args.join(" ")).collect()
+    }
+
+    #[test]
+    fn since_a_branch_left_main_what_it_changed_and_what_is_not_committed_each_once() {
+        // `git diff --name-only -z main...HEAD`, then `git status --porcelain -z`.
+        let diff = "crates/core/src/ops.rs\0decisions.md\0crates/app/src/window.rs\0";
+        let status = " M crates/core/src/ops.rs\0?? crates/core/tests/new.rs\0";
+        assert_eq!(
+            changed_since(diff, status),
+            ["crates/core/src/ops.rs", "decisions.md", "crates/app/src/window.rs", "crates/core/tests/new.rs"]
+        );
+        assert_eq!(changed_since("", ""), Vec::<String>::new(), "nothing since: nothing to test");
     }
 
     #[test]

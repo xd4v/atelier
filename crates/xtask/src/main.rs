@@ -1,8 +1,9 @@
 //! `cargo xtask bundle [--release]`: builds the app and `atl`, then makes
 //! `target/<profile>/Atelier.app` (`docs/plans/dev-bundle.md`).
 //! `cargo xtask install`: the release bundle, copied into /Applications.
-//! `cargo xtask check [--all]`: before a commit, formatting, clippy and the tests of what changed;
-//! `--all`, before a push, every test and a build (`xtask::check`).
+//! `cargo xtask check [--all | --since <ref>]`: before a commit, formatting, clippy and the tests
+//! of what changed; `--since <ref>`, what a branch changed since it left `<ref>` too (a task signed
+//! off, all committed); `--all`, before a push, every test and a build (`xtask::check`).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -11,15 +12,17 @@ use std::time::Instant;
 
 use xtask::{bundle, check};
 
-const USAGE: &str = "usage: cargo xtask bundle [--release] | cargo xtask install | cargo xtask check [--all]";
+const USAGE: &str =
+    "usage: cargo xtask bundle [--release] | cargo xtask install | cargo xtask check [--all | --since <ref>]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let release = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["bundle"] => false,
         ["bundle", "--release"] => true,
-        ["check"] => return said(run_check(false)),
-        ["check", "--all"] => return said(run_check(true)),
+        ["check"] => return said(run_check(false, None)),
+        ["check", "--all"] => return said(run_check(true, None)),
+        ["check", "--since", base] => return said(run_check(false, Some(base))),
         ["install"] => return said(install()),
         _ => {
             eprintln!("{USAGE}");
@@ -85,9 +88,10 @@ fn root() -> Result<PathBuf, String> {
     root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))
 }
 
-/// Formatting and clippy, then the tests of what changed, or (`all`) every test and a build;
-/// each step said with its time, the first to fail ending it.
-fn run_check(all: bool) -> Result<(), String> {
+/// Formatting and clippy, then the tests of what changed (and, `since` a ref, what the branch
+/// changed since it left it), or (`all`) every test and a build; each step said with its time, the
+/// first to fail ending it.
+fn run_check(all: bool, since: Option<&str>) -> Result<(), String> {
     let root = root()?;
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let step = |label: &str, args: &[&str]| -> Result<(), String> {
@@ -107,16 +111,13 @@ fn run_check(all: bool) -> Result<(), String> {
         step("every test", &["test", "--workspace", "--locked"])?;
         return step("build", &["build", "--workspace", "--locked"]);
     }
-    let status = Command::new("git")
-        .current_dir(&root)
-        .args(["status", "--porcelain", "-z", "--untracked-files=all"])
-        .output()
-        .map_err(|e| format!("git status: {e}"))?;
-    // Never read a failed status as nothing changed: that would pass untested.
-    if !status.status.success() {
-        return Err(format!("git status failed: {}", String::from_utf8_lossy(&status.stderr).trim()));
-    }
-    let changed = check::changed(&String::from_utf8_lossy(&status.stdout));
+    let status = git(&root, &["status", "--porcelain", "-z", "--untracked-files=all"])?;
+    let changed = match since {
+        Some(base) => {
+            check::changed_since(&git(&root, &["diff", "--name-only", "-z", &format!("{base}...HEAD")])?, &status)
+        }
+        None => check::changed(&status),
+    };
     let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
     let runs = check::plan(&changed, &packages(&root));
     if runs.is_empty() {
@@ -128,6 +129,16 @@ fn run_check(all: bool) -> Result<(), String> {
         step(&format!("test {}", run.args.join(" ")), &args)?;
     }
     Ok(())
+}
+
+/// What `git <args>` says in `root`. Never a failed one read as nothing changed: that would pass
+/// untested.
+fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git").current_dir(root).args(args).output().map_err(|e| format!("git: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("git {} failed: {}", args[0], String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// The workspace's crates: each folder under `crates/`, its package's name, whether it has a
