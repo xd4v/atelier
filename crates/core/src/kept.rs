@@ -289,6 +289,9 @@ pub fn backfill(
     (found, said)
 }
 
+/// How many reflog entries and merge commits are read back for landings: the latest.
+const LOOKED_BACK: usize = 5000;
+
 /// What a clone's git says of task branches landed on its default branch.
 struct Landed {
     git: PathBuf,
@@ -306,11 +309,14 @@ impl Landed {
         let local = default.strip_prefix("origin/").unwrap_or(&default).to_string();
         let heads = format!("refs/heads/{local}");
         let has_local = git::run(clone, &["rev-parse", "--verify", "--quiet", &heads]).is_ok();
+        let looked_back = format!("--max-count={LOOKED_BACK}");
         let reflog = match has_local {
-            true => git::run_untrimmed(clone, &["log", "-g", "--format=%H %gs", &heads]).unwrap_or_default(),
+            true => {
+                git::run_untrimmed(clone, &["log", "-g", &looked_back, "--format=%H %gs", &heads]).unwrap_or_default()
+            }
             false => String::new(),
         };
-        let mut args = vec!["log", "--merges", "--max-count=5000", "--format=%H %P%x09%s"];
+        let mut args = vec!["log", "--merges", &looked_back, "--format=%H %P%x09%s"];
         args.extend(has_local.then_some(heads.as_str()));
         args.extend((!has_local || local != default).then_some(default.as_str()));
         let merges = git::run_untrimmed(clone, &args)?;
