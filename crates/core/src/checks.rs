@@ -37,6 +37,13 @@ pub struct Check {
     pub said: Option<String>,
 }
 
+impl Check {
+    /// Of a failed test run, what failed: `1 failed` of `40 passed, 1 failed`.
+    pub fn failed_said(&self) -> Option<&str> {
+        self.said.as_deref().map(|said| said.rsplit(", ").next().unwrap_or(said))
+    }
+}
+
 /// What a card says of its checks (`atelier-task-states`, `atelier-board`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Card {
@@ -56,13 +63,16 @@ pub struct Checks {
     pub checks: Vec<Check>,
     /// When the hook running now started: this run's, never kept.
     pub since: Option<SystemTime>,
+    /// The column a failed move took the task back to, whose card says the failure.
+    pub back_in: Option<String>,
 }
 
 impl Checks {
     /// A run starting: each hook waiting its turn.
     pub fn started(column: &str, at: SystemTime, titles: &[String]) -> Checks {
         let check = |title: &String| Check { title: title.clone(), state: State::Waiting, said: None };
-        Checks { column: column.to_string(), at, checks: titles.iter().map(check).collect(), since: None }
+        let checks = titles.iter().map(check).collect();
+        Checks { column: column.to_string(), at, checks, since: None, back_in: None }
     }
 
     /// Hook `at` runs now, since `since`.
@@ -87,8 +97,10 @@ impl Checks {
         };
     }
 
-    /// Retried from hook `at`: it and those after it wait their turn again.
+    /// Retried from hook `at`: it and those after it wait their turn again, the task moved to
+    /// their column again.
     pub fn retrying(&mut self, at: usize) {
+        self.back_in = None;
         for check in self.checks.iter_mut().skip(at) {
             (check.state, check.said) = (State::Waiting, None);
         }
@@ -102,11 +114,23 @@ impl Checks {
         }
     }
 
+    /// A hook failed and the task went back to `column`.
+    pub fn went_back(&mut self, column: &str) {
+        self.back_in = Some(column.to_string());
+    }
+
+    /// The task landed in a column by a move: no longer back where a failure took it. Whether
+    /// that changed them.
+    pub fn landed(&mut self) -> bool {
+        self.back_in.take().is_some()
+    }
+
     /// What a card in `column` says of them: `✓ 2 checks`, `× cargo test failed`, the hook
-    /// running; nothing for a run of another column, or of none, or while none runs yet (one
-    /// waiting on its confirmation).
+    /// running; nothing for a run of another column (but the one a failure took the task back
+    /// to), or of none, or while none runs yet (one waiting on its confirmation).
     pub fn card(&self, column: &str) -> Option<Card> {
-        if self.column != column || self.checks.is_empty() {
+        let theirs = self.column == column || self.back_in.as_deref() == Some(column);
+        if !theirs || self.checks.is_empty() {
             return None;
         }
         if let Some(failed) = self.checks.iter().find(|check| check.state == State::Failed) {
@@ -139,11 +163,7 @@ impl Checks {
                     State::Running => (format!("{} \u{b7} running", check.title), false),
                     State::NotRun => (format!("{} \u{b7} not run", check.title), false),
                     State::Passed => (with(format!("\u{2713} {}", check.title), said), false),
-                    // Of a failed test run, what failed: `1 failed`.
-                    State::Failed => {
-                        let failed = said.map(|said| said.rsplit(", ").next().unwrap_or(said));
-                        (with(format!("\u{d7} {}", check.title), failed), true)
-                    }
+                    State::Failed => (with(format!("\u{d7} {}", check.title), check.failed_said()), true),
                 }
             })
             .collect()
@@ -167,6 +187,7 @@ impl Checks {
             ("column", Json::str(&self.column)),
             ("at", Json::Int(i64::try_from(at).unwrap_or(i64::MAX))),
             ("checks", Json::Array(checks.collect())),
+            ("back_in", self.back_in.as_deref().map_or(Json::Null, Json::str)),
         ])
     }
 
@@ -189,7 +210,8 @@ impl Checks {
         };
         let checks = json.get("checks").and_then(Json::as_array).unwrap_or_default().iter().filter_map(check).collect();
         let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(at);
-        Ok(Checks { column, at, checks, since: None })
+        let back_in = json.get("back_in").and_then(Json::as_str).map(String::from);
+        Ok(Checks { column, at, checks, since: None, back_in })
     }
 }
 
@@ -358,6 +380,30 @@ mod tests {
         assert_eq!(checks.card("done"), None, "no longer failed, nothing running yet");
         checks.running(1, at(40));
         assert_eq!(checks.card("done"), Some(Card::Running { hook: "test".into(), since: at(40) }));
+    }
+
+    #[test]
+    fn a_move_a_hook_failed_says_so_on_the_card_of_the_column_it_went_back_to() {
+        let mut checks = Checks::started("done", at(0), &titles(&["merge into main", "push"]));
+        checks.ran(0, &[ran(Outcome::Failed(Some(1)), "")]);
+        checks.stopped();
+        checks.went_back("review");
+        let failed = Some(Card::Failed("\u{d7} merge into main failed".into()));
+        assert_eq!(checks.card("review"), failed, "where it went back to");
+        assert_eq!(checks.card("todo"), None);
+        let back = Checks::from_json(&Json::parse(&checks.to_json().to_string()).unwrap()).unwrap();
+        assert_eq!(back, checks, "kept");
+        // Retried: it moves to done again, its card there runs on.
+        let mut retried = checks.clone();
+        retried.retrying(0);
+        assert_eq!(retried.card("review"), None, "no longer back in review");
+        retried.running(0, at(9));
+        assert_eq!(retried.card("done"), Some(Card::Running { hook: "merge into main".into(), since: at(9) }));
+        // Moved on (anywhere, or to done anyway): the failure is said where they ran, only.
+        assert!(checks.landed(), "changed, to be kept");
+        assert_eq!(checks.card("review"), None);
+        assert_eq!(checks.card("done"), failed);
+        assert!(!checks.landed(), "once only");
     }
 
     #[test]
