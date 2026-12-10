@@ -41,6 +41,7 @@ mod shell;
 mod socket_server;
 mod space_view;
 mod switcher;
+mod syntax;
 mod task_file;
 mod terminal_view;
 #[cfg(test)]

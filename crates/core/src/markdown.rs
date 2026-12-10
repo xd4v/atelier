@@ -249,15 +249,13 @@ fn cells(line: &str) -> Vec<String> {
 
 /// `## Spec`: its level and text.
 fn heading(line: &str) -> Option<(usize, &str)> {
-    let level = line.chars().take_while(|c| *c == '#').count();
-    let rest = &line[level..];
-    ((1..=6).contains(&level) && (rest.is_empty() || rest.starts_with(' '))).then(|| (level, rest.trim()))
+    let level = crate::highlight::markdown::heading_level(line.as_bytes(), 0, line.len())?;
+    Some((level, line[level..].trim()))
 }
 
 /// `---`, `***` or `___`, spaces allowed between.
 fn rule(line: &str) -> bool {
-    let marks: Vec<char> = line.chars().filter(|c| !c.is_whitespace()).collect();
-    marks.len() >= 3 && ['-', '*', '_'].iter().any(|mark| marks.iter().all(|c| c == mark))
+    crate::highlight::markdown::rule(line.as_bytes())
 }
 
 /// `- a`, `* a`, `+ a` (a bullet) or `1. a`, `1) a` (its number as written): the marker and text.
