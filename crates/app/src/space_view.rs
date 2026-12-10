@@ -434,23 +434,6 @@ impl SpaceView {
                 if let Some(preset) = arrange {
                     space.arrange(preset, window, cx);
                 }
-                // Quitting saves where each shell is now, `cd`s since the last change included.
-                // Quitting waits for it, off the UI thread.
-                // Its shell panes' histories too: read here, which is sure to finish (a full pane
-                // reads in about 15 ms), and written off the UI thread.
-                space._on_quit = Some(cx.on_app_quit(|space, cx| {
-                    let job = space.save_job(cx);
-                    let histories = space.histories_job(cx);
-                    cx.background_executor().spawn(async move {
-                        if let Some(job) = job {
-                            let _ = job();
-                        }
-                        // Quitting, nowhere is left to say a failure.
-                        if let Some(histories) = histories {
-                            let _ = histories();
-                        }
-                    })
-                }));
             }
             Err(e) => {
                 // Left as it is, to be repaired or kept: this space is not saved over it.
@@ -459,7 +442,32 @@ impl SpaceView {
                 space.open_first(space.layout.focused(), folder, setup.take(), window, cx);
             }
         }
+        space._on_quit = Some(Self::at_quit(cx));
         space
+    }
+
+    /// Quitting saves where each shell is now, `cd`s since the last change included, and its shell
+    /// panes' histories (read here, which is sure to finish: a full pane reads in about 15 ms),
+    /// written off the UI thread, which quitting waits for. Then all that runs in its panes is hung
+    /// up, as closing each would: the app's process ending hangs up only each pane's program and
+    /// its foreground job, and a prompt's workers ran on for ever.
+    fn at_quit(cx: &mut Context<Self>) -> Subscription {
+        cx.on_app_quit(|space, cx| {
+            let job = space.save_job(cx);
+            let histories = space.histories_job(cx);
+            let programs: Vec<u32> = space.panes.values().filter_map(|pane| pane.read(cx).pid()).collect();
+            cx.background_executor().spawn(async move {
+                if let Some(job) = job {
+                    let _ = job();
+                }
+                // Quitting, nowhere is left to say a failure.
+                if let Some(histories) = histories {
+                    let _ = histories();
+                }
+                // Once saved: each shell's folder is read from it.
+                atelier_terminal::session::hang_up_sessions(&programs);
+            })
+        })
     }
 
     /// The task file's pane, while it is open.

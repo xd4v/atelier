@@ -218,22 +218,34 @@ fn exited(pid: libc::pid_t) -> bool {
     }
 }
 
+/// Hangs up all that runs in the sessions these panes' programs lead (`Session::pid`): at quit,
+/// once their space is saved, as closing each pane would. The app's process ending hangs up only
+/// each pane's program and its foreground job, and the rest ran on for ever.
+pub fn hang_up_sessions(programs: &[u32]) {
+    let leaders: Vec<libc::pid_t> = programs.iter().filter_map(|pid| libc::pid_t::try_from(*pid).ok()).collect();
+    let _ = hang_up(|session| leaders.contains(&session));
+}
+
 /// Hangs up everything in the session the PTY's program leads, as the system does to a closed
 /// window's: a shell's background jobs and prompt workers, each in a group of its own, would
 /// otherwise run on unseen, holding the terminal for ever (macOS has 511 in all). Found by session,
 /// which they keep once the program has ended and the terminal is no longer theirs. What ignores
-/// the hangup (`nohup`) runs on, as it asked.
-/// Whether any was left to hang up.
+/// the hangup (`nohup`) runs on, as it asked. Whether any was left to hang up.
 fn hang_up_session(leader: libc::pid_t) -> bool {
+    hang_up(|session| session == leader)
+}
+
+/// Hangs up every process whose session `of` names. Whether any was there.
+fn hang_up(of: impl Fn(libc::pid_t) -> bool) -> bool {
     let mut pids = vec![0 as libc::pid_t; 16_384];
     let size = libc::c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(libc::c_int::MAX);
     // SAFETY: the kernel writes at most `size` bytes into `pids`.
     let listed = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
     pids.truncate(usize::try_from(listed).unwrap_or(0).min(pids.len()));
     let mut any = false;
-    // SAFETY: plain queries by pid, and a hangup to the processes of the session this PTY started.
+    // SAFETY: plain queries by pid, and a hangup to the processes of sessions this process started.
     unsafe {
-        for pid in pids.into_iter().filter(|pid| *pid > 0 && libc::getsid(*pid) == leader) {
+        for pid in pids.into_iter().filter(|pid| *pid > 0 && of(libc::getsid(*pid))) {
             any |= libc::kill(pid, libc::SIGHUP) == 0;
         }
     }
@@ -242,11 +254,13 @@ fn hang_up_session(leader: libc::pid_t) -> bool {
 
 /// The processes whose parent is `pid`, as the kernel lists them (a few: a shell's).
 fn children(pid: libc::pid_t) -> Vec<libc::pid_t> {
-    let mut pids = [0 as libc::pid_t; 64];
-    let size = std::mem::size_of_val(&pids) as libc::c_int;
+    let mut pids = vec![0 as libc::pid_t; 64];
+    let size = libc::c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(libc::c_int::MAX);
     // SAFETY: the kernel writes at most `size` bytes into `pids`.
     let listed = unsafe { libc::proc_listchildpids(pid, pids.as_mut_ptr().cast(), size) };
-    pids.into_iter().take(usize::try_from(listed).unwrap_or(0).min(64)).filter(|pid| *pid > 0).collect()
+    pids.truncate(usize::try_from(listed).unwrap_or(0).min(pids.len()));
+    pids.retain(|pid| *pid > 0);
+    pids
 }
 
 impl io::Read for Tapped {

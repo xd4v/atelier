@@ -6,7 +6,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use atelier_terminal::screen::{CellPoint, Palette, Run, SelectionKind};
-use atelier_terminal::session::{Options, Session, working_directory};
+use atelier_terminal::session::{Options, Session, hang_up_sessions, working_directory};
 use atelier_terminal::size::GridSize;
 
 const PALETTE: Palette = Palette {
@@ -520,6 +520,33 @@ fn a_session_let_go_hangs_up_all_that_runs_on_its_terminal_as_a_closed_window_do
     }
     assert!(!left_alive, "{left}, in the background, still running");
     assert!(kept_alive, "{kept} ignores the hangup, as `nohup` asks: kept, as a terminal keeps it");
+}
+
+#[test]
+fn quitting_hangs_up_what_a_pane_left_in_the_background() {
+    // As the app quits: its process ending hangs up only each pane's program and its foreground,
+    // and a prompt's workers, each in a group of its own, ran on for ever, each holding a terminal.
+    let script = "(set -m; sleep 600 & echo \"left $!\"); exec sleep 600";
+    let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
+    let program = session.pid().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let left = loop {
+        let text = session.tail_text(5);
+        if let Some(pid) = text.lines().find_map(|line| line.trim().strip_prefix("left ")) {
+            break pid.trim().parse::<u32>().unwrap();
+        }
+        assert!(Instant::now() < deadline, "started: {text:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    hang_up_sessions(&[program]);
+    while (alive(left) || alive(program)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (left_alive, program_alive) = (alive(left), alive(program));
+    let _ = std::process::Command::new("kill").args(["-9", &left.to_string()]).status();
+    assert!(!left_alive, "{left}, in the background, still running");
+    assert!(!program_alive, "the pane's program {program} still running");
+    drop(session);
 }
 
 #[test]
