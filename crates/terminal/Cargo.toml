@@ -13,3 +13,7 @@ libc = "0.2"
 # Only to name the poller types in the PTY wrapper alacritty's event loop drives (they are not
 # re-exported). Already built for alacritty_terminal, at the same version.
 polling = "3"
+
+[dev-dependencies]
+# What a pane's files cost beside the vault's reads and the git ones (tests/open_files.rs).
+atelier-core.workspace = true
