@@ -140,7 +140,7 @@ impl Finder {
 
     /// This Mac's, for the vault at `root`: Atelier's settings, the system's ssh.
     pub fn here(root: &Path, trust_kept: bool) -> Finder {
-        let settings = std::env::home_dir().map(|home| crate::settings::support_dir(&home).join("settings.json"));
+        let settings = std::env::home_dir().map(|home| crate::settings::file(&home));
         Finder::new(root, Machine::here(root), settings, Box::new(ask_ssh), trust_kept)
     }
 

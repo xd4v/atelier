@@ -15,6 +15,11 @@ pub fn support_dir(home: &Path) -> PathBuf {
     home.join("Library/Application Support/Atelier")
 }
 
+/// This Mac's settings file, in Atelier's folder.
+pub fn file(home: &Path) -> PathBuf {
+    support_dir(home).join("settings.json")
+}
+
 /// A vault this Mac knows: its name in the switcher, and its folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KnownVault {
@@ -305,6 +310,12 @@ pub fn locate_vault(override_root: Option<&str>, remembered: Option<&Path>, home
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_mac_s_settings_are_in_atelier_s_folder() {
+        let file = file(Path::new("/Users/me"));
+        assert_eq!(file, PathBuf::from("/Users/me/Library/Application Support/Atelier/settings.json"));
+    }
 
     #[test]
     fn the_vault_is_found_in_the_order_set_remembered_default() {
