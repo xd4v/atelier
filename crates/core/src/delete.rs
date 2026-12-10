@@ -31,17 +31,12 @@ pub struct Facts {
 pub fn facts(vault: &Path, work: &Path, board: &str, task: &TaskId) -> Facts {
     let there = |path: PathBuf| path.is_file().then_some(path);
     let folder = work.join(board).join(task.as_str());
-    // A copy is a folder whose `.git` is a file naming its clone; git says where its branch lives.
+    // Git says where each copy's branch lives.
     let common = |copy: PathBuf| {
         let said = crate::git::run(&copy, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok()?;
         std::fs::canonicalize(said).ok()
     };
-    let branches = std::fs::read_dir(&folder)
-        .map(|entries| {
-            let copies = entries.flatten().map(|entry| entry.path()).filter(|path| path.join(".git").is_file());
-            copies.filter_map(common).collect()
-        })
-        .unwrap_or_default();
+    let branches = crate::task_folder::copies(&folder).into_iter().filter_map(common).collect();
     Facts {
         layout: there(crate::space_file::path(vault, task)),
         looked: there(crate::looked::path(vault, task)),

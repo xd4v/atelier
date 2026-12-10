@@ -23,9 +23,9 @@ pub const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// `origin/HEAD` names it, else `main` or `master`. Never `HEAD`: in a copy it is the task's own.
 fn bases(copy: &Path) -> Vec<String> {
     let has = |name: &str| git::run(copy, &["show-ref", "--verify", "--quiet", name]).is_ok();
-    let names = match git::run(copy, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]) {
-        Ok(remote) => vec![remote.strip_prefix("origin/").unwrap_or(&remote).to_string()],
-        Err(_) => vec!["main".to_string(), "master".to_string()],
+    let names = match git::origin_default(copy) {
+        Some(name) => vec![name],
+        None => vec!["main".to_string(), "master".to_string()],
     };
     let mut bases = Vec::new();
     for name in names {
@@ -281,15 +281,7 @@ pub fn lighten_task(work: &Path, board: &str, task: &TaskId) -> Vec<Result<Outco
     if !folder.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
         return Vec::new();
     }
-    let mut copies: Vec<PathBuf> = std::fs::read_dir(&folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.join(".git").is_file())
-        .collect();
-    copies.sort();
-    copies.iter().map(|copy| lighten(copy, &task.branch())).collect()
+    crate::task_folder::copies(&folder).iter().map(|copy| lighten(copy, &task.branch())).collect()
 }
 
 /// The tasks whose copies a pass looks at, by board: those in their board's last column, but for

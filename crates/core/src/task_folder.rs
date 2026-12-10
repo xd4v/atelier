@@ -304,9 +304,8 @@ fn ensure_worktree(worktree: &Planned, branch: &str) -> Result<bool, String> {
 fn default_base(clone: &Path) -> String {
     let has =
         |branch: &str| git::run(clone, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
-    if let Ok(remote) = git::run(clone, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]) {
-        let local = remote.strip_prefix("origin/").unwrap_or(&remote).to_string();
-        return if has(&local) { local } else { remote };
+    if let Some(local) = git::origin_default(clone) {
+        return if has(&local) { local } else { format!("origin/{local}") };
     }
     // No word from the remote: the usual default names, never the clone's own checkout (a feature
     // branch you are on); only with neither, its current commit.
@@ -498,14 +497,22 @@ pub fn move_board(work: &Path, from: &str, to: &str) -> Result<(), String> {
 /// Tells git where each copy in a task's folder is now: a copy is a folder whose `.git` is a
 /// file naming its clone. The first that could not be told, said.
 fn repair(task: &Path) -> Result<(), String> {
-    let copies = std::fs::read_dir(task).into_iter().flatten().flatten().map(|copy| copy.path());
     let mut trouble = None;
-    for copy in copies.filter(|copy| copy.join(".git").is_file()) {
+    for copy in copies(task) {
         if let Err(e) = crate::git::run(&copy, &["worktree", "repair"]) {
             trouble.get_or_insert(format!("git lost track of {}: {e}", copy.display()));
         }
     }
     trouble.map_or(Ok(()), Err)
+}
+
+/// The copies of repos in a task's folder, by name: each folder whose `.git` is a file naming its
+/// clone. None when it is not there.
+pub fn copies(task: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(task).into_iter().flatten().flatten().map(|entry| entry.path());
+    let mut copies: Vec<PathBuf> = entries.filter(|path| path.join(".git").is_file()).collect();
+    copies.sort();
+    copies
 }
 
 /// The board whose folder holds `task`'s copies, when its own board's holds nothing: its file

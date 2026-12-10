@@ -42,6 +42,13 @@ pub fn branch(dir: &Path) -> Option<String> {
     head.trim().strip_prefix("ref: refs/heads/").map(String::from)
 }
 
+/// The branch `origin/HEAD` names as the remote's default (`main`), for `dir`'s repository; `None`
+/// when it names none (no remote, or never told).
+pub fn origin_default(dir: &Path) -> Option<String> {
+    let remote = run(dir, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).ok()?;
+    Some(remote.strip_prefix("origin/").unwrap_or(&remote).to_string())
+}
+
 /// The repository folder of `dir`: its `.git` folder, or the one a `.git` file points to (a
 /// worktree), from `dir` up.
 fn git_dir(dir: &Path) -> Option<std::path::PathBuf> {
