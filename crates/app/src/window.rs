@@ -310,18 +310,16 @@ pub fn first_run_window(
     Chrome { main: Some(main), padded: false, bare: true, ..Chrome::default() }
 }
 
-/// A hook that failed after a move, as the status bar says it: at its left, `● In done: cargo test
-/// failed  nothing else ran`; at its right, `retry ⌘↵`.
+/// A hook that failed after a move, as the status bar says it: at its left, `● Not moved to done:
+/// cargo test failed  back in review · nothing else ran`; at its right, `retry ⌘↵` and, for a task
+/// it took back, `move anyway`.
 fn stopped_elements(
     workspace: &Entity<Workspace>,
     task: &atelier_core::task::TaskId,
     cx: &App,
 ) -> Option<(gpui::AnyElement, gpui::AnyElement)> {
     let stopped = workspace.read(cx).stopped(task)?;
-    let moving = &stopped.moving;
-    let failed = stopped.failed();
-    let left = atelier_core::moving::left_words(moving.at);
-    let heading = format!("In {}:", moving.to);
+    let (heading, failed, left) = (stopped.heading(), stopped.failed(), stopped.left());
     let said = div()
         .debug_selector(|| "move-stopped".into())
         .flex()
@@ -333,6 +331,7 @@ fn stopped_elements(
         .child(div().pl(px(layout::STATUS_NOTE_GAP)).text_color(colour::TEXT_SECONDARY).child(left))
         .into_any_element();
     let (retry, to_retry) = (task.clone(), workspace.clone());
+    let (anyway, to_move) = (task.clone(), workspace.clone());
     let actions = div()
         .flex()
         .items_center()
@@ -351,6 +350,16 @@ fn stopped_elements(
                 .child("retry")
                 .child(crate::chrome::key_hint(crate::keymap::shown(crate::keymap::Command::RetryMove))),
         )
+        .children(stopped.back.is_some().then(|| {
+            div()
+                .id("move-anyway")
+                .debug_selector(|| "move-anyway".into())
+                .cursor_pointer()
+                .text_color(colour::TEXT_SECONDARY)
+                .hover(|link| link.text_color(colour::TEXT))
+                .on_click(move |_, window, cx| to_move.update(cx, |w, cx| w.move_anyway(&anyway, window, cx)))
+                .child("move anyway")
+        }))
         .into_any_element();
     Some((said, actions))
 }
@@ -941,7 +950,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_hook_that_failed_after_a_move_is_said_with_retry(cx: &mut TestAppContext) {
+    fn a_hook_that_failed_after_a_move_is_said_with_retry_and_move_anyway(cx: &mut TestAppContext) {
         let config = "columns: [doing, done]\nhooks:\n  on_status:\n    done: [\"exit 3\"]\n";
         let vault = TempDir::vault(&[
             ("boards/alpha/board.yml", config),
@@ -961,9 +970,13 @@ mod tests {
             redraw(cx);
             bounds(cx, "move-stopped").is_some()
         });
-        assert!(stopped, "in done: exit 3 failed");
-        assert!(bounds(cx, "move-retry").is_some(), "retry");
-        assert!(bounds(cx, "move-anyway").is_none(), "nothing to move anyway: it moved");
+        assert!(stopped, "not moved to done: exit 3 failed");
+        let said = cx.update(|_, cx| {
+            let stopped = workspace.read(cx).stopped(&task).unwrap();
+            (stopped.heading(), stopped.left())
+        });
+        assert_eq!(said, ("Not moved to done:".to_string(), "back in doing \u{b7} nothing else ran".to_string()));
+        assert!(bounds(cx, "move-retry").is_some() && bounds(cx, "move-anyway").is_some(), "retry, move anyway");
     }
 
     #[gpui::test]
@@ -1436,6 +1449,150 @@ mod tests {
         // Its own menu, out past the switcher's now that it has one row, still takes clicks.
         click(cx, "vault-rename");
         assert!(bounds(cx, "vault-rename-field").is_some(), "its items work wherever the menu falls");
+    }
+
+    /// Opens the switcher's menu, presses on vault row `from` and drags it into the top quarter of
+    /// row `to`; lets go there, unless `escape` first.
+    fn drag_vault(cx: &mut VisualTestContext, from: usize, to: usize, escape: bool) {
+        use gpui::MouseButton;
+        if bounds(cx, "vault-menu").is_none() {
+            click(cx, "vault-switcher");
+        }
+        let row = |cx: &mut VisualTestContext, at: usize| {
+            let selector: &'static str = Box::leak(format!("vault-row-{at}").into_boxed_str());
+            bounds(cx, selector).expect("its row")
+        };
+        let start = row(cx, from).center();
+        let over = row(cx, to);
+        let end = gpui::point(over.center().x, over.top() + over.size.height / 4.0);
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        for step in 1..=4 {
+            cx.simulate_mouse_move(
+                start + (end - start) * (step as f32 / 4.0),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+            redraw(cx);
+        }
+        assert!(cx.update(|_, cx| cx.has_active_drag()), "dragging");
+        assert!(bounds(cx, "vault-veil").is_some(), "its row veiled where it was");
+        assert!(bounds(cx, "vault-landing").is_some(), "the blue hairline where it lands");
+        if escape {
+            cx.simulate_keystrokes("escape");
+            redraw(cx);
+            assert!(!cx.update(|_, cx| cx.has_active_drag()), "Escape let go of it");
+        }
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        redraw(cx);
+    }
+
+    fn vault_names(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|_, cx| crate::vaults::known(cx).iter().map(|vault| vault.name.clone()).collect())
+    }
+
+    #[gpui::test]
+    fn a_vault_dragged_above_another_takes_its_place_and_its_key(cx: &mut TestAppContext) {
+        let (_personal, work, settings, cx) = two_vaults(cx);
+        drag_vault(cx, 1, 0, false);
+        assert_eq!(vault_names(cx), ["work", "personal"]);
+        assert!(bounds(cx, "vault-menu").is_some(), "the menu stays open");
+        assert!(bounds(cx, "vault-veil").is_none() && bounds(cx, "vault-landing").is_none(), "the drag is over");
+        // `personal` is shown: its check moves down with it, `work` is ⌃⌘1 now.
+        assert!(bounds(cx, "vault-key-0").is_some() && bounds(cx, "vault-check-1").is_some());
+        let written = crate::test_support::until(|| {
+            redraw(cx);
+            atelier_core::settings::load(&settings).unwrap().vaults.first().map(|v| v.path.clone())
+                == Some(work.0.clone())
+        });
+        assert!(written, "this Mac's order");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "⌃⌘1 switches to it");
+    }
+
+    #[gpui::test]
+    fn the_vault_menu_closed_gives_the_keyboard_back(cx: &mut TestAppContext) {
+        // Escape, or a click away from it: the window's keys work at once, no other click needed.
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        click(cx, "vault-switcher");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "after Escape");
+        click(cx, "vault-switcher");
+        let away = bounds(cx, "vault-switcher").unwrap().center() + gpui::point(px(0.), px(600.));
+        cx.simulate_click(away, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "vault-menu").is_none());
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-alpha").is_some(), "after a click away");
+    }
+
+    #[gpui::test]
+    fn a_vault_switched_to_from_the_menu_comes_back_with_its_keys(cx: &mut TestAppContext) {
+        // Switched away by a click in the menu, then back with the keys: the keys still work.
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        click(cx, "vault-switcher");
+        click(cx, "vault-row-1");
+        assert!(bounds(cx, "crumb-team").is_some(), "switched by the menu");
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-alpha").is_some(), "back with the keys");
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "and the keys work there");
+    }
+
+    #[gpui::test]
+    fn a_vault_renamed_gives_the_keyboard_back_to_its_menu(cx: &mut TestAppContext) {
+        // Return keeps the name, Escape leaves it; either way the menu has the keys again, so
+        // Escape closes it and the window's keys work.
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        for (key, name) in [("enter", "personalhome"), ("escape", "personalhome")] {
+            vault_menu(cx, 0);
+            click(cx, "vault-rename");
+            cx.simulate_input("home");
+            cx.simulate_keystrokes(key);
+            redraw(cx);
+            assert_eq!(vault_names(cx)[0], name, "{key}");
+            assert!(bounds(cx, "vault-menu").is_some(), "{key}: the menu stays");
+            cx.simulate_keystrokes("escape");
+            redraw(cx);
+            assert!(bounds(cx, "vault-menu").is_none(), "{key}: then Escape closes it");
+        }
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "the window's keys work");
+    }
+
+    #[gpui::test]
+    fn a_vault_let_go_with_escape_stays_where_it_was(cx: &mut TestAppContext) {
+        let (_personal, _work, settings, cx) = two_vaults(cx);
+        let before = std::fs::read_to_string(&settings).unwrap();
+        drag_vault(cx, 1, 0, true);
+        assert_eq!(vault_names(cx), ["personal", "work"], "Escape: where it started");
+        assert!(bounds(cx, "vault-veil").is_none(), "no longer veiled");
+        assert!(bounds(cx, "vault-menu").is_some(), "Escape let go of the drag, not the menu");
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), before, "nothing written");
+    }
+
+    #[gpui::test]
+    fn an_order_that_cannot_be_written_goes_back_and_says_why(cx: &mut TestAppContext) {
+        let (_personal, _work, settings, cx) = two_vaults(cx);
+        std::fs::write(&settings, "not json").unwrap();
+        drag_vault(cx, 1, 0, false);
+        let back = crate::test_support::until(|| {
+            redraw(cx);
+            vault_names(cx) == ["personal", "work"]
+        });
+        assert!(back, "put back");
+        let said = cx.update(|_, cx| crate::vaults::trouble(cx)).unwrap_or_default();
+        assert!(said.contains("could not keep the vaults' order"), "{said}");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "not json", "left as it was");
     }
 
     #[gpui::test]

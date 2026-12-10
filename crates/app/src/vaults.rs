@@ -338,6 +338,50 @@ pub fn rename(path: &Path, name: &str, cx: &mut App) {
     }
 }
 
+/// The vault at `from` in the switcher's order, let go at `slot` (the gap before the vault there):
+/// this Mac's vaults in their new order at once, their keys with them (the menu, ⌃⌘1 to ⌃⌘9);
+/// written to settings off the UI thread. Where it was, nothing is written; an order that cannot
+/// be written goes back, and says why.
+pub fn reorder(from: usize, slot: usize, cx: &mut App) {
+    let vaults = cx.default_global::<Vaults>();
+    let Some(to) = atelier_core::settings::moved_to(from, slot, vaults.known.len()) else { return };
+    let before = order_of(vaults);
+    let known = vaults.known.remove(from);
+    vaults.known.insert(to, known);
+    let real = vaults.real.remove(from);
+    vaults.real.insert(to, real);
+    let Some(settings) = vaults.settings.clone() else { return };
+    let written = order_of(vaults);
+    let order = written.clone();
+    let writing = cx.background_executor().spawn(async move { atelier_core::settings::order(&settings, &order) });
+    cx.spawn(async move |cx| {
+        if let Err(e) = writing.await {
+            cx.update(|cx| {
+                let vaults = cx.default_global::<Vaults>();
+                // Unless another drop has ordered them since: that one is what you see.
+                if order_of(vaults) == written {
+                    put_in_order(vaults, &before);
+                }
+                say(format!("this Mac could not keep the vaults' order: {e}"), cx);
+            });
+        }
+    })
+    .detach();
+}
+
+/// This Mac's vaults' folders, in the switcher's order.
+fn order_of(vaults: &Vaults) -> Vec<PathBuf> {
+    vaults.known.iter().map(|vault| vault.path.clone()).collect()
+}
+
+/// This Mac's vaults in `order` (by folder), each with its real path; one it does not name (added
+/// since) keeps its place after them.
+fn put_in_order(vaults: &mut Vaults, order: &[PathBuf]) {
+    let mut both: Vec<_> = vaults.known.drain(..).zip(vaults.real.drain(..)).collect();
+    both.sort_by_key(|(known, _)| atelier_core::settings::place_in(order, &known.path));
+    (vaults.known, vaults.real) = both.into_iter().unzip();
+}
+
 /// What removing a vault needs: its name, its real path, and its agents and git when it is open.
 pub struct Removing {
     pub name: String,

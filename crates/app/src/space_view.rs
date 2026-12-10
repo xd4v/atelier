@@ -578,7 +578,8 @@ impl SpaceView {
     }
 
     /// A hook's output, when it stopped the task's move: a tab at the end of the agent's pane's
-    /// strip (else the focused pane's), shown, a coral dot on it; the one before goes.
+    /// strip (else the focused pane's), shown, a coral dot on it; the one before goes. Its tab,
+    /// which `read_pane` reads.
     pub fn show_check(
         &mut self,
         title: String,
@@ -587,7 +588,7 @@ impl SpaceView {
         message: String,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> PaneId {
         self.close_checks(window, cx);
         if let Some(agent) = self.agent_pane(cx).filter(|pane| self.layout.tabs().contains(pane)) {
             self.layout.focus(agent);
@@ -606,6 +607,7 @@ impl SpaceView {
         self.show_strips(cx);
         self.focus_pane(window, cx);
         cx.notify();
+        tab
     }
 
     /// A hook's output let go: its move went on.
@@ -1252,8 +1254,15 @@ impl SpaceView {
                 }
             };
         };
-        let terminal = self.panes.get(&pane).ok_or_else(|| no_pane(pane))?;
         let lines = lines.min(runs::MAX_READ_LINES);
+        // A hook's output: its last lines, as its tab shows them (kept in memory only, never stored).
+        if let Some(FilePane::Check(view)) = self.files.get(&pane) {
+            let output = view.read(cx).output();
+            let all: Vec<&str> = output.lines().collect();
+            let from = all.len().saturating_sub(usize::try_from(lines).unwrap_or(usize::MAX));
+            return Ok(Reply::Said { text: all[from..].join("\n") });
+        }
+        let terminal = self.panes.get(&pane).ok_or_else(|| no_pane(pane))?;
         let text = terminal.read(cx).tail_text(usize::try_from(lines).unwrap_or(usize::MAX));
         Ok(Reply::Said {
             text: if text.is_empty() { format!("pane {} has printed nothing yet", pane.0) } else { text },
