@@ -903,7 +903,7 @@ impl Workspace {
                     workspace.trouble = Some(why.clone().into());
                 }
                 let trust = trust.unwrap_or_else(|why| {
-                    workspace.trouble = Some(format!("the hooks you trusted are not read: {why}").into());
+                    workspace.trouble = Some(atelier_core::hook_trust::unread(&why).into());
                     Default::default()
                 });
                 let Some(moving) = workspace.moves.get_mut(&task).filter(|moving| moving.id == id) else { return };

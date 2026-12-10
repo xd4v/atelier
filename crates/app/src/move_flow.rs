@@ -55,7 +55,7 @@ impl Moving {
     /// turned off.
     pub fn unasked(&self) -> bool {
         let Some(hook) = self.hook() else { return true };
-        !self.confirm || self.confirmed.contains(&self.at) || self.trust.trusts(&self.board, &self.to, &hook.cmd)
+        self.confirmed.contains(&self.at) || !self.trust.asks(self.confirm, &self.board, &self.to, &hook.cmd)
     }
 }
 

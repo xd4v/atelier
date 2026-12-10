@@ -111,8 +111,8 @@ pub fn ended_words(ran: &Ran) -> String {
 }
 
 /// What a move an agent or `atl` made sets off, said in its answer (decisions.md §10): the hooks
-/// of `column` on `board`, in order, and whether they run now or wait for the person.
-/// The app asks about a hook it does not trust while `confirm` (Settings › Boards) is on.
+/// of `column` on `board`, in order, and whether they run now or wait for the person
+/// (`Trust::asks`, as the app decides it).
 pub fn hooks_said(
     board: &str,
     column: &str,
@@ -130,7 +130,7 @@ pub fn hooks_said(
     };
     let all = hooks.iter().map(title).collect::<Vec<_>>().join(", ");
     let asked: Vec<String> =
-        hooks.iter().filter(|hook| confirm && !trust.trusts(board, column, &hook.cmd)).map(title).collect();
+        hooks.iter().filter(|hook| trust.asks(confirm, board, column, &hook.cmd)).map(title).collect();
     match asked.as_slice() {
         [] => format!("{column}'s hooks run now, in order: {all}"),
         _ if asked.len() == hooks.len() => {
