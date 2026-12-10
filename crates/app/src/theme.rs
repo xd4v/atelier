@@ -55,6 +55,12 @@ pub mod colour {
     /// Inline code's wash in a markdown preview: the text is one family, so code stands out by
     /// what is behind it (David, 9 December 2026), as calm as a hairline.
     pub const CODE: Rgba = HAIRLINE;
+    /// Syntax colour in a file's text (`atelier-file-reader-syntax`, §16): tone does most of the
+    /// work, and the two colours it adds are the terminal palette's own, clear of lime, blue,
+    /// coral and violet. A YAML value written plain: the palette's white, a step under a key.
+    pub const SYNTAX_VALUE: Rgba = hex(super::terminal::PALETTE.ansi[7]);
+    /// Text taken literally (a quoted string, code): the palette's cyan.
+    pub const SYNTAX_LITERAL: Rgba = hex(super::terminal::PALETTE.ansi[6]);
     /// The current row (the open board in the sidebar).
     pub const SELECTED: Rgba = hex(0x16171C);
     /// A sheet over the board (`atelier-new-task`): a step above the ground. In that mockup, not
@@ -766,6 +772,8 @@ mod tests {
             (DIFF_REMOVED, 0x1E1517),
             (DIFF_REMOVED_TEXT, 0xA9ABB4),
             (DIFF_HUNK, 0x111217),
+            (SYNTAX_VALUE, 0xB8BAC2),
+            (SYNTAX_LITERAL, 0x74AEAE),
         ];
         for (token, value) in golden {
             assert_eq!(token.a, 1.0);

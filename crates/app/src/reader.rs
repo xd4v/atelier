@@ -208,6 +208,8 @@ impl ReaderView {
             // ⌘F is Atelier's find bar, not the editor's own panel.
             let mut editor = EditorState::new(window, cx).line_number(true).soft_wrap(false).searchable(false);
             editor.set_readonly(true, cx);
+            // YAML and markdown in colour, by the name of the file shown (`show`).
+            editor.set_highlighter_factory(crate::syntax::factory(), cx);
             // The line you are on, on the selected grey: the one you were sent to, at first.
             let style = InputEditorStyle { editor_active_line: Some(colour::SELECTED.into()), ..pane::editor_style() };
             editor.set_editor_style(style);
@@ -524,6 +526,8 @@ impl ReaderView {
     ) {
         if path != self.path {
             self.links.set_folders(crate::file_links::Folders::of(&path));
+            let language = crate::syntax::language_name(&path);
+            self.editor.update(cx, |editor, cx| editor.set_highlighter(language, cx));
             self.path = path;
             self.title = title.into();
             self.content = None;
@@ -1010,6 +1014,23 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         (reader, cx)
+    }
+
+    #[gpui::test]
+    fn yaml_and_markdown_are_coloured_by_their_name(cx: &mut gpui::TestAppContext) {
+        let dir = TempDir::new();
+        dir.write("board.yml", "columns: [todo, done] # two\n");
+        dir.write("drag.rs", "fn drag() {}\n");
+        let (reader, cx) = opened(&dir, "board.yml", cx);
+        let language = |reader: &Entity<ReaderView>, cx: &mut gpui::VisualTestContext| {
+            reader.read_with(cx, |reader, cx| reader.editor.read(cx).language_name())
+        };
+        assert_eq!(language(&reader, cx), "yaml");
+        // Another file shown in it: its own language, or none.
+        reader.update_in(cx, |reader, window, cx| {
+            reader.show(dir.0.join("drag.rs"), "drag.rs".into(), None, None, window, cx)
+        });
+        assert_eq!(language(&reader, cx), "text");
     }
 
     #[gpui::test]

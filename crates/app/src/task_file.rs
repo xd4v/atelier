@@ -14,13 +14,10 @@ use atelier_core::state;
 use atelier_core::task::TaskId;
 use atelier_core::vault::task_path;
 use gpui::{
-    App, AppContext, Context, Edges, Entity, FocusHandle, Focusable, HighlightStyle, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
+    App, AppContext, Context, Edges, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
-use gpui_base::input::{
-    Editor, EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputEvent, InputHighlighter,
-    InputHighlighterFactory, Rope,
-};
+use gpui_base::input::{Editor, EditorState, InputEvent};
 
 use crate::keymap::Scope;
 use crate::theme::{colour, layout, motion, space, terminal, text};
@@ -34,42 +31,6 @@ impl gpui::EventEmitter<Previewed> for TaskFileView {}
 impl gpui::EventEmitter<crate::terminal_view::OpenFile> for TaskFileView {}
 
 impl gpui::EventEmitter<crate::board::OpenTask> for TaskFileView {}
-
-/// How a stretch of the file is drawn: like any text, or quieter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Primary,
-    Secondary,
-}
-
-/// The file's tones, line by line, as byte ranges covering all of it: the frontmatter and a line
-/// that is a comment alone (a template's hint to the agent) are
-/// quiet, headings and body are text, as `atelier-space` draws them.
-pub fn tones(text: &str) -> Vec<(Range<usize>, Tone)> {
-    let mut tones: Vec<(Range<usize>, Tone)> = Vec::new();
-    let (mut at, mut frontmatter) = (0, false);
-    for (index, line) in text.split_inclusive('\n').enumerate() {
-        let bare = line.trim_end();
-        let tone = if index == 0 && bare == "---" {
-            frontmatter = true;
-            Tone::Secondary
-        } else if frontmatter {
-            frontmatter = bare != "---";
-            Tone::Secondary
-        } else if atelier_core::task::lone_comment(bare) {
-            Tone::Secondary
-        } else {
-            Tone::Primary
-        };
-        let range = at..at + line.len();
-        at = range.end;
-        match tones.last_mut() {
-            Some((last, last_tone)) if *last_tone == tone => last.end = range.end,
-            _ => tones.push((range, tone)),
-        }
-    }
-    tones
-}
 
 /// Where the file stands against the disk: `base` is the file as last loaded or saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,10 +167,7 @@ impl TaskFileView {
             // ⌘F is Atelier's find bar, not the editor's own panel.
             let mut editor =
                 EditorState::new(window, cx).line_number(false).soft_wrap(true).language("markdown").searchable(false);
-            let factory: InputHighlighterFactory = Rc::new(|language: &str| {
-                (language == "markdown").then(|| Box::new(Tones::default()) as Box<dyn InputHighlighter>)
-            });
-            editor.set_highlighter_factory(factory, cx);
+            editor.set_highlighter_factory(crate::syntax::factory(), cx);
             editor.set_editor_style(pane::editor_style());
             editor.set_editor_paddings(Edges::all(px(terminal::PADDING)));
             editor
@@ -623,50 +581,6 @@ fn shift(selection: Range<usize>, edits: &[Edit]) -> Range<usize> {
     move_by(selection.start)..move_by(selection.end)
 }
 
-/// The highlighter: the editor asks it for styled runs; it answers from `tones`.
-#[derive(Default)]
-struct Tones {
-    tones: Vec<(Range<usize>, Tone)>,
-}
-
-impl InputHighlighter for Tones {
-    fn language(&self) -> SharedString {
-        "markdown".into()
-    }
-
-    fn update(&mut self, _: Option<InputEdit>, text: &Rope, _: bool, _: &mut Window, _: &mut Context<EditorState>) {
-        // The whole file again: a task file is short, and a line's tone depends on lines above.
-        self.tones = tones(&text.to_string());
-    }
-
-    fn styles(&self, range: &Range<usize>, _: &dyn HighlightStyleResolver) -> Vec<(Range<usize>, HighlightStyle)> {
-        let mut runs = Vec::new();
-        let mut at = range.start;
-        for (tone_range, tone) in &self.tones {
-            let (start, end) = (tone_range.start.max(at), tone_range.end.min(range.end));
-            if start >= end {
-                continue;
-            }
-            let style = match tone {
-                Tone::Primary => HighlightStyle::default(),
-                Tone::Secondary => {
-                    HighlightStyle { color: Some(colour::TEXT_SECONDARY.into()), ..HighlightStyle::default() }
-                }
-            };
-            runs.push((start..end, style));
-            at = end;
-        }
-        if at < range.end {
-            runs.push((at..range.end, HighlightStyle::default()));
-        }
-        runs
-    }
-
-    fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
-        Vec::new()
-    }
-}
-
 impl Focusable for TaskFileView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         if self.preview { self.focus.clone() } else { self.editor.read(cx).focus_handle(cx) }
@@ -764,24 +678,6 @@ mod tests {
     use atelier_core::merge::apply_edits;
 
     const FILE: &str = "---\nstatus: todo\n---\n\n# Fix auth\n\n## Spec\nRefresh tokens.\n\n## Implementation\n<!-- the agent rewrites this when it stops -->\nnot <!-- here -->\n\n## Decisions\n- 12-01: on drop\n";
-
-    fn tone_of(text: &str, needle: &str) -> Tone {
-        let at = text.find(needle).unwrap();
-        tones(text).into_iter().find(|(range, _)| range.contains(&at)).unwrap().1
-    }
-
-    #[test]
-    fn frontmatter_and_hints_are_quiet_and_the_rest_is_text() {
-        assert_eq!(tone_of(FILE, "status: todo"), Tone::Secondary, "frontmatter");
-        assert_eq!(tone_of(FILE, "---\n\n#"), Tone::Secondary, "its closing line");
-        assert_eq!(tone_of(FILE, "# Fix auth"), Tone::Primary);
-        assert_eq!(tone_of(FILE, "<!-- the agent"), Tone::Secondary, "a comment on a line of its own");
-        assert_eq!(tone_of(FILE, "not <!--"), Tone::Primary, "a comment inside a line is the line's");
-        assert_eq!(tone_of(FILE, "- 12-01"), Tone::Primary, "a section is text, Decisions too");
-        let covered: usize = tones(FILE).iter().map(|(range, _)| range.len()).sum();
-        assert_eq!(covered, FILE.len(), "every byte has a tone");
-        assert_eq!(tones("no frontmatter\n---\n"), [(0..19, Tone::Primary)], "--- only opens frontmatter on line one");
-    }
 
     mod in_a_window {
         use super::super::*;

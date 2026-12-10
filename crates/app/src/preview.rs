@@ -22,9 +22,7 @@ pub struct Previewed;
 
 /// Whether `path` names a markdown file, the files ⌘E previews.
 pub fn is_markdown(path: &std::path::Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
+    atelier_core::highlight::Language::of(path) == Some(atelier_core::highlight::Language::Markdown)
 }
 
 /// The preview filling its pane, scrolling, its focus `focus` while the text's editor is not drawn.

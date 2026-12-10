@@ -21,6 +21,7 @@ pub mod fs;
 pub mod fuzzy;
 pub mod git;
 pub mod goto;
+pub mod highlight;
 pub mod histories;
 pub mod history;
 pub mod hook_trust;
