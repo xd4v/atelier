@@ -237,24 +237,7 @@ pub fn save(vault: &Path, task: &TaskId, checks: &Checks) -> Result<(), StateFil
 /// said.
 pub fn load_all(vault: &Path) -> (BTreeMap<TaskId, Checks>, Vec<String>) {
     let (mut all, mut said) = (BTreeMap::new(), Vec::new());
-    let Ok(entries) = std::fs::read_dir(vault.join(STATE_DIR).join("checks")) else { return (all, said) };
-    // Each task's file; a name on several boards, in its board's folder (`infra/README.json`).
-    let mut files: Vec<(PathBuf, String)> = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = |path: &Path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned());
-        // The listing says what each entry is: no look at a file to learn it is one.
-        match entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            true => {
-                let board = entry.file_name().to_string_lossy().into_owned();
-                let inner = std::fs::read_dir(&path).into_iter().flatten().flatten().map(|file| file.path());
-                files.extend(inner.filter_map(|file| Some((file.clone(), format!("{board}/{}", name(&file)?)))));
-            }
-            false => files.extend(name(&path).map(|name| (path, name))),
-        }
-    }
-    for (path, name) in files {
-        let Ok(task) = TaskId::parse(&name) else { continue };
+    for (task, path) in state::task_files(vault, "checks") {
         let read = std::fs::read_to_string(&path)
             .map_err(StateFileError::Io)
             .and_then(|text| Json::parse(&text).map_err(StateFileError::Json))
