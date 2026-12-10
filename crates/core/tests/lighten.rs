@@ -254,3 +254,14 @@ fn a_task_s_copies_are_those_in_its_folder_on_its_board() {
     assert!(!copy.exists());
     assert!(work.join("core/fix-auth/notes").is_dir(), "a folder holding anything else stays");
 }
+
+#[test]
+fn a_branch_sharing_no_history_with_the_default_branch_has_not_landed_and_says_no_error() {
+    let dir = TempDir::new();
+    let api = clone(&dir.0);
+    let copy = dir.0.join("work/core/fix-auth/api");
+    git(&api, &["worktree", "add", "-q", "--orphan", "-b", BRANCH, copy.to_str().unwrap()]);
+    commit(&copy, "auth.rs", "fn auth() {}\n");
+    assert_eq!(lighten::landed(&copy, BRANCH), Ok(false));
+    assert_eq!(lighten::lighten(&copy, BRANCH), Ok(lighten::Outcome::Kept(lighten::Kept::NotLanded)));
+}

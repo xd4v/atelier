@@ -69,7 +69,9 @@ const MOST_FILES_NAMED: usize = 1_000;
 /// Whether `branch`'s whole change, from where it left `base`, is one commit on `base` since: its
 /// patch id among theirs, read only for the files it changed (a squash merge).
 fn squashed(copy: &Path, branch: &str, base: &str) -> Result<bool, String> {
-    let from = git::run(copy, &["merge-base", base, branch])?;
+    // No commit in common (an orphan branch): nothing of it can be on the base. Git says so by
+    // its exit alone, so this is no error to say.
+    let Ok(from) = git::run(copy, &["merge-base", base, branch]) else { return Ok(false) };
     let plain = ["--no-color", "--no-ext-diff", "--no-renames"];
     let files = git::run(copy, &[["diff", "--name-only", "-z"].as_slice(), &plain, &[&from, branch]].concat())?;
     let files: Vec<String> =

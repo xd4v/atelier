@@ -138,7 +138,12 @@ fn output_given(dir: &Path, args: &[&str], input: Option<Vec<u8>>, timeout: Dura
         .env("GIT_SSH_COMMAND", std::env::var("GIT_SSH_COMMAND").unwrap_or_else(|_| "ssh -o BatchMode=yes".into()));
     match crate::process::output_given(git, input, timeout) {
         Ok(Some(out)) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
-        Ok(Some(out)) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        Ok(Some(out)) => {
+            let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            // Some commands answer by their exit alone: a failure is never said as nothing.
+            let exit = out.status.code().map_or_else(|| "stopped".to_string(), |code| format!("exit {code}"));
+            Err(if said.is_empty() { format!("git {} failed ({exit})", args.join(" ")) } else { said })
+        }
         Ok(None) => Err(format!("git {} took longer than {} s and was stopped", args.join(" "), timeout.as_secs())),
         Err(e) => Err(format!("cannot run git: {e}")),
     }
@@ -147,6 +152,16 @@ fn output_given(dir: &Path, args: &[&str], input: Option<Vec<u8>>, timeout: Dura
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_git_says_nothing_about_is_still_said() {
+        let dir = std::env::temp_dir().join(format!("atl-git-quiet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        run(&dir, &["init", "-q"]).unwrap();
+        let why = run(&dir, &["rev-parse", "--verify", "--quiet", "nothing"]).unwrap_err();
+        assert_eq!(why, "git rev-parse --verify --quiet nothing failed (exit 1)");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_batch_s_objects_and_misses_are_read_in_order() {
