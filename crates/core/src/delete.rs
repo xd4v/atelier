@@ -18,6 +18,8 @@ pub struct Facts {
     pub looked: Option<PathBuf>,
     /// Its checks as they last ran (`.atelier/checks/<task>.json`), if any.
     pub checks: Option<PathBuf>,
+    /// What its branch brought to its repos (`.atelier/kept/<task>.json`), if kept.
+    pub kept: Option<PathBuf>,
     /// Its task folder, if there is one.
     pub folder: Option<PathBuf>,
     /// Where each of its copies' branches lives: the repo's git folder, where `task/<id>` is
@@ -31,21 +33,17 @@ pub struct Facts {
 pub fn facts(vault: &Path, work: &Path, board: &str, task: &TaskId) -> Facts {
     let there = |path: PathBuf| path.is_file().then_some(path);
     let folder = work.join(board).join(task.as_str());
-    // A copy is a folder whose `.git` is a file naming its clone; git says where its branch lives.
+    // Git says where each copy's branch lives.
     let common = |copy: PathBuf| {
         let said = crate::git::run(&copy, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok()?;
         std::fs::canonicalize(said).ok()
     };
-    let branches = std::fs::read_dir(&folder)
-        .map(|entries| {
-            let copies = entries.flatten().map(|entry| entry.path()).filter(|path| path.join(".git").is_file());
-            copies.filter_map(common).collect()
-        })
-        .unwrap_or_default();
+    let branches = crate::task_folder::copies(&folder).into_iter().filter_map(common).collect();
     Facts {
         layout: there(crate::space_file::path(vault, task)),
         looked: there(crate::looked::path(vault, task)),
         checks: there(crate::checks::path(vault, task)),
+        kept: there(crate::kept::path(vault, task)),
         folder: folder.is_dir().then_some(folder),
         branches,
     }
@@ -64,7 +62,9 @@ pub struct Plan {
 /// Plans deleting the task whose file is `file`, from what is on disk.
 pub fn plan(file: PathBuf, facts: Facts) -> Plan {
     let mut trash = vec![file];
-    trash.extend(facts.layout.iter().chain(&facts.looked).chain(&facts.checks).chain(&facts.folder).cloned());
+    trash.extend(
+        facts.layout.iter().chain(&facts.looked).chain(&facts.checks).chain(&facts.kept).chain(&facts.folder).cloned(),
+    );
     Plan { trash, facts }
 }
 
@@ -75,6 +75,7 @@ impl Plan {
         goes.extend(self.facts.layout.as_ref().map(|_| "saved layout".to_string()));
         goes.extend(self.facts.looked.as_ref().map(|_| "files viewed".to_string()));
         goes.extend(self.facts.checks.as_ref().map(|_| "checks".to_string()));
+        goes.extend(self.facts.kept.as_ref().map(|_| "kept diff".to_string()));
         goes.extend(self.facts.folder.as_ref().map(|_| "task folder".to_string()));
         goes.extend(match self.facts.branches.len() {
             0 => None,
@@ -325,6 +326,7 @@ mod tests {
             layout: Some("/v/.atelier/spaces/drag-cards.json".into()),
             looked: Some("/v/.atelier/looked/drag-cards.json".into()),
             checks: Some("/v/.atelier/checks/drag-cards.json".into()),
+            kept: Some("/v/.atelier/kept/drag-cards.json".into()),
             folder: Some("/v/work/b/drag-cards".into()),
             branches: vec!["/code/api/.git".into()],
         };
@@ -333,12 +335,13 @@ mod tests {
             all.layout.clone().unwrap(),
             all.looked.clone().unwrap(),
             all.checks.clone().unwrap(),
+            all.kept.clone().unwrap(),
             all.folder.clone().unwrap(),
         ];
         assert_eq!(plan.trash, [vec![file()], rest.to_vec()].concat(), "its folder too, last (David)");
         assert_eq!(
             plan.goes(),
-            "drag-cards.md \u{b7} saved layout \u{b7} files viewed \u{b7} checks \u{b7} task folder \u{b7} its branch",
+            "drag-cards.md \u{b7} saved layout \u{b7} files viewed \u{b7} checks \u{b7} kept diff \u{b7} task folder \u{b7} its branch",
             "everything goes (David)"
         );
         let two = Facts { branches: vec!["/code/api/.git".into(), "/code/web/.git".into()], ..all };
@@ -436,7 +439,8 @@ mod tests {
         let layout = crate::space_file::path(&vault, &task());
         let looked = crate::looked::path(&vault, &task());
         let checks = crate::checks::path(&vault, &task());
-        for file in [&layout, &looked, &checks] {
+        let kept = crate::kept::path(&vault, &task());
+        for file in [&layout, &looked, &checks, &kept] {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, "{}").unwrap();
         }
@@ -449,6 +453,7 @@ mod tests {
             layout: Some(layout),
             looked: Some(looked),
             checks: Some(checks),
+            kept: Some(kept),
             folder: Some(folder),
             branches: vec![],
         };

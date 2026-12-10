@@ -5,7 +5,6 @@
 
 use std::path::PathBuf;
 
-use atelier_core::code_state;
 use atelier_core::notify::{Banner, Change, Notifier};
 use atelier_core::task::TaskId;
 use atelier_core::windows::Location;
@@ -60,7 +59,7 @@ pub fn refresh(cx: &mut App) {
     let (root, model, workspace) = (open.root.clone(), open.model.clone(), open.workspace.clone());
     let agents = model.read(cx).agents().read(cx).agents();
     let code = crate::vaults::code(&root, cx);
-    let card = |task: &TaskId| code.as_ref().and_then(|code| code_state::card_words(code.read(cx).of(task)));
+    let card = |task: &TaskId| code.as_ref().and_then(|code| code.read(cx).words(task));
     let wanted = atelier_core::notify::banners(model.read(cx).vault(), agents, card);
     let badge = atelier_core::notify::badge(agents);
     // What you look at: the task on screen, the window in front.

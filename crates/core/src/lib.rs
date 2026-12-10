@@ -28,6 +28,8 @@ pub mod hook_trust;
 pub mod hooks;
 pub mod ink;
 pub mod json;
+pub mod kept;
+pub mod lighten;
 pub mod limits;
 pub mod looked;
 pub mod machine;

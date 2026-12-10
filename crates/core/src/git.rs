@@ -42,6 +42,13 @@ pub fn branch(dir: &Path) -> Option<String> {
     head.trim().strip_prefix("ref: refs/heads/").map(String::from)
 }
 
+/// The branch `origin/HEAD` names as the remote's default (`main`), for `dir`'s repository; `None`
+/// when it names none (no remote, or never told).
+pub fn origin_default(dir: &Path) -> Option<String> {
+    let remote = run(dir, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).ok()?;
+    Some(remote.strip_prefix("origin/").unwrap_or(&remote).to_string())
+}
+
 /// The repository folder of `dir`: its `.git` folder, or the one a `.git` file points to (a
 /// worktree), from `dir` up.
 fn git_dir(dir: &Path) -> Option<std::path::PathBuf> {
@@ -119,7 +126,16 @@ pub fn run_waiting(dir: &Path, args: &[&str], timeout: Duration) -> Result<Strin
     output(dir, args, timeout).map(|out| out.trim().to_string())
 }
 
+/// `run`, `input` given to git as it reads (`git patch-id`).
+pub fn run_given(dir: &Path, args: &[&str], input: Vec<u8>) -> Result<String, String> {
+    output_given(dir, args, Some(input), TIMEOUT).map(|out| out.trim().to_string())
+}
+
 fn output(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    output_given(dir, args, None, timeout)
+}
+
+fn output_given(dir: &Path, args: &[&str], input: Option<Vec<u8>>, timeout: Duration) -> Result<String, String> {
     let mut git = Command::new("git");
     git.arg("-C")
         .arg(dir)
@@ -127,9 +143,14 @@ fn output(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String
         .env("GIT_TERMINAL_PROMPT", "0")
         // SSH never asks either (a host key, a passphrase helper), unless you set its command.
         .env("GIT_SSH_COMMAND", std::env::var("GIT_SSH_COMMAND").unwrap_or_else(|_| "ssh -o BatchMode=yes".into()));
-    match crate::process::output_within(git, timeout) {
+    match crate::process::output_given(git, input, timeout) {
         Ok(Some(out)) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
-        Ok(Some(out)) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        Ok(Some(out)) => {
+            let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            // Some commands answer by their exit alone: a failure is never said as nothing.
+            let exit = out.status.code().map_or_else(|| "stopped".to_string(), |code| format!("exit {code}"));
+            Err(if said.is_empty() { format!("git {} failed ({exit})", args.join(" ")) } else { said })
+        }
         Ok(None) => Err(format!("git {} took longer than {} s and was stopped", args.join(" "), timeout.as_secs())),
         Err(e) => Err(format!("cannot run git: {e}")),
     }
@@ -138,6 +159,16 @@ fn output(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_git_says_nothing_about_is_still_said() {
+        let dir = std::env::temp_dir().join(format!("atl-git-quiet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        run(&dir, &["init", "-q"]).unwrap();
+        let why = run(&dir, &["rev-parse", "--verify", "--quiet", "nothing"]).unwrap_err();
+        assert_eq!(why, "git rev-parse --verify --quiet nothing failed (exit 1)");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_batch_s_objects_and_misses_are_read_in_order() {

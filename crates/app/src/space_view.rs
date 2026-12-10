@@ -3501,6 +3501,7 @@ mod tests {
             base: None,
             files: Vec::new(),
             trouble: None,
+            note: None,
         });
         let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
@@ -3538,6 +3539,7 @@ mod tests {
             base: Some("main".into()),
             files: Vec::new(),
             trouble: None,
+            note: None,
         });
         let source = DiffSource { load, code: None, vault: vault.0.clone(), task: task() };
         let (space, cx) = cx.add_window_view(move |window, cx| {
@@ -3578,6 +3580,7 @@ mod tests {
                 folded: None,
             }],
             trouble: None,
+            note: None,
         });
         let program = with_keymap(cx);
         let store = Store { vault: vault.0.clone(), task: task() };

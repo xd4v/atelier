@@ -21,10 +21,12 @@ in the task folder (no repo, or several) or in the one worktree (one repo). Ever
 ## Safety
 
 Atelier only adds to a clone: a worktree, and its branch. It never changes a clone's own
-checkout, never deletes a branch or a worktree, never forces. An existing worktree of the task's
-branch is reused; an existing branch without one is checked out as it is. A new branch starts at
-the clone's default branch as it is locally: no fetch (network sync is §12). Every git call runs
-off the UI thread with `GIT_TERMINAL_PROMPT=0` and a timeout; a failure reaches the status bar.
+checkout, never deletes a branch, never forces; a worktree goes only once its done task's work
+has landed (`light-task-folders.md`), and comes back on the next open. An existing worktree of
+the task's branch is reused; an existing branch without one is checked out as it is. A new branch
+starts at the clone's default branch as it is locally: no fetch (network sync is §12). Every git
+call runs off the UI thread with `GIT_TERMINAL_PROMPT=0` and a timeout; a failure reaches the
+status bar.
 
 ## A repo not on this Mac
 

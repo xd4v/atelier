@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use atelier_core::delete;
 use atelier_core::history::History;
 use atelier_core::hooks;
+use atelier_core::lighten;
 use atelier_core::machine::Machine;
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
@@ -146,6 +147,8 @@ pub struct Workspace {
     repos_file: Option<Entity<ReaderView>>,
     /// The done timeline, once shown (`atelier-done-timeline`): one, following the board.
     timeline: Option<(Entity<crate::timeline::TimelineView>, Subscription)>,
+    /// Keeping its task folders light: a pass a minute after it is made, then once a day.
+    _lightening: Task<()>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -260,6 +263,15 @@ impl Workspace {
             board_files: HashMap::new(),
             repos_file: None,
             timeline: None,
+            _lightening: cx.spawn(async move |this, cx| {
+                let mut wait = lighten::FIRST_AFTER;
+                loop {
+                    cx.background_executor().timer(wait).await;
+                    let Ok(pass) = this.update(cx, |workspace, cx| workspace.lighten_copies(cx)) else { return };
+                    pass.await;
+                    wait = lighten::EVERY;
+                }
+            }),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -1457,6 +1469,56 @@ impl Workspace {
         self.note.as_ref()
     }
 
+    /// A pass keeping task folders light (`docs/plans/light-task-folders.md`): each done task's
+    /// copies, unless it is busy, go once its work has landed; what it freed is said in the status
+    /// bar. Git and the disk off the UI thread, one task at a time.
+    fn lighten_copies(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let done = lighten::done_tasks(self.model.read(cx).vault(), |task| self.busy(task));
+        let work = self.machine.work.clone();
+        cx.spawn(async move |this, cx| {
+            let mut report = lighten::Report::default();
+            for (board, task) in done {
+                // Claimed here, where spaces open and moves start, so one that starts after waits
+                // for its copies to have gone and makes them again; busy or moved back since the
+                // pass began, left.
+                let claimed = this.update(cx, |workspace, cx| {
+                    let done = lighten::is_done(workspace.model.read(cx).vault(), &board, &task);
+                    (done && !workspace.busy(&task)).then(|| lighten::claim(&work, &task)).flatten()
+                });
+                let claim = match claimed {
+                    Ok(Some(claim)) => claim,
+                    Ok(None) => continue,
+                    Err(_) => return,
+                };
+                let lightening = cx.background_executor().spawn({
+                    let (work, task) = (work.clone(), task.clone());
+                    async move {
+                        let outcomes = lighten::lighten_task(&work, &board, &task);
+                        drop(claim);
+                        outcomes
+                    }
+                });
+                report.add(&task, &lightening.await);
+            }
+            if let Some((said, failed)) = report.said() {
+                let _ = this.update(cx, |workspace, cx| {
+                    workspace.note = Some(Note::Done { said, failed });
+                    cx.notify();
+                });
+            }
+        })
+    }
+
+    /// Whether `task`'s copies are in use: its space open or starting, its move's hooks running,
+    /// waiting, asked about or stopped, its folder following it to another board.
+    fn busy(&self, task: &TaskId) -> bool {
+        let spaces = self.spaces.contains_key(task) || self.starting.contains(task) || self.opening.contains_key(task);
+        let moves =
+            self.moves.contains_key(task) || self.moves_next.contains_key(task) || self.stopped.contains_key(task);
+        let asked = self.confirming.as_ref().is_some_and(|(asked, _, _)| asked == task);
+        spaces || moves || asked || self.following.contains_key(task)
+    }
+
     /// Deletes a task (⌘⌫, its menu): what goes and what stays is planned off the UI thread;
     /// with agents live in it, the dialog asks first (`atelier-task-delete`).
     pub fn delete_task(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
@@ -1540,6 +1602,10 @@ impl Workspace {
                 }
                 // Gone: off the board in this frame, and its space with its programs.
                 workspace.model.update(cx, |model, cx| model.removed(relative, cx));
+                // What its code brought goes with it (its file to the Trash, below).
+                if let Some(code) = crate::vaults::code(workspace.model.read(cx).root(), cx) {
+                    code.update(cx, |code, cx| code.forget(&task, cx));
+                }
                 let rest = plan.rest().to_vec();
                 // What its shell panes showed goes for good, not to the Trash: it may hold secrets.
                 let histories = cx.try_global::<crate::space_view::Histories>().map(|histories| {
@@ -2220,7 +2286,9 @@ impl Workspace {
 
 /// A task's diff, read for its diff pane: its worktrees made where they are not, as opening its
 /// space does, then each one's changes on its branch, how each file stands since you marked it
-/// viewed, whether it folds (tests, generated, as `boards` says), by path. Git: off the UI thread.
+/// viewed, whether it folds (tests, generated, as `boards` says), by path. A repo whose branch has
+/// nothing of its own now (landed) shows what it brought, as kept (`core::kept`). Git: off the UI
+/// thread.
 fn load_diff(
     root: &Path,
     machine: &Machine,
@@ -2236,9 +2304,23 @@ fn load_diff(
         trouble = Some(format!("what you viewed is not read: {why}"));
         Default::default()
     });
+    let mut kept = atelier_core::kept::load(root, task).unwrap_or_else(|why| {
+        trouble = Some(format!("what it brought is not read: {why}"));
+        Vec::new()
+    });
+    let mut note = None;
     for worktree in plan.worktrees.iter().filter(|worktree| worktree.path.exists()) {
         let repo = worktree.repo.rsplit('/').next().unwrap_or(&worktree.repo).to_string();
+        let folder = worktree.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let range = kept.iter().position(|range| range.repo == folder).map(|at| kept.remove(at));
         match atelier_core::diff::read(&worktree.path, atelier_core::diff::MAX_LINES) {
+            // Nothing of its own now: what it brought.
+            Ok(diffs) if diffs.is_empty() && range.is_some() => {
+                let range = range.expect("matched");
+                let shown = |path: &str| crate::diff_pane::shown_path(several.then_some(worktree.repo.as_str()), path);
+                let read = brought(&range, Some(&worktree.path), &marks, &shown, boards, &mut files, &mut note);
+                trouble = read.err().map(|why| format!("{repo}: {why}")).or(trouble);
+            }
             Ok(diffs) => {
                 let shown: Vec<String> = diffs
                     .iter()
@@ -2270,10 +2352,51 @@ fn load_diff(
         }
         base = base.or_else(|| atelier_core::changes::base(&worktree.path).ok().map(|(default, _)| default));
     }
-    if plan.worktrees.is_empty() {
+    // Kept for a repo with no worktree now (its repo unlinked, or no longer the task's): still shown.
+    for range in kept {
+        let shown = |path: &str| crate::diff_pane::shown_path(Some(range.repo.as_str()), path);
+        let read = brought(&range, None, &marks, &shown, boards, &mut files, &mut note);
+        trouble = read.err().map(|why| format!("{}: {why}", range.repo)).or(trouble);
+    }
+    if plan.worktrees.is_empty() && files.is_empty() && note.is_none() {
         trouble = Some("this task works in no repo: there is no code to compare".into());
     }
-    crate::diff_pane::Loaded { branch: plan.branch.clone(), base, files, trouble }
+    crate::diff_pane::Loaded { branch: plan.branch.clone(), base, files, trouble, note }
+}
+
+/// What a task brought to a repo, as kept, read into `files` (shown by `shown`), each file as it
+/// stands since you marked it viewed (`marks`) in its worktree, `worktree`, while it has one; its
+/// commits gone from git, its counts said in `note` instead; why git could not read it else.
+fn brought(
+    range: &atelier_core::kept::Range,
+    worktree: Option<&Path>,
+    marks: &atelier_core::looked::Marks,
+    shown: &dyn Fn(&str) -> String,
+    boards: atelier_core::settings::Boards,
+    files: &mut Vec<crate::diff_pane::Changed>,
+    note: &mut Option<String>,
+) -> Result<(), String> {
+    if atelier_core::kept::gone(range) {
+        let counts = atelier_core::changes::counts_words(Some(range.added), Some(range.removed));
+        *note = Some(format!("its commits are gone from git: it changed {counts}"));
+        return Ok(());
+    }
+    let diffs = atelier_core::diff::read_range(&range.git, &range.fork, &range.tip, atelier_core::diff::MAX_LINES)?;
+    let shown: Vec<String> = diffs.iter().map(|diff| shown(&diff.path)).collect();
+    let since = match worktree {
+        Some(dir) => {
+            let asked: Vec<(&str, Option<&atelier_core::looked::Mark>)> =
+                diffs.iter().zip(&shown).map(|(diff, shown)| (diff.path.as_str(), marks.get(shown))).collect();
+            atelier_core::looked::since(dir, &asked)
+        }
+        None => diffs.iter().map(|_| atelier_core::looked::Since::Never).collect(),
+    };
+    let dir = worktree.unwrap_or(&range.git).to_path_buf();
+    files.extend(diffs.into_iter().zip(shown).zip(since).map(|((diff, shown), since)| {
+        let folded = atelier_core::review::fold_reason(&diff.path, false).filter(|why| boards.folds(why));
+        crate::diff_pane::Changed { shown, worktree: dir.clone(), path: diff.path.clone(), diff, since, folded }
+    }));
+    Ok(())
 }
 
 /// What a column renamed says: `renamed ongoing to doing, with its 2 tasks`.
@@ -3345,6 +3468,48 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_landed_task_s_diff_is_what_it_brought_and_its_commits_gone_are_said(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[("boards/b/api-task.md", "---\nstatus: done\nrepos: [github.com/org/api]\n---\n# Api\n")]);
+        let worktree = a_task_with_changes(&vault);
+        git(&worktree, &["add", "."]);
+        git(&worktree, &["commit", "-q", "-m", "new"]);
+        let folder = worktree.parent().unwrap();
+        let code = atelier_core::code_state::read_task(folder);
+        atelier_core::kept::record(&vault.0, &task("api-task"), &code, &[]).unwrap();
+        // Landed, and its worktree cleaned away: opening its space makes it again, at main.
+        let clone = code[0].clone.clone().unwrap();
+        git(clone.parent().unwrap(), &["merge", "-q", "--ff-only", "task/api-task"]);
+        git(clone.parent().unwrap(), &["worktree", "remove", worktree.to_str().unwrap()]);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("api-task"))));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-shift-g");
+        let view = diff_shown(&workspace, cx);
+        let headers: Vec<String> = (0..2).map(|at| view.read_with(cx, |view, _| view.header_text(at))).collect();
+        assert_eq!(headers, ["long.txt +1 \u{2212}1", "new.rs +1"], "what it brought, not `nothing changed`");
+        // Marked viewed: as for any diff.
+        let viewed = cx.debug_bounds("diff-viewed-0").expect("a file to mark").center();
+        cx.simulate_click(viewed, gpui::Modifiers::default());
+        let marked = crate::test_support::until(|| {
+            settle(cx);
+            view.read_with(cx, |view, _| view.header_words(0)) == "no change since you looked"
+        });
+        assert!(marked, "{}", view.read_with(cx, |view, _| view.header_words(0)));
+        // Git let its commits go: its counts said, in grey.
+        let mut ranges = atelier_core::kept::load(&vault.0, &task("api-task")).unwrap();
+        (ranges[0].fork, ranges[0].tip) = ("1".repeat(40), "2".repeat(40));
+        let json = format!("{}\n", atelier_core::kept::to_json(&ranges));
+        std::fs::write(atelier_core::kept::path(&vault.0, &task("api-task")), json).unwrap();
+        view.update(cx, |view, cx| view.read(cx));
+        assert!(crate::test_support::until(|| {
+            settle(cx);
+            cx.debug_bounds("diff-gone").is_some()
+        }));
+        let said = view.read_with(cx, |view, _| view.note());
+        assert_eq!(said.as_deref(), Some("its commits are gone from git: it changed +2 \u{2212}1"));
+    }
+
+    #[gpui::test]
     fn a_file_viewed_shows_only_what_changed_since_you_looked(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[(
             "boards/b/api-task.md",
@@ -3559,6 +3724,84 @@ mod tests {
         let folder = workspace.read_with(cx, |w, _| w.folder(&task("web-task")).cloned()).expect("its folder");
         assert_eq!(folder.missing, ["github.com/org/web"]);
         assert_eq!(space.read_with(cx, |s, _| s.first_folder()), Some(root_work(&vault).join("b/web-task")));
+    }
+
+    #[gpui::test]
+    fn copies_are_lightened_a_minute_after_launch_then_once_a_day(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", "columns: [todo, done]\n"),
+            ("boards/b/landed.md", "---\nstatus: done\nrepos: [github.com/org/api]\n---\n# Done\n"),
+        ]);
+        known_clone(&vault, "api");
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let machine = workspace.read_with(cx, |w, _| w.machine.clone());
+        let copy = root_work(&vault).join("b/landed/api");
+        let make = || {
+            atelier_core::task_folder::make(&vault.0, &machine, "b", &task("landed"), &["github.com/org/api".into()])
+        };
+        let gone = |cx: &mut VisualTestContext| {
+            for _ in 0..300 {
+                settle(cx);
+                if !copy.exists() {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        make();
+        cx.executor().advance_clock(lighten::FIRST_AFTER - std::time::Duration::from_secs(1));
+        settle(cx);
+        assert!(copy.exists(), "launch settles first");
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        assert!(gone(cx), "a minute after launch");
+        make();
+        cx.executor().advance_clock(lighten::EVERY - std::time::Duration::from_secs(1));
+        settle(cx);
+        assert!(copy.exists(), "not before a day has passed");
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        assert!(gone(cx), "then once a day");
+    }
+
+    #[gpui::test]
+    fn a_landed_done_task_s_copy_goes_unless_its_space_is_open(cx: &mut TestAppContext) {
+        let done = "---\nstatus: done\nrepos: [github.com/org/api]\n---\n# Done\n";
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", "columns: [todo, done]\n"),
+            ("boards/b/landed.md", done),
+            ("boards/b/looked-at.md", done),
+        ]);
+        known_clone(&vault, "api");
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let machine = workspace.read_with(cx, |w, _| w.machine.clone());
+        let repos = ["github.com/org/api".to_string()];
+        // Both copies made, their branches no further than main: landed.
+        atelier_core::task_folder::make(&vault.0, &machine, "b", &task("landed"), &repos);
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("looked-at"), window, cx));
+        until_started(&workspace, cx, "looked-at");
+        let pass = workspace.update(cx, |w, cx| w.lighten_copies(cx));
+        let finished = std::rc::Rc::new(std::cell::Cell::new(false));
+        let heard = finished.clone();
+        cx.spawn(async move |_| {
+            pass.await;
+            heard.set(true);
+        })
+        .detach();
+        for _ in 0..300 {
+            settle(cx);
+            if finished.get() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(finished.get(), "the pass ended");
+        assert!(!root_work(&vault).join("b/landed/api").exists(), "a landed done task's copy went");
+        assert!(root_work(&vault).join("b/looked-at/api/README").is_file(), "an open space's stays");
+        let said = workspace.read_with(cx, |w, _| w.note().cloned());
+        assert!(
+            matches!(&said, Some(Note::Done { said, failed: None }) if said.ends_with("from a merged task's copy")),
+            "{said:?}"
+        );
     }
 
     fn settle(cx: &mut VisualTestContext) {
