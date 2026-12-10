@@ -46,14 +46,11 @@ mod tests {
         let got = std::rc::Rc::new(std::cell::RefCell::new(None));
         let landed = got.clone();
         cx.update(|cx| cx.spawn(async move |_| *landed.borrow_mut() = Some(future.await)).detach());
-        for _ in 0..500 {
+        crate::test_support::until(|| {
             cx.run_until_parked();
-            if let Some(got) = got.borrow_mut().take() {
-                return got;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        panic!("never came back");
+            got.borrow().is_some()
+        });
+        got.borrow_mut().take().expect("never came back")
     }
 
     #[gpui::test]

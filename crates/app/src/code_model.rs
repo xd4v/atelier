@@ -247,7 +247,7 @@ impl CodeModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{TempDir, write};
+    use crate::test_support::{Run, TempDir, write};
     use atelier_core::code_state::{card_words, status_words};
     use gpui::{AppContext, TestAppContext};
     use std::path::Path;
@@ -267,8 +267,7 @@ mod tests {
                 "user.email=d@x",
             ])
             .args(args)
-            .output()
-            .unwrap();
+            .run();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 

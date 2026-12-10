@@ -305,7 +305,7 @@ impl Committer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TempDir;
+    use crate::test_support::{Run, TempDir};
     use atelier_core::autocommit::COMMIT_SETTLE as SETTLE;
     use atelier_core::vault::Vault;
     use gpui::{AppContext, TestAppContext};
@@ -313,7 +313,7 @@ mod tests {
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        let out = Command::new("git").arg("-C").arg(dir).args(args).run();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap()
     }
@@ -353,7 +353,7 @@ mod tests {
         git(&remote.0, &["init", "-q", "--bare"]);
         git(&vault.0, &["remote", "add", "origin", remote.0.to_str().unwrap()]);
         git(&vault.0, &["push", "-q", "-u", "origin", "HEAD"]);
-        let out = Command::new("git").arg("clone").arg("-q").arg(&remote.0).arg(&sam.0).output().unwrap();
+        let out = Command::new("git").arg("clone").arg("-q").arg(&remote.0).arg(&sam.0).run();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         for (key, value) in [("user.name", "Sam"), ("user.email", "sam@example.com"), ("commit.gpgsign", "false")] {
             git(&sam.0, &["config", key, value]);

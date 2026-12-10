@@ -76,7 +76,12 @@ pub fn prepare() -> (Option<ShellStart>, Option<String>) {
         Ok(()) => (Some(folder), None),
         Err(e) => (None, Some(format!("shell integration off: its scripts could not be written ({e})"))),
     };
-    let bash_major = shell.ends_with("/bash").then(|| integration::bash_major(&shell)).flatten();
+    // Asked of the bash itself: a child of Atelier, started as every one is (`process::spawning`).
+    let bash_major = shell.ends_with("/bash").then(|| {
+        let _spawning = atelier_core::process::spawning();
+        integration::bash_major(&shell)
+    });
+    let bash_major = bash_major.flatten();
     let launch = integration::plan(&shell, bash_major, folder.as_deref(), var);
     let program = integration::login_command(&launch, &user, home.join(".hushlogin").exists());
     let mut env = launch.env;

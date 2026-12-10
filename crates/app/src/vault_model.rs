@@ -692,7 +692,7 @@ fn read_file(root: &Path, path: PathBuf) -> (Read, Option<String>) {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::test_support::TempDir;
+    use crate::test_support::{Run, TempDir};
     use atelier_core::vault::NO_STATUS;
     use gpui::{AppContext, Entity, TestAppContext};
 
@@ -735,7 +735,7 @@ pub mod tests {
         // can end after it, and must still rank below it (a watcher's read of a file as it was,
         // ending after a move's read of the file as it is).
         let dir = TempDir::new();
-        let status = std::process::Command::new("mkfifo").arg(dir.0.join("one.md")).status().unwrap();
+        let status = std::process::Command::new("mkfifo").arg(dir.0.join("one.md")).run().status;
         assert!(status.success());
         let root = dir.0.clone();
         let reading = std::thread::spawn(move || read_file(&root, "one.md".into()).0);
@@ -932,7 +932,7 @@ pub mod tests {
         let vault = TempDir::vault(&[("boards/b/one.md", task), ("boards/b/two.md", task)]);
         // Its git name is no username, whatever this Mac's is.
         for args in [&["init", "-q"][..], &["config", "user.name", "David Baussart"]] {
-            assert!(std::process::Command::new("git").arg("-C").arg(&vault.0).args(args).status().unwrap().success());
+            assert!(std::process::Command::new("git").arg("-C").arg(&vault.0).args(args).run().status.success());
         }
         let model = model(cx, &vault);
         let finder = |settings: Option<std::path::PathBuf>| {

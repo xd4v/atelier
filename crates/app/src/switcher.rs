@@ -373,10 +373,10 @@ impl Switcher {
 
 /// Opens a vault's folder in Finder, off the UI thread; what fails is said in the status bar.
 fn reveal_in_finder(folder: PathBuf, cx: &mut Context<Switcher>) {
-    let opening = cx.background_executor().spawn({
-        let folder = folder.clone();
-        async move { std::process::Command::new("open").arg(&folder).status() }
-    });
+    let mut open = std::process::Command::new("open");
+    open.arg(&folder);
+    let opening =
+        cx.background_executor().spawn(async move { atelier_core::process::output(&mut open).map(|out| out.status) });
     cx.spawn(async move |_, cx| {
         let failed = match opening.await {
             Ok(status) if status.success() => None,

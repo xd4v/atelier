@@ -2588,7 +2588,7 @@ mod tests {
         let (space, cx) = space(cx);
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
         cx.simulate_input("nvm use 22");
-        let shown = (0..300).any(|_| {
+        let shown = crate::test_support::until(|| {
             settle(cx);
             terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("nvm use 22"))
         });
@@ -2596,7 +2596,7 @@ mod tests {
         cx.simulate_keystrokes("cmd-f");
         settle(cx);
         cx.simulate_input("nvm");
-        let found = (0..300).any(|_| {
+        let found = crate::test_support::until(|| {
             settle(cx);
             terminal.read_with(cx, |terminal, _| terminal.find_said()).as_deref() == Some("1 of 1")
         });
@@ -2616,7 +2616,7 @@ mod tests {
             (pane, space.panes.get(&pane).cloned().unwrap())
         });
         cx.simulate_input("kept-line");
-        let shown = (0..300).any(|_| {
+        let shown = crate::test_support::until(|| {
             settle(cx);
             terminal.read_with(cx, |terminal, _| terminal.tail_text(5).contains("kept-line"))
         });
@@ -2780,7 +2780,7 @@ mod tests {
         let shell_there = |cx: &mut VisualTestContext| {
             space.read_with(cx, |space, cx| space.folder_of(PaneId(0), cx)) == Some(dir.clone())
         };
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             shell_there(cx)
         }));
@@ -2809,7 +2809,7 @@ mod tests {
         let program = Some(("/bin/sh".to_string(), vec!["-c".to_string(), script]));
         let (space, cx) = cx.add_window_view(|window, cx| SpaceView::new(program, window, cx));
         space.update(cx, |space, _| space.env.insert("TASK_DIR".into(), "/w/core/fix-auth".into()));
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle(cx);
             space.read_with(cx, |space, cx| space.folder_for_new(cx)) == Some(dir.clone())
         }));
@@ -3362,13 +3362,13 @@ mod tests {
         cx.simulate_keystrokes("cmd-e");
         settle(cx);
         assert!(!previewing(&space, cx), "\u{2318}E in the task file: editing");
-        assert!((0..200).any(|_| !saved_preview(cx)), "saved");
+        assert!(crate::test_support::until(|| !saved_preview(cx)), "saved");
         // Clicked in its header, as well.
         space.update_in(cx, |space, window, cx| {
             let view = space.task_file().cloned().unwrap();
             view.update(cx, |view, cx| view.set_preview(true, window, cx));
         });
-        assert!((0..200).any(|_| saved_preview(cx)), "saved too");
+        assert!(crate::test_support::until(|| saved_preview(cx)), "saved too");
     }
 
     #[gpui::test]
@@ -3390,9 +3390,9 @@ mod tests {
             saved.panes[&file].preview
         };
         reader.update_in(cx, |reader, window, cx| reader.set_preview(false, window, cx));
-        assert!((0..200).any(|_| !saved_preview(cx)), "left, and saved");
+        assert!(crate::test_support::until(|| !saved_preview(cx)), "left, and saved");
         reader.update_in(cx, |reader, window, cx| reader.set_preview(true, window, cx));
-        assert!((0..200).any(|_| saved_preview(cx)), "shown again, and saved");
+        assert!(crate::test_support::until(|| saved_preview(cx)), "shown again, and saved");
     }
 
     #[gpui::test]
@@ -3498,7 +3498,7 @@ mod tests {
         assert!(previewing(&space, cx), "in review, the task file is read: its preview");
         assert_eq!(space.read_with(cx, |space, _| space.panes.len()), 1, "its shell kept");
         // Done: saved without it, so it is not arranged again.
-        let saved = (0..200).any(|_| {
+        let saved = crate::test_support::until(|| {
             settle(cx);
             space_file::load(&vault.0, &task()).unwrap().unwrap().arrange.is_none()
         });
@@ -3575,7 +3575,7 @@ mod tests {
         cx.update(|window, cx| window.focus(&terminal.focus_handle(cx), cx));
         settle(cx);
         cx.simulate_keystrokes("cmd-shift-g");
-        let read = (0..100).any(|_| {
+        let read = crate::test_support::until(|| {
             settle(cx);
             cx.debug_bounds("diff-line-0-0-1").is_some()
         });
@@ -3661,12 +3661,10 @@ mod tests {
         let rang = std::rc::Rc::new(std::cell::Cell::new(false));
         let heard = rang.clone();
         cx.update(|_, cx| cx.subscribe(&space, move |_, _: &Rang, _| heard.set(true)).detach());
-        for _ in 0..200 {
+        crate::test_support::until(|| {
             settle(cx);
-            if rang.get() {
-                break;
-            }
-        }
+            rang.get()
+        });
         assert!(rang.get());
     }
 
@@ -3683,12 +3681,10 @@ mod tests {
             SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
         });
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("pane=0")) {
-                break;
-            }
-        }
+            terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("pane=0"))
+        });
         assert!(terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("pane=0")), "its pane's id");
         let report = |cx: &mut VisualTestContext| {
             agents.update(cx, |agents, cx| {
@@ -3764,12 +3760,10 @@ mod tests {
         let ended = |cx: &mut VisualTestContext| {
             space.read_with(cx, |space, cx| space.focused_terminal().is_some_and(|t| t.read(cx).exited()))
         };
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if ended(cx) {
-                break;
-            }
-        }
+            ended(cx)
+        });
         assert!(ended(cx), "its program ended");
         settle_quick(cx);
         assert_eq!(panes(&space, cx).len(), 1, "the last pane stays");
@@ -3808,12 +3802,10 @@ mod tests {
         let gone = |cx: &mut VisualTestContext| {
             agents.read_with(cx, |agents, _| agents.agents().of_pane(&task(), PaneId(0)).is_none())
         };
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if gone(cx) {
-                break;
-            }
-        }
+            gone(cx)
+        });
         assert!(gone(cx), "pi quit: its agent is gone");
         assert_eq!(panes(&space, cx).len(), before, "its shell stays");
         let pi = Detail { harness: Some("pi".into()), ..Detail::default() };
@@ -3862,12 +3854,10 @@ mod tests {
         });
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
         let typed = "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume abc123";
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if terminal.read_with(cx, |terminal, _| terminal.screen_text().contains(typed)) {
-                break;
-            }
-        }
+            terminal.read_with(cx, |terminal, _| terminal.screen_text().contains(typed))
+        });
         // `cat` shows what was typed into it, as a shell would run it.
         assert!(terminal.read_with(cx, |terminal, _| terminal.screen_text().contains(typed)));
         settle_quick(cx);
@@ -3891,12 +3881,10 @@ mod tests {
         let line = |cx: &mut VisualTestContext| {
             agents.read_with(cx, |agents, _| agents.agents().running(&task()).and_then(|running| running.line.clone()))
         };
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if line(cx).is_some() {
-                break;
-            }
-        }
+            line(cx).is_some()
+        });
         assert_eq!(line(cx).as_deref(), Some("cargo test"), "its task knows what runs");
     }
 
@@ -3922,12 +3910,10 @@ mod tests {
         let line = |cx: &mut VisualTestContext| {
             agents.read_with(cx, |agents, _| agents.agents().running(&task()).and_then(|running| running.line.clone()))
         };
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if line(cx).is_some() {
-                break;
-            }
-        }
+            line(cx).is_some()
+        });
         assert_eq!(line(cx).as_deref(), Some("cargo test"), "drawn or not, its task knows what runs");
     }
 
@@ -3969,43 +3955,37 @@ mod tests {
             editor.set_selected_range(end..end, cx);
             editor.insert("Typed, then closed.\n", window, cx);
         });
-        // An agent holds the file's lock for a moment: closing must not wait for it.
+        // An agent holds the file's lock (until told, or a while): closing must not wait for it.
         let path = vault.0.join("boards/b/fix-auth.md");
         let lock = atelier_core::fs::lock(&path).unwrap();
+        let hold = Duration::from_secs(5);
+        let (let_go, told) = std::sync::mpsc::channel::<()>();
         let release = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(300));
+            let _ = told.recv_timeout(hold);
             drop(lock);
         });
         let start = std::time::Instant::now();
         space.update_in(cx, |space, window, cx| space.toggle_task_file(window, cx));
-        assert!(start.elapsed() < Duration::from_millis(100), "closed at once: {:?}", start.elapsed());
+        assert!(start.elapsed() < hold, "closed with the lock held: {:?}", start.elapsed());
+        let_go.send(()).unwrap();
         release.join().unwrap();
         let saved = || std::fs::read_to_string(&path).unwrap().ends_with("Typed, then closed.\n");
-        for _ in 0..200 {
-            if saved() {
-                break;
-            }
+        crate::test_support::until(|| {
             cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(10));
-        }
+            saved()
+        });
         assert!(saved(), "saved once the lock was free");
     }
 
-    /// Waits for the task file pane to show `expected`.
     /// Waits until the reader shows `expected`.
     fn until_read(space: &Entity<SpaceView>, cx: &mut VisualTestContext, expected: &str) -> bool {
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
             // Any of the space's files reading it.
-            let read = space.read_with(cx, |space, cx| {
+            space.read_with(cx, |space, cx| {
                 space.readers().any(|(_, reader)| reader.read(cx).editor().read(cx).value() == expected)
-            });
-            if read {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        false
+            })
+        })
     }
 
     fn numbered(lines: usize) -> String {
@@ -4164,9 +4144,8 @@ mod tests {
         cx.simulate_click(pane.center(), Modifiers::default());
         settle(cx);
         crate::test_support::remove(&path);
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle_quick(cx);
-            std::thread::sleep(Duration::from_millis(10));
             found(cx, "reader-said".to_string()).is_some()
         }));
         // No click: ⌘W reaches the space as before.
@@ -4182,9 +4161,8 @@ mod tests {
         let file = space.read_with(cx, |space, _| space.file_pane(true)).unwrap();
         crate::test_support::remove(&path);
         // Its reader says it is gone: no text to type in.
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle_quick(cx);
-            std::thread::sleep(Duration::from_millis(10));
             found(cx, "reader-said".to_string()).is_some()
         }));
         // Clicked, it has the keyboard; ⌘W closes it.
@@ -4204,9 +4182,8 @@ mod tests {
         let (space, cx) = space(cx);
         space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path, None, None, window, cx));
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle_quick(cx);
-                std::thread::sleep(Duration::from_millis(10));
                 found(cx, "not-following".to_string()).is_some()
             }),
             "said as in the screenshot"
@@ -4283,7 +4260,7 @@ mod tests {
         assert!(unsaved(&space, cx), "an asterisk, nothing louder");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn drag() {}\n", "not written until you say");
         cx.simulate_keystrokes("cmd-s");
-        let saved = (0..300).any(|_| {
+        let saved = crate::test_support::until(|| {
             settle_quick(cx);
             std::fs::read_to_string(&path).unwrap() == "// fn drag() {}\n"
         });
@@ -4300,7 +4277,7 @@ mod tests {
     fn reopened(path: &std::path::Path, cx: &mut VisualTestContext) -> Entity<ReaderView> {
         let reader = cx
             .update(|window, cx| cx.new(|cx| ReaderView::new(path.to_path_buf(), "f".into(), None, None, window, cx)));
-        assert!((0..300).any(|_| {
+        assert!(crate::test_support::until(|| {
             settle_quick(cx);
             reader.read_with(cx, |reader, _| reader.content().is_some())
         }));
@@ -4311,7 +4288,7 @@ mod tests {
     fn quit(reader: &Entity<ReaderView>, drafts: &TempDir, cx: &mut VisualTestContext) {
         reader.update(cx, |reader, cx| reader.keep_at_quit(cx)).detach();
         assert!(
-            (0..300).any(|_| {
+            crate::test_support::until(|| {
                 settle_quick(cx);
                 std::fs::read_dir(&drafts.0).is_ok_and(|mut kept| kept.next().is_some())
             }),
@@ -4355,7 +4332,7 @@ mod tests {
         cx.simulate_input("mine ");
         settle(cx);
         crate::test_support::write(&path, "theirs\n");
-        let said = (0..300).any(|_| {
+        let said = crate::test_support::until(|| {
             settle_quick(cx);
             reader.read_with(cx, |reader, _| reader.clash().is_some())
         });
@@ -4364,7 +4341,7 @@ mod tests {
         let text = reader.read_with(cx, |reader, cx| reader.editor().read(cx).value().to_string());
         assert_eq!(text, "mine a\n", "your edit stays");
         cx.simulate_keystrokes("cmd-s");
-        let written = (0..300).any(|_| {
+        let written = crate::test_support::until(|| {
             settle_quick(cx);
             std::fs::read_to_string(&path).unwrap() == "mine a\n"
         });
@@ -4383,14 +4360,14 @@ mod tests {
         reader.update(cx, |reader, _| reader.stop_following());
         crate::test_support::write(&path, "theirs\n");
         cx.simulate_keystrokes("cmd-s");
-        let refused = (0..300).any(|_| {
+        let refused = crate::test_support::until(|| {
             settle_quick(cx);
             reader.read_with(cx, |reader, _| reader.clash().is_some())
         });
         assert!(refused);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs\n", "never written over unasked");
         cx.simulate_keystrokes("cmd-s");
-        let written = (0..300).any(|_| {
+        let written = crate::test_support::until(|| {
             settle_quick(cx);
             std::fs::read_to_string(&path).unwrap() == "mine a\n"
         });
@@ -4443,12 +4420,10 @@ mod tests {
         let (space, cx) = space(cx);
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
         cx.simulate_input("copy this");
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if screen_of(&terminal, cx).contains("copy this") {
-                break;
-            }
-        }
+            screen_of(&terminal, cx).contains("copy this")
+        });
         // A second tab, then the first shown again: two tabs, a strip.
         cx.simulate_keystrokes("cmd-t");
         settle(cx);
@@ -4471,21 +4446,17 @@ mod tests {
         let program = with_keymap(cx).map(|_| ("/bin/sh".to_string(), vec!["-c".to_string(), script]));
         let (space, cx) = cx.add_window_view(|window, cx| SpaceView::new(program, window, cx));
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("main.rs:3:5")) {
-                break;
-            }
-        }
+            terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("main.rs:3:5"))
+        });
         let over = terminal.read_with(cx, |terminal, _| terminal.cell_point(0, 10));
         cx.simulate_modifiers_change(gpui::Modifiers::command());
         cx.simulate_mouse_move(over, None, gpui::Modifiers::command());
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if !terminal.read_with(cx, |terminal, _| terminal.link_spans()).is_empty() {
-                break;
-            }
-        }
+            !terminal.read_with(cx, |terminal, _| terminal.link_spans()).is_empty()
+        });
         cx.simulate_click(over, gpui::Modifiers::command());
         assert!(until_read(&space, cx, &numbered(5)), "the file, in the reader");
         let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
@@ -4511,21 +4482,17 @@ mod tests {
                 .detach()
         });
         let terminal = space.read_with(cx, |space, _| space.focused_terminal().cloned()).unwrap();
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("staff")) {
-                break;
-            }
-        }
+            terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("staff"))
+        });
         let over = terminal.read_with(cx, |terminal, _| terminal.cell_point(0, 9));
         cx.simulate_modifiers_change(gpui::Modifiers::command());
         cx.simulate_mouse_move(over, None, gpui::Modifiers::command());
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if !terminal.read_with(cx, |terminal, _| terminal.link_spans()).is_empty() {
-                break;
-            }
-        }
+            !terminal.read_with(cx, |terminal, _| terminal.link_spans()).is_empty()
+        });
         assert_eq!(
             terminal.read_with(cx, |terminal, _| terminal.link_spans()),
             [(0, 6..17)],
@@ -4545,12 +4512,10 @@ mod tests {
         let path = vault.0.join("work/logo.bin");
         space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path, None, None, window, cx));
         let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if reader.read_with(cx, |reader, _| reader.content().is_some()) {
-                break;
-            }
-        }
+            reader.read_with(cx, |reader, _| reader.content().is_some())
+        });
         assert_eq!(reader.read_with(cx, |reader, _| reader.content().cloned()), Some(crate::reader::Content::NotText));
         assert!(cx.debug_bounds("reader-said").is_some() && cx.debug_bounds("show-in-finder").is_some());
     }
@@ -4594,7 +4559,7 @@ mod tests {
         assert!(cx.debug_bounds("reader-said").is_none());
         // An agent takes the screenshot again: the tab follows.
         crate::test_support::write(&path, png(TALL));
-        let followed = (0..300).any(|_| {
+        let followed = crate::test_support::until(|| {
             settle_quick(cx);
             reader
                 .read_with(cx, |reader, _| reader.image_drawn())
@@ -4611,7 +4576,7 @@ mod tests {
         let (space, cx) = saved_space(cx, &vault.0, &vault.0);
         let path = vault.0.join("work/cut.png");
         space.update_in(cx, |space, window, cx| space.open_file(PaneId(0), path, None, None, window, cx));
-        let said = (0..300).any(|_| {
+        let said = crate::test_support::until(|| {
             settle_quick(cx);
             cx.debug_bounds("reader-said").is_some()
         });
@@ -4673,14 +4638,10 @@ mod tests {
     }
 
     fn until_text(file: &Entity<TaskFileView>, cx: &mut VisualTestContext, expected: &str) -> bool {
-        for _ in 0..200 {
+        crate::test_support::until(|| {
             cx.run_until_parked();
-            if file.read_with(cx, |file, cx| file.editor().read(cx).value().to_string()) == expected {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        false
+            file.read_with(cx, |file, cx| file.editor().read(cx).value().to_string()) == expected
+        })
     }
 
     /// Moves the clock on by `ms`, runs what fell due and draws.
@@ -4862,12 +4823,10 @@ mod tests {
         settle(cx);
         // Ctrl-D ends `cat` in the focused, new pane.
         cx.simulate_keystrokes("ctrl-d");
-        for _ in 0..200 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if panes(&space, cx).len() == 1 {
-                break;
-            }
-        }
+            panes(&space, cx).len() == 1
+        });
         assert_eq!(panes(&space, cx).len(), 1);
     }
 
@@ -4914,12 +4873,10 @@ mod tests {
     }
 
     fn said(answer: &RefCell<Option<Response>>, cx: &mut VisualTestContext) -> String {
-        for _ in 0..500 {
-            if answer.borrow().is_some() {
-                break;
-            }
+        crate::test_support::until(|| {
             settle_quick(cx);
-        }
+            answer.borrow().is_some()
+        });
         match answer.borrow().clone() {
             Some(Ok(Reply::Said { text })) => text,
             other => panic!("{other:?}"),
@@ -5065,12 +5022,10 @@ mod tests {
             .update_in(cx, |space, window, cx| space.open_pane_beside(Some(PaneId(0)), false, None, None, window, cx));
         let Ok(Reply::Pane { pane }) = opened else { panic!("{opened:?}") };
         let terminal = space.read_with(cx, |space, _| space.panes[&pane].clone());
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             settle_quick(cx);
-            if terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("ready")) {
-                break;
-            }
-        }
+            terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("ready"))
+        });
         terminal.update(cx, |terminal, _| terminal.type_into("echo half"));
         let ran =
             space.update_in(cx, |space, window, cx| space.run(None, Some(pane), ToRun::new("echo whole"), window, cx));
@@ -5122,16 +5077,19 @@ mod tests {
         assert!(own.is_err_and(|refusal| refusal.message.contains("your own")));
 
         // Ctrl-C in its pane, once shown.
-        let pane = run_from_agent(&space, "sleep 30", cx);
+        let pane = run_from_agent(&space, "echo started; sleep 30", cx);
         cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
         settle_quick(cx);
         let answer = wait(&space, pane, cx);
         space.update_in(cx, |space, window, cx| space.focus_pane_at(pane, window, cx));
-        // The stand-in reads its line, then runs it: give it a moment to start.
-        std::thread::sleep(Duration::from_millis(300));
+        // The stand-in reads its line, then runs it: once it says so, Ctrl-C reaches what it runs.
+        let terminal = space.read_with(cx, |space, _| space.panes[&pane].clone());
+        assert!(crate::test_support::until(|| {
+            settle_quick(cx);
+            terminal.read_with(cx, |terminal, _| terminal.screen_text()).contains("\nstarted")
+        }));
         cx.simulate_keystrokes("ctrl-c");
         assert!(said(&answer, cx).starts_with("stopped by the user after"));
-        let terminal = space.read_with(cx, |space, _| space.panes[&pane].clone());
         let header = terminal.read_with(cx, |terminal, _| terminal.header_words()).1.unwrap_or_default();
         assert!(header.starts_with("stopped by you"), "{header}");
     }
