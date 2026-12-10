@@ -169,5 +169,45 @@ input::placeholder,textarea::placeholder{color:#8b8d98}
 </div>
 </div>
 </div>
+
+<!-- Reordering: a vault row dragged among the vault rows; its key follows its place. -->
+<section style="padding: 48px 20px 64px; border-top: 1px solid #1d1e24; display: flex; flex-wrap: wrap; gap: 48px; align-items: flex-start; color: #e6e6ea; font-size: 14px; line-height: 1.5">
+
+<div style="width: 300px">
+<p style="margin: 0 0 16px; min-height: 72px; font-size: 12px; color: #8b8d98">1 &middot; client-acme dragged above personal. Its row is veiled to 65% where it was, its copy follows the pointer, and a blue hairline shows where it lands, between two vault rows; never past the rule into Open a folder&hellip;. Escape lets go of it where it started.</p>
+<div style="position: relative; height: 200px">
+<div role="menu" aria-label="Vaults" style="position: absolute; top: 0; left: 0; width: 300px; box-sizing: border-box; padding: 4px; background: #121318; border: 1px solid #1d1e24; border-radius: 6px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column">
+<button type="button" role="menuitemradio" aria-checked="true" class="mi">work<span style="display: flex; align-items: center; gap: 4px"><span class="dot thinking"></span><span class="dot waiting"></span><span style="margin-left: 8px; color: #e6e6ea">✓</span></span></button>
+<button type="button" role="menuitemradio" aria-checked="false" class="mi" style="position: relative">personal<span style="display: flex; align-items: center; gap: 4px"><span class="dot waiting"></span><span style="margin-left: 8px">⌃⌘2</span></span><span aria-hidden="true" style="position: absolute; left: 0; right: 0; top: 0; height: 1px; margin: 0; background: #7c9cff"></span></button>
+<button type="button" role="menuitemradio" aria-checked="false" class="mi" style="opacity: .65">client-acme<span>⌃⌘3</span></button>
+<div style="height: 1px; margin: 4px 0; background: #1d1e24"></div>
+<button type="button" role="menuitem" class="mi">Open a folder…</button>
+<button type="button" role="menuitem" class="mi">Clone a vault…</button>
+<button type="button" role="menuitem" class="mi">Show work in Finder</button>
+</div>
+<!-- the dragged row's copy, under the pointer, as wide as its row -->
+<div aria-hidden="true" style="position: absolute; top: 48px; left: 40px; width: 290px; box-sizing: border-box; display: flex; gap: 16px; padding: 6px 10px; border-radius: 4px; background: #121318; box-shadow: 0 0 0 1px #1d1e24; font-size: 14px; color: #e6e6ea">client-acme<span style="margin-left: auto; font-size: 12px; color: #8b8d98">⌃⌘3</span></div>
+</div>
+</div>
+
+<div style="width: 300px">
+<p style="margin: 0 0 16px; min-height: 72px; font-size: 12px; color: #8b8d98">2 &middot; Let go: the rows take their new order in the frame you let go, and each key follows its place: client-acme is ⌃⌘2, personal ⌃⌘3. The menu stays open. The order is this Mac's, written to its settings.</p>
+<div role="menu" aria-label="Vaults" style="width: 300px; box-sizing: border-box; padding: 4px; background: #121318; border: 1px solid #1d1e24; border-radius: 6px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column">
+<button type="button" role="menuitemradio" aria-checked="true" class="mi">work<span style="display: flex; align-items: center; gap: 4px"><span class="dot thinking"></span><span class="dot waiting"></span><span style="margin-left: 8px; color: #e6e6ea">✓</span></span></button>
+<button type="button" role="menuitemradio" aria-checked="false" class="mi">client-acme<span>⌃⌘2</span></button>
+<button type="button" role="menuitemradio" aria-checked="false" class="mi">personal<span style="display: flex; align-items: center; gap: 4px"><span class="dot waiting"></span><span style="margin-left: 8px">⌃⌘3</span></span></button>
+<div style="height: 1px; margin: 4px 0; background: #1d1e24"></div>
+<button type="button" role="menuitem" class="mi">Open a folder…</button>
+<button type="button" role="menuitem" class="mi">Clone a vault…</button>
+<button type="button" role="menuitem" class="mi">Show work in Finder</button>
+</div>
+</div>
+
+<div style="width: 640px">
+<p style="margin: 0 0 16px; min-height: 72px; font-size: 12px; color: #8b8d98">3 &middot; An order that cannot be written goes back as it was, and the status bar says why in coral.</p>
+<footer style="display: flex; align-items: center; gap: 16px; padding: 8px 16px; border: 1px solid #1d1e24; border-radius: 6px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px; white-space: nowrap"><span class="dot thinking"></span>1 agent working</span><span style="margin-left: auto; white-space: nowrap; color: #ff7a6b">this Mac could not keep the vaults' order: permission denied</span></footer>
+</div>
+
+</section>
 </body>
 </html>
