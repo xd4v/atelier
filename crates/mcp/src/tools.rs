@@ -69,11 +69,18 @@ const TOOLS: [Tool; 6] = [
     },
     Tool {
         name: "update_task",
-        description: "Changes a task in one write: its title, fields, status. Its status is yours to move as \
-                      its work moves.",
+        description: "Changes a task in one write: its title, fields, status, board. Its status is yours to \
+                      move as its work moves.",
         takes: &[
             TASK,
             ("status", "string", "Its new column.", false),
+            (
+                "board",
+                "string",
+                "Its new board: its file, copies, branch and agents go with it; it keeps its column if the board \
+                 has one of that name, else lands in its first.",
+                false,
+            ),
             ("title", "string", "Its new title, concise but precise: 40 characters at most.", false),
             ("fields", "object", "Front matter fields to set: a string, or a list of strings.", false),
         ],
@@ -238,10 +245,11 @@ fn update(arguments: &Json, task: String) -> Result<Action, String> {
     if let Some(status) = arg(arguments, "status")? {
         edits.push(Change::Field("status".into(), Value::Text(status)));
     }
-    if edits.is_empty() {
-        return Err("nothing to update: give a status, title or fields".into());
+    let board = arg(arguments, "board")?;
+    if edits.is_empty() && board.is_none() {
+        return Err("nothing to update: give a status, title, fields or board".into());
     }
-    Ok(Action::TaskEdit { task, edits })
+    Ok(Action::TaskEdit { task, edits, board })
 }
 
 fn strings(list: &Json) -> Option<Vec<String>> {

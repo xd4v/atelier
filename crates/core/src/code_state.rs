@@ -130,7 +130,10 @@ pub fn task_folders(work: &Path) -> Vec<(TaskId, PathBuf)> {
     let read = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path());
     let boards = read(work).filter(|board| board.is_dir());
     let tasks = boards.flat_map(|board| read(&board).collect::<Vec<_>>());
+    // A link a move left (`task_folder::move_task`) is its task's folder seen twice.
+    let folder = |task: &PathBuf| task.symlink_metadata().is_ok_and(|meta| meta.is_dir());
     tasks
+        .filter(folder)
         .filter(|task| read(task).any(|repo| repo.join(".git").exists()))
         .filter_map(|task| {
             let id = TaskId::parse(&task.file_name()?.to_string_lossy()).ok()?;

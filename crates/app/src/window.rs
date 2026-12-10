@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use crate::agents_model::AgentsModel;
+use crate::board::DraggedTask;
 use crate::chrome::{Chrome, Slot};
 use crate::dot::{DotState, dot};
 use crate::first_run::{FirstRun, VaultReady};
@@ -132,12 +133,25 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                 div()
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector)
-                    .py(px(layout::SIDEBAR_ITEM_PAD.0))
-                    .px(px(layout::SIDEBAR_ITEM_PAD.1))
+                    // Its ring, below, taken from its padding: rows as tall as drawn.
+                    .py(px(layout::SIDEBAR_ITEM_PAD.0 - layout::HAIRLINE))
+                    .px(px(layout::SIDEBAR_ITEM_PAD.1 - layout::HAIRLINE))
                     .rounded(px(layout::RADIUS))
                     .cursor_pointer()
                     .text_color(if selected { colour::TEXT } else { colour::TEXT_SECONDARY })
                     .when(selected, |entry| entry.bg(colour::SELECTED))
+                    // A task dragged from the board shown lands on another: ringed in blue while it
+                    // is over it (`atelier-move-to-board`). Its own board is no place to go.
+                    .border(px(layout::HAIRLINE))
+                    .border_color(gpui::transparent_black())
+                    .when(!selected, |entry| {
+                        let (workspace, board) = (workspace.clone(), name.clone());
+                        entry.drag_over::<DraggedTask>(|style, _, _, _| style.border_color(colour::YOU)).on_drop(
+                            move |dragged: &DraggedTask, _, cx| {
+                                workspace.update(cx, |w, cx| w.move_to_board(&dragged.id, &board, cx))
+                            },
+                        )
+                    })
                     .on_click(move |_, window, cx| workspace.update(cx, |w, cx| w.open_board(&open, window, cx)))
                     .on_mouse_down(gpui::MouseButton::Right, {
                         let (board_menu, board) = (board_menu.clone(), name.clone());
@@ -206,6 +220,8 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
         .flatten()
         .chain(folder_errors);
         let repos = folder.map(|(task, folder)| repo_lines(&workspace, &task, &folder)).unwrap_or_default();
+        // Not a failure: quiet, beside what was just done.
+        let unassigned = vault.unassigned().map(|why| div().text_color(colour::TEXT_SECONDARY).child(why));
         let noted = workspace.read(cx).note().cloned().map(|note| note_element(note, &workspace));
         let synced = committer.read(cx).said().map(|said| sync_element(said, &workspace));
         // In a space: its worktrees' branches, and how they stand (`task/x · 2 ahead · 1 behind main`).
@@ -250,6 +266,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .gap(px(layout::STATUS_BAR_GAP))
                     .children(code_lines)
                     .children(synced)
+                    .children(unassigned)
                     .children(noted)
                     .children(stopped_actions),
             )
@@ -2495,6 +2512,37 @@ mod tests {
         assert!(status.contains(&missing.origin));
         assert!(bounds(cx, "link-github.com/org/nowhere-at-all").is_some(), "link a folder");
         assert!(bounds(cx, "clone-github.com/org/nowhere-at-all").is_some(), "clone");
+    }
+
+    /// Presses on `row`, drags it onto `onto`, and lets go there.
+    fn drag(cx: &mut VisualTestContext, row: &'static str, onto: &'static str) {
+        let (from, to) = (bounds(cx, row).unwrap().center(), bounds(cx, onto).unwrap().center());
+        cx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::default());
+        for step in 1..=4 {
+            let at = from + (to - from) * (step as f32 / 4.);
+            cx.simulate_mouse_move(at, gpui::MouseButton::Left, Modifiers::default());
+            redraw(cx);
+        }
+        cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::default());
+        redraw(cx);
+    }
+
+    #[gpui::test]
+    fn a_task_dropped_on_a_board_in_the_sidebar_goes_there(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(FILES);
+        let cx = open(cx, &vault);
+        // On its own board: nowhere to go.
+        drag(cx, "row-one", "sidebar-alpha");
+        assert!(vault.0.join("boards/alpha/one.md").is_file());
+        drag(cx, "row-one", "sidebar-beta");
+        let moved = (0..300).any(|_| {
+            redraw(cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            vault.0.join("boards/beta/one.md").is_file()
+        });
+        assert!(moved && !vault.0.join("boards/alpha/one.md").exists());
+        assert!(bounds(cx, "crumb-alpha").is_some(), "you stay where you were");
+        assert!(bounds(cx, "row-one").is_none(), "gone from it");
     }
 
     #[gpui::test]

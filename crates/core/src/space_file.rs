@@ -49,6 +49,19 @@ pub struct SavedSpace {
 }
 
 impl SavedSpace {
+    /// Its panes' folders and files under `from` put under `to`: whether any was.
+    pub fn folder_moved(&mut self, from: &Path, to: &Path) -> bool {
+        let mut moved = false;
+        let paths = self.panes.values_mut().flat_map(|pane| [&mut pane.cwd, &mut pane.file]);
+        for path in paths.flatten() {
+            if let Ok(inside) = path.strip_prefix(from) {
+                *path = to.join(inside);
+                moved = true;
+            }
+        }
+        moved
+    }
+
     pub fn to_json(&self) -> Json {
         let ids: BTreeSet<PaneId> = self.panes.keys().chain(self.layout.names().keys()).copied().collect();
         let panes = ids.into_iter().map(|pane| {
@@ -235,6 +248,16 @@ pub fn arrange_on_open(vault: &Path, task: &TaskId, preset: Preset) -> Result<()
     let mut space = load(vault, task)?.unwrap_or_else(fresh);
     space.arrange = Some(preset);
     save(vault, task, &space)
+}
+
+/// A task's saved space, its folder moved from `from` to `to` (to another board): what its panes
+/// had there, there now. A space never opened has nothing to follow. Disk: off the UI thread.
+pub fn folder_moved(vault: &Path, task: &TaskId, from: &Path, to: &Path) -> Result<(), StateFileError> {
+    let Some(mut space) = load(vault, task)? else { return Ok(()) };
+    if space.folder_moved(from, to) {
+        save(vault, task, &space)?;
+    }
+    Ok(())
 }
 
 /// A task's space the first time it opens: a shell, and the task file beside it.

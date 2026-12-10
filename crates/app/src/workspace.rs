@@ -33,7 +33,7 @@ use crate::remove_vault::{RemoveChoice, RemoveVaultSheet};
 use crate::space_view::{CloseTab, Rang, Save, SpaceView, Store};
 use crate::terminal_view::NotPasted;
 use crate::theme::layout;
-use crate::vault_model::{Entered, TaskRemoved, VaultChanged, VaultModel};
+use crate::vault_model::{BoardMoved, Entered, TaskRemoved, VaultChanged, VaultModel};
 use atelier_core::goto::{self, Place};
 use atelier_core::ops;
 
@@ -115,6 +115,8 @@ pub struct Workspace {
     machine: Machine,
     /// How each started task's folder stands.
     folders: HashMap<TaskId, Folder>,
+    /// Each task's folder following it to another board, while it does: the next move waits on it.
+    following: HashMap<TaskId, Task<()>>,
     history: History,
     /// The new task sheet, while it is open.
     sheet: Option<(Entity<NewTaskSheet>, Subscription)>,
@@ -222,6 +224,7 @@ impl Workspace {
                 workspace.entered(entered, window, cx)
             }),
             cx.subscribe(&model, |workspace, _, removed: &TaskRemoved, cx| workspace.forget_task(&removed.0, cx)),
+            cx.subscribe(&model, |workspace, _, moved: &BoardMoved, cx| workspace.board_moved(moved, cx)),
             // Another app in front, you are not looking; back, you are.
             cx.observe_window_activation(window, |workspace, window, cx| workspace.look(window, cx)),
         ];
@@ -241,6 +244,7 @@ impl Workspace {
             rang: BTreeSet::new(),
             machine,
             folders: HashMap::new(),
+            following: HashMap::new(),
             history: History::new(place, behind),
             sheet: None,
             board_sheet: None,
@@ -880,9 +884,15 @@ impl Workspace {
             repos: summary.repos.clone(),
         };
         let (root, machine) = (self.model.read(cx).root().to_path_buf(), self.machine.clone());
+        let handed = crate::shell::hook_env(cx);
         let preparing = cx.background_executor().spawn(async move {
             let trust = atelier_core::hook_trust::load(&root);
-            (hooks::prepare(&root, &machine, &run), trust)
+            let mut prepared = hooks::prepare(&root, &machine, &run);
+            // `atl` in a hook is this app's and reaches it, as in its panes.
+            if let Some(runner) = &mut prepared.runner {
+                runner.env.extend(handed);
+            }
+            (prepared, trust)
         });
         self.moves.insert(task.clone(), moving);
         let task = task.clone();
@@ -1167,6 +1177,7 @@ impl Workspace {
             | Request::OpenPane { task, .. }
             | Request::ClosePane { task, .. }
             | Request::OpenFile { task, .. }
+            | Request::Send { task, .. }
             | Request::OpenSpace { task } => task.clone(),
             Request::Ping | Request::Status { .. } | Request::Wrote { .. } => {
                 return answer(Err(Refusal::new(Code::Unknown, "not a request of a task's space")));
@@ -1194,7 +1205,10 @@ impl Workspace {
             return;
         }
         let Some(space) = space else {
-            return answer(failed(format!("the space of `{task}` is not open in Atelier: call open_space first")));
+            // `atl send` is a person's or a hook's: no space, no agent to send to.
+            let then =
+                if let Request::Send { .. } = request { "so no agent is there" } else { "call open_space first" };
+            return answer(failed(format!("the space of `{task}` is not open in Atelier: {then}")));
         };
         space.update(cx, |space, cx| match request {
             Request::Run { caller, pane, command, name, now, .. } => {
@@ -1211,6 +1225,7 @@ impl Workspace {
                 let line = line.and_then(|line| u32::try_from(line).ok());
                 answer(space.open_for(caller, PathBuf::from(path), line, window, cx))
             }
+            Request::Send { text, .. } => answer(space.send_for(&text, cx)),
             Request::OpenSpace { .. } | Request::Ping | Request::Status { .. } | Request::Wrote { .. } => {
                 unreachable!("answered above")
             }
@@ -1454,6 +1469,80 @@ impl Workspace {
         .detach();
     }
 
+    /// Moves a task to `board` from here (dropped on it in the sidebar): checked against the vault
+    /// at once, its file written off the UI thread and on screen as soon as it is; its folder and
+    /// its space then follow it as for a move made any other way (`board_moved`). Said in the
+    /// status bar; one that cannot be, why, nothing moved. No column's hooks run: going to another
+    /// board files a task, it does not move its work on.
+    pub fn move_to_board(&mut self, task: &TaskId, board: &str, cx: &mut Context<Self>) {
+        let root = self.model.read(cx).root().to_path_buf();
+        let checked = ops::check_board_move(&root, self.model.read(cx).vault(), task.as_str(), board, None);
+        let not_moved =
+            |task: &TaskId, why: String| Note::Done { said: format!("{task} not moved"), failed: Some(why) };
+        let planned = match checked {
+            Ok(planned) => planned,
+            Err(why) => {
+                self.note = Some(not_moved(task, why.to_string()));
+                return cx.notify();
+            }
+        };
+        // Started by the move with no assignee (a board whose first column is one), yours.
+        let you = self.model.read(cx).you().clone();
+        let writing = cx.background_executor().spawn(async move {
+            let me = |task: &atelier_core::task::Task| you.of(&planned.to, &planned.id, task);
+            ops::write_board_move(&planned, &[], &me)
+        });
+        let task = task.clone();
+        cx.spawn(async move |this, cx| {
+            let written = writing.await;
+            let _ = this.update(cx, |workspace, cx| {
+                workspace.note = Some(match written {
+                    Ok(moved) => {
+                        let said = format!("{task} moved to {}", moved.to);
+                        workspace.model.update(cx, |model, cx| model.changed(moved.changes, cx));
+                        let unknown = moved.assigned == atelier_core::you::Assigned::Unknown;
+                        Note::Done { said, failed: unknown.then(|| atelier_core::you::UNKNOWN.to_string()) }
+                    }
+                    Err(why) => not_moved(&task, why.to_string()),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A task went to another board (dropped on it here, `atl`, an agent, Finder, a pull): its open
+    /// space told, keeping its programs; its folder and saved space follow off the UI thread, one
+    /// move of a task after another; what could not follow, said.
+    fn board_moved(&mut self, moved: &BoardMoved, cx: &mut Context<Self>) {
+        let (root, work) = (self.model.read(cx).root().to_path_buf(), self.machine.work.clone());
+        let BoardMoved { task, from, to } = moved.clone();
+        if let Some(space) = self.spaces.get(&task).cloned() {
+            space.update(cx, |space, _| space.set_board(&root, &work, &from, &to));
+        }
+        let before = self.following.remove(&task);
+        let following = cx.spawn({
+            let task = task.clone();
+            async move |this, cx| {
+                if let Some(before) = before {
+                    before.await;
+                }
+                let follow = cx.background_executor().spawn({
+                    let (task, from, to) = (task.clone(), from, to.clone());
+                    async move { ops::follow_folder(&root, &work, &from, &to, &task) }
+                });
+                let followed = follow.await;
+                let _ = this.update(cx, |workspace, cx| {
+                    if let Err(why) = followed {
+                        workspace.note = Some(Note::Done { said: format!("{task} moved to {to}"), failed: Some(why) });
+                        cx.notify();
+                    }
+                });
+            }
+        });
+        self.following.insert(task, following);
+    }
+
     /// Renames board `from` to `to` (`docs/plans/board-menu.md`): its folder, its tasks' copies, the
     /// hooks trusted on it, off the UI thread; then on screen at once, you with it, its open spaces
     /// told. Said in the status bar; one that could not be, why, nothing changed.
@@ -1498,7 +1587,7 @@ impl Workspace {
                         for id in ids {
                             if let Some(space) = workspace.spaces.get(&id).cloned() {
                                 let work = workspace.machine.work.clone();
-                                space.update(cx, |space, _| space.set_board(&root, &work, &to));
+                                space.update(cx, |space, _| space.set_board(&root, &work, &from, &to));
                             }
                         }
                         workspace.show(window, cx);
@@ -1818,6 +1907,7 @@ impl Workspace {
         self.spaces.remove(task);
         self.starting.remove(task);
         self.folders.remove(task);
+        self.following.remove(task);
         self.moves.remove(task);
         self.moves_next.remove(task);
         self.stopped.remove(task);
@@ -3315,6 +3405,39 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_message_sent_is_typed_into_the_task_s_agent_or_said_why_not(cx: &mut TestAppContext) {
+        use atelier_core::agents::{Detail, Report};
+        use atelier_core::protocol::{Reply, Request};
+        let vault = TempDir::vault(FILES);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let send = || Request::Send { task: task("drag-cards"), text: "/quality-check and report".into() };
+        let refused = |answer: &std::rc::Rc<std::cell::RefCell<Option<atelier_core::protocol::Response>>>| {
+            answer.borrow().clone().unwrap().unwrap_err().message
+        };
+        let closed = refused(&ask_live(&workspace, send(), cx));
+        assert!(closed.contains("not open"), "no space, no agent: {closed}");
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("drag-cards"), window, cx));
+        let space = until_started(&workspace, cx, "drag-cards");
+        let terminal = space.read_with(cx, |space, _| space.terminal(PaneId(0)).cloned().unwrap());
+        let started = until(cx, &|cx| !terminal.read_with(cx, |t, _| t.screen_text()).trim().is_empty());
+        assert!(started, "the space's shell said something");
+        let no_agent = refused(&ask_live(&workspace, send(), cx));
+        assert!(no_agent.contains("no agent"), "a shell is not an agent: {no_agent}");
+        let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
+        agents.update(cx, |agents, cx| {
+            let claude = Detail { harness: Some("claude".into()), ..Detail::default() };
+            let now = std::time::SystemTime::now();
+            agents.report_with(&task("drag-cards"), PaneId(0), Report::Working, claude, now, cx).unwrap();
+        });
+        let sent = ask_live(&workspace, send(), cx).borrow().clone();
+        assert!(matches!(&sent, Some(Ok(Reply::Said { text })) if text.starts_with("sent to ")), "{sent:?}");
+        let typed =
+            until(cx, &|cx| terminal.read_with(cx, |t, _| t.screen_text()).contains("/quality-check and report"));
+        let screen = terminal.read_with(cx, |t, _| t.screen_text());
+        assert!(typed, "typed into the agent's pane: {screen:?}");
+    }
+
+    #[gpui::test]
     fn linking_a_folder_brings_the_repo_in(cx: &mut TestAppContext) {
         let vault =
             TempDir::vault(&[("boards/b/web-task.md", "---\nstatus: todo\nrepos: [github.com/org/web]\n---\n# Web\n")]);
@@ -3488,6 +3611,49 @@ mod tests {
         you_move(&workspace, cx, "done");
         assert!(until(cx, &|_| read(&vault, "boards/b/fix-auth.md").contains("status: done")), "moved");
         assert!(until(cx, &|cx| !failed_in_done(cx)), "no check failed in done now: none ran");
+    }
+
+    #[gpui::test]
+    fn a_hook_knows_which_app_s_socket_ran_it(cx: &mut TestAppContext) {
+        // So `atl send` in a hook reaches the app whose task moved, even with two apps open.
+        let dir = crate::test_support::SocketDir::new();
+        let socket = crate::socket_server::AppSocket::start(&dir.socket()).unwrap();
+        cx.update(|cx| cx.set_global(socket));
+        let cmd = "echo \"$ATELIER_SOCKET\" > $ATELIER_VAULT/socket";
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                &format!("columns: [todo, review]\nhooks:\n  on_status:\n    review:\n    - cmd: {cmd}\n"),
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
+        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let (_workspace, cx) = workspace(cx, &vault, None);
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &|_| read(&vault, "socket").ends_with('\n')), "the hook ran");
+        assert_eq!(read(&vault, "socket").trim_end(), dir.socket().to_str().unwrap());
+    }
+
+    #[gpui::test]
+    fn a_hook_finds_the_atl_beside_the_app(cx: &mut TestAppContext) {
+        // As a pane does: a hook's `atl send` is this app's, never `command not found`.
+        let cmd = "echo \"$PATH\" > $ATELIER_VAULT/path";
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                &format!("columns: [todo, review]\nhooks:\n  on_status:\n    review:\n    - cmd: {cmd}\n"),
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
+        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let (_workspace, cx) = workspace(cx, &vault, None);
+        std::fs::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n").unwrap();
+        assert!(until(cx, &|_| read(&vault, "path").ends_with('\n')), "the hook ran");
+        let bin = crate::shell::atl().parent().unwrap().to_string_lossy().into_owned();
+        let path = read(&vault, "path");
+        assert!(path.trim_end().split(':').any(|dir| dir == bin), "{bin} not in {path}");
     }
 
     #[gpui::test]
@@ -4760,6 +4926,63 @@ mod tests {
             workspace.read_with(cx, |w, _| matches!(w.note(), Some(Note::Done { failed: Some(_), .. })))
         }));
         assert!(vault.0.join("boards/engine").is_dir(), "{:?}", workspace.read_with(cx, |w, _| w.note().cloned()));
+    }
+
+    #[gpui::test]
+    fn a_task_dropped_on_another_board_goes_there_with_its_folder_and_its_open_space(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[FILES, &[("boards/other/board.yml", "columns: [todo, ongoing, done]\n")]].concat());
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let space = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned()).expect("started");
+        let work = root_work(&vault);
+        assert!(work.join("b/drag-cards").is_dir(), "its folder, made as it opened");
+        let agents = workspace.read_with(cx, |w, cx| w.model().read(cx).agents().clone());
+        let pane = space.read_with(cx, |space, _| space.focused_terminal().is_some());
+        assert!(pane, "a program running in it");
+        workspace.update(cx, |w, cx| w.move_to_board(&task("drag-cards"), "other", cx));
+        let moved = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.model().read(cx).vault().board_of(&task("drag-cards")) == Some("other"))
+        };
+        assert!((0..300).any(|_| {
+            settle(cx);
+            moved(cx) && work.join("other/drag-cards").is_dir()
+        }));
+        let file = std::fs::read_to_string(vault.0.join("boards/other/drag-cards.md")).unwrap();
+        assert_eq!(file, FILES[0].1, "ongoing is a column of other: as written");
+        assert!(!vault.0.join("boards/b/drag-cards.md").exists());
+        let said = Note::Done { said: "drag-cards moved to other".into(), failed: None };
+        assert_eq!(workspace.read_with(cx, |w, _| w.note().cloned()), Some(said));
+        // Its space kept, its programs with it, told where its task is now.
+        let kept = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned()).expect("kept");
+        assert_eq!(kept.entity_id(), space.entity_id());
+        assert_eq!(space.read_with(cx, |space, _| space.env()["BOARD"].clone()), "other");
+        assert!(space.read_with(cx, |space, _| space.focused_terminal().is_some()));
+        drop(agents);
+        // Moved by hand (Finder, an agent's `mv`): its folder follows it all the same.
+        std::fs::rename(vault.0.join("boards/other/drag-cards.md"), vault.0.join("boards/b/drag-cards.md")).unwrap();
+        // The watcher's time is real.
+        assert!((0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            work.join("b/drag-cards").symlink_metadata().is_ok_and(|meta| meta.is_dir())
+        }));
+        assert_eq!(space.read_with(cx, |space, _| space.env()["BOARD"].clone()), "b");
+        // Refused (a board with a task of its name): nothing moves, and why is said.
+        std::fs::write(vault.0.join("boards/other/drag-cards.md"), FILES[0].1).unwrap();
+        assert!((0..300).any(|_| {
+            settle(cx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            workspace.read_with(cx, |w, cx| {
+                w.model().read(cx).vault().board("other").is_some_and(|b| b.tasks().count() == 2)
+            })
+        }));
+        workspace.update(cx, |w, cx| w.move_to_board(&TaskId::parse("b/drag-cards").unwrap(), "other", cx));
+        settle(cx);
+        let failed = workspace.read_with(cx, |w, _| match w.note() {
+            Some(Note::Done { failed, .. }) => failed.clone(),
+            _ => None,
+        });
+        assert!(failed.is_some_and(|why| why.contains("already")));
     }
 
     #[gpui::test]

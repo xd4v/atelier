@@ -32,11 +32,9 @@ use crate::dot::{DotState, dot};
 use crate::images::{self, Cache, Decoded};
 use crate::paste::Pasted;
 use crate::shell::ShellStart;
-use crate::socket_server::AppSocket;
 use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, terminal, text};
 use atelier_core::agents::{self, Agent, Running};
-use atelier_core::socket::SOCKET_ENV;
 use atelier_terminal::drawn;
 
 actions!(terminal, [Copy, Paste, ClearPane, ClearScreen, Find, FindNext, FindPrevious]);
@@ -284,9 +282,7 @@ impl TerminalView {
         // The task's own (`TASK_ID`, `TASK_DIR`, ...), for every program in its panes.
         env.extend(extra_env);
         // Which app owns the pane: `atl` in it reports there, even with two apps open.
-        if let Some(socket) = cx.try_global::<AppSocket>() {
-            env.insert(SOCKET_ENV.to_string(), socket.path().to_string_lossy().into_owned());
-        }
+        env.extend(crate::socket_server::env(cx));
         let session = Session::spawn(Options {
             program,
             working_directory: cwd,

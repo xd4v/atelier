@@ -161,6 +161,15 @@ fn kind(path: &Path) -> Kind<'_> {
     }
 }
 
+/// The board and the name a task file is known by, from its path in the vault
+/// (`boards/<board>/<name>.md`); `None` for any other path.
+pub fn task_file_at(path: &Path) -> Option<(&str, &str)> {
+    match kind(path) {
+        Kind::Task(board, name) => Some((board, name)),
+        _ => None,
+    }
+}
+
 /// One file, parsed on its own so loading can parse many in parallel.
 enum Parsed {
     Config { board: String, config: Result<BoardConfig, String> },
@@ -508,13 +517,7 @@ impl Vault {
     /// The task a file holds (`boards/<board>/<id>.md`, relative to the vault), and the column it
     /// shows in: what a change to that file may have moved.
     pub fn column_at(&self, path: &Path) -> Option<(&Board, TaskId, String)> {
-        let mut parts = path.components().map(|part| part.as_os_str().to_str());
-        let (Some(Some("boards")), Some(Some(board)), Some(Some(file)), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            return None;
-        };
-        let name = file.strip_suffix(".md")?;
+        let (board, name) = task_file_at(path)?;
         let board = self.board(board)?;
         let task = board.task_named(name)?;
         let column = board.column_of(task).to_string();
@@ -669,6 +672,15 @@ mod tests {
 
     fn id(s: &str) -> TaskId {
         TaskId::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_task_file_is_known_by_its_path_alone() {
+        assert_eq!(task_file_at(Path::new("boards/web/fix.md")), Some(("web", "fix")));
+        assert_eq!(task_file_at(Path::new("boards/web/board.yml")), None);
+        assert_eq!(task_file_at(Path::new("boards/web/notes/fix.md")), None, "not a board's own");
+        assert_eq!(task_file_at(Path::new("boards/web/.fix.md")), None, "hidden, as the vault reads it");
+        assert_eq!(task_file_at(Path::new("work/web/fix.md")), None);
     }
 
     fn task(title: &str, status: &str) -> String {

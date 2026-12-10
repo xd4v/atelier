@@ -45,6 +45,13 @@ impl Inbox {
 
 impl gpui::Global for AppSocket {}
 
+/// `ATELIER_SOCKET` for what this app starts (a pane's programs, a column's hooks): `atl` there
+/// reaches this app, even with two open. None before the app listens.
+pub fn env(cx: &gpui::App) -> Option<(String, String)> {
+    let socket = cx.try_global::<AppSocket>()?;
+    Some((socket::SOCKET_ENV.to_string(), socket.path().to_string_lossy().into_owned()))
+}
+
 impl AppSocket {
     /// Listens at `preferred` (or beside it, if another app has it) and starts answering.
     pub fn start(preferred: &Path) -> Result<AppSocket, String> {

@@ -1,0 +1,523 @@
+{
+  "manifestVersion": 3,
+  "name": "Atelier",
+  "namespace": "Atelier",
+  "files": [
+    "01-the-dot.md",
+    "02-logo.md",
+    "03-app-icon.md",
+    "04-colour.md",
+    "05-type.md",
+    "06-voice.md",
+    "07-applications.md",
+    "assets/App icon/README.md",
+    "assets/Launch/README.md",
+    "assets/Logos/README.md",
+    "tokens.css"
+  ],
+  "libraries": [],
+  "components": [],
+  "assetGroups": [
+    {
+      "name": "Logos",
+      "order": [
+        "atelier-braille-name-black.svg",
+        "atelier-braille-name-bone.svg",
+        "atelier-braille-name-night.svg",
+        "atelier-braille-name-white.svg",
+        "atelier-lockup-horizontal-black.svg",
+        "atelier-lockup-horizontal-bone.svg",
+        "atelier-lockup-horizontal-night.svg",
+        "atelier-lockup-horizontal-white.svg",
+        "atelier-lockup-stacked-black.svg",
+        "atelier-lockup-stacked-bone.svg",
+        "atelier-lockup-stacked-night.svg",
+        "atelier-lockup-stacked-white.svg",
+        "atelier-mark-black.svg",
+        "atelier-mark-bone.svg",
+        "atelier-mark-night.svg",
+        "atelier-mark-white.svg",
+        "atelier-wordmark-black.svg",
+        "atelier-wordmark-bone.svg",
+        "atelier-wordmark-night.svg",
+        "atelier-wordmark-white.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Logos/atelier-braille-name-black.svg",
+          "id": "b78536fdfe70483fa9820332f28c374c"
+        },
+        {
+          "path": "assets/Logos/atelier-braille-name-bone.svg",
+          "id": "b87202d8ffb0e8b6adffd61751beba58"
+        },
+        {
+          "path": "assets/Logos/atelier-braille-name-night.svg",
+          "id": "d9b85926b4f8303d7774e712a11e2217"
+        },
+        {
+          "path": "assets/Logos/atelier-braille-name-white.svg",
+          "id": "752e2aa6fc7c3233856ea2fd48f5da12"
+        },
+        {
+          "path": "assets/Logos/atelier-lockup-horizontal-black.svg",
+          "id": "e6a5ef090e7fd3c1a340a61f94b9569a"
+        },
+        {
+          "path": "assets/Logos/atelier-lockup-horizontal-bone.svg",
+          "id": "c0c847e7cd4d44f13f287a9effbffab0"
+        },
+        {
+          "path": "assets/Logos/atelier-lockup-horizontal-night.svg",
+          "id": "fd515ba0d72e836e0749f9a1d0056fca"
+        },
+        {
+          "path": "assets/Logos/atelier-lockup-horizontal-white.svg",
+          "id": "a5bab877bf4a7eb026756c2bedac2bf9"
+        },
+        {
+          "path": "assets/Logos/atelier-lockup-stacked-black.svg",
+          "id": "2750818f2389ccaac6ccd6617cf9e338"
+        },
+        {
+          "path": "assets/Logos/atelier-lockup-stacked-bone.svg",
+          "id": "3093d43f62701a6e9352fed44410a8e6"
+        },
+        {
+          "path": "assets/Logos/atelier-lockup-stacked-night.svg",
+          "id": "74b46158a5ac387b147e73fed4c5adb7"
+        },
+        {
+          "path": "assets/Logos/atelier-lockup-stacked-white.svg",
+          "id": "5f53aa910f0813e6642916c93d61acc3"
+        },
+        {
+          "path": "assets/Logos/atelier-mark-black.svg",
+          "id": "2a35b25c249c49c4f7e6a87f3b34e287"
+        },
+        {
+          "path": "assets/Logos/atelier-mark-bone.svg",
+          "id": "f5f2e3fefd90cae73d6d478fd49c0a18"
+        },
+        {
+          "path": "assets/Logos/atelier-mark-night.svg",
+          "id": "43ccc5041ddbfc7866e51b13a11d33c1"
+        },
+        {
+          "path": "assets/Logos/atelier-mark-white.svg",
+          "id": "5e8d51d95d7e87b042199246f8f2c811"
+        },
+        {
+          "path": "assets/Logos/atelier-wordmark-black.svg",
+          "id": "8f9edbbb74b2c867d63d9fecdb6be1ab"
+        },
+        {
+          "path": "assets/Logos/atelier-wordmark-bone.svg",
+          "id": "4289a50428c3a126410d9d417f16d00d"
+        },
+        {
+          "path": "assets/Logos/atelier-wordmark-night.svg",
+          "id": "1bae900052f624fa6a361f5332d14316"
+        },
+        {
+          "path": "assets/Logos/atelier-wordmark-white.svg",
+          "id": "6ae6f7ae3d9d7f8e783d60a4c4d09321"
+        }
+      ]
+    },
+    {
+      "name": "App icon",
+      "tile": "s",
+      "order": [
+        "cell-1024.png",
+        "cell-512.png",
+        "cell-256.png",
+        "cell-128.png",
+        "cell-64.png",
+        "cell-32.png",
+        "cell-16.png",
+        "appearance-default.png",
+        "appearance-dark.png",
+        "appearance-mono-preview.png",
+        "layer-1-background.svg",
+        "layer-2-pits.svg",
+        "layer-3-dot.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/App icon/cell-1024.png",
+          "id": "3620c5257ae0f3642adf79fa7d3864ad"
+        },
+        {
+          "path": "assets/App icon/cell-512.png",
+          "id": "32237a4c17da0cbe7c3f21d77921ef7b"
+        },
+        {
+          "path": "assets/App icon/cell-256.png",
+          "id": "c643a6979a8be88cd5eb337a20223189"
+        },
+        {
+          "path": "assets/App icon/cell-128.png",
+          "id": "ec30d7ce7abe0e2eb3096cc21378629c"
+        },
+        {
+          "path": "assets/App icon/cell-64.png",
+          "id": "50acc498399f1367d755dc7737d3b4f8"
+        },
+        {
+          "path": "assets/App icon/cell-32.png",
+          "id": "cfca45bfe74c36745541f2d2c807a107"
+        },
+        {
+          "path": "assets/App icon/cell-16.png",
+          "id": "be2164df68047dd2c1f36bc34826bd82"
+        },
+        {
+          "path": "assets/App icon/appearance-default.png",
+          "id": "a252a348f1d93c8b70deb787bc939656"
+        },
+        {
+          "path": "assets/App icon/appearance-dark.png",
+          "id": "83a84b3ed6e85d33d1f8bc49a942557a"
+        },
+        {
+          "path": "assets/App icon/appearance-mono-preview.png",
+          "id": "e4ea5162a5ae53859c49e3ef32cf6151"
+        },
+        {
+          "path": "assets/App icon/layer-1-background.svg",
+          "id": "1368591b557bfbab41cd0ae467fc39d5"
+        },
+        {
+          "path": "assets/App icon/layer-2-pits.svg",
+          "id": "a538c0d8115c16a0a12c8848fe302422"
+        },
+        {
+          "path": "assets/App icon/layer-3-dot.svg",
+          "id": "3ed3456beb1a265c16e2b5b1f56c8861"
+        }
+      ]
+    },
+    {
+      "name": "Launch",
+      "tile": "l",
+      "order": [
+        "og-default-1200x630.png",
+        "og-status-1200x630.png",
+        "og-week-template-1200x630.png",
+        "org-avatar-500.png",
+        "readme-header-dark-1280x320.png",
+        "readme-header-light-1280x320.png",
+        "favicon.svg",
+        "apple-touch-icon.png",
+        "icon-192.png",
+        "icon-512.png"
+      ],
+      "files": [
+        {
+          "path": "assets/Launch/og-default-1200x630.png",
+          "id": "ae795e28eb3ab907ed19baf4ac2be3bb"
+        },
+        {
+          "path": "assets/Launch/og-status-1200x630.png",
+          "id": "ceea8643c84e56627c9c13eb82dd2f9d"
+        },
+        {
+          "path": "assets/Launch/og-week-template-1200x630.png",
+          "id": "0e68b51925153ba42b74057e5bc0eb8d"
+        },
+        {
+          "path": "assets/Launch/org-avatar-500.png",
+          "id": "f26a19db3eca8e4804dcb590239a8186"
+        },
+        {
+          "path": "assets/Launch/readme-header-dark-1280x320.png",
+          "id": "249a3227a9c55fd83133c68cef78128e"
+        },
+        {
+          "path": "assets/Launch/readme-header-light-1280x320.png",
+          "id": "e025bd2503a3f4ac9ee2a31e635017b7"
+        },
+        {
+          "path": "assets/Launch/favicon.svg",
+          "id": "44895cd1619b00b3bfd3328cf233ca95"
+        },
+        {
+          "path": "assets/Launch/apple-touch-icon.png",
+          "id": "ead06750c0709a60510906113632f72a"
+        },
+        {
+          "path": "assets/Launch/icon-192.png",
+          "id": "2c4b2d4022e55ce377bcb5ad826cf0f5"
+        },
+        {
+          "path": "assets/Launch/icon-512.png",
+          "id": "7ce27782c5b421912b4da5143e2fedea"
+        }
+      ]
+    }
+  ],
+  "storage": {
+    "files": {
+      "assets/App icon/appearance-dark.png": {
+        "store": "blob",
+        "id": "83a84b3ed6e85d33d1f8bc49a942557a",
+        "bytes": 48553,
+        "type": "image/png"
+      },
+      "assets/App icon/appearance-default.png": {
+        "store": "blob",
+        "id": "a252a348f1d93c8b70deb787bc939656",
+        "bytes": 51236,
+        "type": "image/png"
+      },
+      "assets/App icon/appearance-mono-preview.png": {
+        "store": "blob",
+        "id": "e4ea5162a5ae53859c49e3ef32cf6151",
+        "bytes": 48490,
+        "type": "image/png"
+      },
+      "assets/App icon/cell-1024.png": {
+        "store": "blob",
+        "id": "3620c5257ae0f3642adf79fa7d3864ad",
+        "bytes": 51236,
+        "type": "image/png"
+      },
+      "assets/App icon/cell-128.png": {
+        "store": "blob",
+        "id": "ec30d7ce7abe0e2eb3096cc21378629c",
+        "bytes": 3648,
+        "type": "image/png"
+      },
+      "assets/App icon/cell-16.png": {
+        "store": "blob",
+        "id": "be2164df68047dd2c1f36bc34826bd82",
+        "bytes": 349,
+        "type": "image/png"
+      },
+      "assets/App icon/cell-256.png": {
+        "store": "blob",
+        "id": "c643a6979a8be88cd5eb337a20223189",
+        "bytes": 8749,
+        "type": "image/png"
+      },
+      "assets/App icon/cell-32.png": {
+        "store": "blob",
+        "id": "cfca45bfe74c36745541f2d2c807a107",
+        "bytes": 691,
+        "type": "image/png"
+      },
+      "assets/App icon/cell-512.png": {
+        "store": "blob",
+        "id": "32237a4c17da0cbe7c3f21d77921ef7b",
+        "bytes": 20926,
+        "type": "image/png"
+      },
+      "assets/App icon/cell-64.png": {
+        "store": "blob",
+        "id": "50acc498399f1367d755dc7737d3b4f8",
+        "bytes": 1340,
+        "type": "image/png"
+      },
+      "assets/App icon/layer-1-background.svg": {
+        "store": "blob",
+        "id": "1368591b557bfbab41cd0ae467fc39d5",
+        "bytes": 152,
+        "type": "image/svg+xml"
+      },
+      "assets/App icon/layer-2-pits.svg": {
+        "store": "blob",
+        "id": "a538c0d8115c16a0a12c8848fe302422",
+        "bytes": 382,
+        "type": "image/svg+xml"
+      },
+      "assets/App icon/layer-3-dot.svg": {
+        "store": "blob",
+        "id": "3ed3456beb1a265c16e2b5b1f56c8861",
+        "bytes": 154,
+        "type": "image/svg+xml"
+      },
+      "assets/Launch/apple-touch-icon.png": {
+        "store": "blob",
+        "id": "ead06750c0709a60510906113632f72a",
+        "bytes": 3074,
+        "type": "image/png"
+      },
+      "assets/Launch/favicon.svg": {
+        "store": "blob",
+        "id": "44895cd1619b00b3bfd3328cf233ca95",
+        "bytes": 441,
+        "type": "image/svg+xml"
+      },
+      "assets/Launch/icon-192.png": {
+        "store": "blob",
+        "id": "2c4b2d4022e55ce377bcb5ad826cf0f5",
+        "bytes": 3304,
+        "type": "image/png"
+      },
+      "assets/Launch/icon-512.png": {
+        "store": "blob",
+        "id": "7ce27782c5b421912b4da5143e2fedea",
+        "bytes": 9822,
+        "type": "image/png"
+      },
+      "assets/Launch/og-default-1200x630.png": {
+        "store": "blob",
+        "id": "ae795e28eb3ab907ed19baf4ac2be3bb",
+        "bytes": 66603,
+        "type": "image/png"
+      },
+      "assets/Launch/og-status-1200x630.png": {
+        "store": "blob",
+        "id": "ceea8643c84e56627c9c13eb82dd2f9d",
+        "bytes": 32579,
+        "type": "image/png"
+      },
+      "assets/Launch/og-week-template-1200x630.png": {
+        "store": "blob",
+        "id": "0e68b51925153ba42b74057e5bc0eb8d",
+        "bytes": 57285,
+        "type": "image/png"
+      },
+      "assets/Launch/org-avatar-500.png": {
+        "store": "blob",
+        "id": "f26a19db3eca8e4804dcb590239a8186",
+        "bytes": 8653,
+        "type": "image/png"
+      },
+      "assets/Launch/readme-header-dark-1280x320.png": {
+        "store": "blob",
+        "id": "249a3227a9c55fd83133c68cef78128e",
+        "bytes": 20656,
+        "type": "image/png"
+      },
+      "assets/Launch/readme-header-light-1280x320.png": {
+        "store": "blob",
+        "id": "e025bd2503a3f4ac9ee2a31e635017b7",
+        "bytes": 20575,
+        "type": "image/png"
+      },
+      "assets/Logos/atelier-braille-name-black.svg": {
+        "store": "blob",
+        "id": "b78536fdfe70483fa9820332f28c374c",
+        "bytes": 1128,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-braille-name-bone.svg": {
+        "store": "blob",
+        "id": "b87202d8ffb0e8b6adffd61751beba58",
+        "bytes": 1128,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-braille-name-night.svg": {
+        "store": "blob",
+        "id": "d9b85926b4f8303d7774e712a11e2217",
+        "bytes": 1128,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-braille-name-white.svg": {
+        "store": "blob",
+        "id": "752e2aa6fc7c3233856ea2fd48f5da12",
+        "bytes": 1128,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-lockup-horizontal-black.svg": {
+        "store": "blob",
+        "id": "e6a5ef090e7fd3c1a340a61f94b9569a",
+        "bytes": 3212,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-lockup-horizontal-bone.svg": {
+        "store": "blob",
+        "id": "c0c847e7cd4d44f13f287a9effbffab0",
+        "bytes": 3052,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-lockup-horizontal-night.svg": {
+        "store": "blob",
+        "id": "fd515ba0d72e836e0749f9a1d0056fca",
+        "bytes": 3052,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-lockup-horizontal-white.svg": {
+        "store": "blob",
+        "id": "a5bab877bf4a7eb026756c2bedac2bf9",
+        "bytes": 3212,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-lockup-stacked-black.svg": {
+        "store": "blob",
+        "id": "2750818f2389ccaac6ccd6617cf9e338",
+        "bytes": 3255,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-lockup-stacked-bone.svg": {
+        "store": "blob",
+        "id": "3093d43f62701a6e9352fed44410a8e6",
+        "bytes": 3095,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-lockup-stacked-night.svg": {
+        "store": "blob",
+        "id": "74b46158a5ac387b147e73fed4c5adb7",
+        "bytes": 3095,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-lockup-stacked-white.svg": {
+        "store": "blob",
+        "id": "5f53aa910f0813e6642916c93d61acc3",
+        "bytes": 3255,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-mark-black.svg": {
+        "store": "blob",
+        "id": "2a35b25c249c49c4f7e6a87f3b34e287",
+        "bytes": 590,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-mark-bone.svg": {
+        "store": "blob",
+        "id": "f5f2e3fefd90cae73d6d478fd49c0a18",
+        "bytes": 430,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-mark-night.svg": {
+        "store": "blob",
+        "id": "43ccc5041ddbfc7866e51b13a11d33c1",
+        "bytes": 430,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-mark-white.svg": {
+        "store": "blob",
+        "id": "5e8d51d95d7e87b042199246f8f2c811",
+        "bytes": 590,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-wordmark-black.svg": {
+        "store": "blob",
+        "id": "8f9edbbb74b2c867d63d9fecdb6be1ab",
+        "bytes": 2679,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-wordmark-bone.svg": {
+        "store": "blob",
+        "id": "4289a50428c3a126410d9d417f16d00d",
+        "bytes": 2679,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-wordmark-night.svg": {
+        "store": "blob",
+        "id": "1bae900052f624fa6a361f5332d14316",
+        "bytes": 2679,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/atelier-wordmark-white.svg": {
+        "store": "blob",
+        "id": "6ae6f7ae3d9d7f8e783d60a4c4d09321",
+        "bytes": 2679,
+        "type": "image/svg+xml"
+      }
+    },
+    "blobBytesUsed": 501394
+  }
+}

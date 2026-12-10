@@ -190,11 +190,15 @@ pub struct Plan {
     pub open_in: PathBuf,
 }
 
+/// A task's folder on this Mac: `<work>/<board>/<task>/`, by its name, as its file is.
+pub fn dir(work: &Path, board: &str, task: &TaskId) -> PathBuf {
+    work.join(board).join(task.name())
+}
+
 /// Plans a task's folder: `<work>/<board>/<task>/`, a worktree per repo named after it (its owner
 /// too, when two share a name), panes in the worktree when there is exactly one.
 pub fn plan(work: &Path, board: &str, task: &TaskId, repos: &[&str], clones: &Clones) -> Plan {
-    // Its board's folder holds it: by its name, as its file is.
-    let dir = work.join(board).join(task.name());
+    let dir = dir(work, board, task);
     let (mut valid, mut invalid) = (Vec::new(), Vec::new());
     for repo in repos {
         match normalize(repo) {
@@ -454,6 +458,12 @@ pub fn make(root: &Path, machine: &Machine, board: &str, task: &TaskId, repos: &
     folder.errors.extend(plan.invalid.iter().map(|repo| format!("`{repo}` in repos: names no repo")));
     let fallback = match check_work_root(&machine.work, root) {
         Ok(()) => {
+            // Its file moved to this board some way Atelier did not see: its folder follows now.
+            if let Some(from) = left_on(&machine.work, board, task)
+                && let Err(why) = move_task(&machine.work, &from, board, task)
+            {
+                folder.errors.push(format!("its folder stayed on {from}: {why}"));
+            }
             let prepared = prepare(&machine.work, &plan);
             folder.added = prepared.added;
             folder.errors.extend(prepared.errors);
@@ -479,21 +489,92 @@ pub fn move_board(work: &Path, from: &str, to: &str) -> Result<(), String> {
         return Err(format!("{} is already there", new.display()));
     }
     std::fs::rename(&old, &new).map_err(|e| format!("{} could not move: {e}", old.display()))?;
-    // A copy is a folder whose `.git` is a file naming its clone: told where it is now.
-    let copies = std::fs::read_dir(&new)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .flat_map(|task| std::fs::read_dir(task.path()).into_iter().flatten().flatten())
-        .map(|copy| copy.path())
-        .filter(|copy| copy.join(".git").is_file());
+    let tasks = std::fs::read_dir(&new).into_iter().flatten().flatten().map(|task| task.path());
+    tasks.filter_map(|task| repair(&task).err()).next().map_or(Ok(()), Err)
+}
+
+/// Tells git where each copy in a task's folder is now: a copy is a folder whose `.git` is a
+/// file naming its clone. The first that could not be told, said.
+fn repair(task: &Path) -> Result<(), String> {
+    let copies = std::fs::read_dir(task).into_iter().flatten().flatten().map(|copy| copy.path());
     let mut trouble = None;
-    for copy in copies {
+    for copy in copies.filter(|copy| copy.join(".git").is_file()) {
         if let Err(e) = crate::git::run(&copy, &["worktree", "repair"]) {
             trouble.get_or_insert(format!("git lost track of {}: {e}", copy.display()));
         }
     }
     trouble.map_or(Ok(()), Err)
+}
+
+/// The board whose folder holds `task`'s copies, when its own board's holds nothing: its file
+/// moved there by hand. Known by its copies being on its branch: another board's task of the same
+/// name is never taken. Reads a few files, no git.
+fn left_on(work: &Path, board: &str, task: &TaskId) -> Option<String> {
+    if dir(work, board, task).symlink_metadata().is_ok() {
+        return None;
+    }
+    let branch = format!("ref: refs/heads/{}", task.branch());
+    let on_branch = |copy: &Path| {
+        let git = std::fs::read_to_string(copy.join(".git")).ok()?;
+        let dir = PathBuf::from(git.trim().strip_prefix("gitdir: ")?);
+        let head = std::fs::read_to_string(dir.join("HEAD")).ok()?;
+        Some(head.trim() == branch)
+    };
+    let boards = std::fs::read_dir(work).ok()?.flatten().filter(|entry| entry.file_name() != board);
+    boards.filter_map(|entry| entry.file_name().into_string().ok()).find(|other| {
+        let dir = dir(work, other, task);
+        !is_link(&dir)
+            && std::fs::read_dir(&dir).into_iter().flatten().flatten().any(|copy| on_branch(&copy.path()) == Some(true))
+    })
+}
+
+/// Whether `path` is a link (one a move left), not a folder.
+fn is_link(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+/// Moves `task`'s folder under `work` from board `from`'s to `to`'s, its task moved there: git
+/// told where each copy went, and a link left where it was, so what runs there still (an agent,
+/// a shell) keeps working until Atelier next starts (`sweep_links`). `false`: nothing to move
+/// (never made, or moved already). Git: off the UI thread.
+pub fn move_task(work: &Path, from: &str, to: &str, task: &TaskId) -> Result<bool, String> {
+    let (old, new) = (dir(work, from, task), dir(work, to, task));
+    if is_link(&old) || !old.is_dir() {
+        return Ok(false);
+    }
+    // A link an earlier move left there (to where this one comes from) is no folder in its way.
+    if is_link(&new) {
+        std::fs::remove_file(&new).map_err(|e| format!("{} could not be taken away: {e}", new.display()))?;
+    }
+    if new.symlink_metadata().is_ok() {
+        return Err(format!("{} is already there", new.display()));
+    }
+    let board = work.join(to);
+    std::fs::create_dir_all(&board).map_err(|e| format!("{} could not be made: {e}", board.display()))?;
+    std::fs::rename(&old, &new).map_err(|e| format!("{} could not move: {e}", old.display()))?;
+    let left = std::os::unix::fs::symlink(Path::new("..").join(to).join(task.name()), &old)
+        .err()
+        .map(|e| format!("what runs in {} lost its folder: {e}", old.display()));
+    repair(&new).and(left.map_or(Ok(()), Err)).map(|()| true)
+}
+
+/// Takes away the links moves left under `work` (`move_task`), and the board folders they leave
+/// empty: what ran there ended with the Atelier that started it. Only a link to a task folder
+/// beside it (`../<board>/<task>`), as a move makes, is taken. Disk: off the UI thread.
+pub fn sweep_links(work: &Path) {
+    let ours = |link: &Path| {
+        let to = std::fs::read_link(link).ok()?;
+        let parts: Vec<_> = to.components().collect();
+        Some(matches!(parts[..], [std::path::Component::ParentDir, _, _]))
+    };
+    for board in std::fs::read_dir(work).into_iter().flatten().flatten().map(|entry| entry.path()) {
+        let tasks = std::fs::read_dir(&board).into_iter().flatten().flatten().map(|entry| entry.path());
+        let links: Vec<PathBuf> = tasks.filter(|task| is_link(task) && ours(task) == Some(true)).collect();
+        if !links.is_empty() && links.iter().all(|link| std::fs::remove_file(link).is_ok()) {
+            // Empty now: gone too; one holding anything else stays.
+            let _ = std::fs::remove_dir(&board);
+        }
+    }
 }
 
 /// A task's environment, for its panes and its hooks: `TASK_ID`, `TASK_FILE`, `TASK_DIR`,

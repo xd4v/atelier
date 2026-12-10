@@ -150,6 +150,11 @@ fn write_draft(root: &Path, task: &TaskId, text: &str) -> std::io::Result<()> {
     atelier_core::fs::write_atomic(&state::prepare(root, &draft)?, text.as_bytes())
 }
 
+/// Where a task's copies of its repos are on this Mac: its paths are theirs.
+fn copies_of(root: &Path, board: &str, task: &TaskId) -> PathBuf {
+    atelier_core::task_folder::dir(&atelier_core::machine::Machine::here(root).work, board, task)
+}
+
 /// The task file in a pane.
 pub struct TaskFileView {
     /// The preview's link under the pointer, drawn without its underline.
@@ -215,6 +220,7 @@ impl TaskFileView {
                 }
             }),
             cx.subscribe_in(&model, window, |view, model, _: &VaultChanged, window, cx| {
+                view.follow_board(cx);
                 // Read again only if this task's file changed, not for its neighbours.
                 let modified = model.read(cx).vault().find(&view.task).ok().and_then(|(_, task)| task.modified);
                 if modified != view.seen {
@@ -230,9 +236,7 @@ impl TaskFileView {
                 &editor,
                 crate::file_links::Folders {
                     file: path.parent().map(Path::to_path_buf),
-                    copies: board
-                        .as_deref()
-                        .map(|board| atelier_core::machine::Machine::here(&root).work.join(board).join(task.as_str())),
+                    copies: board.as_deref().map(|board| copies_of(&root, board, &task)),
                 },
                 cx.entity().downgrade(),
                 cx,
@@ -320,6 +324,20 @@ impl TaskFileView {
             .children(self.copied.element())
             .child(switch);
         Some(right.into_any_element())
+    }
+
+    /// Its task moved to another board: its file is there now, and so are its copies.
+    fn follow_board(&mut self, cx: &mut Context<Self>) {
+        let Some(board) = self.model.read(cx).vault().board_of(&self.task).map(String::from) else { return };
+        let path = self.root.join(task_path(&board, &self.task));
+        if path == self.path {
+            return;
+        }
+        let file = path.parent().map(Path::to_path_buf);
+        let copies = Some(copies_of(&self.root, &board, &self.task));
+        self.links.set_folders(crate::file_links::Folders { file, copies });
+        self.path = path;
+        cx.notify();
     }
 
     /// The task file shown.
@@ -1009,6 +1027,23 @@ mod tests {
             cx.simulate_keystrokes("cmd-e");
             redraw(cx);
             assert_eq!(state(cx), (false, true), "editing again, typing where it was");
+        }
+
+        #[gpui::test]
+        fn a_task_moved_to_another_board_is_written_where_it_went(cx: &mut TestAppContext) {
+            let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK), ("boards/c/board.yml", "")]);
+            let (view, cx) = pane(cx, &vault);
+            let model = view.read_with(cx, |view, _| view.model.clone());
+            std::fs::rename(vault.0.join("boards/b/fix-auth.md"), vault.0.join("boards/c/fix-auth.md")).unwrap();
+            let moved = vault.0.canonicalize().unwrap().join("boards/c/fix-auth.md");
+            assert!(until(cx, |cx| view.read_with(cx, |view, _| view.path() == moved)), "it follows its file");
+            let copies = view.read_with(cx, |view, _| view.links.folders().copies.unwrap());
+            assert!(copies.ends_with("work/c/fix-auth"), "its paths are its copies' there: {copies:?}");
+            type_at_end(&view, cx, "Log them.\n");
+            let there = || std::fs::read_to_string(vault.0.join("boards/c/fix-auth.md")).unwrap();
+            assert!(until(cx, |_| there().ends_with("Log them.\n")), "saved where it is");
+            assert!(!vault.0.join("boards/b/fix-auth.md").exists(), "never made again where it was");
+            drop(model);
         }
 
         #[gpui::test]

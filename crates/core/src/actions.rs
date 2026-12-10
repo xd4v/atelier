@@ -45,13 +45,17 @@ pub enum Action {
         name: String,
         task: Option<String>,
     },
+    /// To a column of its board, to another board, or both; one of them is given.
     TaskMove {
         task: String,
-        status: String,
+        status: Option<String>,
+        board: Option<String>,
     },
+    /// Its changes in one write; with a board, moved there first (its status the move's).
     TaskEdit {
         task: String,
         edits: Vec<Change>,
+        board: Option<String>,
     },
 }
 
@@ -185,14 +189,23 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                 loaded.section_named(&name).ok_or_else(|| format!("no `## {}` in {}", name.trim(), path.display()))?;
             output::section(name.trim(), text, json)
         }
-        Action::TaskMove { task, status } => {
+        Action::TaskMove { task, status, board: None } => {
             let (board, id, path) = locate(root, &vault, Some(&task))?;
-            let moved = ops::move_task(root, &vault, &task, &status).map_err(|e| e.to_string())?;
+            let status = status.ok_or("name the column to move it to")?;
+            let (moved, assigned) = ops::move_task(root, &vault, &task, &status, &crate::you::Finder::here(root, true))
+                .map_err(|e| e.to_string())?;
             wrote = Some(path.clone());
-            output::changed("moved", &board, &id, &path, &moved, json)
+            output::changed_saying("moved", &board, &id, &path, &moved, unassigned(&assigned), json)
         }
-        Action::TaskEdit { task, edits } => {
-            let (board, id, path) = locate(root, &vault, Some(&task))?;
+        Action::TaskMove { task, status, board: Some(board) } => {
+            let (moved, id) = to_board(root, &vault, &task, &board, status.as_deref(), &[])?;
+            wrote = Some(moved.path.clone());
+            let notes: Vec<&str> = unassigned(&moved.assigned).into_iter().chain(moved.trouble.as_deref()).collect();
+            let note = (!notes.is_empty()).then(|| notes.join("\n"));
+            output::changed_saying("moved", &moved.to, &id, &moved.path, &moved.task, note.as_deref(), json)
+        }
+        Action::TaskEdit { task, edits, board } => {
+            let (board_now, id, path) = locate(root, &vault, Some(&task))?;
             let edits = edits
                 .into_iter()
                 .map(|edit| match edit {
@@ -203,16 +216,60 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                     Change::Field(key, value) => Ok(Edit::Field(key, value)),
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            let edited = ops::edit_task(root, &vault, &task, &edits).map_err(|e| e.to_string())?;
-            wrote = Some(path.clone());
             let long = edits.iter().find_map(|edit| match edit {
                 Edit::Title(title) => output::long_title(title),
                 _ => None,
             });
-            output::changed_saying("edited", &board, &id, &path, &edited, long.as_deref(), json)
+            match board {
+                None => {
+                    let you = crate::you::Finder::here(root, true);
+                    let (edited, assigned) =
+                        ops::edit_task(root, &vault, &task, &edits, &you).map_err(|e| e.to_string())?;
+                    wrote = Some(path.clone());
+                    let notes: Vec<&str> = long.as_deref().into_iter().chain(unassigned(&assigned)).collect();
+                    let note = (!notes.is_empty()).then(|| notes.join("\n"));
+                    output::changed_saying("edited", &board_now, &id, &path, &edited, note.as_deref(), json)
+                }
+                Some(board) => {
+                    // Its status is where it lands; the rest, written with it in one write.
+                    let (status, rest): (Vec<Edit>, Vec<Edit>) =
+                        edits.into_iter().partition(|edit| matches!(edit, Edit::Field(key, _) if key == "status"));
+                    let status = match status.last() {
+                        Some(Edit::Field(_, Value::Text(status))) => Some(status.as_str()),
+                        Some(_) => return Err("a status is one column name, not a list".into()),
+                        None => None,
+                    };
+                    let (moved, id) = to_board(root, &vault, &task, &board, status, &rest)?;
+                    wrote = Some(moved.path.clone());
+                    let notes = long.as_deref().into_iter().chain(unassigned(&moved.assigned));
+                    let notes: Vec<&str> = notes.chain(moved.trouble.as_deref()).collect();
+                    let note = (!notes.is_empty()).then(|| notes.join("\n"));
+                    output::changed_saying("moved", &moved.to, &id, &moved.path, &moved.task, note.as_deref(), json)
+                }
+            }
         }
     };
     Ok(Done { out, problems, wrote })
+}
+
+/// Moves a task to `board` (`ops::move_to_board`) with `edits`, its folder in this Mac's work
+/// folder: the move, and its id as the vault reads it there.
+fn to_board(
+    root: &Path,
+    vault: &Vault,
+    task: &str,
+    board: &str,
+    status: Option<&str>,
+    edits: &[Edit],
+) -> Result<(ops::MovedToBoard, TaskId), String> {
+    let work = crate::machine::Machine::here(root).work;
+    let you = crate::you::Finder::here(root, true);
+    let moved = ops::move_to_board(root, vault, &work, task, board, status, edits, &you).map_err(|e| e.to_string())?;
+    let name = vault.resolve(task).map_err(|e| e.to_string())?.1.id.name().to_string();
+    // A name another board has too reads with its board (`web/README`).
+    let shared = vault.boards().any(|other| other.name() != moved.from && other.task_named(&name).is_some());
+    let id = if shared { format!("{}/{name}", moved.to) } else { name };
+    Ok((moved, TaskId::parse(&id).map_err(|e| e.to_string())?))
 }
 
 /// The task `task` names (an id, `board/id` or `task/<id>`): its board, its id and its file; or
@@ -221,6 +278,11 @@ fn locate(root: &Path, vault: &Vault, task: Option<&str>) -> Result<(String, Tas
     let task = task.ok_or(NAME_A_TASK)?;
     let (board, summary) = vault.resolve(task).map_err(|e| format!("`{task}`: {e}"))?;
     Ok((board.name().to_string(), summary.id.clone(), ops::task_path(root, board.name(), &summary.id)))
+}
+
+/// What a task started with no assignee says when you are not known: why it has none.
+fn unassigned(assigned: &crate::you::Assigned) -> Option<&'static str> {
+    (*assigned == crate::you::Assigned::Unknown).then_some(crate::you::UNKNOWN)
 }
 
 /// A task's file, read; one that cannot be is said with its path.

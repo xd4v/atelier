@@ -149,6 +149,9 @@ pub struct SpaceView {
     /// The task's environment (`TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`, `ATELIER_VAULT`), for every
     /// program.
     env: HashMap<String, String>,
+    /// Where its task's folder was and is now, each time its task went to another board: what it
+    /// saves from then on is where its folder went (its files read through the link left there).
+    folder_moves: Vec<(PathBuf, PathBuf)>,
     /// The vault, for the task file's pane; `None` for a space of no task (tests).
     model: Option<Entity<VaultModel>>,
     task: Option<TaskId>,
@@ -513,7 +516,7 @@ impl SpaceView {
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe(&view, |space, _, event: &DiffEvent, cx| match event {
-                DiffEvent::Send(note) => space.send_to_agent(note, cx),
+                DiffEvent::Send(note) => drop(space.send_to_agent(note, cx)),
             }),
         ];
         self._subscriptions.insert(pane, subscriptions);
@@ -590,7 +593,7 @@ impl SpaceView {
         let subscriptions = vec![
             cx.observe(&view, |_, _, cx| cx.notify()),
             cx.subscribe(&view, |space, _, event: &CheckEvent, cx| match event {
-                CheckEvent::Send(message) => space.send_to_agent(message, cx),
+                CheckEvent::Send(message) => drop(space.send_to_agent(message, cx)),
             }),
         ];
         self._subscriptions.insert(tab, subscriptions);
@@ -619,10 +622,24 @@ impl SpaceView {
         })
     }
 
-    /// A note from the diff, typed into the agent's pane and sent, as you would type it.
-    fn send_to_agent(&mut self, note: &str, cx: &mut Context<Self>) {
-        let Some(terminal) = self.agent_pane(cx).and_then(|pane| self.panes.get(&pane)) else { return };
+    /// A note (from the diff, a hook's output, `atl send`) typed into the agent's pane and sent, as
+    /// you would type it: the name of the agent's tab, or `None` with no agent in the space.
+    fn send_to_agent(&mut self, note: &str, cx: &mut Context<Self>) -> Option<SharedString> {
+        let pane = self.agent_pane(cx)?;
+        let terminal = self.panes.get(&pane)?;
         terminal.update(cx, |terminal, _| terminal.send_message(note));
+        Some(self.face(pane, cx).map_or_else(|| format!("pane {}", pane.0).into(), |face| face.label))
+    }
+
+    /// A message for the space's agent, from `atl send`: who got it, or why nobody did.
+    pub fn send_for(&mut self, text: &str, cx: &mut Context<Self>) -> Response {
+        match self.send_to_agent(text, cx) {
+            Some(agent) => Ok(Reply::Said { text: format!("sent to {agent}") }),
+            None => {
+                let task = self.task.as_ref().map_or_else(String::new, |task| format!(" of `{task}`"));
+                Err(Refusal::failed(format!("no agent in the space{task}: start one in a pane, then again")))
+            }
+        }
     }
 
     /// A pane's terminal, for tests.
@@ -803,14 +820,22 @@ impl SpaceView {
         self.files.insert(pane, FilePane::Reader(view));
     }
 
-    /// Its task's board renamed `board`: what new panes are told of where the task is, its file and
-    /// its folder (`task_folder::env`'s names). Programs running keep what they were told.
-    pub fn set_board(&mut self, root: &Path, work: &Path, board: &str) {
+    /// Its task's board is `board` now, not `from` (the board renamed, or the task moved to
+    /// another): what new panes are told of where the task is, its file and its folder
+    /// (`task_folder::env`'s names). Programs running keep what they were told.
+    pub fn set_board(&mut self, root: &Path, work: &Path, from: &str, board: &str) {
         let Some(task) = self.task.clone() else { return };
         let file = root.join(atelier_core::vault::task_path(board, &task));
         self.env.insert("TASK_FILE".into(), file.to_string_lossy().into_owned());
-        self.env.insert("TASK_DIR".into(), work.join(board).join(task.as_str()).to_string_lossy().into_owned());
+        let dir = atelier_core::task_folder::dir(work, board, &task);
+        self.env.insert("TASK_DIR".into(), dir.to_string_lossy().into_owned());
         self.env.insert("BOARD".into(), board.to_string());
+        // As Atelier was given it, and as the system says it (`/private/var`).
+        let real = work.canonicalize().ok().filter(|real| real != work);
+        for work in std::iter::once(work).chain(real.as_deref()) {
+            let dir = |board: &str| atelier_core::task_folder::dir(work, board, &task);
+            self.folder_moves.push((dir(from), dir(board)));
+        }
     }
 
     /// The task's environment, given to every program in the space.
@@ -862,6 +887,7 @@ impl SpaceView {
             saving: None,
             trouble: None,
             env: HashMap::new(),
+            folder_moves: Vec::new(),
             model: None,
             task: None,
             files: BTreeMap::new(),
@@ -952,6 +978,7 @@ impl SpaceView {
         let diff = self.diff_pane();
         let read: HashMap<PaneId, PathBuf> =
             self.readers().map(|(tab, reader)| (tab, reader.read(cx).path().to_path_buf())).collect();
+        let folder_moves = self.folder_moves.clone();
         Some(move || {
             let mut written = last_write.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if *written > number {
@@ -974,7 +1001,10 @@ impl SpaceView {
                     )
                 })
                 .collect();
-            let saved = SavedSpace { layout, panes, arrange: None };
+            let mut saved = SavedSpace { layout, panes, arrange: None };
+            for (from, to) in &folder_moves {
+                saved.folder_moved(from, to);
+            }
             space_file::save(&store.vault, &store.task, &saved).map_err(|e| e.to_string())?;
             *written = number;
             Ok(())
@@ -2613,6 +2643,35 @@ mod tests {
         settle(cx);
         let text = terminal.read_with(cx, |terminal, _| terminal.tail_text(10));
         assert!(!text.contains("old agent screen"), "its agent redraws it: {text}");
+    }
+
+    #[gpui::test]
+    fn a_space_whose_task_goes_to_another_board_follows_it(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/c/fix-auth.md", TASK), ("work/c/fix-auth/api/notes.md", "# Notes\n")]);
+        let program = with_keymap(cx);
+        let (work, real) = (vault.0.join("work"), vault.0.canonicalize().unwrap().join("work"));
+        let reader = SavedPane { file: Some(work.join("b/fix-auth/api/notes.md")), ..SavedPane::default() };
+        let shell = SavedPane { cwd: Some(real.join("b/fix-auth/api")), ..SavedPane::default() };
+        let mut layout = Layout::default();
+        let right = layout.split(Axis::Row);
+        let saved = SavedSpace { layout, panes: BTreeMap::from([(PaneId(0), shell), (right, reader)]), arrange: None };
+        let store = Store { vault: vault.0.clone(), task: task() };
+        let model = model(cx, &vault.0);
+        let (space, cx) = cx.add_window_view(move |window, cx| {
+            SpaceView::reopen(program, store, model, Opened::bare(Ok(saved)), window, cx)
+        });
+        settle(cx);
+        space.update(cx, |space, _| space.set_board(&vault.0, &work, "b", "c"));
+        let env = space.read_with(cx, |space, _| space.env().clone());
+        assert_eq!(env["BOARD"], "c");
+        assert_eq!(PathBuf::from(&env["TASK_DIR"]), work.join("c/fix-auth"));
+        assert_eq!(PathBuf::from(&env["TASK_FILE"]), vault.0.join("boards/c/fix-auth.md"));
+        // What it saves from now is where its task's folder went, as given or as the system says it.
+        space.update(cx, |space, cx| space.save_now(cx));
+        let saved = space_file::load(&vault.0, &task()).unwrap().unwrap();
+        assert_eq!(saved.panes[&right].file, Some(work.join("c/fix-auth/api/notes.md")));
+        let cwd = saved.panes[&PaneId(0)].cwd.clone().unwrap();
+        assert!(!cwd.starts_with(real.join("b")) && !cwd.starts_with(work.join("b")), "{cwd:?}");
     }
 
     #[gpui::test]
