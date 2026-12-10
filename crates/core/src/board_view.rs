@@ -154,8 +154,7 @@ pub fn columns(
     columns
 }
 
-/// What a task's card says of its checks in a column, and whether it is a failure
-/// (`Checks::card_words`).
+/// What a task's card says of its checks in a column (`Checks::card`).
 pub type CheckWords<'a> = dyn Fn(&TaskId, &str) -> Option<Card> + 'a;
 
 /// What a board with no task says, in its first column: the vault's first (`atelier-empty-first-run`)
