@@ -811,7 +811,11 @@ impl Workspace {
     /// move anyway: the task put where the move put it before its hook failed, the rest of its
     /// hooks not run.
     pub fn move_anyway(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Stopped { moving, back: Some(_), .. }) = self.clear_stopped(task, window, cx) else { return };
+        // Only for a task the failure took back: one still where the move put it keeps it, to retry.
+        if !self.stopped.get(task).is_some_and(|stopped| stopped.back.is_some()) {
+            return;
+        }
+        let Some(Stopped { moving, .. }) = self.clear_stopped(task, window, cx) else { return };
         self.model.update(cx, |model, cx| model.move_task_quietly(task, &moving.to, cx));
         self.change_checks(
             task,
@@ -4164,6 +4168,42 @@ mod tests {
         };
         assert!(matches!(card_in("done", cx), Some(atelier_core::checks::Card::Failed(_))));
         assert_eq!(card_in("doing", cx), None);
+    }
+
+    #[gpui::test]
+    fn a_failed_move_with_nowhere_to_go_back_to_stays_said_and_move_anyway_leaves_it(cx: &mut TestAppContext) {
+        let hook = "until test -f $ATELIER_VAULT/go; do sleep 0.05; done; exit 1";
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                &*format!("columns: [todo, doing, done]\nhooks:\n  on_status:\n    done: [\"{hook}\"]\n"),
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: doing\n---\n# Fix auth\n"),
+        ]);
+        let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: hook.into() };
+        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
+        you_move(&workspace, cx, "done");
+        assert!(until(cx, &|cx| card(&workspace, cx).0 == RowState::Automating), "its hook runs");
+        // doing goes from the board while the hook runs: nowhere to go back to.
+        vault.write(
+            "boards/b/board.yml",
+            &format!("columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"{hook}\"]\n"),
+        );
+        let columns = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| w.model.read(cx).vault().board("b").map(|b| b.config().columns.len()))
+        };
+        assert!(until(cx, &|cx| columns(cx) == Some(2)));
+        std::fs::write(vault.0.join("go"), "").unwrap();
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
+        let stopped = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).map(|s| (s.heading(), s.back.clone())))
+        };
+        assert_eq!(stopped(cx), Some(("In done:".to_string(), None)), "it stays, and says so");
+        assert_eq!(column(&workspace, cx), "done");
+        // Nothing to move anyway: the failure stays, to retry.
+        workspace.update_in(cx, |w, window, cx| w.move_anyway(&task("fix-auth"), window, cx));
+        assert_eq!(stopped(cx), Some(("In done:".to_string(), None)), "not let go");
     }
 
     #[gpui::test]
