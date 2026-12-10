@@ -1438,6 +1438,113 @@ mod tests {
         assert!(bounds(cx, "vault-rename-field").is_some(), "its items work wherever the menu falls");
     }
 
+    /// Opens the switcher's menu, presses on vault row `from` and drags it into the top quarter of
+    /// row `to`; lets go there, unless `escape` first.
+    fn drag_vault(cx: &mut VisualTestContext, from: usize, to: usize, escape: bool) {
+        use gpui::MouseButton;
+        if bounds(cx, "vault-menu").is_none() {
+            click(cx, "vault-switcher");
+        }
+        let row = |cx: &mut VisualTestContext, at: usize| {
+            let selector: &'static str = Box::leak(format!("vault-row-{at}").into_boxed_str());
+            bounds(cx, selector).expect("its row")
+        };
+        let start = row(cx, from).center();
+        let over = row(cx, to);
+        let end = gpui::point(over.center().x, over.top() + over.size.height / 4.0);
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        for step in 1..=4 {
+            cx.simulate_mouse_move(
+                start + (end - start) * (step as f32 / 4.0),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+            redraw(cx);
+        }
+        assert!(cx.update(|_, cx| cx.has_active_drag()), "dragging");
+        assert!(bounds(cx, "vault-veil").is_some(), "its row veiled where it was");
+        assert!(bounds(cx, "vault-landing").is_some(), "the blue hairline where it lands");
+        if escape {
+            cx.simulate_keystrokes("escape");
+            redraw(cx);
+            assert!(!cx.update(|_, cx| cx.has_active_drag()), "Escape let go of it");
+        }
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        redraw(cx);
+    }
+
+    fn vault_names(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|_, cx| crate::vaults::known(cx).iter().map(|vault| vault.name.clone()).collect())
+    }
+
+    #[gpui::test]
+    fn a_vault_dragged_above_another_takes_its_place_and_its_key(cx: &mut TestAppContext) {
+        let (_personal, work, settings, cx) = two_vaults(cx);
+        drag_vault(cx, 1, 0, false);
+        assert_eq!(vault_names(cx), ["work", "personal"]);
+        assert!(bounds(cx, "vault-menu").is_some(), "the menu stays open");
+        assert!(bounds(cx, "vault-veil").is_none() && bounds(cx, "vault-landing").is_none(), "the drag is over");
+        // `personal` is shown: its check moves down with it, `work` is ⌃⌘1 now.
+        assert!(bounds(cx, "vault-key-0").is_some() && bounds(cx, "vault-check-1").is_some());
+        let written = crate::test_support::until(|| {
+            redraw(cx);
+            atelier_core::settings::load(&settings).unwrap().vaults.first().map(|v| v.path.clone())
+                == Some(work.0.clone())
+        });
+        assert!(written, "this Mac's order");
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "⌃⌘1 switches to it");
+    }
+
+    #[gpui::test]
+    fn the_vault_menu_closed_gives_the_keyboard_back(cx: &mut TestAppContext) {
+        // Escape, or a click away from it: the window's keys work at once, no other click needed.
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        click(cx, "vault-switcher");
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "after Escape");
+        click(cx, "vault-switcher");
+        let away = bounds(cx, "vault-switcher").unwrap().center() + gpui::point(px(0.), px(600.));
+        cx.simulate_click(away, Modifiers::default());
+        redraw(cx);
+        assert!(bounds(cx, "vault-menu").is_none());
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-alpha").is_some(), "after a click away");
+    }
+
+    #[gpui::test]
+    fn a_vault_let_go_with_escape_stays_where_it_was(cx: &mut TestAppContext) {
+        let (_personal, _work, settings, cx) = two_vaults(cx);
+        let before = std::fs::read_to_string(&settings).unwrap();
+        drag_vault(cx, 1, 0, true);
+        assert_eq!(vault_names(cx), ["personal", "work"], "Escape: where it started");
+        assert!(bounds(cx, "vault-veil").is_none(), "no longer veiled");
+        assert!(bounds(cx, "vault-menu").is_some(), "Escape let go of the drag, not the menu");
+        cx.run_until_parked();
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), before, "nothing written");
+    }
+
+    #[gpui::test]
+    fn an_order_that_cannot_be_written_goes_back_and_says_why(cx: &mut TestAppContext) {
+        let (_personal, _work, settings, cx) = two_vaults(cx);
+        std::fs::write(&settings, "not json").unwrap();
+        drag_vault(cx, 1, 0, false);
+        let back = crate::test_support::until(|| {
+            redraw(cx);
+            vault_names(cx) == ["personal", "work"]
+        });
+        assert!(back, "put back");
+        let said = cx.update(|_, cx| crate::vaults::trouble(cx)).unwrap_or_default();
+        assert!(said.contains("could not keep the vaults' order"), "{said}");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "not json", "left as it was");
+    }
+
     #[gpui::test]
     fn removing_a_vault_ends_the_programs_in_its_spaces(cx: &mut TestAppContext) {
         let (_personal, _work, _settings, cx) = two_vaults(cx);

@@ -272,6 +272,27 @@ pub fn rename(path: &Path, vault: &Path, name: &str) -> Result<(), StateFileErro
     })
 }
 
+/// Where the vault at `from` of `len` goes, let go at `slot` (the gap before the vault there, `len`
+/// the end): its new place, or `None` where it was, nothing moving.
+pub fn moved_to(from: usize, slot: usize, len: usize) -> Option<usize> {
+    let slot = slot.min(len);
+    // Its own gap and the one after it are where it already is.
+    let to = if slot > from { slot - 1 } else { slot };
+    (from < len && to != from).then_some(to)
+}
+
+/// Puts the vaults in the settings at `path` in `order` (by folder): one it does not name (added
+/// meanwhile) keeps its place after them. Only their order changes.
+pub fn order(path: &Path, order: &[PathBuf]) -> Result<(), StateFileError> {
+    // Stable: what the order does not name stays as it was among itself.
+    change(path, |settings| settings.vaults.sort_by_key(|vault| place_in(order, &vault.path)))
+}
+
+/// Where the vault at `path` comes in `order`: its place there, after them all when it is not named.
+pub fn place_in(order: &[PathBuf], path: &Path) -> usize {
+    order.iter().position(|named| named == path).unwrap_or(usize::MAX)
+}
+
 /// Settings as their file holds them.
 fn to_json(settings: &Settings) -> Json {
     let vaults = settings.vaults.iter().map(|vault| {
@@ -382,6 +403,58 @@ mod tests {
             Some(Path::new("/a/personal")),
             "the last one forgotten: the one before"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_vault_let_go_between_two_others_takes_that_place() {
+        // Three vaults; a slot is the gap before the vault there, 3 the end.
+        assert_eq!(moved_to(1, 0, 3), Some(0), "the second above the first");
+        assert_eq!(moved_to(0, 2, 3), Some(1), "the first between the second and the third");
+        assert_eq!(moved_to(0, 3, 3), Some(2), "the first to the end");
+        assert_eq!(moved_to(2, 1, 3), Some(1));
+        assert_eq!(moved_to(1, 9, 3), Some(2), "past the end: the end");
+        for (from, slot) in [(1, 1), (1, 2), (2, 3), (0, 0)] {
+            assert_eq!(moved_to(from, slot, 3), None, "{from} at {slot}: where it was, nothing moves");
+        }
+        assert_eq!(moved_to(3, 0, 3), None, "no such vault");
+    }
+
+    #[test]
+    fn the_vaults_order_is_written_and_nothing_else_changes() {
+        let dir = std::env::temp_dir().join(format!("atelier-order-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let (personal, whimsical) = (PathBuf::from("/a/personal"), PathBuf::from("/b/whimsical-vault"));
+        remember(&path, &whimsical, Some("whimsical")).unwrap();
+        remember(&path, &personal, None).unwrap();
+        set_boards(&path, Boards { fold_tests: false, ..Boards::default() }).unwrap();
+        set_agents(&path, Agents { open_panes: false }).unwrap();
+        set_keys(&path, &[("Quit".into(), "cmd-q".into())]).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        let settings = load(&path).unwrap();
+        order(&path, &[personal.clone(), whimsical.clone()]).unwrap();
+        let after = load(&path).unwrap();
+        assert_eq!(after.vaults.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["personal", "whimsical"]);
+        assert_eq!(Settings { vaults: settings.vaults.iter().rev().cloned().collect(), ..settings }, after);
+        order(&path, &[whimsical, personal]).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "put back, byte for byte");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_vault_the_order_does_not_name_keeps_its_place_after_it() {
+        let dir = std::env::temp_dir().join(format!("atelier-order-unnamed-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        for vault in ["/a/personal", "/b/whimsical", "/c/oss"] {
+            remember(&path, Path::new(vault), None).unwrap();
+        }
+        // Added meanwhile, by another window: the order let go of never knew it.
+        order(&path, &["/b/whimsical".into(), "/gone".into(), "/a/personal".into()]).unwrap();
+        let names: Vec<_> = load(&path).unwrap().vaults.into_iter().map(|v| v.name).collect();
+        assert_eq!(names, ["whimsical", "personal", "oss"]);
+        std::fs::write(&path, "not json").unwrap();
+        assert!(order(&path, &[]).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json", "left as it was");
         let _ = std::fs::remove_dir_all(dir);
     }
 

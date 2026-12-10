@@ -63,7 +63,7 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 | ~~`atelier-diff-all`, `-file`, `-split`, `-palette`~~ | | replaced by the diff pane (revamp item 5, [plan](simplify-revamp.md)) | M5.8 |
 | [`atelier-sync-states`](../../mockups/atelier-sync-states.html) | [png](../../screenshots/atelier-sync-states.png) | the status bar's sync states | M4.2 |
 | [`atelier-sync-resolve`](../../mockups/atelier-sync-resolve.html) | [png](../../screenshots/atelier-sync-resolve.png) | settling a sync conflict, piece by piece | Later: multiplayer |
-| [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html) | [png](../../screenshots/atelier-vault-menu.png) | the vault switcher open | M4.5 |
+| [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html) | [png](../../screenshots/atelier-vault-menu.png) | the vault switcher open; a vault dragged to reorder it | M4.5 |
 | [`atelier-vault-add`](../../mockups/atelier-vault-add.html) | [png](../../screenshots/atelier-vault-add.png) | adding a vault | M4.5 |
 | [`atelier-vault-remove-menu`](../../mockups/atelier-vault-remove-menu.html) | [png](../../screenshots/atelier-vault-remove-menu.png) | a vault's right-click menu | M4.5 |
 | [`atelier-vault-remove`](../../mockups/atelier-vault-remove.html) | [png](../../screenshots/atelier-vault-remove.png) | removing a vault | M4.5 |
