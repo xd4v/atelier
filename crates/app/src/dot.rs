@@ -1,4 +1,4 @@
-//! The dot: one 6 px dot, four meanings, used everywhere (decisions.md §7,
+//! The dot: one 6 px dot, six meanings, used everywhere (decisions.md §7,
 //! `mockups/atelier-task-states.html`).
 
 use gpui::{
@@ -25,6 +25,8 @@ pub enum DotState {
     Done,
     /// A check failed: solid coral (`atelier-task-states`, revamp items 6 and 8).
     Failed,
+    /// Its column's hooks are running: violet, breathing (§16: violet means automation).
+    Automating,
 }
 
 impl From<Lit> for DotState {
@@ -46,6 +48,7 @@ impl From<RowState> for DotState {
             RowState::Waiting => DotState::Waiting,
             RowState::Done => DotState::Done,
             RowState::Failed => DotState::Failed,
+            RowState::Automating => DotState::Automating,
         }
     }
 }
@@ -74,6 +77,7 @@ impl DotState {
             DotState::Waiting => fill(colour::YOU),
             DotState::Done => fill(colour::QUIET),
             DotState::Failed => fill(colour::FAILED),
+            DotState::Automating => DotStyle { breathes: true, ..fill(colour::AUTOMATION) },
         }
     }
 }
@@ -156,8 +160,14 @@ mod tests {
     }
 
     #[test]
-    fn five_states_five_looks() {
+    fn six_states_six_looks() {
         let style = DotState::style;
+        assert_eq!(
+            style(DotState::Automating),
+            DotStyle { fill: Some(colour::AUTOMATION), ring: None, breathes: true },
+            "violet, breathing as lime does"
+        );
+        assert_eq!(DotState::from(RowState::Automating), DotState::Automating);
         assert_eq!(style(DotState::Idle), DotStyle { fill: None, ring: Some(colour::IDLE_RING), breathes: false });
         assert_eq!(style(DotState::Thinking), DotStyle { fill: Some(colour::AGENT), ring: None, breathes: true });
         assert_eq!(style(DotState::Waiting), DotStyle { fill: Some(colour::YOU), ring: None, breathes: false });

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Atelier · move stopped by a check</title>
+<title>Atelier · a check failed after a move</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
 <style>
 body{margin:0;background:#0e0f13;font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
@@ -71,7 +71,7 @@ a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
 <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
 <div style="flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1px; background: #1d1e24">
 <div style="display: grid; grid-template-rows: minmax(0, 1fr) 210px; gap: 1px; min-height: 0"><section class="pane"><div class="tabs" role="tablist"><span class="tab on" role="tab" aria-selected="true">pane-layout.md</span><span class="r"><button type="button" class="ic" aria-label="Edit" style="width: 24px; height: 24px;"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"></path><path d="M9 4l3 3"></path></svg></button></span></div><div class="md">
-<div class="fm"><span>status: review</span><span>branch: task/pane-layout</span></div>
+<div class="fm"><span>status: done</span><span>branch: task/pane-layout</span></div>
 <h3>Spec</h3>
 <p>Reopening a task brings back its panes: splits, sizes, and where each one was.</p>
 <h3>Implementation</h3>
@@ -118,8 +118,8 @@ test result: <span style="color: #ff7a6b">FAILED</span>. 40 passed; 1 failed</pr
 </section>
 </div>
 <footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border-top: 1px solid #1d1e24; font-size: 12px; flex: none">
-<span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot failed"></span>Not moved to done: <span style="color: #ff7a6b">cargo test failed</span></span><span style="color: #8b8d98">still in review · nothing else ran</span>
-<span style="margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: #8b8d98"><a href="#" style="display: inline-flex; align-items: center; gap: 8px">retry <span class="k" style="color: #7c9cff">⌘↵</span></a><a href="#" style="color: #8b8d98">move anyway</a></span>
+<span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot failed"></span>In done: <span style="color: #ff7a6b">cargo test failed</span></span><span style="color: #8b8d98">nothing else ran</span>
+<span style="margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: #8b8d98"><a href="#" style="display: inline-flex; align-items: center; gap: 8px">retry <span class="k" style="color: #7c9cff">⌘↵</span></a></span>
 </footer>
 </div>
 </div>

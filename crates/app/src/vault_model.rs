@@ -96,7 +96,8 @@ pub struct Entered {
     pub board: String,
     pub task: TaskId,
     pub status: String,
-    /// Moved in this app (a drag, a menu, ⌥← →), not seen in its file.
+    /// Moved in this app (a drag, a menu, ⌥← →), not seen in its file: its hooks' confirmation
+    /// takes the keys.
     pub here: bool,
 }
 

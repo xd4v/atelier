@@ -1,6 +1,6 @@
 //! Moving a task on (revamp item 6, `mockups/atelier-move-confirm.html`,
-//! `atelier-check-failed.html`): the column it goes to, and what is said while its hooks run and
-//! when one stops it. Pure: the app runs the hooks.
+//! `atelier-check-failed.html`): what is said of its column's hooks, which run once it has moved,
+//! when one fails; and a task crossing from one board to another. Pure: the app runs the hooks.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -65,7 +65,7 @@ impl Crossings {
     }
 }
 
-/// What running a hook came to: the run that stops the move, or `None` when every place passed.
+/// What running a hook came to: the run that failed, or `None` when every place passed.
 /// Nothing back (its thread died, it ran nowhere) never passes.
 pub fn stopped_by(hook: &Hook, ran: Option<Vec<Ran>>) -> Option<Ran> {
     match ran {
@@ -77,7 +77,7 @@ pub fn stopped_by(hook: &Hook, ran: Option<Vec<Ran>>) -> Option<Ran> {
     }
 }
 
-/// What stopped a move, as said: the hook and how (`cargo test failed`), and where it was
+/// What failed, as said: the hook and how (`cargo test failed`), and where it was
 /// among several repos (`cargo test failed in api`).
 pub fn failed_words(title: &str, ran: &Ran) -> String {
     let how = match &ran.outcome {
@@ -91,14 +91,10 @@ pub fn failed_words(title: &str, ran: &Ran) -> String {
     }
 }
 
-/// What a failure left, after its words: a move made here, `still in review`; one that had
-/// already happened (an agent's, a pull's), nothing of where; then what ran besides it.
-pub fn left_words(from: Option<&str>, ran_before: usize) -> String {
-    let after = if ran_before == 0 { "nothing else ran" } else { "nothing after it ran" };
-    match from {
-        Some(from) => format!("still in {from} \u{b7} {after}"),
-        None => after.to_string(),
-    }
+/// What a failure left, after its words: what ran besides it. Nothing of where: the task moved
+/// before its hooks ran, and stays.
+pub fn left_words(ran_before: usize) -> &'static str {
+    if ran_before == 0 { "nothing else ran" } else { "nothing after it ran" }
 }
 
 /// How a hook's run ended, at its output's foot: `exit 101 · 6.2s`.
@@ -172,9 +168,8 @@ mod tests {
 
     #[test]
     fn what_a_failure_left_is_said_after_it() {
-        assert_eq!(left_words(Some("review"), 0), "still in review \u{b7} nothing else ran");
-        assert_eq!(left_words(Some("review"), 2), "still in review \u{b7} nothing after it ran");
-        assert_eq!(left_words(None, 0), "nothing else ran", "moved already: nothing of where");
+        assert_eq!(left_words(0), "nothing else ran", "moved already: nothing of where");
+        assert_eq!(left_words(2), "nothing after it ran");
     }
 
     #[test]
