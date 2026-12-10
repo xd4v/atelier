@@ -6,7 +6,6 @@
 use std::collections::HashMap;
 use std::time::SystemTime;
 
-use atelier_core::code_state;
 use atelier_core::task::TaskId;
 use atelier_core::timeline::{self, Day, Range};
 use gpui::prelude::*;
@@ -76,7 +75,7 @@ impl TimelineView {
                 view.apply_custom(cx);
             }
         };
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe(&model, |view, _, cx| {
                 view.stale = true;
                 cx.notify();
@@ -84,6 +83,13 @@ impl TimelineView {
             cx.subscribe(&from, applying),
             cx.subscribe(&to, applying),
         ];
+        // What each task's code changed, read and kept off the UI thread, arrives after it.
+        if let Some(code) = crate::vaults::code(model.read(cx).root(), cx) {
+            subscriptions.push(cx.observe(&code, |view, _, cx| {
+                view.stale = true;
+                cx.notify();
+            }));
+        }
         let mut view = TimelineView {
             model,
             board,
@@ -149,6 +155,15 @@ impl TimelineView {
         })
     }
 
+    /// What a task's row says its code changed.
+    #[cfg(test)]
+    pub fn code_shown(&self, task: &TaskId) -> Option<String> {
+        self.lines.iter().find_map(|line| match line {
+            Line::Task { id, code, .. } if id == task => code.clone(),
+            _ => None,
+        })
+    }
+
     /// The tasks shown, in order, each with whether it is selected.
     #[cfg(test)]
     pub fn rows_shown(&self) -> Vec<(TaskId, bool)> {
@@ -195,7 +210,7 @@ impl TimelineView {
             lines.push(Line::Day { title, count: day.len() });
             for (id, time) in day {
                 let task = by_id.get(&id);
-                let code = code.as_ref().and_then(|code| code_state::card_words(code.read(cx).of(&id)));
+                let code = code.as_ref().and_then(|code| code.read(cx).words(&id));
                 lines.push(Line::Task {
                     title: task.and_then(|task| task.title.clone()).unwrap_or_else(|| id.to_string()),
                     assignee: task.and_then(|task| task.assignee.clone()),

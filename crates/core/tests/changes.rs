@@ -52,6 +52,9 @@ fn a_worktree_s_commits_and_files_since_its_branch_left_main() {
 
     let changes = read(&worktree).unwrap();
     assert_eq!((changes.branch.as_str(), changes.commits, changes.uncommitted), ("task/x", 2, false));
+    let said = |dir: &Path, args: &[&str]| atelier_core::git::run(dir, args).unwrap();
+    assert_eq!(changes.fork, said(&repo, &["rev-parse", "main~1"]), "where it left main");
+    assert_eq!(changes.tip, said(&worktree, &["rev-parse", "HEAD"]), "its last commit");
     assert_eq!((changes.behind, changes.base.as_str()), (1, "main"), "main's commit since: one behind");
     let file =
         |path: &str, added, removed| FileChange { path: path.into(), added: Some(added), removed: Some(removed) };

@@ -1452,6 +1452,10 @@ impl Workspace {
                 }
                 // Gone: off the board in this frame, and its space with its programs.
                 workspace.model.update(cx, |model, cx| model.removed(relative, cx));
+                // What its code brought goes with it (its file to the Trash, below).
+                if let Some(code) = crate::vaults::code(workspace.model.read(cx).root(), cx) {
+                    code.update(cx, |code, cx| code.forget(&task, cx));
+                }
                 let rest = plan.rest().to_vec();
                 // What its shell panes showed goes for good, not to the Trash: it may hold secrets.
                 let histories = cx.try_global::<crate::space_view::Histories>().map(|histories| {
@@ -2132,7 +2136,9 @@ impl Workspace {
 
 /// A task's diff, read for its diff pane: its worktrees made where they are not, as opening its
 /// space does, then each one's changes on its branch, how each file stands since you marked it
-/// viewed, whether it folds (tests, generated, as `boards` says), by path. Git: off the UI thread.
+/// viewed, whether it folds (tests, generated, as `boards` says), by path. A repo whose branch has
+/// nothing of its own now (landed) shows what it brought, as kept (`core::kept`). Git: off the UI
+/// thread.
 fn load_diff(
     root: &Path,
     machine: &Machine,
@@ -2148,9 +2154,23 @@ fn load_diff(
         trouble = Some(format!("what you viewed is not read: {why}"));
         Default::default()
     });
+    let mut kept = atelier_core::kept::load(root, task).unwrap_or_else(|why| {
+        trouble = Some(format!("what it brought is not read: {why}"));
+        Vec::new()
+    });
+    let mut note = None;
     for worktree in plan.worktrees.iter().filter(|worktree| worktree.path.exists()) {
         let repo = worktree.repo.rsplit('/').next().unwrap_or(&worktree.repo).to_string();
+        let folder = worktree.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let range = kept.iter().position(|range| range.repo == folder).map(|at| kept.remove(at));
         match atelier_core::diff::read(&worktree.path, atelier_core::diff::MAX_LINES) {
+            // Nothing of its own now: what it brought.
+            Ok(diffs) if diffs.is_empty() && range.is_some() => {
+                let range = range.expect("matched");
+                let shown = |path: &str| crate::diff_pane::shown_path(several.then_some(worktree.repo.as_str()), path);
+                let read = brought(&range, &worktree.path, &shown, boards, &mut files, &mut note);
+                trouble = read.err().map(|why| format!("{repo}: {why}")).or(trouble);
+            }
             Ok(diffs) => {
                 let shown: Vec<String> = diffs
                     .iter()
@@ -2182,10 +2202,46 @@ fn load_diff(
         }
         base = base.or_else(|| atelier_core::changes::base(&worktree.path).ok().map(|(default, _)| default));
     }
-    if plan.worktrees.is_empty() {
+    // Kept for a repo with no worktree now (its repo unlinked, or no longer the task's): still shown.
+    for range in kept {
+        let shown = |path: &str| crate::diff_pane::shown_path(Some(range.repo.as_str()), path);
+        let read = brought(&range, &range.git.clone(), &shown, boards, &mut files, &mut note);
+        trouble = read.err().map(|why| format!("{}: {why}", range.repo)).or(trouble);
+    }
+    if plan.worktrees.is_empty() && files.is_empty() && note.is_none() {
         trouble = Some("this task works in no repo: there is no code to compare".into());
     }
-    crate::diff_pane::Loaded { branch: plan.branch.clone(), base, files, trouble }
+    crate::diff_pane::Loaded { branch: plan.branch.clone(), base, files, trouble, note }
+}
+
+/// What a task brought to a repo, as kept, read into `files` (shown by `shown`, marked from `dir`);
+/// its commits gone from git, its counts said in `note` instead; why git could not read it else.
+fn brought(
+    range: &atelier_core::kept::Range,
+    dir: &Path,
+    shown: &dyn Fn(&str) -> String,
+    boards: atelier_core::settings::Boards,
+    files: &mut Vec<crate::diff_pane::Changed>,
+    note: &mut Option<String>,
+) -> Result<(), String> {
+    if atelier_core::kept::gone(range) {
+        let counts = atelier_core::changes::counts_words(Some(range.added), Some(range.removed));
+        *note = Some(format!("its commits are gone from git: it changed {counts}"));
+        return Ok(());
+    }
+    let diffs = atelier_core::diff::read_range(&range.git, &range.fork, &range.tip, atelier_core::diff::MAX_LINES)?;
+    files.extend(diffs.into_iter().map(|diff| {
+        let folded = atelier_core::review::fold_reason(&diff.path, false).filter(|why| boards.folds(why));
+        crate::diff_pane::Changed {
+            shown: shown(&diff.path),
+            worktree: dir.to_path_buf(),
+            path: diff.path.clone(),
+            diff,
+            since: atelier_core::looked::Since::Never,
+            folded,
+        }
+    }));
+    Ok(())
 }
 
 /// What a column renamed says: `renamed ongoing to doing, with its 2 tasks`.
@@ -3254,6 +3310,40 @@ mod tests {
             space.describe(cx).matches("the task's diff").count()
         });
         assert_eq!(diffs, 1);
+    }
+
+    #[gpui::test]
+    fn a_landed_task_s_diff_is_what_it_brought_and_its_commits_gone_are_said(cx: &mut TestAppContext) {
+        let vault =
+            TempDir::vault(&[("boards/b/api-task.md", "---\nstatus: done\nrepos: [github.com/org/api]\n---\n# Api\n")]);
+        let worktree = a_task_with_changes(&vault);
+        git(&worktree, &["add", "."]);
+        git(&worktree, &["commit", "-q", "-m", "new"]);
+        let folder = worktree.parent().unwrap();
+        let code = atelier_core::code_state::read_task(folder);
+        atelier_core::kept::record(&vault.0, &task("api-task"), &code, &[]).unwrap();
+        // Landed, and its worktree cleaned away: opening its space makes it again, at main.
+        let clone = code[0].clone.clone().unwrap();
+        git(clone.parent().unwrap(), &["merge", "-q", "--ff-only", "task/api-task"]);
+        git(clone.parent().unwrap(), &["worktree", "remove", worktree.to_str().unwrap()]);
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("api-task"))));
+        settle(cx);
+        cx.simulate_keystrokes("cmd-shift-g");
+        let view = diff_shown(&workspace, cx);
+        let headers: Vec<String> = (0..2).map(|at| view.read_with(cx, |view, _| view.header_text(at))).collect();
+        assert_eq!(headers, ["long.txt +1 \u{2212}1", "new.rs +1"], "what it brought, not `nothing changed`");
+        // Git let its commits go: its counts said, in grey.
+        let mut ranges = atelier_core::kept::load(&vault.0, &task("api-task")).unwrap();
+        (ranges[0].fork, ranges[0].tip) = ("1".repeat(40), "2".repeat(40));
+        let json = format!("{}\n", atelier_core::kept::to_json(&ranges));
+        std::fs::write(atelier_core::kept::path(&vault.0, &task("api-task")), json).unwrap();
+        view.update(cx, |view, cx| view.read(cx));
+        assert!(crate::test_support::until(|| {
+            settle(cx);
+            cx.debug_bounds("diff-gone").is_some()
+        }));
+        let said = view.read_with(cx, |view, _| view.note());
+        assert_eq!(said.as_deref(), Some("its commits are gone from git: it changed +2 \u{2212}1"));
     }
 
     #[gpui::test]

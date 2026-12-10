@@ -179,29 +179,10 @@ pub const MAX_LINES: u64 = 20_000;
 /// committed or not, new files never added included; a file changing more than `max_lines` lines
 /// is only counted. Git, so off the UI thread.
 pub fn read(dir: &std::path::Path, max_lines: u64) -> Result<Vec<FileDiff>, String> {
-    use crate::changes::{self, FileChange};
+    use crate::changes;
     use crate::git;
     let (_, base) = changes::base(dir)?;
-    let too_large = |file: &FileChange| file.added.unwrap_or(0) + file.removed.unwrap_or(0) > max_lines;
-    let large = |path: &str, added: u64, removed: u64, status: Status| FileDiff {
-        path: path.to_string(),
-        status,
-        binary: false,
-        large: true,
-        hunks: Vec::new(),
-        counted: Some((added, removed)),
-    };
-    // Counted first: a file too large to show is left out of the diff, so it never loads whole.
-    let counted = changes::parse_numstat(&git::run_untrimmed(dir, &["diff", "--numstat", "--no-renames", &base])?);
-    let mut args =
-        vec!["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M", base.as_str(), "--", "."];
-    let left_out: Vec<String> =
-        counted.iter().filter(|file| too_large(file)).map(|file| format!(":(exclude,literal){}", file.path)).collect();
-    args.extend(left_out.iter().map(String::as_str));
-    let mut files = parse(&git::run_untrimmed(dir, &args)?);
-    for file in counted.iter().filter(|file| too_large(file)) {
-        files.push(large(&file.path, file.added.unwrap_or(0), file.removed.unwrap_or(0), Status::Modified));
-    }
+    let mut files = committed(dir, &[&base], max_lines)?;
     // Never added: each wholly added, as git would add it.
     let untracked = git::run_untrimmed(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?;
     for path in untracked.split('\0').filter(|path| !path.is_empty()) {
@@ -218,6 +199,49 @@ pub fn read(dir: &std::path::Path, max_lines: u64) -> Result<Vec<FileDiff>, Stri
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
+}
+
+/// What `tip` changed since `fork`, file by file, read in the repo at `dir` (a clone's git folder
+/// will do): a task's diff as it was kept (`core::kept`). A file changing more than `max_lines`
+/// lines is only counted. Git, so off the UI thread.
+pub fn read_range(dir: &std::path::Path, fork: &str, tip: &str, max_lines: u64) -> Result<Vec<FileDiff>, String> {
+    let mut files = committed(dir, &[fork, tip], max_lines)?;
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+/// `git diff <revisions>` in `dir`, file by file, a file changing more than `max_lines` lines only
+/// counted: left out of the diff, so it never loads whole.
+fn committed(dir: &std::path::Path, revisions: &[&str], max_lines: u64) -> Result<Vec<FileDiff>, String> {
+    use crate::changes::{self, FileChange};
+    use crate::git;
+    let too_large = |file: &FileChange| file.added.unwrap_or(0) + file.removed.unwrap_or(0) > max_lines;
+    let mut numstat = vec!["diff", "--numstat", "--no-renames"];
+    numstat.extend(revisions);
+    let counted = changes::parse_numstat(&git::run_untrimmed(dir, &numstat)?);
+    let mut args = vec!["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M"];
+    args.extend(revisions);
+    args.extend(["--", "."]);
+    let left_out: Vec<String> =
+        counted.iter().filter(|file| too_large(file)).map(|file| format!(":(exclude,literal){}", file.path)).collect();
+    args.extend(left_out.iter().map(String::as_str));
+    let mut files = parse(&git::run_untrimmed(dir, &args)?);
+    for file in counted.iter().filter(|file| too_large(file)) {
+        files.push(large(&file.path, file.added.unwrap_or(0), file.removed.unwrap_or(0), Status::Modified));
+    }
+    Ok(files)
+}
+
+/// A file too large to show: its counts, as git said them.
+fn large(path: &str, added: u64, removed: u64, status: Status) -> FileDiff {
+    FileDiff {
+        path: path.to_string(),
+        status,
+        binary: false,
+        large: true,
+        hunks: Vec::new(),
+        counted: Some((added, removed)),
+    }
 }
 
 /// A row of the diff pane (`atelier-review`): a file's header, what it says in place of its lines,

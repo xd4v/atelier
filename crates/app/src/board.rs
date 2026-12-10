@@ -9,7 +9,6 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use atelier_core::board_view::{self, ColumnView, RowState, RowView, Side};
-use atelier_core::code_state;
 use atelier_core::selection::{self, Arrow};
 use atelier_core::task::TaskId;
 use atelier_core::vault::NO_STATUS;
@@ -525,7 +524,7 @@ impl BoardView {
         let agents = self.model.read(cx).agents().read(cx).agents();
         let code = crate::vaults::code(self.model.read(cx).root(), cx);
         let code = code.as_ref().map(|code| code.read(cx));
-        let code_words = |task: &TaskId| code.and_then(|code| code_state::card_words(code.of(task)));
+        let code_words = |task: &TaskId| code.and_then(|code| code.words(task));
         let model = self.model.read(cx);
         let check_words = |task: &TaskId, column: &str| model.checks(task).and_then(|checks| checks.card(column));
         self.empty = shown.and_then(|board| board_view::empty(board, vault));

@@ -34,6 +34,9 @@ pub struct Loaded {
     pub files: Vec<Changed>,
     /// Why some or all could not be read.
     pub trouble: Option<String>,
+    /// What is said of a diff that cannot be shown but is no failure: what a task brought, its
+    /// commits gone from git.
+    pub note: Option<String>,
 }
 
 /// A changed file: the path it is shown by (its repo's name in front among several), where it is
@@ -211,6 +214,12 @@ impl DiffPane {
     #[cfg(test)]
     pub fn is_loaded(&self) -> bool {
         self.loaded.is_some()
+    }
+
+    /// What it says of a diff it cannot show, for tests.
+    #[cfg(test)]
+    pub fn note(&self) -> Option<String> {
+        self.loaded.as_ref().and_then(|loaded| loaded.note.clone())
     }
 
     fn files(&self) -> &[Changed] {
@@ -531,10 +540,11 @@ impl Render for DiffPane {
         );
         let body = match &self.loaded {
             None => said("diff-reading", "reading the branch\u{2026}".into(), false),
-            Some(loaded) if loaded.files.is_empty() => {
-                let words = loaded.trouble.clone().unwrap_or_else(|| "nothing changed on the branch".into());
-                said("diff-empty", words, loaded.trouble.is_some())
-            }
+            Some(loaded) if loaded.files.is_empty() => match (&loaded.trouble, &loaded.note) {
+                (Some(trouble), _) => said("diff-empty", trouble.clone(), true),
+                (None, Some(note)) => said("diff-gone", note.clone(), false),
+                (None, None) => said("diff-empty", "nothing changed on the branch".into(), false),
+            },
             Some(loaded) => {
                 let drawn = Rc::new(Drawn {
                     loaded: loaded.clone(),
@@ -574,6 +584,14 @@ impl Render for DiffPane {
             .children(header)
             .children(checks)
             .children(self.trouble.clone().map(|why| said("diff-trouble", why.to_string(), true)))
+            // Beside files that show: another repo's commits gone.
+            .children(
+                self.loaded
+                    .as_ref()
+                    .filter(|loaded| !loaded.files.is_empty())
+                    .and_then(|loaded| loaded.note.clone())
+                    .map(|note| said("diff-gone", note, false)),
+            )
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
     }
 }
