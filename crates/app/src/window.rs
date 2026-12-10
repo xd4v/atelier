@@ -1519,6 +1519,43 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_vault_switched_to_from_the_menu_comes_back_with_its_keys(cx: &mut TestAppContext) {
+        // Switched away by a click in the menu, then back with the keys: the keys still work.
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        click(cx, "vault-switcher");
+        click(cx, "vault-row-1");
+        assert!(bounds(cx, "crumb-team").is_some(), "switched by the menu");
+        cx.simulate_keystrokes("ctrl-cmd-1");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-alpha").is_some(), "back with the keys");
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "and the keys work there");
+    }
+
+    #[gpui::test]
+    fn a_vault_renamed_gives_the_keyboard_back_to_its_menu(cx: &mut TestAppContext) {
+        // Return keeps the name, Escape leaves it; either way the menu has the keys again, so
+        // Escape closes it and the window's keys work.
+        let (_personal, _work, _settings, cx) = two_vaults(cx);
+        for (key, name) in [("enter", "personalhome"), ("escape", "personalhome")] {
+            vault_menu(cx, 0);
+            click(cx, "vault-rename");
+            cx.simulate_input("home");
+            cx.simulate_keystrokes(key);
+            redraw(cx);
+            assert_eq!(vault_names(cx)[0], name, "{key}");
+            assert!(bounds(cx, "vault-menu").is_some(), "{key}: the menu stays");
+            cx.simulate_keystrokes("escape");
+            redraw(cx);
+            assert!(bounds(cx, "vault-menu").is_none(), "{key}: then Escape closes it");
+        }
+        cx.simulate_keystrokes("ctrl-cmd-2");
+        redraw(cx);
+        assert!(bounds(cx, "crumb-team").is_some(), "the window's keys work");
+    }
+
+    #[gpui::test]
     fn a_vault_let_go_with_escape_stays_where_it_was(cx: &mut TestAppContext) {
         let (_personal, _work, settings, cx) = two_vaults(cx);
         let before = std::fs::read_to_string(&settings).unwrap();

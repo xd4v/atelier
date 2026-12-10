@@ -116,10 +116,16 @@ impl Switcher {
             input.set_value(name, window, cx);
             input
         });
-        let kept = cx.subscribe(&field, |switcher, field, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                let name = field.read(cx).value().to_string();
-                switcher.keep_name(name, cx);
+        let kept = cx.subscribe_in(&field, window, |switcher, field, event: &InputEvent, window, cx| {
+            let name = field.read(cx).value().to_string();
+            match event {
+                // Kept from the keys: the menu has them again. Clicking away, what was clicked does.
+                InputEvent::PressEnter { .. } => {
+                    switcher.keep_name(name, cx);
+                    window.focus(&switcher.focus, cx);
+                }
+                InputEvent::Blur => switcher.keep_name(name, cx),
+                _ => {}
             }
         });
         window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
@@ -326,9 +332,10 @@ impl Render for Switcher {
                     Some((_, field, _)) => div()
                         .debug_selector(|| "vault-rename-field".into())
                         .text_size(px(text::BODY))
-                        .on_key_down(cx.listener(|switcher, event: &gpui::KeyDownEvent, _, cx| {
+                        .on_key_down(cx.listener(|switcher, event: &gpui::KeyDownEvent, window, cx| {
                             if event.keystroke.key == "escape" {
                                 switcher.renaming = None;
+                                window.focus(&switcher.focus, cx);
                                 cx.notify();
                                 cx.stop_propagation();
                             }
