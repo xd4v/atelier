@@ -1199,6 +1199,22 @@ pub mod tests {
         assert_eq!(model.read_with(cx, |model, _| model.problems()), None, "nothing left to say");
     }
 
+    #[gpui::test]
+    fn a_vault_read_at_launch_as_files_ran_short_is_read_again_on_its_own(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
+        // As `Vault::load` reads it when the system is short of files: `boards/` not listed.
+        let mut short = Vault::default();
+        short.apply(Change::unread(Path::new("boards"), &std::io::Error::from_raw_os_error(24)));
+        let root = vault.0.clone();
+        let model = cx.new(|cx| VaultModel::new(root, short, cx));
+        assert_eq!(titles(&model, cx), Vec::<String>::new(), "nothing read yet");
+        assert!(model.read_with(cx, |model, _| model.problems()).is_some(), "and said");
+        cx.executor().advance_clock(READ_AGAIN_AT_MOST);
+        cx.run_until_parked();
+        assert_eq!(titles(&model, cx), ["One"], "read again, without a change to wake it");
+        assert_eq!(model.read_with(cx, |model, _| model.problems()), None);
+    }
+
     #[test]
     fn what_could_not_be_read_is_read_again_sooner_first_then_less_often() {
         assert_eq!(read_again_after(0), READ_AGAIN_FIRST);

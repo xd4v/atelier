@@ -415,17 +415,11 @@ impl Vault {
     /// After a whole read, gives each file and board folder it could not read what `before` had of
     /// it: a read that failed never empties a board.
     pub fn keep_unread(&mut self, before: &Vault) {
+        let mut unread: Vec<PathBuf> = self.unread.keys().cloned().collect();
+        // `boards/` not read: none of its boards was.
         if self.unread.contains_key(Path::new(BOARDS)) {
-            for board in before.boards.values() {
-                if !self.boards.contains_key(&board.name) {
-                    self.boards.insert(board.name.clone(), Board { tasks: BTreeMap::new(), ..board.clone() });
-                    for task in board.tasks.values() {
-                        self.put_task(&board.name, task.id.name(), task.clone());
-                    }
-                }
-            }
+            unread.extend(before.boards.keys().map(|board| Path::new(BOARDS).join(board)));
         }
-        let unread: Vec<PathBuf> = self.unread.keys().cloned().collect();
         for path in unread {
             match kind(&path) {
                 Kind::Board(board) => {
@@ -434,19 +428,10 @@ impl Vault {
                         self.board_mut(board).config = was.config.clone();
                     }
                     for task in was.tasks.values() {
-                        if self.boards.get(board).and_then(|b| b.task_named(task.id.name())).is_none() {
-                            self.put_task(board, task.id.name(), task.clone());
-                        }
+                        self.keep_task(before, board, task.id.name());
                     }
                 }
-                Kind::Task(board, stem) => {
-                    let was = before.boards.get(board).and_then(|b| b.task_named(stem));
-                    if let Some(task) =
-                        was.filter(|_| self.boards.get(board).and_then(|b| b.task_named(stem)).is_none())
-                    {
-                        self.put_task(board, stem, task.clone());
-                    }
-                }
+                Kind::Task(board, stem) => self.keep_task(before, board, stem),
                 Kind::Config(board) => {
                     if let Some(was) = before.boards.get(board) {
                         self.board_mut(board).config = was.config.clone();
@@ -454,6 +439,14 @@ impl Vault {
                 }
                 Kind::Other => {}
             }
+        }
+    }
+
+    /// The task `before` had under file name `stem` on `board`, unless one is there now.
+    fn keep_task(&mut self, before: &Vault, board: &str, stem: &str) {
+        let here = self.boards.get(board).and_then(|b| b.task_named(stem));
+        if let Some(task) = before.boards.get(board).and_then(|b| b.task_named(stem)).filter(|_| here.is_none()) {
+            self.put_task(board, stem, task.clone());
         }
     }
 
