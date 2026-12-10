@@ -33,6 +33,8 @@ impl gpui::EventEmitter<Previewed> for TaskFileView {}
 /// ⌘-click on a file's path in it: the space opens it beside, as a terminal's.
 impl gpui::EventEmitter<crate::terminal_view::OpenFile> for TaskFileView {}
 
+impl gpui::EventEmitter<crate::board::OpenTask> for TaskFileView {}
+
 /// How a stretch of the file is drawn: like any text, or quieter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -237,14 +239,15 @@ impl TaskFileView {
                 crate::file_links::Folders {
                     file: path.parent().map(Path::to_path_buf),
                     copies: board.as_deref().map(|board| copies_of(&root, board, &task)),
+                    tasks: None,
                 },
                 cx.entity().downgrade(),
                 cx,
             ),
             root,
             path,
-            task,
-            model,
+            task: task.clone(),
+            model: model.clone(),
             editor,
             sync: None,
             seen: None,
@@ -261,6 +264,8 @@ impl TaskFileView {
             preview_scroll: gpui::ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
+        // A task its file names opens as from its space: a bare id read from its board.
+        view.links.set_tasks(Some(crate::file_links::TaskScope { model, task: Some(task) }));
         view.read_disk(window, cx);
         view
     }
@@ -335,7 +340,7 @@ impl TaskFileView {
         }
         let file = path.parent().map(Path::to_path_buf);
         let copies = Some(copies_of(&self.root, &board, &self.task));
-        self.links.set_folders(crate::file_links::Folders { file, copies });
+        self.links.set_folders(crate::file_links::Folders { file, copies, tasks: None });
         self.path = path;
         cx.notify();
     }
@@ -677,12 +682,12 @@ impl Render for TaskFileView {
             true => {
                 let blocks = self.preview_blocks_now(cx);
                 let written =
-                    self.written.of(&blocks, self.links.folders(), |view: &mut TaskFileView| &mut view.written, cx);
+                    self.written.of(&blocks, self.links.folders(cx), |view: &mut TaskFileView| &mut view.written, cx);
                 let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
                 let hovering = cx.entity().downgrade();
                 let owner = preview::Owner {
                     written,
-                    folders: self.links.folders(),
+                    folders: self.links.folders(cx),
                     hovered: self.link_hovered.clone(),
                     hover: Rc::new(move |now, cx| {
                         let _ = hovering.update(cx, |view, cx| {
@@ -866,6 +871,38 @@ mod tests {
         }
 
         #[gpui::test]
+        fn a_task_the_task_file_names_opens_its_space_a_bare_id_read_from_its_board(cx: &mut TestAppContext) {
+            use gpui::{Modifiers, MouseButton};
+            let task = "---\nstatus: todo\n---\n\n# Fix auth\n\nAfter README and other/README.\n";
+            let files =
+                [("boards/b/fix-auth.md", task), ("boards/b/README.md", "# B\n"), ("boards/other/README.md", "# O\n")];
+            let vault = TempDir::vault(&files);
+            let (view, cx) = showing(cx, &vault, task);
+            let heard = Rc::new(std::cell::RefCell::new(Vec::new()));
+            let told = heard.clone();
+            cx.update(|_, cx| {
+                cx.subscribe(&view, move |_, open: &crate::board::OpenTask, _| {
+                    told.borrow_mut().push(open.0.to_string())
+                })
+                .detach()
+            });
+            let editor = view.read_with(cx, |view, _| view.editor.clone());
+            redraw(cx);
+            let text = cx.debug_bounds("task-file-editor").expect("its text");
+            for at in [task.find("README").unwrap() + 2, task.find("other/README").unwrap() + 2] {
+                editor.update(cx, |editor, cx| editor.set_selected_range(at..at, cx));
+                cx.simulate_mouse_up(text.center(), MouseButton::Left, Modifiers::command());
+                let count = heard.borrow().len();
+                (0..300).any(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    cx.run_until_parked();
+                    heard.borrow().len() > count
+                });
+            }
+            assert_eq!(*heard.borrow(), ["b/README", "other/README"], "its own board's, then the one named");
+        }
+
+        #[gpui::test]
         fn a_markdown_link_s_text_in_the_task_file_opens_its_address(cx: &mut TestAppContext) {
             use gpui::{Modifiers, MouseButton};
             let task = "---\nstatus: todo\n---\n\n# Fix auth\n\nSee [the plan](plan.md) now.\n";
@@ -1037,7 +1074,7 @@ mod tests {
             std::fs::rename(vault.0.join("boards/b/fix-auth.md"), vault.0.join("boards/c/fix-auth.md")).unwrap();
             let moved = vault.0.canonicalize().unwrap().join("boards/c/fix-auth.md");
             assert!(until(cx, |cx| view.read_with(cx, |view, _| view.path() == moved)), "it follows its file");
-            let copies = view.read_with(cx, |view, _| view.links.folders().copies.unwrap());
+            let copies = view.read_with(cx, |view, cx| view.links.folders(cx).copies.unwrap());
             assert!(copies.ends_with("work/c/fix-auth"), "its paths are its copies' there: {copies:?}");
             type_at_end(&view, cx, "Log them.\n");
             let there = || std::fs::read_to_string(vault.0.join("boards/c/fix-auth.md")).unwrap();

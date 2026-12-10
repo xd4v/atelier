@@ -148,10 +148,11 @@ pub struct Owner {
 pub type Written = Rc<Vec<Vec<(Range<usize>, Opens)>>>;
 
 /// What a preview's owner keeps of its plain links: found off the UI thread once for each reading
-/// of its text, drawn once found.
+/// of its text and of its vault's task names, drawn once found.
 #[derive(Default)]
 pub struct WrittenLinks {
     blocks: Option<Rc<Vec<Block>>>,
+    tasks: Option<crate::file_links::Tasks>,
     links: Written,
     _finding: Option<gpui::Task<()>>,
 }
@@ -166,10 +167,11 @@ impl WrittenLinks {
         field: fn(&mut V) -> &mut WrittenLinks,
         cx: &mut gpui::Context<V>,
     ) -> Written {
-        if self.blocks.as_ref().is_some_and(|known| Rc::ptr_eq(known, blocks)) {
+        if self.blocks.as_ref().is_some_and(|known| Rc::ptr_eq(known, blocks)) && self.tasks == folders.tasks {
             return self.links.clone();
         }
         self.blocks = Some(blocks.clone());
+        self.tasks = folders.tasks.clone();
         self.links = Rc::default();
         let texts = run_texts(blocks);
         let finding = cx.background_executor().spawn(async move {

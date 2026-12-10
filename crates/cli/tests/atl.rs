@@ -505,6 +505,62 @@ fn status_reaches_the_app_that_owns_the_pane() {
     let _ = fs::remove_dir_all(dir);
 }
 
+/// Runs `atl send <args>` as a column's hook would, with only `env` of Atelier's variables set:
+/// (exit code, stdout, stderr).
+fn send(env: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_atl"));
+    command.arg("send").args(args);
+    for name in ["TASK_ID", "ATELIER_PANE", "ATELIER_SOCKET", "ATELIER_VAULT"] {
+        command.env_remove(name);
+    }
+    command.envs(env.iter().copied());
+    let out = command.output().unwrap();
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    (out.status.code().unwrap(), text(out.stdout), text(out.stderr))
+}
+
+#[test]
+fn send_types_into_its_task_s_agent_or_fails_saying_why() {
+    use atelier_core::protocol::{Refusal, Reply, Request};
+    use atelier_core::socket;
+    use atelier_core::task::TaskId;
+
+    let (code, _, err) = send(&[], &["/quality-check"]);
+    assert_eq!(code, 1, "outside a task, nothing to send to");
+    assert!(err.contains("task's pane or hook"), "{err}");
+
+    let dir = socket_dir("send");
+    let path = dir.join("atelier.sock");
+    let socket_path = path.to_str().unwrap();
+    let env = [("TASK_ID", "fix-auth"), ("ATELIER_SOCKET", socket_path), ("ATELIER_VAULT", "/Users/me/vault")];
+    let (code, _, err) = send(&env, &["/quality-check"]);
+    assert_eq!(code, 1, "no app");
+    assert!(err.contains("Atelier is not running"), "{err}");
+
+    let listener = socket::listen(&path).unwrap();
+    let app = std::thread::spawn(move || {
+        let mut heard = Vec::new();
+        let answers =
+            [Ok(Reply::Said { text: "sent to Claude Code".into() }), Err(Refusal::failed("no agent in fix-auth"))];
+        for answer in answers {
+            let mut stream = listener.accept().unwrap();
+            heard.push(socket::read_request(&mut stream).unwrap());
+            socket::answer(&mut stream, &answer).unwrap();
+        }
+        heard
+    });
+    let (code, out, err) = send(&env, &["/quality-check", "and add your report"]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""), "sent, nothing to say");
+    let (code, _, err) = send(&env, &["hello"]);
+    assert_eq!(code, 1, "a hook that could not send fails");
+    assert!(err.contains("no agent in fix-auth"), "{err}");
+    let heard = app.join().unwrap();
+    let task = TaskId::parse("fix-auth").unwrap();
+    assert_eq!(heard[0].request, Request::Send { task, text: "/quality-check and add your report".into() });
+    assert_eq!(heard[0].vault.as_deref(), Some(std::path::Path::new("/Users/me/vault")), "its task's vault");
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn a_task_in_no_repo_is_said_only_in_a_vault_that_has_repos() {
     let vault = Vault::new();

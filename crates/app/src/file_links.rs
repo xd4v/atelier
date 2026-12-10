@@ -1,43 +1,104 @@
 //! ⌘-click in a file's text and in a markdown preview, as in a terminal (David, 9 December 2026):
-//! the URL or path under the pointer, found as a terminal finds it (`atelier_terminal::links`, the
-//! disk asked off the UI thread), opened as a terminal opens it: a URL in the browser, a folder in
-//! Finder, a file in a tab beside (the space opens it, `OpenFile`).
+//! the URL, path or task under the pointer, found as a terminal finds it
+//! (`atelier_terminal::links`, the disk asked off the UI thread), opened as a terminal opens it: a
+//! URL in the browser, a folder in Finder, a file in a tab beside (the space opens it, `OpenFile`),
+//! a task's space in the window (`OpenTask`).
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
+use atelier_core::task::TaskId;
+use atelier_core::task_names::TaskNames;
 use atelier_terminal::links::{self, Opens};
 use gpui::{App, Context, Entity, EventEmitter, Task, WeakEntity, Window};
 use gpui_base::input::{DefinitionProvider, EditorState, Rope, RopeExt};
 
+use crate::board::OpenTask;
 use crate::terminal_view::OpenFile;
+use crate::vault_model::VaultModel;
 
-/// Opens what a link names: a folder in Finder, a URL in the browser, a file beside (the space).
-pub fn open<V: EventEmitter<OpenFile>>(opens: &Opens, cx: &mut Context<V>) {
+/// What opens what a link names: a space (a file beside, a task's space in the window).
+pub trait Opener: EventEmitter<OpenFile> + EventEmitter<OpenTask> {}
+
+impl<V: EventEmitter<OpenFile> + EventEmitter<OpenTask>> Opener for V {}
+
+/// Opens what a link names: a folder in Finder, a URL in the browser, a file beside (the space), a
+/// task's space in the window (as Go to does).
+pub fn open<V: Opener>(opens: &Opens, cx: &mut Context<V>) {
     match opens {
         Opens::Folder(path) => cx.open_with_system(path),
         Opens::Url(url) => cx.open_url(url),
         Opens::File { path, line, column } => cx.emit(OpenFile { path: path.clone(), line: *line, column: *column }),
+        Opens::Task(id) => {
+            if let Ok(id) = TaskId::parse(id) {
+                cx.emit(OpenTask(id));
+            }
+        }
     }
 }
 
-/// The line of `text` holding byte `offset`, and the character of it there.
+/// The tasks a name in text may be (decisions.md §6, ⌘-click a task's id): the vault's names as
+/// last taken, and the board a bare id on several boards is read from. Read off the UI thread.
+#[derive(Clone, Debug)]
+pub struct Tasks {
+    names: Arc<TaskNames>,
+    board: Option<String>,
+}
+
+impl Tasks {
+    /// The task `written` names, by its id.
+    pub fn find(&self, written: &str) -> Option<String> {
+        self.names.find(written, self.board.as_deref()).map(|id| id.to_string())
+    }
+}
+
+/// The same names taken, read from the same board: they find the same tasks.
+impl PartialEq for Tasks {
+    fn eq(&self, other: &Tasks) -> bool {
+        Arc::ptr_eq(&self.names, &other.names) && self.board == other.board
+    }
+}
+
+/// Where a view's text finds its tasks: the vault shown, and the task the view is part of (in a
+/// space, its task's), whose board a bare id is read from.
+#[derive(Clone)]
+pub struct TaskScope {
+    pub model: Entity<VaultModel>,
+    pub task: Option<TaskId>,
+}
+
+impl TaskScope {
+    /// Its tasks as they are now: an `Arc` taken, the names walked only after the vault changed.
+    pub fn tasks(&self, cx: &App) -> Tasks {
+        let model = self.model.read(cx);
+        let board = self.task.as_ref().and_then(|task| model.vault().board_of(task)).map(String::from);
+        Tasks { names: model.task_names(), board }
+    }
+}
+
 /// Where a path a file names is looked for: its own folder, then (the task file's) each of the
 /// task's copies of its repos, the folders of its task folder (David, 9 December 2026: the task
-/// file names the repo's paths).
+/// file names the repo's paths); and the tasks a name may be.
 #[derive(Clone, Debug, Default)]
 pub struct Folders {
     pub file: Option<PathBuf>,
     pub copies: Option<PathBuf>,
+    pub tasks: Option<Tasks>,
 }
 
 impl Folders {
     /// A file's: its own folder.
     pub fn of(path: &Path) -> Folders {
-        Folders { file: path.parent().map(Path::to_path_buf), copies: None }
+        Folders { file: path.parent().map(Path::to_path_buf), copies: None, tasks: None }
+    }
+
+    /// The task `written` names, if any is known.
+    fn task(&self, written: &str) -> Option<String> {
+        self.tasks.as_ref()?.find(written)
     }
 
     /// Each, in order: the disk read, so off the UI thread.
@@ -70,7 +131,7 @@ pub fn opens(text: &str, index: usize, address: Option<&str>, folders: &Folders)
         Some(address) => {
             tried.iter().find_map(|folder| links::opens_address(address, *folder, home, links::kind_on_disk))
         }
-        None => found_in(text, index, &tried, home).map(|(_, opens)| opens),
+        None => found_in(text, index, &tried, home, folders).map(|(_, opens)| opens),
     }
 }
 
@@ -79,7 +140,7 @@ pub fn opens(text: &str, index: usize, address: Option<&str>, folders: &Folders)
 pub fn found(text: &str, index: usize, folders: &Folders) -> Option<(Range<usize>, Opens)> {
     let home = std::env::home_dir();
     let each = folders.each();
-    found_in(text, index, &tried(&each), home.as_deref())
+    found_in(text, index, &tried(&each), home.as_deref(), folders)
 }
 
 /// The URLs and paths written plain in `text` that are there, for a document read whole: where
@@ -87,7 +148,8 @@ pub fn found(text: &str, index: usize, folders: &Folders) -> Option<(Range<usize
 pub fn written(text: &str, folders: &Folders) -> Vec<(Range<usize>, Opens)> {
     let home = std::env::home_dir();
     let each = folders.each();
-    links::all_in_text(text, &tried(&each), home.as_deref(), links::kind_on_disk)
+    let task = |written: &str| folders.task(written);
+    links::all_in_text(text, &tried(&each), home.as_deref(), links::kind_on_disk, task)
         .into_iter()
         .map(|link| (bytes(text, link.chars), link.opens))
         .collect()
@@ -107,19 +169,28 @@ fn tried(each: &[PathBuf]) -> Vec<Option<&Path>> {
     }
 }
 
-fn found_in(text: &str, index: usize, tried: &[Option<&Path>], home: Option<&Path>) -> Option<(Range<usize>, Opens)> {
+fn found_in(
+    text: &str,
+    index: usize,
+    tried: &[Option<&Path>],
+    home: Option<&Path>,
+    folders: &Folders,
+) -> Option<(Range<usize>, Opens)> {
     match markdown_link_at(text, index) {
         Some((chars, address)) => tried
             .iter()
             .find_map(|folder| links::opens_address(address, *folder, home, links::kind_on_disk))
             .map(|opens| (chars, opens)),
+        // A path in any folder ahead of a task: a task is what no folder has.
         None => tried
             .iter()
-            .find_map(|folder| links::find_in_text(text, index, *folder, home, links::kind_on_disk))
+            .find_map(|folder| links::find_in_text(text, index, *folder, home, links::kind_on_disk, |_| None))
+            .or_else(|| links::find_in_text(text, index, None, home, |_| None, |written| folders.task(written)))
             .map(|link| (link.chars, link.opens)),
     }
 }
 
+/// The line of `text` holding byte `offset`, and the character of it there.
 fn line_at(text: &str, offset: usize) -> (&str, usize) {
     let offset = offset.min(text.len());
     let start = text[..offset].rfind('\n').map_or(0, |at| at + 1);
@@ -162,6 +233,8 @@ fn markdown_link_at(line: &str, index: usize) -> Option<(Range<usize>, &str)> {
 pub struct EditorLinks {
     /// Where its paths are looked for, the file's own folder following the file shown.
     folders: Rc<RefCell<Folders>>,
+    /// Where its tasks are, once its space says.
+    tasks: Rc<RefCell<Option<TaskScope>>>,
     /// A ⌘-press opened the link: its release does not open it again.
     opened: Rc<Cell<bool>>,
     /// What the link under the pointer opens, once found: for tests.
@@ -171,15 +244,15 @@ pub struct EditorLinks {
 
 impl EditorLinks {
     /// `editor`'s links, looked for in `folders`, opened for `owner` (`open`).
-    pub fn attach<V: EventEmitter<OpenFile>>(
+    pub fn attach<V: Opener>(
         editor: &Entity<EditorState>,
         folders: Folders,
         owner: WeakEntity<V>,
         cx: &mut App,
     ) -> EditorLinks {
         let (found, opened) = (Rc::new(RefCell::new(None)), Rc::new(Cell::new(false)));
-        let folders = Rc::new(RefCell::new(folders));
-        let provider = Linked { folders: folders.clone(), found: found.clone() };
+        let (folders, tasks) = (Rc::new(RefCell::new(folders)), Rc::new(RefCell::new(None)));
+        let provider = Linked { folders: folders.clone(), tasks: tasks.clone(), found: found.clone() };
         let (said, kept) = (opened.clone(), found.clone());
         editor.update(cx, |editor, _| {
             let lsp = editor.lsp_mut();
@@ -194,6 +267,7 @@ impl EditorLinks {
         });
         EditorLinks {
             folders,
+            tasks,
             opened,
             #[cfg(test)]
             found,
@@ -206,9 +280,9 @@ impl EditorLinks {
         self.found.borrow().clone()
     }
 
-    /// Where its paths are looked for.
-    pub fn folders(&self) -> Folders {
-        self.folders.borrow().clone()
+    /// Where its paths are looked for, and its tasks as they are now.
+    pub fn folders(&self, cx: &App) -> Folders {
+        with_tasks(&self.folders.borrow(), self.tasks.borrow().as_ref(), cx)
     }
 
     /// Another file shown: its paths looked for from there.
@@ -216,19 +290,25 @@ impl EditorLinks {
         self.folders.replace(folders);
     }
 
+    /// Its tasks are `scope`'s.
+    pub fn set_tasks(&self, scope: Option<TaskScope>) {
+        self.tasks.replace(scope);
+    }
+
+    /// Where its tasks are, if its space said.
+    #[cfg(test)]
+    pub fn tasks(&self) -> Option<TaskScope> {
+        self.tasks.borrow().clone()
+    }
+
     /// The editor let go of with ⌘ held and nothing selected: what the cursor is on opens, unless
     /// its press opened it (a click quicker than the pointer's link was found).
-    pub fn released<V: EventEmitter<OpenFile>>(
-        &self,
-        event: &gpui::MouseUpEvent,
-        editor: &Entity<EditorState>,
-        cx: &mut Context<V>,
-    ) {
+    pub fn released<V: Opener>(&self, event: &gpui::MouseUpEvent, editor: &Entity<EditorState>, cx: &mut Context<V>) {
         if self.opened.replace(false) {
             return;
         }
         if event.modifiers.platform && editor.read(cx).selected_range().is_empty() {
-            open_at_cursor(editor, self.folders(), cx);
+            open_at_cursor(editor, self.folders(cx), cx);
         }
     }
 }
@@ -244,9 +324,15 @@ pub fn command_changed(event: &gpui::ModifiersChangedEvent, window: &mut Window,
     });
 }
 
+/// `folders`, with `scope`'s tasks as they are now.
+fn with_tasks(folders: &Folders, scope: Option<&TaskScope>, cx: &App) -> Folders {
+    Folders { tasks: scope.map(|scope| scope.tasks(cx)), ..folders.clone() }
+}
+
 /// The editor's definitions are the link under the pointer, what it opens kept for its ⌘-press.
 struct Linked {
     folders: Rc<RefCell<Folders>>,
+    tasks: Rc<RefCell<Option<TaskScope>>>,
     found: Rc<RefCell<Option<Opens>>>,
 }
 
@@ -260,7 +346,8 @@ impl DefinitionProvider for Linked {
     ) -> Task<gpui::Result<Vec<lsp_types::LocationLink>>> {
         let position = text.offset_to_position(offset);
         let line = text.slice_line(position.line as usize).to_string();
-        let (index, folders) = (position.character as usize, self.folders.borrow().clone());
+        let index = position.character as usize;
+        let folders = with_tasks(&self.folders.borrow(), self.tasks.borrow().as_ref(), cx);
         // The disk, off the UI thread.
         let finding = cx.background_executor().spawn(async move { found(line.trim_end(), index, &folders) });
         let kept = self.found.clone();
@@ -288,7 +375,7 @@ fn location(line: u32, chars: &Range<usize>) -> lsp_types::LocationLink {
 
 /// ⌘-click in a file's text: the link where the click put its cursor, found off the UI thread
 /// (paths under `folder`, the file's), opened; nothing there, nothing.
-pub fn open_at_cursor<V: EventEmitter<OpenFile>>(editor: &Entity<EditorState>, folders: Folders, cx: &mut Context<V>) {
+pub fn open_at_cursor<V: Opener>(editor: &Entity<EditorState>, folders: Folders, cx: &mut Context<V>) {
     let editor = editor.read(cx);
     let text = editor.value();
     let (line, index) = line_at(&text, editor.cursor());

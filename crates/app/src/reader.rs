@@ -507,6 +507,11 @@ impl ReaderView {
         &self.editor
     }
 
+    /// Its tasks are `scope`'s: a task its text names opens on a ⌘-click.
+    pub fn set_tasks(&mut self, scope: crate::file_links::TaskScope) {
+        self.links.set_tasks(Some(scope));
+    }
+
     /// Shows another file (another ⌘-click), at its place, and follows it instead.
     pub fn show(
         &mut self,
@@ -777,6 +782,8 @@ impl gpui::EventEmitter<Previewed> for ReaderView {}
 /// ⌘-click on a file's path in it: the space opens it beside, as a terminal's.
 impl gpui::EventEmitter<crate::terminal_view::OpenFile> for ReaderView {}
 
+impl gpui::EventEmitter<crate::board::OpenTask> for ReaderView {}
+
 impl Focusable for ReaderView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         // Its editor's only while it draws it: the keyboard on what is not drawn reaches nothing,
@@ -846,12 +853,12 @@ impl Render for ReaderView {
                 let focus = self.focus.clone();
                 let blocks = self.preview_blocks_now(cx);
                 let written =
-                    self.written.of(&blocks, self.links.folders(), |reader: &mut ReaderView| &mut reader.written, cx);
+                    self.written.of(&blocks, self.links.folders(cx), |reader: &mut ReaderView| &mut reader.written, cx);
                 let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
                 let hovering = cx.entity().downgrade();
                 let owner = preview::Owner {
                     written,
-                    folders: self.links.folders(),
+                    folders: self.links.folders(cx),
                     hovered: self.link_hovered.clone(),
                     hover: Rc::new(move |now, cx| {
                         let _ = hovering.update(cx, |reader, cx| {
@@ -1460,6 +1467,110 @@ mod tests {
         click(point(second.left() + px(advance * 6.5), second.center().y), cx);
         assert!(heard.borrow().last().is_some_and(|path| path.ends_with("docs/notes.md")), "{:?}", heard.borrow());
         assert_eq!(heard.borrow().len(), 2, "each once");
+    }
+
+    /// `reader`'s tasks, those of the vault at `dir`, read from task `fix-auth`'s board; what it
+    /// asks to open, heard.
+    fn with_tasks(
+        reader: &Entity<ReaderView>,
+        dir: &TempDir,
+        cx: &mut gpui::VisualTestContext,
+    ) -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+        let loaded = atelier_core::vault::Vault::load(&dir.0).unwrap();
+        let root = dir.0.clone();
+        let model = cx.update(|_, cx| cx.new(|cx| crate::vault_model::VaultModel::new(root, loaded, cx)));
+        let task = Some(atelier_core::task::TaskId::parse("fix-auth").unwrap());
+        reader.update(cx, |reader, _| reader.set_tasks(crate::file_links::TaskScope { model, task }));
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let told = heard.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(reader, move |_, open: &crate::board::OpenTask, _| told.borrow_mut().push(open.0.to_string()))
+                .detach()
+        });
+        heard
+    }
+
+    const TASKS: &[(&str, &str)] = &[("boards/b/fix-auth.md", "# Fix auth\n"), ("boards/b/export-md.md", "# Export\n")];
+
+    #[gpui::test]
+    fn command_click_on_a_task_s_id_in_a_file_s_text_opens_its_space(cx: &mut gpui::TestAppContext) {
+        use gpui::{Modifiers, MouseButton};
+        cx.executor().allow_parking();
+        let dir = TempDir::vault(TASKS);
+        dir.write("notes.txt", "next: export-md, then staff\n");
+        let (reader, cx) = opened(&dir, "notes.txt", cx);
+        let heard = with_tasks(&reader, &dir, cx);
+        let editor = reader.read_with(cx, |reader, _| reader.editor().clone());
+        let text = cx.debug_bounds("file-reader-text").expect("its text");
+        let click_at = |at: usize, cx: &mut gpui::VisualTestContext| {
+            editor.update(cx, |editor, cx| editor.set_selected_range(at..at, cx));
+            cx.simulate_mouse_up(text.center(), MouseButton::Left, Modifiers::command());
+            (0..100).for_each(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                cx.run_until_parked();
+            });
+        };
+        click_at(9, cx);
+        assert_eq!(*heard.borrow(), ["export-md"], "its space asked for");
+        click_at(24, cx);
+        assert_eq!(heard.borrow().len(), 1, "`staff` is no task");
+    }
+
+    #[gpui::test]
+    fn a_task_s_id_in_a_preview_is_a_link_to_its_space(cx: &mut gpui::TestAppContext) {
+        use gpui::{Modifiers, MouseButton, point};
+        cx.executor().allow_parking();
+        let dir = TempDir::vault(TASKS);
+        dir.write("notes.md", "See export-md now.\n");
+        let (reader, cx) = opened(&dir, "notes.md", cx);
+        let heard = with_tasks(&reader, &dir, cx);
+        cx.dispatch_action(crate::preview::TogglePreview);
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        let line = cx.debug_bounds("preview-block-0").expect("its paragraph");
+        let on_task = point(line.left() + px(text::ADVANCE * text::BODY * 6.5), line.center().y);
+        let hovered = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.link_hovered.clone());
+        // Found with the paths written plain, off the UI thread: a link without ⌘, as they are.
+        let found = (0..300).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+            draw(cx);
+            cx.simulate_mouse_move(on_task, None, Modifiers::default());
+            hovered(cx).is_some()
+        });
+        assert!(found, "the task's id, a link");
+        assert_eq!(hovered(cx), Some(crate::preview::Pointed { run: 0, range: 4..13, command: false }));
+        cx.simulate_mouse_down(on_task, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(on_task, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(*heard.borrow(), ["export-md"]);
+    }
+
+    #[gpui::test]
+    fn a_task_made_after_a_preview_was_read_becomes_a_link(cx: &mut gpui::TestAppContext) {
+        use gpui::{Modifiers, point};
+        cx.executor().allow_parking();
+        let dir = TempDir::vault(TASKS);
+        dir.write("notes.md", "See later-one now.\n");
+        let (reader, cx) = opened(&dir, "notes.md", cx);
+        with_tasks(&reader, &dir, cx);
+        cx.dispatch_action(crate::preview::TogglePreview);
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        let line = cx.debug_bounds("preview-block-0").expect("its paragraph");
+        let on_task = point(line.left() + px(text::ADVANCE * text::BODY * 6.5), line.center().y);
+        let hovered = |cx: &mut gpui::VisualTestContext| reader.read_with(cx, |reader, _| reader.link_hovered.clone());
+        let found = |cx: &mut gpui::VisualTestContext| {
+            (0..100).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                cx.run_until_parked();
+                draw(cx);
+                cx.simulate_mouse_move(on_task, None, Modifiers::default());
+                hovered(cx).is_some()
+            })
+        };
+        assert!(!found(cx), "no such task yet");
+        let model = reader.read_with(cx, |reader, _| reader.links.tasks().expect("its scope").model);
+        model.update(cx, |model, cx| model.created("boards/b/later-one.md".into(), "# Later\n".into(), cx));
+        assert!(found(cx), "named once it is made");
     }
 
     #[gpui::test]
