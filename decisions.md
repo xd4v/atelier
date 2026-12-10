@@ -100,6 +100,7 @@ Atelier reads frontmatter with its own small reader, not a YAML library (fewer d
 - Path: `~/Atelier/boards/<board>/<task>.md`, plus `board.yml` per board. `ATELIER_VAULT` overrides the location (a leading `~/` is your home folder).
 - **A board is any folder in `boards/`.** `board.yml` is optional: without one, or without `columns`, a board has `todo`, `in-progress`, `review`, `done`. Unknown keys in it are ignored, so a newer file still loads.
 - **Every markdown file in a board is a task, and it sits in the column its `status` names, or in `no status`** (David, 5 December 2026; it replaces "a broken task is left out" and "a status that is not a column shows in the first column, flagged"). `no status` is shown first on its board while it holds a task, with no menu and no `+`; cards are moved out of it (into the first column with ⌥→ or ⌘↵), none into it. A task never disappears for what its file says. A malformed `board.yml` still falls back to the default columns and is reported on that file; hooks for a status that is not a column would never run, so `board.yml` is flagged too.
+- **A file or folder that cannot be read keeps what was last read of it, and says why** (David, 10 December 2026: `Too many open files`, and a board drew itself empty, `no tasks yet`). A task file, a `board.yml`, a board's folder or `boards/` itself that is there but not read leaves its cards as they were, and the status bar says `cannot read boards/b: cannot read this board's folder: ...`; it is read again when it next changes, and, when the system ran short of open files, soon on its own (after 1 s, then twice as long each time, 30 s at most), as nothing on disk would wake it. A board read whole that has lost a task drops it: gone is gone, unread is not.
 - **A board is a project, not a repo.** Its tasks can work in any repos.
 - Tasks reference code repos by **remote URL** (paths differ per machine; resolved locally, §5).
 - Why: avoids the branch trap (status changes invisible until merged), supports cross-repo and non-code tasks, keeps card-move commits out of code history, one sync for all boards.
@@ -494,6 +495,7 @@ Rules:
 - **Git:** shell out to the `git` CLI (respects user config and SSH keys, simple worktrees). Not libgit2.
 - **No Xcode:** build GPUI with the `runtime_shaders` feature (Command Line Tools only).
 - **Platforms:** macOS first; Linux later from the same codebase (GPUI supports Wayland/X11).
+- **Open files** (10 December 2026, measured): a process gets launchd's 256 from the Dock, and Atelier holds about 5 for each terminal pane, so a few dozen panes and the git reads beside them ran out. The app raises its own limit to macOS's `OPEN_MAX` (10,240, within the hard limit) first thing in `main`, as terminals do, and says so in the status bar when it cannot. What it starts inherits it (a pane's shell, a hook, `cargo test` in a pane): Atelier is where agents build and test, and 256 fails a test suite by the hundred.
 - **Formatting:** `rustfmt` from day one, configured wide in `rustfmt.toml`, enforced in CI. The formatter owns layout, so a diff only ever shows a real change.
 
 ### Licensing caution

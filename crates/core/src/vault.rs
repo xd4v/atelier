@@ -53,6 +53,28 @@ pub enum Change {
     Removed {
         path: PathBuf,
     },
+    /// A file, or a board's folder, there but not read: what was last read of it stays, and
+    /// `why` is said. `again` when the system ran short (`Too many open files`): read again soon,
+    /// not only when it next changes.
+    Unread {
+        path: PathBuf,
+        why: String,
+        again: bool,
+    },
+}
+
+impl Change {
+    /// `path` (a file or a board's folder) could not be read for `error`.
+    pub fn unread(path: &Path, error: &io::Error) -> Change {
+        let (why, again) = unread_reason(path, error);
+        Change::Unread { path: path.to_path_buf(), why, again }
+    }
+
+    /// The file or folder it is about, relative to the vault root.
+    pub fn path(&self) -> &Path {
+        let (Change::Written { path, .. } | Change::Removed { path } | Change::Unread { path, .. }) = self;
+        path
+    }
 }
 
 /// What a change on disk means for the vault, from its path alone.
@@ -117,6 +139,9 @@ pub struct Vault {
     names: HashMap<String, BTreeSet<String>>,
     /// Files that could not be read, and why.
     problems: BTreeMap<PathBuf, String>,
+    /// Files and board folders there but not read, shown as last read: whether to read them again
+    /// soon (the system ran short), else when they next change.
+    unread: BTreeMap<PathBuf, bool>,
 }
 
 /// Where the vault lives: `ATELIER_VAULT` if set (a leading `~/` is the home folder), otherwise
@@ -172,8 +197,22 @@ pub fn task_file_at(path: &Path) -> Option<(&str, &str)> {
 
 /// One file, parsed on its own so loading can parse many in parallel.
 enum Parsed {
-    Config { board: String, config: Result<BoardConfig, String> },
-    Task { board: String, path: PathBuf, stem: String, task: Result<TaskSummary, String> },
+    Config {
+        board: String,
+        config: Result<BoardConfig, String>,
+    },
+    Task {
+        board: String,
+        path: PathBuf,
+        stem: String,
+        task: Result<TaskSummary, String>,
+    },
+    /// There, but not read (`Change::Unread`).
+    Unread {
+        path: PathBuf,
+        why: String,
+        again: bool,
+    },
     Other,
 }
 
@@ -236,17 +275,25 @@ pub(crate) fn in_parallel<T: Sync, R: Send>(items: &[T], each: impl Fn(&T) -> R 
 
 /// A file that exists but cannot be read as text.
 fn unreadable(path: &Path, error: &io::Error) -> Parsed {
-    let message = format!("cannot read this file: {error}");
-    match kind(path) {
-        Kind::Config(board) => Parsed::Config { board: board.to_string(), config: Err(message) },
-        Kind::Task(board, stem) => Parsed::Task {
-            board: board.to_string(),
-            path: path.to_path_buf(),
-            stem: stem.to_string(),
-            task: Err(message),
-        },
-        Kind::Board(_) | Kind::Other => Parsed::Other,
-    }
+    let (why, again) = unread_reason(path, error);
+    Parsed::Unread { path: path.to_path_buf(), why, again }
+}
+
+/// Why `path` (a file or a board's folder) could not be read, as the status bar says it, and
+/// whether to read it again soon: when the system ran short of open files, which passes.
+fn unread_reason(path: &Path, error: &io::Error) -> (String, bool) {
+    let what = match kind(path) {
+        Kind::Board(_) => "this board's folder",
+        _ if path == Path::new(BOARDS) => "the boards folder",
+        _ => "this file",
+    };
+    (format!("cannot read {what}: {error}"), ran_short(error))
+}
+
+/// `EMFILE` and `ENFILE`, the same numbers on macOS and Linux: too many files open, in this
+/// process or in the system.
+fn ran_short(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(23 | 24))
 }
 
 impl TaskSummary {
@@ -277,9 +324,14 @@ impl Vault {
     /// not there; every file it cannot use becomes a problem.
     pub fn load(root: &Path) -> io::Result<Vault> {
         let mut vault = Vault::default();
-        let boards = match fs::read_dir(root.join("boards")) {
+        let boards = match fs::read_dir(root.join(BOARDS)) {
             Ok(boards) => boards,
             Err(e) if e.kind() == io::ErrorKind::NotFound && root.is_dir() => return Ok(vault),
+            // The system ran short: read again soon, every board kept meanwhile (`keep_unread`).
+            Err(e) if ran_short(&e) => {
+                vault.apply(Change::unread(Path::new(BOARDS), &e));
+                return Ok(vault);
+            }
             Err(e) => return Err(e),
         };
 
@@ -298,7 +350,8 @@ impl Vault {
                         let file = match file {
                             Ok(file) => file,
                             Err(e) => {
-                                vault.problems.insert(relative.clone(), format!("cannot list every file here: {e}"));
+                                let why = format!("cannot list every file here: {e}");
+                                vault.mark_unread(relative.clone(), why, ran_short(&e));
                                 continue;
                             }
                         };
@@ -313,7 +366,7 @@ impl Vault {
                     }
                 }
                 Err(e) => {
-                    vault.problems.insert(relative, format!("cannot read this board's folder: {e}"));
+                    vault.apply(Change::unread(&relative, &e));
                 }
             }
         }
@@ -345,12 +398,86 @@ impl Vault {
     /// Updates the vault for one changed file or folder, without a rescan. Returns the board that
     /// changed, if any.
     pub fn apply(&mut self, change: Change) -> Option<String> {
-        let (Change::Written { path, .. } | Change::Removed { path }) = &change;
+        let path = change.path();
         debug_assert!(path.is_relative(), "vault changes are relative to its root: {}", path.display());
         match change {
             Change::Written { path, contents, modified } => self.insert(dated(parse(&path, &contents), modified)),
             Change::Removed { path } => self.remove(&path),
+            Change::Unread { path, why, again } => self.mark_unread(path, why, again),
         }
+    }
+
+    /// What could not be read because the system ran short: to read again soon.
+    pub fn to_read_again(&self) -> Vec<&Path> {
+        self.unread.iter().filter(|(_, again)| **again).map(|(path, _)| path.as_path()).collect()
+    }
+
+    /// After a whole read, gives each file and board folder it could not read what `before` had of
+    /// it: a read that failed never empties a board.
+    pub fn keep_unread(&mut self, before: &Vault) {
+        if self.unread.contains_key(Path::new(BOARDS)) {
+            for board in before.boards.values() {
+                if !self.boards.contains_key(&board.name) {
+                    self.boards.insert(board.name.clone(), Board { tasks: BTreeMap::new(), ..board.clone() });
+                    for task in board.tasks.values() {
+                        self.put_task(&board.name, task.id.name(), task.clone());
+                    }
+                }
+            }
+        }
+        let unread: Vec<PathBuf> = self.unread.keys().cloned().collect();
+        for path in unread {
+            match kind(&path) {
+                Kind::Board(board) => {
+                    let Some(was) = before.boards.get(board) else { continue };
+                    if self.board_mut(board).config == BoardConfig::default() {
+                        self.board_mut(board).config = was.config.clone();
+                    }
+                    for task in was.tasks.values() {
+                        if self.boards.get(board).and_then(|b| b.task_named(task.id.name())).is_none() {
+                            self.put_task(board, task.id.name(), task.clone());
+                        }
+                    }
+                }
+                Kind::Task(board, stem) => {
+                    let was = before.boards.get(board).and_then(|b| b.task_named(stem));
+                    if let Some(task) =
+                        was.filter(|_| self.boards.get(board).and_then(|b| b.task_named(stem)).is_none())
+                    {
+                        self.put_task(board, stem, task.clone());
+                    }
+                }
+                Kind::Config(board) => {
+                    if let Some(was) = before.boards.get(board) {
+                        self.board_mut(board).config = was.config.clone();
+                    }
+                }
+                Kind::Other => {}
+            }
+        }
+    }
+
+    /// Says `path` (a file or a board's folder) was not read, keeping what was last read of it.
+    fn mark_unread(&mut self, path: PathBuf, why: String, again: bool) -> Option<String> {
+        let board = match kind(&path) {
+            Kind::Board(board) | Kind::Config(board) | Kind::Task(board, _) => Some(board.to_string()),
+            Kind::Other if path == Path::new(BOARDS) => None,
+            Kind::Other => return None,
+        };
+        if let Some(board) = &board {
+            self.board_mut(board);
+        }
+        self.problems.insert(path.clone(), why);
+        self.unread.insert(path, again);
+        board
+    }
+
+    /// Puts a task read elsewhere on `board`, under its file name `stem`.
+    fn put_task(&mut self, board: &str, stem: &str, task: TaskSummary) {
+        self.ids.entry(task.id.clone()).or_default().insert(board.to_string());
+        self.names.entry(stem.to_string()).or_default().insert(board.to_string());
+        self.board_mut(board).tasks.insert(task.id.clone(), task);
+        self.qualify(stem);
     }
 
     /// Makes one file (`path`, relative to the root) what it is in `from`: its task or its absence,
@@ -361,15 +488,16 @@ impl Vault {
             Some(message) => self.problems.insert(path.to_path_buf(), message.clone()),
             None => self.problems.remove(path),
         };
+        match from.unread.get(path) {
+            Some(again) => self.unread.insert(path.to_path_buf(), *again),
+            None => self.unread.remove(path),
+        };
         match kind(path) {
             Kind::Task(board, stem) => {
                 self.forget_task(board, stem);
                 let task = from.boards.get(board).and_then(|b| b.task_named(stem));
                 if let Some(task) = task {
-                    self.ids.entry(task.id.clone()).or_default().insert(board.to_string());
-                    self.names.entry(stem.to_string()).or_default().insert(board.to_string());
-                    self.board_mut(board).tasks.insert(task.id.clone(), task.clone());
-                    self.qualify(stem);
+                    self.put_task(board, stem, task.clone());
                 } else if from.problems.contains_key(path) {
                     self.board_mut(board);
                 }
@@ -388,6 +516,7 @@ impl Vault {
         match parsed {
             Parsed::Config { board, config } => {
                 let path = config_path(&board);
+                self.unread.remove(&path);
                 let config = match config {
                     Ok(config) => {
                         self.problems.remove(&path);
@@ -403,13 +532,11 @@ impl Vault {
             }
             Parsed::Task { board, path, stem, task } => {
                 self.forget_task(&board, &stem);
+                self.unread.remove(&path);
                 match task {
                     Ok(summary) => {
                         self.problems.remove(&path);
-                        self.ids.entry(summary.id.clone()).or_default().insert(board.clone());
-                        self.names.entry(stem.clone()).or_default().insert(board.clone());
-                        self.board_mut(&board).tasks.insert(summary.id.clone(), summary);
-                        self.qualify(&stem);
+                        self.put_task(&board, &stem, summary);
                     }
                     Err(message) => {
                         self.problems.insert(path, message);
@@ -418,6 +545,7 @@ impl Vault {
                 }
                 Some(board)
             }
+            Parsed::Unread { path, why, again } => self.mark_unread(path, why, again),
             Parsed::Other => None,
         }
     }
@@ -432,16 +560,19 @@ impl Vault {
                     self.qualify(id.name());
                 }
                 self.problems.retain(|problem, _| !problem.starts_with(path));
+                self.unread.retain(|unread, _| !unread.starts_with(path));
                 Some(board.name)
             }
             Kind::Config(name) => {
                 self.problems.remove(path);
+                self.unread.remove(path);
                 let board = self.boards.get_mut(name)?;
                 board.config = BoardConfig::default();
                 Some(board.name.clone())
             }
             Kind::Task(name, stem) => {
                 self.problems.remove(path);
+                self.unread.remove(path);
                 self.boards.contains_key(name).then(|| {
                     self.forget_task(name, stem);
                     name.to_string()
@@ -656,6 +787,9 @@ impl Board {
 /// on its board while it holds a task; cards leave it, none is put in it.
 pub const NO_STATUS: &str = "no status";
 
+/// The folder of a vault's boards, relative to its root.
+const BOARDS: &str = "boards";
+
 /// Where a board's `board.yml` is, relative to the vault root.
 pub fn config_path(board: &str) -> PathBuf {
     Path::new("boards").join(board).join("board.yml")
@@ -779,6 +913,61 @@ mod tests {
         vault.keep(&newer, Path::new("boards/new/board.yml"));
         assert!(problem_paths(&vault).contains(&"boards/new/board.yml".into()), "a problem comes with its file");
         assert_eq!(vault.keep(&newer, Path::new("notes.txt")), None);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_keeps_what_was_last_read_of_it_until_it_can() {
+        let mut vault = sample();
+        let path = Path::new("boards/monom-core/drag-cards.md");
+        let short = io::Error::from_raw_os_error(24);
+        assert_eq!(vault.apply(Change::unread(path, &short)).as_deref(), Some("monom-core"));
+        let (_, kept) = vault.find(&id("drag-cards")).expect("still on its board");
+        assert_eq!(kept.title.as_deref(), Some("Drag cards"), "as last read");
+        assert_eq!(problem_paths(&vault), ["boards/monom-core/drag-cards.md"], "and said");
+        assert_eq!(vault.to_read_again(), [path], "the system ran short: read again soon");
+
+        vault.apply(written("boards/monom-core/drag-cards.md", &task("Drag", "done")));
+        assert_eq!(vault.find(&id("drag-cards")).unwrap().1.status.as_deref(), Some("done"));
+        assert!(vault.problems().is_empty() && vault.to_read_again().is_empty(), "read: nothing to say");
+
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        vault.apply(Change::unread(path, &denied));
+        assert!(vault.is_taken("drag-cards"), "kept");
+        assert!(vault.to_read_again().is_empty(), "read again when it changes, not before");
+        vault.apply(Change::unread(Path::new("boards/new/fresh.md"), &short));
+        assert!(vault.board("new").is_some_and(|b| b.tasks().count() == 0), "nothing read yet, nothing shown");
+    }
+
+    #[test]
+    fn a_board_whose_folder_cannot_be_read_keeps_its_tasks_as_last_read() {
+        let before = sample();
+        // Read again whole, the board's folder could not be listed.
+        let landing = task("Landing page", "todo");
+        let mut again = Vault::from_raw([("boards/website/landing-page.md", landing.as_str())]);
+        again.apply(Change::unread(Path::new("boards/monom-core"), &io::Error::from_raw_os_error(24)));
+        assert_eq!(again.board("monom-core").unwrap().tasks().count(), 0, "read alone, nothing is there");
+        again.keep_unread(&before);
+        let core = again.board("monom-core").unwrap();
+        assert_eq!(core.tasks().count(), 2, "its tasks, as last read");
+        assert_eq!(core.config().columns, ["todo", "in-progress", "done"], "and its columns");
+        assert!(again.is_taken("drag-cards"));
+        assert_eq!(problem_paths(&again), ["boards/monom-core"], "said");
+        assert_eq!(again.to_read_again(), [Path::new("boards/monom-core")]);
+        let mut read = Vault::from_raw([("boards/website/board.yml", "columns: [a]\n")]);
+        read.keep_unread(&before);
+        assert!(!read.is_taken("drag-cards"), "nothing unread, nothing kept: gone is gone");
+    }
+
+    #[test]
+    fn a_vault_whose_boards_folder_cannot_be_read_keeps_every_board_as_last_read() {
+        let before = sample();
+        let mut again = Vault::default();
+        again.apply(Change::unread(Path::new("boards"), &io::Error::from_raw_os_error(24)));
+        again.keep_unread(&before);
+        assert_eq!(again.boards().count(), 2, "every board");
+        assert!(again.is_taken("drag-cards") && again.is_taken("landing-page"));
+        assert_eq!(problem_paths(&again), ["boards"]);
+        assert_eq!(again.to_read_again(), [Path::new("boards")]);
     }
 
     #[test]

@@ -1648,10 +1648,7 @@ mod tests {
                 contents,
                 modified: Some(std::time::SystemTime::now()),
             };
-            let update = crate::vault_model::Update::Files {
-                changes: vec![crate::vault_model::Read::now(change)],
-                unreadable: Vec::new(),
-            };
+            let update = crate::vault_model::Update::Files { changes: vec![crate::vault_model::Read::now(change)] };
             let start = Instant::now();
             // As the app does it: the model updated, its event rebuilding the board, then one
             // frame (in tests GPUI draws a changed window as the update's effects settle).

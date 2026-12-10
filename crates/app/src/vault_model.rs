@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use atelier_core::checks::Checks;
 use atelier_core::moving::Crossings;
@@ -73,6 +73,10 @@ pub struct VaultModel {
     checks_unkept: Option<SharedString>,
     /// The names its tasks are written by, taken when first asked after a task came or went.
     task_names: std::cell::OnceCell<Arc<TaskNames>>,
+    /// What could not be read for want of open files, read again after a while (`read_again_soon`),
+    /// and how many times it has been so far.
+    read_again: Option<Task<()>>,
+    read_again_tries: u32,
     _watcher: Option<Watcher>,
     _follow: Option<Task<()>>,
 }
@@ -81,7 +85,6 @@ pub struct VaultModel {
 pub(crate) enum Update {
     Files {
         changes: Vec<Read>,
-        unreadable: Vec<String>,
     },
     /// The whole vault read again, numbered as a read: anything read before it is older.
     Reload(std::io::Result<Vault>, u64),
@@ -163,7 +166,7 @@ impl VaultModel {
         });
         let problems = problems_note(&vault.problems()).map(SharedString::from);
         let you = Arc::new(atelier_core::you::Finder::here(&root, false));
-        VaultModel {
+        let mut model = VaultModel {
             you,
             root,
             vault,
@@ -183,10 +186,15 @@ impl VaultModel {
             checks_unread: None,
             checks_unkept: None,
             task_names: Default::default(),
+            read_again: None,
+            read_again_tries: 0,
             _watcher: watcher,
             _follow: follow,
         }
-        .reading_checks(cx)
+        .reading_checks(cx);
+        // Read at launch as the system ran short: read again too.
+        model.read_again_soon(cx);
+        model
     }
 
     /// Reads every task's checks off the UI thread; those that cannot be read are said.
@@ -239,7 +247,7 @@ impl VaultModel {
 
     pub(crate) fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
-            Update::Files { changes, unreadable } => {
+            Update::Files { changes } => {
                 // A file with a move being written is the move's to report, once written: the
                 // watcher would show the columns it passes through on the way.
                 let mut changes = changes;
@@ -310,7 +318,6 @@ impl VaultModel {
                     self.task_names.take();
                 }
                 self.gone_unless_back(removed, cx);
-                self.trouble = unreadable.first().map(|why| why.clone().into());
                 for board in boards {
                     cx.emit(VaultChanged(Some(board)));
                 }
@@ -319,6 +326,8 @@ impl VaultModel {
                 self.reloaded = seq;
                 self.task_names.take();
                 let before = std::mem::replace(&mut self.vault, vault);
+                // What could not be read this time stays as it was read last.
+                self.vault.keep_unread(&before);
                 // Read again whole (the watcher lost count): tasks no longer there may be gone.
                 let removed = before
                     .boards()
@@ -366,7 +375,34 @@ impl VaultModel {
             Update::Reload(Err(e), _) => self.trouble = Some(format!("cannot read the vault again: {e}").into()),
         }
         self.problems = problems_note(&self.vault.problems()).map(SharedString::from);
+        self.read_again_soon(cx);
         cx.notify();
+    }
+
+    /// Reads again, after a while, what could not be read for want of open files: no change on
+    /// disk would wake it. Once at a time, less often each time, until it reads.
+    fn read_again_soon(&mut self, cx: &mut Context<Self>) {
+        let wanted: Vec<PathBuf> = self.vault.to_read_again().into_iter().map(Path::to_path_buf).collect();
+        if wanted.is_empty() {
+            self.read_again = None;
+            self.read_again_tries = 0;
+            return;
+        }
+        if self.read_again.is_some() {
+            return;
+        }
+        let after = read_again_after(self.read_again_tries);
+        self.read_again_tries += 1;
+        let root = self.root.clone();
+        self.read_again = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            let events = wanted.iter().map(|path| Event { path: root.join(path), rescan: false }).collect();
+            let update = cx.background_executor().spawn(async move { read(&root, events) }).await;
+            let _ = this.update(cx, |model, cx| {
+                model.read_again = None;
+                model.apply(update, cx);
+            });
+        }));
     }
 
     pub fn vault(&self) -> &Vault {
@@ -414,7 +450,7 @@ impl VaultModel {
     /// says so. `changes` are relative to the vault.
     pub fn changed(&mut self, changes: Vec<atelier_core::vault::Change>, cx: &mut Context<Self>) {
         let changes = changes.into_iter().map(Read::now).collect();
-        self.apply(Update::Files { changes, unreadable: Vec::new() }, cx);
+        self.apply(Update::Files { changes }, cx);
     }
 
     /// A task's file Atelier just sent to the Trash: off the board, and said gone, at once.
@@ -422,7 +458,7 @@ impl VaultModel {
     pub fn removed(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(id) = task_of(&path) else { return };
         let change = Change::Removed { path };
-        self.apply(Update::Files { changes: vec![Read::now(change)], unreadable: Vec::new() }, cx);
+        self.apply(Update::Files { changes: vec![Read::now(change)] }, cx);
         self.said_gone.insert(id.clone());
         cx.emit(TaskRemoved(id));
     }
@@ -453,7 +489,7 @@ impl VaultModel {
     /// watcher says so. `path` is relative to the vault.
     pub fn created(&mut self, path: PathBuf, contents: String, cx: &mut Context<Self>) {
         let change = Change::Written { path, contents, modified: Some(SystemTime::now()) };
-        self.apply(Update::Files { changes: vec![Read::now(change)], unreadable: Vec::new() }, cx);
+        self.apply(Update::Files { changes: vec![Read::now(change)] }, cx);
     }
 
     /// Reads one file again off the UI thread and applies it.
@@ -461,9 +497,8 @@ impl VaultModel {
         let root = self.root.clone();
         let read = cx.background_executor().spawn(async move { read_file(&root, path) });
         cx.spawn(async move |this, cx| {
-            let (change, unreadable) = read.await;
-            let unreadable = unreadable.into_iter().collect();
-            let _ = this.update(cx, |model, cx| model.apply(Update::Files { changes: vec![change], unreadable }, cx));
+            let change = read.await;
+            let _ = this.update(cx, |model, cx| model.apply(Update::Files { changes: vec![change] }, cx));
         })
         .detach();
     }
@@ -488,7 +523,7 @@ impl VaultModel {
             }
         });
         cx.spawn(async move |this, cx| {
-            let (failed, unknown, (change, unreadable)) = write.await;
+            let (failed, unknown, change) = write.await;
             let _ = this.update(cx, |model, cx| {
                 let wanted = model.moves.get(&path).cloned();
                 match (failed, wanted) {
@@ -502,8 +537,7 @@ impl VaultModel {
                             let board = board.name().to_string();
                             cx.emit(Entered { board, task: id.clone(), status: status.clone(), here: true });
                         }
-                        let unreadable = unreadable.into_iter().collect();
-                        model.apply(Update::Files { changes: vec![change], unreadable }, cx);
+                        model.apply(Update::Files { changes: vec![change] }, cx);
                         if model.read_after_move.remove(&path) {
                             model.read_again(path.clone(), cx);
                         }
@@ -540,10 +574,9 @@ impl VaultModel {
         });
         let id = id.clone();
         cx.spawn(async move |this, cx| {
-            let (failed, (change, unreadable)) = write.await;
+            let (failed, change) = write.await;
             let _ = this.update(cx, |model, cx| {
-                let unreadable = unreadable.into_iter().collect();
-                model.apply(Update::Files { changes: vec![change], unreadable }, cx);
+                model.apply(Update::Files { changes: vec![change] }, cx);
                 model.move_trouble = failed.map(|why| format!("could not rename {id}: {why}").into());
                 cx.notify();
             });
@@ -577,6 +610,16 @@ impl VaultModel {
     pub fn problems(&self) -> Option<SharedString> {
         self.problems.clone()
     }
+}
+
+/// How soon what could not be read for want of open files is read again, the first time; then
+/// twice as long each time, up to `READ_AGAIN_AT_MOST`.
+const READ_AGAIN_FIRST: Duration = Duration::from_secs(1);
+const READ_AGAIN_AT_MOST: Duration = Duration::from_secs(30);
+
+/// How long to wait before reading again, after `tries` that did not read.
+fn read_again_after(tries: u32) -> Duration {
+    READ_AGAIN_FIRST.saturating_mul(1 << tries.min(16)).min(READ_AGAIN_AT_MOST)
 }
 
 /// Events kept for the UI before a burst is read as "read the vault again" instead: replaying
@@ -629,8 +672,7 @@ impl Read {
     }
 
     fn path(&self) -> &Path {
-        let (Change::Written { path, .. } | Change::Removed { path }) = &self.change;
-        path
+        self.change.path()
     }
 }
 
@@ -660,19 +702,12 @@ fn read(root: &Path, events: Vec<Event>) -> Update {
             }
         }
     }
-    let mut changes = Vec::new();
-    let mut unreadable = Vec::new();
-    for path in files {
-        let (change, error) = read_file(root, path);
-        changes.push(change);
-        unreadable.extend(error);
-    }
-    Update::Files { changes, unreadable }
+    Update::Files { changes: files.into_iter().map(|path| read_file(root, path)).collect() }
 }
 
-/// One board file as it now is on disk (`path` relative to `root`): its contents and time, or
-/// gone; and why, if it is there but cannot be read.
-fn read_file(root: &Path, path: PathBuf) -> (Read, Option<String>) {
+/// One board file as it now is on disk (`path` relative to `root`): its contents and time, gone,
+/// or there but not read, and why.
+fn read_file(root: &Path, path: PathBuf) -> Read {
     let seq = next_read();
     let read = std::fs::File::open(root.join(&path)).and_then(|mut file| {
         let mut contents = String::new();
@@ -680,12 +715,9 @@ fn read_file(root: &Path, path: PathBuf) -> (Read, Option<String>) {
         Ok((contents, file.metadata().and_then(|m| m.modified()).ok()))
     });
     match read {
-        Ok((contents, modified)) => (Read { change: Change::Written { path, contents, modified }, seq }, None),
-        Err(e) => {
-            let why =
-                (e.kind() != std::io::ErrorKind::NotFound).then(|| format!("cannot read {}: {e}", path.display()));
-            (Read { change: Change::Removed { path }, seq }, why)
-        }
+        Ok((contents, modified)) => Read { change: Change::Written { path, contents, modified }, seq },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Read { change: Change::Removed { path }, seq },
+        Err(e) => Read { change: Change::unread(&path, &e), seq },
     }
 }
 
@@ -738,7 +770,7 @@ pub mod tests {
         let status = std::process::Command::new("mkfifo").arg(dir.0.join("one.md")).run().status;
         assert!(status.success());
         let root = dir.0.clone();
-        let reading = std::thread::spawn(move || read_file(&root, "one.md".into()).0);
+        let reading = std::thread::spawn(move || read_file(&root, "one.md".into()));
         // Opening a pipe to write waits for its reader: from here the read has begun.
         let mut pipe = std::fs::OpenOptions::new().write(true).open(dir.0.join("one.md")).unwrap();
         let later = next_read();
@@ -993,7 +1025,7 @@ pub mod tests {
         let done = TASK.replace("status: todo", "status: done");
         let change = Change::Written { path: "boards/b/one.md".into(), contents: done, modified: None };
         model.update(cx, |model, cx| {
-            model.apply(Update::Files { changes: vec![Read::now(change)], unreadable: Vec::new() }, cx);
+            model.apply(Update::Files { changes: vec![Read::now(change)] }, cx);
             model.apply(Update::Reload(reloaded, seq), cx);
         });
         assert_eq!(status(&model, cx, "one").as_deref(), Some("done"));
@@ -1101,6 +1133,77 @@ pub mod tests {
         let trouble = model.read_with(cx, |model, _| model.trouble()).expect("said");
         assert!(trouble.starts_with("could not rename one: "), "{trouble}");
         assert_eq!(std::fs::read_to_string(vault.0.join("boards/b/one.md")).unwrap(), TASK);
+    }
+
+    /// Tasks said gone, as the workspace hears them.
+    fn heard_gone(model: &Entity<VaultModel>, cx: &mut TestAppContext) -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let told = heard.clone();
+        cx.update(|cx| {
+            cx.subscribe(model, move |_, gone: &TaskRemoved, _| told.borrow_mut().push(gone.0.to_string())).detach()
+        });
+        heard
+    }
+
+    #[gpui::test]
+    fn a_board_whose_folder_cannot_be_read_again_keeps_its_cards_and_says_why(cx: &mut TestAppContext) {
+        // David, 10 December 2026: `Too many open files`, and the board drew itself empty.
+        use std::os::unix::fs::PermissionsExt;
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
+        let model = model(cx, &vault);
+        let gone = heard_gone(&model, cx);
+        let folder = vault.0.join("boards/b");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let again = Vault::load(&vault.0);
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        model.update(cx, |model, cx| model.apply(Update::Reload(again, next_read()), cx));
+        settle(cx);
+        assert_eq!(titles(&model, cx), ["One"], "never an empty board");
+        let said = model.read_with(cx, |model, _| model.problems()).expect("said");
+        assert!(said.starts_with("cannot read boards/b: cannot read this board's folder: "), "{said}");
+        assert!(gone.borrow().is_empty(), "not read is not gone: {:?}", gone.borrow());
+    }
+
+    #[gpui::test]
+    fn a_task_whose_file_cannot_be_read_keeps_its_card_and_says_why(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt;
+        let vault = TempDir::vault(&[("boards/b/one.md", TASK)]);
+        let model = model(cx, &vault);
+        let gone = heard_gone(&model, cx);
+        let file = vault.0.join("boards/b/one.md");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let read = read_file(&vault.0, "boards/b/one.md".into());
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        model.update(cx, |model, cx| model.apply(Update::Files { changes: vec![read] }, cx));
+        settle(cx);
+        assert_eq!(titles(&model, cx), ["One"], "as last read");
+        let said = model.read_with(cx, |model, _| model.problems()).expect("said");
+        assert!(said.starts_with("cannot read boards/b/one.md: cannot read this file: "), "{said}");
+        assert!(gone.borrow().is_empty(), "not read is not gone: {:?}", gone.borrow());
+    }
+
+    #[gpui::test]
+    fn a_file_not_read_for_want_of_open_files_is_read_again_soon(cx: &mut TestAppContext) {
+        // On disk it is done; the board last read it in todo, then could not read it.
+        let vault = TempDir::vault(&[("boards/b/one.md", &TASK.replace("status: todo", "status: done"))]);
+        let shown = Vault::from_raw([("boards/b/one.md", TASK)]);
+        let root = vault.0.clone();
+        let model = cx.new(|cx| VaultModel::new(root, shown, cx));
+        let short = Change::unread(Path::new("boards/b/one.md"), &std::io::Error::from_raw_os_error(24));
+        model.update(cx, |model, cx| model.apply(Update::Files { changes: vec![Read::now(short)] }, cx));
+        cx.run_until_parked();
+        assert_eq!(status(&model, cx, "one").as_deref(), Some("todo"), "as last read, meanwhile");
+        cx.executor().advance_clock(READ_AGAIN_AT_MOST);
+        cx.run_until_parked();
+        assert_eq!(status(&model, cx, "one").as_deref(), Some("done"), "read again, without a change to wake it");
+        assert_eq!(model.read_with(cx, |model, _| model.problems()), None, "nothing left to say");
+    }
+
+    #[test]
+    fn what_could_not_be_read_is_read_again_sooner_first_then_less_often() {
+        assert_eq!(read_again_after(0), READ_AGAIN_FIRST);
+        assert_eq!(read_again_after(1), READ_AGAIN_FIRST * 2);
+        assert_eq!(read_again_after(30), READ_AGAIN_AT_MOST, "bounded");
     }
 
     #[gpui::test]

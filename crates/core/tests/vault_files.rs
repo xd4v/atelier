@@ -62,6 +62,30 @@ fn an_unreadable_file_is_a_problem_not_a_failure() {
 }
 
 #[test]
+fn a_board_whose_folder_cannot_be_read_again_keeps_its_tasks_and_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    dir.file("boards/b/board.yml", "columns: [todo, done]\n");
+    dir.file("boards/b/one.md", TASK);
+    dir.file("boards/b/two.md", TASK);
+    let before = Vault::load(&dir.0).unwrap();
+    let folder = dir.0.join("boards/b");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+    let again = Vault::load(&dir.0);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut again = again.unwrap();
+    again.keep_unread(&before);
+    let board = again.board("b").unwrap();
+    assert_eq!(board.tasks().count(), 2, "never an empty board");
+    assert_eq!(board.config().columns, ["todo", "done"]);
+    let problems = again.problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].path.to_string_lossy(), "boards/b");
+    assert!(problems[0].message.starts_with("cannot read this board's folder: "), "{}", problems[0].message);
+    assert!(again.to_read_again().is_empty(), "not allowed is not running short: read when it changes");
+}
+
+#[test]
 fn a_task_knows_when_its_file_last_changed() {
     let dir = TempDir::new();
     let path = dir.file("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n");
