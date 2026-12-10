@@ -3691,7 +3691,11 @@ mod tests {
              echo x >> $ATELIER_VAULT/first-ran ok, echo broke; test -f $ATELIER_VAULT/fixed "
         );
         let (pane, rest) = place.split_once(' ').unwrap();
-        assert_eq!(rest, "of your space, read_pane reads it), touch $ATELIER_VAULT/third-ran not run.");
+        assert_eq!(
+            rest,
+            "of your space, read_pane reads it), touch $ATELIER_VAULT/third-ran not run; so it went back to doing.",
+            "and that it went back"
+        );
         // Never stored: read from the tab that shows it.
         let pane = PaneId(pane.parse().unwrap());
         let read = space.read_with(cx, |space, cx| space.read_pane(Some(PaneId(0)), Some(pane), 100, cx));

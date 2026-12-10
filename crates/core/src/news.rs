@@ -44,6 +44,8 @@ struct Move {
     /// Made in Atelier's window; else by a file (an agent, `atl`, a pull, an editor): not said.
     by_person: bool,
     hooks: Vec<Check>,
+    /// The column a failed hook took the task back to.
+    back: Option<String>,
     /// Where the output of the hook that failed can be read (`pane 7 of your space, read_pane
     /// reads it`): never stored, never pasted.
     output: Option<String>,
@@ -55,17 +57,19 @@ impl News {
         let kept = self.tasks.entry(task.clone()).or_default();
         let (from, to) = (from.map(String::from), to.to_string());
         let changed = kept.take_seq();
-        kept.moves.push_back(Move { changed, from, to, by_person, hooks: Vec::new(), output: None });
+        kept.moves.push_back(Move { changed, from, to, by_person, hooks: Vec::new(), back: None, output: None });
         if kept.moves.len() > MAX_MOVES {
             kept.moves.pop_front();
         }
     }
 
     /// A task's hooks as they stand now, for its latest move to their column: a change, heard at
-    /// the next turn. What failed gone (a retry), its output goes with it.
+    /// the next turn, and where a failure took the task back to. What failed gone (a retry), its
+    /// output goes with it.
     pub fn checks(&mut self, task: &TaskId, checks: &Checks) {
         self.change(task, &checks.column, |moved| {
             moved.hooks = checks.checks.clone();
+            moved.back = checks.back_in.clone();
             if !moved.hooks.iter().any(|hook| hook.state == State::Failed) {
                 moved.output = None;
             }
@@ -144,7 +148,8 @@ impl Move {
         self.hooks.iter().any(|hook| matches!(hook.state, State::Waiting | State::Running | State::Failed))
     }
 
-    /// `your task moved from review to done, by the person; its hooks: check ok (41 passed), push running.`
+    /// `your task moved from review to done, by the person; its hooks: check ok (41 passed), push running.`,
+    /// then, a failure having taken it back, `; so it went back to review`.
     fn line(&self) -> String {
         let mut line = match &self.from {
             Some(from) => format!("your task moved from {from} to {}", self.to),
@@ -156,6 +161,9 @@ impl Move {
         if !self.hooks.is_empty() {
             let hooks: Vec<String> = self.hooks.iter().map(|hook| self.hook_words(hook)).collect();
             line.push_str(&format!("; its hooks: {}", hooks.join(", ")));
+        }
+        if let Some(back) = &self.back {
+            line.push_str(&format!("; so it went back to {back}"));
         }
         line.push('.');
         line
@@ -298,6 +306,27 @@ mod tests {
         news.checks(&task(), &checks("done", &[("check", State::Running, None), ("push", State::Waiting, None)]));
         let retried = news.turn(&task(), PaneId(1)).unwrap();
         assert!(retried.ends_with("its hooks: check running, push waiting."), "{retried}");
+    }
+
+    #[test]
+    fn a_failure_that_took_the_task_back_says_where_and_a_retry_takes_it_away() {
+        let mut news = News::default();
+        news.moved(&task(), Some("review"), "done", false);
+        let mut failed = checks("done", &[("check", State::Failed, None), ("push", State::NotRun, None)]);
+        failed.went_back("review");
+        news.checks(&task(), &failed);
+        assert_eq!(
+            news.turn(&task(), PaneId(1)).as_deref(),
+            Some(
+                "Since your last turn, in Atelier: your task moved from review to done; its hooks: check failed, \
+                 push not run; so it went back to review."
+            )
+        );
+        // Retried: moved to done again, no longer back.
+        failed.retrying(0);
+        news.checks(&task(), &failed);
+        let retried = news.turn(&task(), PaneId(1)).unwrap();
+        assert!(retried.ends_with("its hooks: check waiting, push waiting."), "{retried}");
     }
 
     #[test]
