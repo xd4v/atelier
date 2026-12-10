@@ -133,8 +133,8 @@ pub fn ended_words(ran: &Ran) -> String {
 
 /// What a move an agent or `atl` made sets off, said in its answer (decisions.md §10): the hooks
 /// of `column` on `board`, in order, whether they run now or wait for the person
-/// (`Trust::asks`, as the app decides it), and that one failing takes the task back `from` where
-/// it came.
+/// (`Trust::asks`, as the app decides it), that one failing takes the task back `from` where it
+/// came, and that how they end reaches the agent's next turn.
 pub fn hooks_said(
     board: &str,
     column: &str,
@@ -154,6 +154,7 @@ pub fn hooks_said(
     let all = hooks.iter().map(title).collect::<Vec<_>>().join(", ");
     let asked: Vec<String> =
         hooks.iter().filter(|hook| trust.asks(confirm, board, column, &hook.cmd)).map(title).collect();
+    // How they end is the agent's news at its next turn (`news`).
     let when = match asked.as_slice() {
         [] => format!("{column}'s hooks run now, in order: {all}"),
         _ if asked.len() == hooks.len() => {
@@ -166,8 +167,10 @@ pub fn hooks_said(
         ),
     };
     match from {
-        Some(from) => format!("{when}; if one fails, the task goes back to {from}"),
-        None => when,
+        Some(from) => {
+            format!("{when}; if one fails, the task goes back to {from}. How they end reaches your next turn.")
+        }
+        None => format!("{when}. How they end reaches your next turn."),
     }
 }
 
@@ -266,7 +269,8 @@ mod tests {
     #[test]
     fn a_move_names_its_column_s_hooks_in_order_and_that_they_run_now() {
         let cmds = ["git merge main", "cargo xtask check", "git push"];
-        let now = "done's hooks run now, in order: bring main in, cargo xtask check, push";
+        let now = "done's hooks run now, in order: bring main in, cargo xtask check, push. How they end reaches your \
+                   next turn.";
         assert_eq!(said(BOARD, "done", &cmds, true), now, "each trusted");
         assert_eq!(said(BOARD, "done", &[], false), now, "none asked about, with asking off");
     }
@@ -281,17 +285,18 @@ mod tests {
     fn hooks_not_yet_trusted_wait_for_the_person() {
         assert_eq!(
             said(BOARD, "done", &[], true),
-            "done's hooks run once the person confirms them in Atelier, in order: bring main in, cargo xtask check, push"
+            "done's hooks run once the person confirms them in Atelier, in order: bring main in, cargo xtask check, \
+             push. How they end reaches your next turn."
         );
         assert_eq!(
             said(BOARD, "done", &["git merge main"], true),
             "done's hooks run in order: bring main in, cargo xtask check, push; cargo xtask check and push wait for \
-             the person to confirm them in Atelier"
+             the person to confirm them in Atelier. How they end reaches your next turn."
         );
         assert_eq!(
             said(BOARD, "done", &["git merge main", "cargo xtask check"], true),
             "done's hooks run in order: bring main in, cargo xtask check, push; push waits for the person to \
-             confirm it in Atelier"
+             confirm it in Atelier. How they end reaches your next turn."
         );
     }
 
@@ -299,7 +304,11 @@ mod tests {
     fn a_move_says_where_a_failing_hook_takes_the_task_back_to() {
         let hooks = [Hook { name: Some("push".into()), cmd: "git push".into() }];
         let said = hooks_said("b", "done", Some("review"), &hooks, &Trust::default(), false);
-        assert_eq!(said, "done's hooks run now, in order: push; if one fails, the task goes back to review");
+        assert_eq!(
+            said,
+            "done's hooks run now, in order: push; if one fails, the task goes back to review. How they end reaches \
+             your next turn."
+        );
         let none = hooks_said("b", "todo", Some("review"), &[], &Trust::default(), false);
         assert_eq!(none, "no hooks run for todo", "nothing to fail");
     }
@@ -308,7 +317,7 @@ mod tests {
     fn a_hook_without_a_name_is_said_by_its_command_on_one_line() {
         let hooks = [Hook { name: None, cmd: "git push &&\n  gh pr create".into() }];
         let said = hooks_said("b", "done", None, &hooks, &Trust::default(), false);
-        assert_eq!(said, "done's hooks run now, in order: git push && \u{2026}");
+        assert_eq!(said, "done's hooks run now, in order: git push && \u{2026}. How they end reaches your next turn.");
     }
 
     #[test]

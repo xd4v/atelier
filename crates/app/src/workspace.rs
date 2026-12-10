@@ -773,6 +773,12 @@ impl Workspace {
     /// A task landed in a column, its file saying so: laid out as the column says, and its hooks
     /// run after it, whoever moved it (you, an agent, `atl`, a pull, an editor).
     pub fn entered(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
+        // Told to its agents' next turns, once a move (seen again going where the move under way
+        // goes, it is the same one).
+        if !self.moves.get(&entered.task).is_some_and(|moving| moving.to == entered.status) {
+            let (from, by_person) = (Some(entered.from.as_str()), entered.here);
+            self.tell_news(cx, |news| news.moved(&entered.task, from, &entered.status, by_person));
+        }
         self.lay_out_arrived(entered, window, cx);
         // Moved on: its last move's failure is no longer to retry, its output no longer shown, nor
         // said where it took the task back to.
@@ -853,7 +859,17 @@ impl Workspace {
             "The hook `{cmd}` failed ({ended}) when this task moved to {}{back}. Its output ends:\n\n{output}",
             stopped.moving.to
         );
-        space.update(cx, |space, cx| space.show_check(title, output, ended, message, window, cx));
+        let column = stopped.moving.to.clone();
+        let tab = space.update(cx, |space, cx| space.show_check(title, output, ended, message, window, cx));
+        // Named to the agent's next turn: never stored, read from the tab (decisions.md §8).
+        let place = format!("pane {} of your space, read_pane reads it", tab.0);
+        self.tell_news(cx, |news| news.output(task, &column, &place));
+    }
+
+    /// What happened to a task, told to its agents' next turns (`core::news`).
+    fn tell_news(&self, cx: &mut Context<Self>, tell: impl FnOnce(&mut atelier_core::news::News)) {
+        let agents = self.model.read(cx).agents().clone();
+        agents.update(cx, |agents, _| tell(agents.news()));
     }
 
     /// Whether a task's move is under way: its hooks prepared, asked about or running.
@@ -3648,6 +3664,39 @@ mod tests {
     fn you_move(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, to: &str) {
         let model = workspace.read_with(cx, |w, _| w.model.clone());
         model.update(cx, |model, cx| model.move_task(&task("fix-auth"), to, cx));
+    }
+
+    #[gpui::test]
+    fn the_agent_s_next_turn_hears_where_its_task_went_and_how_its_hooks_ended(cx: &mut TestAppContext) {
+        use atelier_core::agents::{Detail, Report};
+        use atelier_core::protocol::Reply;
+        let (_vault, workspace, cx) = failing_move(cx);
+        let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
+        let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
+        let turn = |cx: &mut VisualTestContext| {
+            let detail = Detail { turn: true, ..Detail::default() };
+            let now = std::time::SystemTime::now();
+            agents.update(cx, |agents, cx| {
+                agents.report_with(&task("fix-auth"), PaneId(0), Report::Working, detail, now, cx)
+            })
+        };
+        assert_eq!(turn(cx), Ok(Reply::Noted), "nothing happened yet");
+        you_move(&workspace, cx, "done");
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
+        let Ok(Reply::Said { text }) = turn(cx) else { panic!("said nothing") };
+        let (said, place) = text.split_once("failed (its output: pane ").unwrap_or_else(|| panic!("{text}"));
+        assert_eq!(
+            said,
+            "Since your last turn, in Atelier: your task moved from doing to done, by the person; its hooks: \
+             echo x >> $ATELIER_VAULT/first-ran ok, echo broke; test -f $ATELIER_VAULT/fixed "
+        );
+        let (pane, rest) = place.split_once(' ').unwrap();
+        assert_eq!(rest, "of your space, read_pane reads it), touch $ATELIER_VAULT/third-ran not run.");
+        // Never stored: read from the tab that shows it.
+        let pane = PaneId(pane.parse().unwrap());
+        let read = space.read_with(cx, |space, cx| space.read_pane(Some(PaneId(0)), Some(pane), 100, cx));
+        assert!(matches!(&read, Ok(Reply::Said { text }) if text.contains("broke")), "{read:?}");
+        assert_eq!(turn(cx), Ok(Reply::Noted), "once");
     }
 
     #[gpui::test]

@@ -26,7 +26,8 @@ macro_rules! about_tasks {
          pane, `task` defaults to the pane's own task. A task's status is yours to keep true: move it as \
          its work moves, without asking. A move sets off its new column's hooks (a merge, a push), and \
          its answer names them: whether they run now or wait for the person to confirm them. One that \
-         fails moves the task back where it came from. "
+         fails moves the task back where it came from. How they end, and any move the person makes, \
+         reach you as your next turn starts. "
     };
 }
 

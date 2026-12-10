@@ -95,7 +95,8 @@ impl EventEmitter<VaultChanged> for VaultModel {}
 pub struct Entered {
     pub board: String,
     pub task: TaskId,
-    /// The column it came from: where a hook that fails takes it back to.
+    /// The column it came from: where a hook that fails takes it back to, and what its agent is
+    /// told it left (`news`).
     pub from: String,
     pub status: String,
     /// Moved in this app (a drag, a menu, ⌥← →), not seen in its file: its hooks' confirmation
@@ -224,9 +225,10 @@ impl VaultModel {
         self.checks.get(task)
     }
 
-    /// A task's checks as they stand now: shown at once, kept off the UI thread; checks that
-    /// cannot be kept are said.
+    /// A task's checks as they stand now: shown at once, told to its agents' next turns, kept
+    /// off the UI thread; checks that cannot be kept are said.
     pub fn set_checks(&mut self, task: &TaskId, checks: Checks, cx: &mut Context<Self>) {
+        self.agents.update(cx, |agents, _| agents.news().checks(task, &checks));
         let (root, task, kept) = (self.root.clone(), task.clone(), checks.clone());
         self.checks.insert(task.clone(), checks);
         // Its card says them: its board is drawn again.

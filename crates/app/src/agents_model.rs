@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::SystemTime;
 
 use atelier_core::agents::{Agents, Detail, Report, Running};
+use atelier_core::news::News;
 use atelier_core::protocol::{Code, Refusal, Reply, Request, Response};
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
@@ -23,6 +24,8 @@ pub struct AgentsModel {
     writes: HashMap<String, String>,
     /// The panes you are looking at: a space's shown tabs, in the active window.
     looking: Option<(TaskId, Vec<PaneId>)>,
+    /// What happened to each task since its agents' last turns: told at their next.
+    news: News,
 }
 
 impl AgentsModel {
@@ -42,6 +45,11 @@ impl AgentsModel {
         &self.agents
     }
 
+    /// What happened to each task, for its agents' next turns: moves and hooks are told it here.
+    pub fn news(&mut self) -> &mut News {
+        &mut self.news
+    }
+
     /// A task's pane opened: its agent may report.
     pub fn opened(&mut self, task: &TaskId, pane: PaneId) {
         self.live.insert((task.clone(), pane));
@@ -50,6 +58,9 @@ impl AgentsModel {
     /// A pane closed or its program ended: its agent goes with it.
     pub fn closed(&mut self, task: &TaskId, pane: PaneId, cx: &mut Context<Self>) {
         self.live.remove(&(task.clone(), pane));
+        // Its pane gone, nothing is kept for it; an agent quit in a pane still open is not gone:
+        // the next one there hears from where it left off.
+        self.news.gone(task, pane);
         self.quit(task, pane, cx);
     }
 
@@ -110,7 +121,8 @@ impl AgentsModel {
         self.report_with(task, pane, report, Detail::default(), at, cx)
     }
 
-    /// An agent's report with what its hook said (who it is, why it waits, what it runs).
+    /// An agent's report with what its hook said (who it is, why it waits, what it runs); at a
+    /// turn's start, answered with what happened to its task since its last.
     pub fn report_with(
         &mut self,
         task: &TaskId,
@@ -123,6 +135,7 @@ impl AgentsModel {
         if !self.live.contains(&(task.clone(), pane)) {
             return Err(Refusal::failed(format!("no pane {} of {task} is open in this Atelier", pane.0)));
         }
+        let turn = detail.turn;
         let mut changed = self.agents.report_with(task, pane, report, detail, at);
         // A turn that ends before your eyes is seen as it ends.
         if self.looks_at(task, pane) {
@@ -131,7 +144,10 @@ impl AgentsModel {
         if changed {
             cx.notify();
         }
-        Ok(Reply::Noted)
+        match turn.then(|| self.news.turn(task, pane)).flatten() {
+            Some(text) => Ok(Reply::Said { text }),
+            None => Ok(Reply::Noted),
+        }
     }
 
     /// Answers what the socket asked of the app's state.
@@ -239,6 +255,27 @@ mod tests {
             assert_eq!(model.writes().get("boards/b/x.md").map(String::as_str), Some("Claude Code"));
             model.committed(&["boards/b/x.md".to_string()]);
             assert!(model.writes().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn only_a_turn_s_start_hears_its_task_s_news_and_a_closed_pane_s_agent_holds_none(cx: &mut TestAppContext) {
+        let model = cx.new(|_| AgentsModel::default());
+        let now = SystemTime::now();
+        model.update(cx, |model, cx| {
+            let turn = || atelier_core::agents::Detail { turn: true, ..Default::default() };
+            model.opened(&task(), PaneId(1));
+            model.opened(&task(), PaneId(2));
+            model.report_with(&task(), PaneId(2), Report::Working, turn(), now, cx).unwrap();
+            model.news().moved(&task(), Some("review"), "done", true);
+            assert_eq!(model.report(&task(), PaneId(1), Report::Working, now, cx), Ok(Reply::Noted), "mid-turn");
+            let said = model.report_with(&task(), PaneId(1), Report::Working, turn(), now, cx);
+            assert!(matches!(said, Ok(Reply::Said { text }) if text.contains("from review to done")));
+            // Pane 2's agent has not heard it; gone with its pane, nothing is kept for it.
+            model.closed(&task(), PaneId(2), cx);
+            model.opened(&task(), PaneId(2));
+            let again = model.report_with(&task(), PaneId(2), Report::Working, turn(), now, cx);
+            assert_eq!(again, Ok(Reply::Noted), "a new agent there: since the task's last turn");
         });
     }
 

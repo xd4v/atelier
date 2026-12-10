@@ -33,6 +33,7 @@ pub mod machine;
 pub mod markdown;
 pub mod merge;
 pub mod moving;
+pub mod news;
 pub mod notify;
 pub mod ops;
 pub mod output;
