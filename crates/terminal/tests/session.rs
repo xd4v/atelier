@@ -250,6 +250,17 @@ fn the_environment_and_working_directory_are_passed() {
     assert!(wait_for(&session, &mut screen, |s| s.text().contains(&expected)), "{}", screen.text());
 }
 
+#[test]
+fn a_pane_says_it_is_atelier_and_adds_no_other_terminal_s_variables() {
+    let script = "printf '[%s|%s|%s]' \"$TERM_PROGRAM\" \"${ALACRITTY_WINDOW_ID-none}\" \"${WINDOWID-none}\"; sleep 5";
+    let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
+    let mut screen = Screen::default();
+    // What this test inherited passes on (the app drops it at launch); nothing is added.
+    let inherited = |key: &str| std::env::var(key).unwrap_or_else(|_| "none".into());
+    let expected = format!("[Atelier|{}|{}]", inherited("ALACRITTY_WINDOW_ID"), inherited("WINDOWID"));
+    assert!(wait_for(&session, &mut screen, |s| s.text().contains(&expected)), "{}", screen.text());
+}
+
 /// A 1 x 1 PNG, as base64.
 const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
@@ -483,9 +494,40 @@ fn a_session_let_go_ends_login_its_shell_and_what_runs_in_it() {
 }
 
 #[test]
+fn a_session_let_go_hangs_up_all_that_runs_on_its_terminal_as_a_closed_window_does() {
+    // A shell's prompt workers (powerlevel10k's) and anything else it left in the background, in
+    // a group of their own: left running, each held the pane's terminal, of macOS's 511, for ever.
+    let script =
+        "(set -m; sleep 600 & echo \"left $!\"; (trap '' HUP; exec sleep 600) & echo \"kept $!\"); exec sleep 600";
+    let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
+    let mut screen = Screen::default();
+    let started = |s: &Screen| s.text().contains("left ") && s.text().contains("kept ");
+    assert!(wait_for(&session, &mut screen, started), "{}", screen.text());
+    let pid = |word: &str| -> u32 {
+        let text = screen.text();
+        let line = text.lines().find_map(|line| line.trim().strip_prefix(word)).unwrap();
+        line.trim().parse().unwrap()
+    };
+    let (left, kept) = (pid("left "), pid("kept "));
+    drop(session);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive(left) && Instant::now() < deadline {
+        sleep(Duration::from_millis(20));
+    }
+    let (left_alive, kept_alive) = (alive(left), alive(kept));
+    for pid in [left, kept] {
+        let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+    assert!(!left_alive, "{left}, in the background, still running");
+    assert!(kept_alive, "{kept} ignores the hangup, as `nohup` asks: kept, as a terminal keeps it");
+}
+
+#[test]
 fn a_session_let_go_as_soon_as_it_starts_ends_login() {
     let user = std::env::var("USER").unwrap();
-    let args = ["-flp", &user, "/bin/zsh", "-fc", "exec -a -zsh /bin/zsh"];
+    // Without your startup files: a test never starts your prompt's workers, which a shell
+    // killed as it starts leaves running.
+    let args = ["-flp", &user, "/bin/zsh", "-fc", "exec -a -zsh /bin/zsh -f"];
     let session = Session::spawn(options("/usr/bin/login", &args)).unwrap();
     let login = session.pid().unwrap();
     sleep(Duration::from_millis(30));

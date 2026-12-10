@@ -17,7 +17,7 @@ use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::test::TermSize;
-use alacritty_terminal::tty::{self, ChildEvent, EventedPty, EventedReadWrite, Shell};
+use alacritty_terminal::tty::{ChildEvent, EventedPty, EventedReadWrite};
 use alacritty_terminal::vte::ansi::Rgb;
 use polling::{Event as PollEvent, PollMode, Poller};
 
@@ -26,6 +26,7 @@ use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 use crate::graphics::{self, Pane, Seen};
 use crate::keys;
 use crate::marks::{CLEAR_KEY, ClearWatch, Command, Mark, Scanner, Tracker};
+use crate::pty::{self, Pty};
 use crate::screen::{self, CellPoint, Frame, Palette, SelectionKind};
 use crate::size::GridSize;
 use crate::wakeup::Wakeup;
@@ -64,10 +65,6 @@ pub struct Session {
     clearing: Arc<Clearing>,
     /// The next frame carries every row: set after an edit alacritty's damage does not see.
     redraw_all: AtomicBool,
-    /// Our own handle on the PTY's controlling side, to ask which program is in the foreground.
-    /// A duplicate, so it stays valid however the event loop's copy ends; let go of once the
-    /// program ends (`Listener`), so the terminal goes back to the system.
-    controller: Controller,
     /// The images its program placed, shared with the reader thread.
     images: Arc<Mutex<graphics::Store>>,
 }
@@ -113,7 +110,7 @@ const MAX_COMMANDS: usize = 256;
 /// way to the emulator. Marks are a few per prompt: the state is locked only for one. Images are
 /// taken out on the way (`graphics::Filter`), each placed one replaced by its placeholders.
 struct Tapped {
-    pty: tty::Pty,
+    pty: Pty,
     scanner: Scanner,
     tracker: Tracker,
     state: Arc<Mutex<State>>,
@@ -160,6 +157,7 @@ impl Drop for Tapped {
         }
         let started = Instant::now();
         let mut pause = Duration::from_millis(10);
+        let _ = hang_up_session(leader);
         while !exited(leader) && started.elapsed() < HANG_UP_GIVE_UP {
             drain(tty);
             let signal = if started.elapsed() < HANG_UP_GRACE { libc::SIGHUP } else { libc::SIGKILL };
@@ -182,6 +180,11 @@ impl Drop for Tapped {
             if signal == libc::SIGKILL {
                 pause = (pause * 2).min(Duration::from_millis(200));
             }
+        }
+        // What its shell left running, some of it started as it went (a prompt's workers).
+        let ended = Instant::now();
+        while hang_up_session(leader) && ended.elapsed() < HANG_UP_GRACE {
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 }
@@ -213,6 +216,28 @@ fn exited(pid: libc::pid_t) -> bool {
             libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT);
         asked != 0 || info.si_pid == pid
     }
+}
+
+/// Hangs up everything in the session the PTY's program leads, as the system does to a closed
+/// window's: a shell's background jobs and prompt workers, each in a group of its own, would
+/// otherwise run on unseen, holding the terminal for ever (macOS has 511 in all). Found by session,
+/// which they keep once the program has ended and the terminal is no longer theirs. What ignores
+/// the hangup (`nohup`) runs on, as it asked.
+/// Whether any was left to hang up.
+fn hang_up_session(leader: libc::pid_t) -> bool {
+    let mut pids = vec![0 as libc::pid_t; 16_384];
+    let size = libc::c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(libc::c_int::MAX);
+    // SAFETY: the kernel writes at most `size` bytes into `pids`.
+    let listed = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
+    pids.truncate(usize::try_from(listed).unwrap_or(0).min(pids.len()));
+    let mut any = false;
+    // SAFETY: plain queries by pid, and a hangup to the processes of the session this PTY started.
+    unsafe {
+        for pid in pids.into_iter().filter(|pid| *pid > 0 && libc::getsid(*pid) == leader) {
+            any |= libc::kill(pid, libc::SIGHUP) == 0;
+        }
+    }
+    any
 }
 
 /// The processes whose parent is `pid`, as the kernel lists them (a few: a shell's).
@@ -364,12 +389,7 @@ struct Listener {
     wakeup: Wakeup,
     state: Arc<Mutex<State>>,
     clearing: Arc<Clearing>,
-    controller: Controller,
 }
-
-/// The session's handle on the PTY's controlling side, until its program ends. macOS has a few
-/// hundred terminals in all: a pane kept open on a program that ended never holds one.
-type Controller = Arc<Mutex<Option<std::fs::File>>>;
 
 /// ⌘K at one of our prompts, from the key sent to the history emptied. The shell's screen clear
 /// pushes the old screen into history as it is parsed, so the history is emptied after that: the
@@ -410,7 +430,6 @@ impl EventListener for Listener {
             Event::ChildExit(status) => {
                 state.exit_code = Some(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)));
                 drop(state);
-                lock(&self.controller).take();
                 self.wakeup.signal();
                 self.wakeup.close();
                 return;
@@ -518,15 +537,13 @@ impl Session {
         // its text, not `text (url)`.
         env.insert("PI_IMAGE_PROTOCOL".into(), "kitty".into());
         env.insert("PI_HYPERLINKS".into(), "1".into());
-        let tty_options = tty::Options {
-            shell: options.program.map(|(program, args)| Shell::new(program, args)),
-            working_directory: options.working_directory,
-            drain_on_exit: true,
-            env,
+        let start = pty::Start {
+            program: options.program.as_ref(),
+            working_directory: options.working_directory.as_deref(),
+            env: &env,
         };
-        let pty = tty::new(&tty_options, window, 0)?;
+        let pty = pty::spawn(&start, window)?;
         let pid = pty.child().id();
-        let controller = Arc::new(Mutex::new(Some(pty.file().try_clone()?)));
 
         let wakeup = Wakeup::new();
         let state = Arc::new(Mutex::new(State {
@@ -544,12 +561,7 @@ impl Session {
             last_output: Instant::now(),
         }));
         let clearing = Arc::new(Clearing::default());
-        let listener = Listener {
-            wakeup: wakeup.clone(),
-            state: state.clone(),
-            clearing: clearing.clone(),
-            controller: controller.clone(),
-        };
+        let listener = Listener { wakeup: wakeup.clone(), state: state.clone(), clearing: clearing.clone() };
         let mut term = screen::new_term(options.size.columns, options.size.lines, options.scrollback, listener.clone());
         // What it showed before, read before the program starts: nothing of it reaches the program.
         if !options.restore.is_empty() {
@@ -586,7 +598,6 @@ impl Session {
             scrolled: AtomicBool::new(false),
             clearing,
             redraw_all: AtomicBool::new(false),
-            controller,
             images,
         })
     }
@@ -709,12 +720,20 @@ impl Session {
     }
 
     /// The process leading the foreground job: the program running, or the shell at its prompt.
+    /// Asked of the kernel about its program (its terminal's foreground group), not of the
+    /// terminal: no second handle on it held for the asking.
     fn foreground(&self) -> Option<u32> {
-        use std::os::fd::AsRawFd;
-        let controller = lock(&self.controller);
-        // SAFETY: a plain query on a descriptor this session holds, its lock held.
-        let group = unsafe { libc::tcgetpgrp(controller.as_ref()?.as_raw_fd()) };
-        u32::try_from(group).ok().filter(|group| *group > 0)
+        let pid = i32::try_from(self.pid()?).ok()?;
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+        // SAFETY: the kernel writes at most `size` bytes into `info`, which holds exactly that many.
+        let written = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size) };
+        if written != size {
+            return None;
+        }
+        // SAFETY: zeroed, then filled in full by the call above; every field is plain data.
+        let group = unsafe { info.assume_init() }.e_tpgid;
+        Some(group).filter(|group| *group > 0)
     }
 
     /// A screen line as text, with the lines it wraps into: what ⌘-click reads.

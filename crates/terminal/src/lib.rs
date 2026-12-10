@@ -8,6 +8,7 @@ pub mod integration;
 pub mod keys;
 pub mod links;
 pub mod marks;
+mod pty;
 pub mod screen;
 pub mod session;
 pub mod size;

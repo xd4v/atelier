@@ -15,8 +15,9 @@ use atelier_terminal::screen::Palette;
 use atelier_terminal::session::{Options, Session};
 use atelier_terminal::size::GridSize;
 
-/// What one pane holds open in the app, at most.
-const PER_PANE: usize = 5;
+/// What one pane holds open in the app, at most: its terminal, and the queue its reader thread
+/// waits on.
+const PER_PANE: usize = 2;
 
 /// A space's two panes, a hundred spaces open.
 const PANES: usize = 200;
