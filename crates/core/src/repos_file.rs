@@ -30,7 +30,7 @@ impl Repos {
     pub fn from_raw(raw: &str) -> Result<Repos, ParseError> {
         let lines: Vec<_> = lines_from(raw, 0).enumerate().map(|(i, line)| (i + 1, line)).collect();
         let mut repos = Repos::default();
-        for entry in yaml::parse_block(&lines)? {
+        for entry in yaml::parse_config(&lines)? {
             let Some(repo) = crate::task_folder::normalize(&entry.key) else {
                 repos.bad.push((entry.line, format!("`{}` is not a repo, like github.com/org/name", entry.key)));
                 continue;
@@ -148,7 +148,7 @@ pub fn with_setup(raw: &str, repo: &str, cmd: &str) -> Result<String, EditError>
     }
     let eol = line_ending(raw);
     let item = scalar_text(cmd, false);
-    let top = yaml::parse_block(&numbered(raw)).map_err(|e| invalid(&e))?;
+    let top = yaml::parse_config(&numbered(raw)).map_err(|e| invalid(&e))?;
     let Some(entry) = top.iter().find(|entry| crate::task_folder::normalize(&entry.key).as_ref() == Some(&repo)) else {
         // Not named: appended, with its setup.
         return verified(format!("{}{repo}:{eol}  setup:{eol}    - {item}{eol}", ended(raw)), &expected);
@@ -248,6 +248,16 @@ mod tests {
         assert_eq!(repos.setup_of("github.com/me/b")[0].title(), "link the env");
         let named: Vec<_> = repos.repos.iter().map(|(repo, _)| repo.as_str()).collect();
         assert_eq!(named, ["github.com/me/a", "github.com/me/b"], "in the file's order");
+    }
+
+    #[test]
+    fn a_setup_command_may_be_several_lines() {
+        let raw = "github.com/me/b:\n  setup:\n    - |\n      test -f .env ||\n        ln -sf \"$MAIN_CHECKOUT/.env\" .env\n    - npm install\n";
+        let repos = Repos::from_raw(raw).unwrap();
+        let link = "test -f .env ||\n  ln -sf \"$MAIN_CHECKOUT/.env\" .env\n";
+        assert_eq!(cmds(repos.setup_of("github.com/me/b")), [link, "npm install"]);
+        let added = with_setup(raw, "github.com/me/b", "make").unwrap();
+        assert_eq!(added, format!("{raw}    - make\n"), "the block as it was");
     }
 
     #[test]

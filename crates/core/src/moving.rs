@@ -146,14 +146,9 @@ pub fn hooks_said(
     if hooks.is_empty() {
         return format!("no hooks run for {column}");
     }
-    // A hook by its name, else its command's first line.
-    let title = |hook: &Hook| match hook.title().split_once('\n') {
-        Some((first, _)) => format!("{} \u{2026}", first.trim_end()),
-        None => hook.title().to_string(),
-    };
-    let all = hooks.iter().map(title).collect::<Vec<_>>().join(", ");
+    let all = hooks.iter().map(Hook::title).collect::<Vec<_>>().join(", ");
     let asked: Vec<String> =
-        hooks.iter().filter(|hook| trust.asks(confirm, board, column, &hook.cmd)).map(title).collect();
+        hooks.iter().filter(|hook| trust.asks(confirm, board, column, &hook.cmd)).map(Hook::title).collect();
     // How they end is the agent's news at its next turn (`news`).
     let when = match asked.as_slice() {
         [] => format!("{column}'s hooks run now, in order: {all}"),

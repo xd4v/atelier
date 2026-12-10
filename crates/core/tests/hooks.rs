@@ -55,6 +55,17 @@ fn the_first_failure_stops_the_rest() {
 }
 
 #[test]
+fn a_command_of_several_lines_runs_as_one_script() {
+    let dir = TempDir::new();
+    let board = "hooks:\n  on_status:\n    done:\n      - |\n        n=0\n        for i in 1 2 3; do\n          n=$((n + i))\n        done\n        echo \"$n\"\n        exit 4\n      - touch never\n";
+    let config = atelier_core::board::BoardConfig::from_raw(board).unwrap();
+    let done = atelier_core::hooks::hooks_for(&config, None, "done");
+    let ran = run_all(steps(&done, &here(&dir)), &runner(Duration::from_secs(10)), |_| {});
+    assert_eq!((ran[0].outcome.clone(), ran[0].tail.as_str()), (Outcome::Failed(Some(4)), "6"), "its variables shared");
+    assert_eq!(ran[1].outcome, Outcome::NotRun);
+}
+
+#[test]
 fn a_hook_that_hangs_is_stopped_with_all_it_started() {
     let dir = TempDir::new();
     let pid = dir.0.join("pid");
@@ -143,7 +154,7 @@ fn a_column_s_hooks_are_prepared_in_the_task_s_folder_then_run_one_by_one() {
     let folder = dir.0.join("work/b/fix-auth").canonicalize().unwrap();
     assert_eq!(written, format!("{}\nfix-auth b\n", folder.display()), "in its folder, made, with its environment");
     let done = prepare(&vault, &machine(&dir), &run("done", config));
-    let titles: Vec<&str> = done.hooks.iter().map(|hook| hook.title()).collect();
+    let titles: Vec<String> = done.hooks.iter().map(|hook| hook.title()).collect();
     assert_eq!(titles, ["tests", "touch $ATELIER_VAULT/second", "exit 4"]);
     assert_eq!(done.run_hook(0).len(), 1);
     assert!(vault.join("first").exists() && !vault.join("second").exists(), "only the hook asked for runs");

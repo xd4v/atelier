@@ -1,9 +1,10 @@
 //! A deliberate subset of YAML, shared by task frontmatter and `board.yml` (decisions.md §3).
 //!
 //! Supported: `key: value` (plain, `"double"` or `'single'` quoted), nested keys indented with
-//! spaces, lists as `[a, b]` or one `- item` per line, and `#` comments. Anything else is reported
-//! with its line number, never misread. Every entry records the bytes it owns, so an editor can
-//! rewrite exactly those.
+//! spaces, lists as `[a, b]` or one `- item` per line, and `#` comments; in `board.yml` and
+//! `repos.yml`, a value may also be a `|` block of lines (a hook's script, §11). Anything else is
+//! reported with its line number, never misread. Every entry records the bytes it owns, so an
+//! editor can rewrite exactly those.
 
 use std::fmt;
 use std::ops::Range;
@@ -61,15 +62,28 @@ pub(crate) enum Layout {
     Block { indent: String },
     /// Nested keys on the lines below.
     Nested,
+    /// A `|` block: the value is the lines below, as written.
+    Literal,
 }
 
 pub(crate) fn error(line: usize, message: &str) -> ParseError {
     ParseError { line, message: message.to_string() }
 }
 
-/// Reads `lines` (numbered from 1) as a mapping of keys.
+/// Reads `lines` (numbered from 1) as a mapping of keys, each value on its line: a task's
+/// frontmatter (§3).
 pub(crate) fn parse_block(lines: &[(usize, Line<'_>)]) -> Result<Vec<Entry>, ParseError> {
-    let mut reader = Reader { lines, at: 0, last_end: lines.first().map_or(0, |(_, l)| l.start) };
+    read(lines, false)
+}
+
+/// Reads `lines` (numbered from 1) as `parse_block` does, a value also a `|` block of the lines
+/// under it: `board.yml` and `repos.yml`, whose commands can be several lines (§11).
+pub(crate) fn parse_config(lines: &[(usize, Line<'_>)]) -> Result<Vec<Entry>, ParseError> {
+    read(lines, true)
+}
+
+fn read(lines: &[(usize, Line<'_>)], blocks: bool) -> Result<Vec<Entry>, ParseError> {
+    let mut reader = Reader { lines, at: 0, last_end: lines.first().map_or(0, |(_, l)| l.start), blocks };
     let entries = reader.entries(0)?;
     match reader.peek()? {
         Some((number, _, _)) => Err(error(number, "unexpected indentation; nested keys line up under their parent")),
@@ -83,6 +97,8 @@ struct Reader<'l, 'a> {
     at: usize,
     /// Byte offset just past the last line an entry took.
     last_end: usize,
+    /// Whether a value may be a `|` block.
+    blocks: bool,
 }
 
 impl<'a> Reader<'_, 'a> {
@@ -146,6 +162,8 @@ impl<'a> Reader<'_, 'a> {
             let rest = rest.trim_start();
             let (value, layout) = if rest.is_empty() || rest.starts_with('#') {
                 self.nested(indent, value_start, rest)?
+            } else if let Some(text) = self.literal(indent, rest, number)? {
+                (Node::Text(text), Layout::Literal)
             } else if rest.starts_with('[') {
                 let (items, len) = flow_list(rest, number)?;
                 (Node::List(items), inline(value_start, rest, len))
@@ -180,13 +198,18 @@ impl<'a> Reader<'_, 'a> {
                     let column = item_at + content.len() - item.len();
                     let rest = rest.trim_start();
                     let value_start = line.start + line.content.len() - rest.len();
-                    let (text, len) = scalar(rest, false, number)?;
-                    let layout = inline(value_start, rest, len.unwrap_or(rest.len()));
+                    let (text, layout) = match self.literal(column, rest, number)? {
+                        Some(text) => (text, Layout::Literal),
+                        None => {
+                            let (text, len) = scalar(rest, false, number)?;
+                            (text, inline(value_start, rest, len.unwrap_or(rest.len())))
+                        }
+                    };
                     let first = Entry {
                         key: key.to_string(),
                         value: Node::Text(text),
                         line: number,
-                        span: line.start..line.end,
+                        span: line.start..self.last_end,
                         layout,
                     };
                     let mut keys = vec![first];
@@ -201,7 +224,11 @@ impl<'a> Reader<'_, 'a> {
                     items.push(Item::Map(keys));
                     continue;
                 }
-                let (value, _) = if item.is_empty() { (String::new(), None) } else { scalar(item, false, number)? };
+                let value = match self.literal(item_at, item, number)? {
+                    Some(text) => text,
+                    None if item.is_empty() => String::new(),
+                    None => scalar(item, false, number)?.0,
+                };
                 items.push(Item::Text(value));
             }
             let layout = Layout::Block { indent: " ".repeat(at) };
@@ -219,6 +246,62 @@ impl<'a> Reader<'_, 'a> {
             return Ok((Node::Map(self.entries(at)?), Layout::Nested));
         }
         Ok(empty)
+    }
+
+    /// The `|` block `text` (a value, on line `number`) starts, when it starts one and blocks are
+    /// read: the lines below more indented than `parent`, the column of its key or its item's
+    /// `-`, as written, less the first line's indentation, as YAML reads them. Its last line
+    /// break kept once (`|`), not at all (`|-`), or with the blank lines after it (`|+`). `>` is
+    /// said not to be read, never misread.
+    fn literal(&mut self, parent: usize, text: &str, number: usize) -> Result<Option<String>, ParseError> {
+        if !self.blocks {
+            return Ok(None);
+        }
+        if text.starts_with('>') {
+            return Err(error(number, "`>` is not supported: write `|`, which keeps each line as written"));
+        }
+        let Some(header) = text.strip_prefix('|') else { return Ok(None) };
+        let (chomp, rest) = match header.chars().next() {
+            Some(c @ ('-' | '+')) => (Some(c), &header[1..]),
+            _ => (None, header),
+        };
+        let after = rest.trim_start();
+        if !after.is_empty() && !(after.starts_with('#') && rest.len() > after.len()) {
+            return Err(error(number, "a `|` (or `|-`, `|+`) ends its line; its text is the lines under it"));
+        }
+        // Each line read, blank ones too, and the last with text: its place and how many were
+        // read by then.
+        let mut read: Vec<&'a str> = Vec::new();
+        let (mut indent, mut last) = (None, None);
+        let mut at = self.at;
+        while let Some(&(_, line)) = self.lines.get(at) {
+            let content = line.content;
+            if content.trim().is_empty() {
+                read.push(indent.and_then(|indent| content.get(indent..)).unwrap_or(""));
+            } else {
+                let spaces = content.len() - content.trim_start_matches(' ').len();
+                if spaces < indent.unwrap_or(parent + 1) {
+                    break;
+                }
+                let indent = *indent.get_or_insert(spaces);
+                read.push(&content[indent..]);
+                last = Some((at, read.len()));
+            }
+            at += 1;
+        }
+        let Some((last, count)) = last else { return Ok(Some(String::new())) };
+        let line = self.lines[last].1;
+        self.at = last + 1;
+        self.last_end = line.end;
+        let mut text = read[..count].join("\n");
+        let broken = line.end > line.start + line.content.len();
+        match chomp {
+            Some('-') => {}
+            Some(_) => text.extend(std::iter::repeat_n('\n', usize::from(broken) + read.len() - count)),
+            None if broken => text.push('\n'),
+            None => {}
+        }
+        Ok(Some(text))
     }
 }
 
@@ -455,6 +538,66 @@ mod tests {
         assert_eq!(&raw[entries[0].span.clone()], "hooks:\n  done: [a]\n\n  # comment\n  open: b\n");
         assert_eq!(entries[0].layout, Layout::Nested);
         assert_eq!(entries[1].line, 6);
+    }
+
+    fn config(raw: &str) -> Result<Vec<Entry>, ParseError> {
+        let lines: Vec<_> = lines_from(raw, 0).enumerate().map(|(i, l)| (i + 1, l)).collect();
+        parse_config(&lines)
+    }
+
+    #[test]
+    fn a_value_may_be_a_block_of_lines_kept_as_written() {
+        let raw = "cmd: |\n  for i in 1 2; do\n    echo \"$i\" # not a comment\n\n  done\n# after\nnext: x\n";
+        let entries = config(raw).unwrap();
+        assert_eq!(shape(&entries)[0].1, "\"for i in 1 2; do\\n  echo \\\"$i\\\" # not a comment\\n\\ndone\\n\"");
+        assert_eq!(
+            &raw[entries[0].span.clone()],
+            "cmd: |\n  for i in 1 2; do\n    echo \"$i\" # not a comment\n\n  done\n"
+        );
+        assert_eq!(entries[0].layout, Layout::Literal);
+        assert_eq!((entries[1].key.as_str(), entries[1].line), ("next", 7));
+    }
+
+    #[test]
+    fn a_block_s_last_line_break_is_kept_once_unless_it_says_otherwise() {
+        let text = |raw: &str| match config(raw).unwrap().remove(0).value {
+            Node::Text(text) => text,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(text("a: |\n  x\n\n\n"), "x\n", "clipped, as YAML has it");
+        assert_eq!(text("a: |-\n  x\n\n"), "x");
+        assert_eq!(text("a: |+\n  x\n\n"), "x\n\n");
+        assert_eq!(text("a: |\n  x"), "x", "no line break at the file's end");
+        assert_eq!(text("a: | # why\n  x\n"), "x\n");
+        assert_eq!(text("a: |\nb: c\n"), "", "nothing under it");
+    }
+
+    #[test]
+    fn a_list_item_may_be_a_block() {
+        let raw = "done:\n  - |\n    cargo test\n    cargo clippy\n  - name: push\n    cmd: |\n      git push\n  - git status\n";
+        let entries = config(raw).unwrap();
+        let Node::Items(items) = &entries[0].value else { panic!("{:?}", entries[0].value) };
+        assert_eq!(items[0], Item::Text("cargo test\ncargo clippy\n".into()));
+        let Item::Map(keys) = &items[1] else { panic!("{:?}", items[1]) };
+        assert_eq!(keys[1].value, Node::Text("git push\n".into()));
+        assert_eq!(items[2], Item::Text("git status".into()));
+        assert_eq!(&raw[entries[0].span.clone()], raw, "the list owns every line");
+        let first = config("done:\n  - cmd: |\n      make\n    name: build\n").unwrap();
+        let Node::Items(items) = &first[0].value else { panic!("{:?}", first[0].value) };
+        let Item::Map(keys) = &items[0] else { panic!("{:?}", items[0]) };
+        let said: Vec<_> = keys.iter().map(|key| (key.key.as_str(), describe(&key.value))).collect();
+        assert_eq!(said, [("cmd", "\"make\\n\"".to_string()), ("name", "\"build\"".to_string())], "its first key");
+    }
+
+    #[test]
+    fn what_a_block_cannot_be_is_said_with_its_line() {
+        let line = |raw: &str| config(raw).unwrap_err().line;
+        assert_eq!(line("a: >\n  folded\n"), 1);
+        assert_eq!(line("a: |2\n  x\n"), 1);
+        assert_eq!(line("a: |x\n"), 1);
+        assert_eq!(line("a:\n  b: |\n    x\n   y: z\n"), 4, "a line less indented that is no key of its own");
+        assert!(config("a: >\n  x\n").unwrap_err().message.contains("`|`"), "says what to write");
+        assert!(parse("a: |\n  x\n").is_err(), "a task's values stay on one line");
     }
 
     #[test]

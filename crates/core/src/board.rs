@@ -62,7 +62,7 @@ impl BoardConfig {
     pub fn from_raw(raw: &str) -> Result<BoardConfig, ParseError> {
         let lines: Vec<_> = lines_from(raw, 0).enumerate().map(|(i, line)| (i + 1, line)).collect();
         let mut config = BoardConfig::default();
-        for entry in yaml::parse_block(&lines)? {
+        for entry in yaml::parse_config(&lines)? {
             match (entry.key.as_str(), entry.value) {
                 ("columns", Node::List(columns)) => {
                     if columns.is_empty() {
@@ -130,9 +130,15 @@ pub struct Hook {
 }
 
 impl Hook {
-    /// How it is said: its name, else its command.
-    pub fn title(&self) -> &str {
-        self.name.as_deref().unwrap_or(&self.cmd)
+    /// How it is said, on one line: its name, else its command, its first line and `…` when it
+    /// has more.
+    pub fn title(&self) -> String {
+        if let Some(name) = &self.name {
+            return name.clone();
+        }
+        let mut lines = self.cmd.lines().map(str::trim_end).filter(|line| !line.trim().is_empty());
+        let first = lines.next().unwrap_or_default();
+        if lines.next().is_some() { format!("{first} \u{2026}") } else { first.to_string() }
     }
 }
 
@@ -197,7 +203,7 @@ pub fn rename_column(raw: &str, from: &str, to: &str) -> Result<String, EditErro
     if let Some(status) = statuses(&text)?.into_iter().find(|status| status.key == from) {
         text = rename_key(&text, &status, from, to, "hooks")?;
     }
-    let top = yaml::parse_block(&numbered(&text)).map_err(|e| invalid(&e))?;
+    let top = yaml::parse_config(&numbered(&text)).map_err(|e| invalid(&e))?;
     if let Some(layout) = under(&top, "layouts").into_iter().find(|entry| entry.key == from) {
         text = rename_key(&text, &layout, from, to, "layout")?;
     }
@@ -255,7 +261,7 @@ fn layout_name(layout: Option<Preset>) -> &'static str {
 /// a line added for a column not there yet, the block written last for a board without one.
 fn with_layouts(raw: &str, config: &BoardConfig, layouts: &[(String, Option<Preset>)]) -> Result<String, EditError> {
     let eol = line_ending(raw);
-    let top = yaml::parse_block(&numbered(raw)).map_err(|e| invalid(&e))?;
+    let top = yaml::parse_config(&numbered(raw)).map_err(|e| invalid(&e))?;
     let line = |column: &str, layout: Option<Preset>, indent: &str| {
         format!("{indent}{}: {}{eol}", frontmatter::scalar_text(column, false), layout_name(layout))
     };
@@ -304,7 +310,7 @@ pub fn delete_column(raw: &str, name: &str) -> Result<String, EditError> {
     let text = with_columns(raw, &columns)?;
     // Its hooks go; so do `on_status` and `hooks` once they would hold nothing, as an empty one
     // does not read as none.
-    let top = yaml::parse_block(&numbered(&text)).map_err(|e| invalid(&e))?;
+    let top = yaml::parse_config(&numbered(&text)).map_err(|e| invalid(&e))?;
     let hooks = under(&top, "hooks");
     let statuses = under(&hooks, "on_status");
     let gone: Option<Range<usize>> = match statuses.iter().find(|status| status.key == name) {
@@ -318,7 +324,7 @@ pub fn delete_column(raw: &str, name: &str) -> Result<String, EditError> {
         None => text,
     };
     // Its layout's line goes too (`layouts:` stays, even empty: it still says).
-    let top = yaml::parse_block(&numbered(&text)).map_err(|e| invalid(&e))?;
+    let top = yaml::parse_config(&numbered(&text)).map_err(|e| invalid(&e))?;
     let text = match under(&top, "layouts").into_iter().find(|entry| entry.key == name) {
         Some(entry) => splice(&text, entry.span, ""),
         None => text,
@@ -354,7 +360,7 @@ fn numbered(text: &str) -> Vec<(usize, crate::text::Line<'_>)> {
 /// `raw` with `columns:` saying `columns`, in its own layout; a board on the defaults gets it last.
 fn with_columns(raw: &str, columns: &[String]) -> Result<String, EditError> {
     let value = Value::List(columns.to_vec());
-    let top = yaml::parse_block(&numbered(raw)).map_err(|e| invalid(&e))?;
+    let top = yaml::parse_config(&numbered(raw)).map_err(|e| invalid(&e))?;
     Ok(match top.iter().find(|entry| entry.key == "columns") {
         Some(entry) => frontmatter::replace(raw, "columns", &entry.span, &entry.layout, &value),
         None => {
@@ -367,7 +373,7 @@ fn with_columns(raw: &str, columns: &[String]) -> Result<String, EditError> {
 
 /// The statuses under `hooks.on_status` in `text`, each with where it is written.
 fn statuses(text: &str) -> Result<Vec<Entry>, EditError> {
-    let top = yaml::parse_block(&numbered(text)).map_err(|e| invalid(&e))?;
+    let top = yaml::parse_config(&numbered(text)).map_err(|e| invalid(&e))?;
     Ok(under(&under(&top, "hooks"), "on_status"))
 }
 
@@ -513,6 +519,33 @@ mod tests {
             renamed.contains("    shipped:\n      - name: merge into main\n        cmd: git merge"),
             "kept as written:\n{renamed}"
         );
+    }
+
+    #[test]
+    fn a_hook_s_command_may_be_several_lines_kept_whatever_the_board_s_edits() {
+        let raw = "columns: [todo, review, done]\nhooks:\n  on_status:\n    review:\n      - |\n        cargo test\n        cargo clippy\n    done:\n      - name: land\n        cmd: |\n          for i in 1 2 3; do\n            git merge --ff-only \"$TASK_BRANCH\" && exit 0\n\n            # main moved on\n          done\n          exit 1\n      - git push\n";
+        let config = BoardConfig::from_raw(raw).unwrap();
+        assert_eq!(cmds(hooks_for(&config, None, "review")), ["cargo test\ncargo clippy\n"]);
+        let script =
+            "for i in 1 2 3; do\n  git merge --ff-only \"$TASK_BRANCH\" && exit 0\n\n  # main moved on\ndone\nexit 1\n";
+        assert_eq!(cmds(hooks_for(&config, None, "done")), [script, "git push"]);
+        let block = &raw[raw.find("        cmd: |").unwrap()..];
+        let renamed = rename_column(raw, "done", "shipped").unwrap();
+        assert!(renamed.ends_with(&format!("    shipped:\n      - name: land\n{block}")), "{renamed}");
+        let laid_out = set_layout(raw, "review", Some(Preset::Review)).unwrap();
+        assert!(laid_out.starts_with(raw), "{laid_out}");
+        let deleted = delete_column(raw, "review").unwrap();
+        assert!(deleted.ends_with(&raw[raw.find("    done:").unwrap()..]), "{deleted}");
+        assert!(!deleted.contains("cargo clippy"), "its own block goes with it");
+    }
+
+    #[test]
+    fn a_hook_is_said_by_its_name_else_its_command_s_first_line() {
+        let hook = |name: Option<&str>, cmd: &str| Hook { name: name.map(String::from), cmd: cmd.into() };
+        assert_eq!(hook(Some("land"), "for i in 1 2 3; do\n  x\ndone\n").title(), "land");
+        assert_eq!(hook(None, "git push").title(), "git push");
+        assert_eq!(hook(None, "cargo test\n").title(), "cargo test", "a block of one line");
+        assert_eq!(hook(None, "\nm=main  \nfor i in 1 2 3; do\n").title(), "m=main \u{2026}", "more lines");
     }
 
     #[test]

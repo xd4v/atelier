@@ -212,6 +212,16 @@ mod tests {
     }
 
     #[test]
+    fn a_command_of_several_lines_is_trusted_whole() {
+        let script = "for i in 1 2 3; do\n  git merge --ff-only \"$TASK_BRANCH\" && exit 0\ndone\nexit 1\n";
+        let mut trust = Trust::default();
+        trust.add("atelier", "done", script);
+        let back = Trust::from_json(&Json::parse(&trust.to_json().to_string()).unwrap()).unwrap();
+        assert!(back.trusts("atelier", "done", script), "its line breaks kept");
+        assert!(back.asks(true, "atelier", "done", &script.replace("1 2 3", "1 2 3 4")), "any line changed");
+    }
+
+    #[test]
     fn trust_is_kept_in_the_vault_s_own_state() {
         let dir = std::env::temp_dir().join(format!("atl-trust-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

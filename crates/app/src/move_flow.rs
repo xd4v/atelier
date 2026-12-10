@@ -141,6 +141,12 @@ impl ConfirmHook {
     }
 }
 
+/// A command as the confirmation shows it: as written, its last line breaks gone and a tab four
+/// spaces, as the sheet draws no tab stops.
+fn shown(cmd: &str) -> String {
+    cmd.trim_end_matches(['\n', '\r']).replace('\t', "    ")
+}
+
 impl Focusable for ConfirmHook {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -162,7 +168,15 @@ impl Render for ConfirmHook {
             .gap(px(layout::HOOK_CONFIRM_HEAD_GAP))
             .child(SharedString::from(self.heading.clone()))
             .child(quiet().child(self.line.clone()));
-        // The hook: its number, its name, its command under a name.
+        // The hook: its number, its name, its command as written under it; with no name, the
+        // command alone. Every line of it, as you trust all of it; a long one scrolls.
+        let command = div()
+            .id("hook-confirm-command")
+            .debug_selector(|| "hook-confirm-command".into())
+            .max_h(px(layout::HOOK_CONFIRM_COMMAND_MAX))
+            .overflow_y_scroll()
+            .when(self.hook.name.is_some(), |command| command.text_color(colour::TEXT_SECONDARY))
+            .child(shown(&self.hook.cmd));
         let hook = div()
             .debug_selector(|| "hook-confirm-hook".into())
             .flex()
@@ -176,12 +190,12 @@ impl Render for ConfirmHook {
                     .child(self.number.to_string()),
             )
             .child(
-                div().min_w_0().flex().flex_col().child(SharedString::from(self.hook.title().to_string())).children(
-                    self.hook
-                        .name
-                        .as_ref()
-                        .map(|_| div().text_color(colour::TEXT_SECONDARY).child(self.hook.cmd.clone())),
-                ),
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .children(self.hook.name.clone().map(SharedString::from))
+                    .child(command),
             );
         let (body_y, body_x) = layout::HOOK_CONFIRM_BODY_PAD;
         let body = div()
@@ -259,5 +273,16 @@ impl Render for ConfirmHook {
             .on_action(cx.listener(|view, _: &Confirm, _, cx| view.run(cx)))
             .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(HookChoice::Cancel)))
             .child(dialog)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_is_shown_as_written_without_its_last_line_break() {
+        assert_eq!(shown("git push"), "git push");
+        assert_eq!(shown("for i in 1 2; do\n\techo $i\ndone\n\n"), "for i in 1 2; do\n    echo $i\ndone");
     }
 }

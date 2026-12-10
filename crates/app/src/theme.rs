@@ -493,8 +493,9 @@ pub mod layout {
     /// The confirmation before a hook runs (`atelier-move-confirm`): its width and how far down;
     /// its header's padding (top, sides, bottom) and gap; its body's padding (vertical,
     /// horizontal), its label's gap to its hairline, a hook's row padding and the gap between its
-    /// number (`2ch` wide) and its words; its foot's padding; the box's size and corners, and its
-    /// gap to its words.
+    /// number (`2ch` wide) and its words; the most a command of several lines takes before it
+    /// scrolls (`atelier-move-confirm-script`); its foot's padding; the box's size and corners,
+    /// and its gap to its words.
     pub const HOOK_CONFIRM_WIDTH: f32 = 520.0;
     pub const HOOK_CONFIRM_TOP: f32 = 160.0;
     pub const HOOK_CONFIRM_HEAD_PAD: (f32, f32, f32) = (20.0, 20.0, S4);
@@ -504,6 +505,7 @@ pub mod layout {
     pub const HOOK_CONFIRM_ROW_PAD: f32 = S4;
     pub const HOOK_CONFIRM_NUMBER_GAP: f32 = S16;
     pub const HOOK_CONFIRM_NUMBER_WIDTH: f32 = 2.0 * super::text::ADVANCE * super::text::META;
+    pub const HOOK_CONFIRM_COMMAND_MAX: f32 = 320.0;
     pub const HOOK_CONFIRM_FOOT_PAD: (f32, f32) = (12.0, 20.0);
     pub const HOOK_CONFIRM_BUTTON_GAP: f32 = S8;
     pub const CHECKBOX: f32 = 12.0;

@@ -132,7 +132,7 @@ pub(crate) fn replace(raw: &str, key: &str, span: &Range<usize>, layout: &Layout
             }
             splice(raw, span.clone(), &lines)
         }
-        (Layout::Block { .. } | Layout::Nested, _) => {
+        (Layout::Block { .. } | Layout::Nested | Layout::Literal, _) => {
             splice(raw, span.clone(), &format!("{key}: {}{eol}", inline(value)))
         }
         (Layout::Inline { value: old, gap }, _) => {

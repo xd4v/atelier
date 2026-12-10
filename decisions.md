@@ -433,6 +433,20 @@ Rules:
   ```
 
 - As built (M3.7, `docs/plans/lifecycle-hooks.md`): a task entering a column runs that column's hooks, whoever moved it, in your login shell with the task's environment and `REPO`, once per repo in its worktree (made first, as opening the task makes it), hook by hook, stopping at the first failure, each stopped with all it started past 10 minutes (a hook is a command that finishes: a server belongs in a pane). Only the last 40 lines of a hook's output are kept. A failure is said in the status bar; passing hooks say nothing. Since revamp item 6 (§9): every move runs its column's hooks, after it is written (9 December 2026; until then a move made here ran them before); each hook asked about until trusted; the first failure stopping the rest and taking the task back where it came from, coral there (10 December 2026). A task going to another board runs no column's hooks, however it went (David to confirm, 9 December 2026: filing a task is not moving its work on, and a hand move never ran them). A board that says nothing for a column uses the app's `hooks.yml` (Atelier's folder, by hand); `[]` says none. Not yet: hooks on opening or closing a task.
+- **A command can be several lines** (10 December 2026): a hook's `cmd`, or a hook written as text, may be YAML's literal block (`cmd: |`, `- |`), run by the shell as one script exactly as a one-line command is, so its variables, `cd` and `exit` are shared and a failure is the script's to say (`|| exit 1`). Not a list of commands under one step: a list needs rules of its own (does a failure stop the rest? is a `cd` kept?), a block is a shell script whose rules everyone knows, and several commands each with its name and its line among the checks are several steps. `|-` and `|+` read as YAML has them; `>` (folded) is said not read, never misread. A board's edits (a column renamed or deleted, a layout set) leave a block's lines as written. On one line (the checks, the status bar, an agent's answer) a hook is said by its name, else its command's first line and `…`; the confirmation shows all of it, as written, scrolling past 320px (`atelier-move-confirm-script`), since you trust all of it: a block is trusted whole, and a line changed asks again. A repo's setup command in `repos.yml` reads the same; a task's frontmatter still keeps its values to one line (§3).
+
+  ```yaml
+  done:
+  - name: land on main
+    cmd: |
+      main="$(git worktree list | head -1 | cut -d' ' -f1)"
+      for i in 1 2 3; do
+        git -C "$main" merge --ff-only -q "$TASK_BRANCH" && exit 0
+        git merge --no-edit main && cargo xtask check --since main || exit 1
+      done
+      exit 1
+  ```
+
 - **In every open vault, shown or not** (the item 10 follow-up, 6 December 2026): a task landing in a column of a vault no window has shown yet makes that vault's workspace behind the window, on the place it last had, and its hooks run there as anywhere. One that asks first waits until you show its vault, then asks: a confirmation never comes up over another vault, nor takes its keys.
 
 - **No plugin system in v1.** The extension surface is **MCP + CLI (`atl`) + hooks**. Revisit a plugin API only after seeing what users build.
@@ -719,6 +733,7 @@ All in this folder. Each HTML file has a matching PNG in `screenshots/`. The HTM
 | `atelier-done-timeline`, `atelier-done-range` | a board's done tasks by day, and its range menu |
 | `atelier-tip-rules` | shortcut hints, and their rules |
 | `atelier-setup` | a new task's first pane: its setup, what its copies lack |
+| `atelier-move-confirm-script` | a hook of several lines asked about: every line of it, as written |
 | `atelier-settings-boards` | how moves, agents and the diff go: hooks confirmed, layouts, `## Implementation`, folds |
 | `atelier-settings-shortcuts` | shortcuts, our keys; changing one (press keys, cancel) |
 | `atelier-settings-theme` | theme |

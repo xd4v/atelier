@@ -118,11 +118,19 @@ pub fn bar(ink: &Ink) -> String {
     format!("{}\u{258d}{}", ink.automation, ink.reset)
 }
 
-/// A setup command, as if you had typed it: `▍ api · npm install  repos.yml`.
+/// A setup command, as if you had typed it: `▍ api · npm install  repos.yml`; one of several
+/// lines, each further line under its first.
 pub fn announced(ink: &Ink, copy: &Copy, hook: &Hook) -> String {
     let Ink { secondary, quiet, reset, .. } = ink;
     let (bar, file) = (bar(ink), crate::repos_file::FILE);
-    format!("{bar} {secondary}{} \u{b7}{reset} {}  {quiet}{file}{reset}\n", copy.name, hook.cmd)
+    let mut lines = hook.cmd.trim_end_matches(['\n', '\r']).lines();
+    let first = lines.next().unwrap_or_default();
+    let mut said = format!("{bar} {secondary}{} \u{b7}{reset} {first}  {quiet}{file}{reset}\n", copy.name);
+    let under = " ".repeat(copy.name.chars().count() + " \u{b7} ".chars().count());
+    for line in lines {
+        said.push_str(&format!("{bar} {under}{line}\n"));
+    }
+    said
 }
 
 /// How a command ended, as said under it (`▍ ✓ 0.2s`, a failure in coral), and whether it passed.
@@ -386,6 +394,15 @@ mod tests {
             )
         );
         assert_eq!(done, Done { failed: 0 });
+    }
+
+    #[test]
+    fn a_command_of_several_lines_is_announced_line_by_line_under_its_first() {
+        let hook = Hook { name: None, cmd: "test -f .env ||\n  ln -sf x .env\n".into() };
+        assert_eq!(
+            announced(&Ink::plain(), &copy("api", &[]), &hook),
+            "\u{258d} api \u{b7} test -f .env ||  repos.yml\n\u{258d}         ln -sf x .env\n"
+        );
     }
 
     #[test]

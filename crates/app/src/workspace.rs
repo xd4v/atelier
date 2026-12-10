@@ -4056,6 +4056,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_hook_of_several_lines_is_asked_about_whole_within_the_window(cx: &mut TestAppContext) {
+        let script: String = (1..=60).map(|n| format!("        echo {n}\n")).collect();
+        let vault = TempDir::vault(&[
+            (
+                "boards/b/board.yml",
+                &format!("columns: [todo, done]\nhooks:\n  on_status:\n    done:\n      - |\n{script}"),
+            ),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        you_move(&workspace, cx, "done");
+        assert!(until(cx, &|cx| asked(&workspace, cx).is_some()), "asked");
+        assert_eq!(asked(&workspace, cx).as_deref(), Some("1 of 1 \u{b7} echo 1 \u{2026}"), "by its first line");
+        let command = cx.debug_bounds("hook-confirm-command").expect("its command, shown");
+        assert!(f32::from(command.size.height) <= layout::HOOK_CONFIRM_COMMAND_MAX, "{command:?}");
+        let sheet = cx.debug_bounds("hook-confirm").unwrap();
+        let window = cx.update(|window, _| window.viewport_size());
+        assert!(sheet.bottom() <= window.height, "{sheet:?} in {window:?}");
+    }
+
+    #[gpui::test]
     fn with_confirming_off_in_settings_hooks_just_run(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[
             (
