@@ -1385,7 +1385,7 @@ impl Workspace {
     /// copies, unless it is busy, go once its work has landed; what it freed is said in the status
     /// bar. Git and the disk off the UI thread, one task at a time.
     fn lighten_copies(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let done = lighten::done_tasks(self.model.read(cx).vault(), &self.busy());
+        let done = lighten::done_tasks(self.model.read(cx).vault(), |task| self.busy(task));
         let work = self.machine.work.clone();
         cx.spawn(async move |this, cx| {
             let mut report = lighten::Report::default();
@@ -1395,7 +1395,7 @@ impl Workspace {
                 // pass began, left.
                 let claimed = this.update(cx, |workspace, cx| {
                     let done = lighten::is_done(workspace.model.read(cx).vault(), &board, &task);
-                    (done && !workspace.busy().contains(&task)).then(|| lighten::claim(&work, &task)).flatten()
+                    (done && !workspace.busy(&task)).then(|| lighten::claim(&work, &task)).flatten()
                 });
                 let claim = match claimed {
                     Ok(Some(claim)) => claim,
@@ -1421,13 +1421,14 @@ impl Workspace {
         })
     }
 
-    /// The tasks whose copies are in use: a space open or starting, a move's hooks running,
-    /// waiting, asked about or stopped, a folder following its task to another board.
-    fn busy(&self) -> HashSet<TaskId> {
-        let spaces = self.spaces.keys().chain(&self.starting).chain(self.opening.keys());
-        let moves = self.moves.keys().chain(self.moves_next.keys()).chain(self.stopped.keys());
-        let asked = self.confirming.iter().map(|(task, _, _)| task);
-        spaces.chain(moves).chain(asked).chain(self.following.keys()).cloned().collect()
+    /// Whether `task`'s copies are in use: its space open or starting, its move's hooks running,
+    /// waiting, asked about or stopped, its folder following it to another board.
+    fn busy(&self, task: &TaskId) -> bool {
+        let spaces = self.spaces.contains_key(task) || self.starting.contains(task) || self.opening.contains_key(task);
+        let moves =
+            self.moves.contains_key(task) || self.moves_next.contains_key(task) || self.stopped.contains_key(task);
+        let asked = self.confirming.as_ref().is_some_and(|(asked, _, _)| asked == task);
+        spaces || moves || asked || self.following.contains_key(task)
     }
 
     /// Deletes a task (⌘⌫, its menu): what goes and what stays is planned off the UI thread;

@@ -2,7 +2,6 @@
 //! task whose work is on its repo's default branch goes; its branch stays, and opening the task
 //! makes the copy again.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
@@ -286,10 +285,10 @@ pub fn lighten_task(work: &Path, board: &str, task: &TaskId) -> Vec<Result<Outco
 
 /// The tasks whose copies a pass looks at, by board: those in their board's last column, but for
 /// `busy`'s (a space open or starting, a move's hooks, a folder following its task).
-pub fn done_tasks(vault: &Vault, busy: &HashSet<TaskId>) -> Vec<(String, TaskId)> {
+pub fn done_tasks(vault: &Vault, busy: impl Fn(&TaskId) -> bool) -> Vec<(String, TaskId)> {
     let mut done = Vec::new();
     for board in vault.boards() {
-        let tasks = board.tasks().filter(|task| in_last_column(board, task) && !busy.contains(&task.id));
+        let tasks = board.tasks().filter(|task| in_last_column(board, task) && !busy(&task.id));
         done.extend(tasks.map(|task| (board.name().to_string(), task.id.clone())));
     }
     done
@@ -321,8 +320,7 @@ mod tests {
             ("boards/web/page.md", "---\nstatus: done\n---\n"),
             ("boards/web/none.md", "---\ntitle: no status\n---\n"),
         ]);
-        let busy = HashSet::from([task("open")]);
-        let done = done_tasks(&vault, &busy);
+        let done = done_tasks(&vault, |id| *id == task("open"));
         assert_eq!(done, [("core".to_string(), task("landed")), ("web".to_string(), task("page"))]);
         assert!(is_done(&vault, "core", &task("open")), "busy, but done");
         assert!(!is_done(&vault, "core", &task("review")) && !is_done(&vault, "web", &task("landed")));
