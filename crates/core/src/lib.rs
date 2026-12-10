@@ -55,6 +55,7 @@ pub mod state;
 pub mod sync;
 pub mod task;
 pub mod task_folder;
+pub mod task_names;
 pub mod template;
 pub mod timeline;
 pub mod vault;

@@ -73,6 +73,8 @@ pub struct OpenFile {
 
 impl EventEmitter<OpenFile> for TerminalView {}
 
+impl EventEmitter<crate::board::OpenTask> for TerminalView {}
+
 /// ⌘V held an image that could not be saved to paste its path: why, for the status bar.
 pub struct NotPasted(pub String);
 
@@ -121,6 +123,8 @@ pub struct TerminalView {
     pointer: CellTracker,
     /// ⌘-click: the link under the pointer while ⌘ is held.
     link: LinkHover,
+    /// Where a task named on screen is found, once its space says.
+    tasks: Option<crate::file_links::TaskScope>,
     /// What the pane's agent last said (decisions.md §7), shown in the header.
     agent: Option<Agent>,
     /// Draws the header again when the agent's own command's label next reads differently.
@@ -379,6 +383,7 @@ impl TerminalView {
             scroll_lines: ScrollLines::default(),
             pointer: CellTracker::default(),
             link: LinkHover::default(),
+            tasks: None,
             agent: None,
             _agent_tick: None,
             run: None,
@@ -500,6 +505,11 @@ impl TerminalView {
     #[cfg(test)]
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    /// Its tasks are `scope`'s: ⌘ over one's id underlines it.
+    pub fn set_tasks(&mut self, scope: crate::file_links::TaskScope) {
+        self.tasks = Some(scope);
     }
 
     pub fn set_name(&mut self, name: Option<String>, cx: &mut Context<Self>) {
@@ -946,10 +956,12 @@ impl TerminalView {
             return;
         };
         let (folder, home) = (session.folder(), std::env::home_dir());
+        let tasks = self.tasks.as_ref().map(|scope| scope.tasks(cx));
         self.link.asked += 1;
         let asked = self.link.asked;
         let finding = cx.background_executor().spawn(async move {
-            let link = links::find(&text, index, folder.as_deref(), home.as_deref(), links::kind_on_disk)?;
+            let task = |written: &str| tasks.as_ref()?.find(written);
+            let link = links::find(&text, index, folder.as_deref(), home.as_deref(), links::kind_on_disk, task)?;
             Some((text.spans(link.chars), link.opens))
         });
         self.link._finding = Some(cx.spawn(async move |this, cx| {
