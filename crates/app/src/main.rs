@@ -218,7 +218,7 @@ fn main() {
         // This Mac's settings, read once: the keys you chose bind with the defaults now, the rest
         // waits for the window.
         let home = std::env::home_dir();
-        let settings_file = home.as_deref().map(|home| settings::support_dir(home).join("settings.json"));
+        let settings_file = home.as_deref().map(settings::file);
         let loaded = settings_file.as_deref().map(settings::load);
         if let Some(Ok(settings)) = &loaded {
             keymap::choose(keymap::by_name(&settings.keys));

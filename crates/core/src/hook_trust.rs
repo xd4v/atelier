@@ -37,6 +37,13 @@ impl Trust {
         self.0.iter().any(|hook| hook.board == board && hook.column == column && hook.cmd == cmd)
     }
 
+    /// Whether a move asks about the hook running `cmd` in `column` of `board` before it runs: not
+    /// trusted, while `confirm` (Settings › Boards) is on. The app's moves and their answers to an
+    /// agent both ask this, so what an agent is told is what the app does.
+    pub fn asks(&self, confirm: bool, board: &str, column: &str, cmd: &str) -> bool {
+        confirm && !self.trusts(board, column, cmd)
+    }
+
     /// Whether `repo`'s setup command `cmd` is trusted.
     pub fn trusts_setup(&self, repo: &str, cmd: &str) -> bool {
         self.trusts(crate::repos_file::FILE, repo, cmd)
@@ -89,6 +96,11 @@ impl Trust {
         let hooks = json.get("trusted").and_then(Json::as_array).unwrap_or_default();
         Ok(Trust(hooks.iter().filter_map(hook).collect()))
     }
+}
+
+/// A vault's trust that cannot be read, said: a move then asks about every hook.
+pub fn unread(why: &StateFileError) -> String {
+    format!("the hooks you trusted are not read: {why}")
 }
 
 /// Where a vault's trust is kept.
@@ -153,6 +165,22 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_hook_is_asked_about_until_trusted_and_never_with_asking_off() {
+        let mut trust = Trust::default();
+        trust.add("core", "done", "git push");
+        assert!(!trust.asks(true, "core", "done", "git push"), "trusted");
+        assert!(trust.asks(true, "core", "done", "cargo test"));
+        assert!(trust.asks(true, "web", "done", "git push"), "another board's");
+        assert!(!trust.asks(false, "core", "done", "cargo test"), "asking off (Settings › Boards)");
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_said_as_the_app_says_it() {
+        let why = StateFileError::Newer(9);
+        assert!(unread(&why).starts_with("the hooks you trusted are not read: "), "{}", unread(&why));
+    }
 
     #[test]
     fn a_setup_command_is_trusted_for_its_repo_as_it_is_written() {

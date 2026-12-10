@@ -110,9 +110,44 @@ pub fn ended_words(ran: &Ran) -> String {
     format!("{how} \u{b7} {}", crate::date::clock(ran.duration))
 }
 
+/// What a move an agent or `atl` made sets off, said in its answer (decisions.md §10): the hooks
+/// of `column` on `board`, in order, and whether they run now or wait for the person
+/// (`Trust::asks`, as the app decides it).
+pub fn hooks_said(
+    board: &str,
+    column: &str,
+    hooks: &[Hook],
+    trust: &crate::hook_trust::Trust,
+    confirm: bool,
+) -> String {
+    if hooks.is_empty() {
+        return format!("no hooks run for {column}");
+    }
+    // A hook by its name, else its command's first line.
+    let title = |hook: &Hook| match hook.title().split_once('\n') {
+        Some((first, _)) => format!("{} \u{2026}", first.trim_end()),
+        None => hook.title().to_string(),
+    };
+    let all = hooks.iter().map(title).collect::<Vec<_>>().join(", ");
+    let asked: Vec<String> =
+        hooks.iter().filter(|hook| trust.asks(confirm, board, column, &hook.cmd)).map(title).collect();
+    match asked.as_slice() {
+        [] => format!("{column}'s hooks run now, in order: {all}"),
+        _ if asked.len() == hooks.len() => {
+            format!("{column}'s hooks run once the person confirms them in Atelier, in order: {all}")
+        }
+        [one] => format!("{column}'s hooks run in order: {all}; {one} waits for the person to confirm it in Atelier"),
+        [several @ .., last] => format!(
+            "{column}'s hooks run in order: {all}; {} and {last} wait for the person to confirm them in Atelier",
+            several.join(", ")
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hook_trust::Trust;
     use crate::hooks::{Place, Step};
     use std::time::Duration;
 
@@ -170,6 +205,57 @@ mod tests {
     fn what_a_failure_left_is_said_after_it() {
         assert_eq!(left_words(0), "nothing else ran", "moved already: nothing of where");
         assert_eq!(left_words(2), "nothing after it ran");
+    }
+
+    /// What a move to `column` of the board `yaml` says, `trusted` its trusted commands.
+    fn said(yaml: &str, column: &str, trusted: &[&str], confirm: bool) -> String {
+        let config = crate::board::BoardConfig::from_raw(yaml).unwrap();
+        let mut trust = Trust::default();
+        for cmd in trusted {
+            trust.add("b", column, cmd);
+        }
+        hooks_said("b", column, &crate::hooks::hooks_for(&config, None, column), &trust, confirm)
+    }
+
+    const BOARD: &str = "columns: [todo, review, done]\nhooks:\n  on_status:\n    done:\n      - name: bring main in\n        cmd: git merge main\n      - cargo xtask check\n      - name: push\n        cmd: git push\n";
+
+    #[test]
+    fn a_move_names_its_column_s_hooks_in_order_and_that_they_run_now() {
+        let cmds = ["git merge main", "cargo xtask check", "git push"];
+        let now = "done's hooks run now, in order: bring main in, cargo xtask check, push";
+        assert_eq!(said(BOARD, "done", &cmds, true), now, "each trusted");
+        assert_eq!(said(BOARD, "done", &[], false), now, "none asked about, with asking off");
+    }
+
+    #[test]
+    fn a_column_with_no_hooks_says_none_run() {
+        assert_eq!(said(BOARD, "review", &[], true), "no hooks run for review");
+        assert_eq!(said("hooks:\n  on_status:\n    done: []\n", "done", &[], true), "no hooks run for done");
+    }
+
+    #[test]
+    fn hooks_not_yet_trusted_wait_for_the_person() {
+        assert_eq!(
+            said(BOARD, "done", &[], true),
+            "done's hooks run once the person confirms them in Atelier, in order: bring main in, cargo xtask check, push"
+        );
+        assert_eq!(
+            said(BOARD, "done", &["git merge main"], true),
+            "done's hooks run in order: bring main in, cargo xtask check, push; cargo xtask check and push wait for \
+             the person to confirm them in Atelier"
+        );
+        assert_eq!(
+            said(BOARD, "done", &["git merge main", "cargo xtask check"], true),
+            "done's hooks run in order: bring main in, cargo xtask check, push; push waits for the person to \
+             confirm it in Atelier"
+        );
+    }
+
+    #[test]
+    fn a_hook_without_a_name_is_said_by_its_command_on_one_line() {
+        let hooks = [Hook { name: None, cmd: "git push &&\n  gh pr create".into() }];
+        let said = hooks_said("b", "done", &hooks, &Trust::default(), false);
+        assert_eq!(said, "done's hooks run now, in order: git push && \u{2026}");
     }
 
     #[test]

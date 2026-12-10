@@ -142,10 +142,17 @@ fn a_task_moves_to_another_board_with_its_folder() {
     vault.ok(&["board", "new", "web", "--columns", "todo,review,done"]);
     vault.ok(&["task", "new", "Undo", "--board", "core", "--id", "undo", "--status", "doing"]);
     fs::create_dir_all(vault.0.join("work/core/undo")).unwrap();
-    assert_eq!(vault.ok(&["task", "move", "undo", "--board", "web"]), "moved undo (web, todo)\n", "web has no doing");
+    assert_eq!(
+        vault.ok(&["task", "move", "undo", "--board", "web"]),
+        "moved undo (web, todo)\nno hooks run for a move to another board\n",
+        "web has no doing"
+    );
     assert!(vault.0.join("boards/web/undo.md").is_file() && !vault.0.join("boards/core/undo.md").exists());
     assert!(vault.0.join("work/web/undo").is_dir(), "its folder went with it");
-    assert_eq!(vault.ok(&["task", "move", "undo", "--board", "core", "--status", "done"]), "moved undo (core, done)\n");
+    assert_eq!(
+        vault.ok(&["task", "move", "undo", "--board", "core", "--status", "done"]),
+        "moved undo (core, done)\nno hooks run for a move to another board\n"
+    );
     let (code, _, err) = vault.atl(&["task", "move", "undo", "--board", "core", "--status", "review"]);
     assert!(code != 0 && err.contains("todo, doing, done"), "{err}");
 }
@@ -161,7 +168,10 @@ fn a_board_and_a_task_from_start_to_finish() {
         vault.ok(&["task", "new", "Undo", "for", "task", "moves", "--board", "core", "--spec", "Moves can be undone."]);
     assert!(created.starts_with("created undo-task-moves in core (todo): "), "{created}");
 
-    assert_eq!(vault.ok(&["task", "move", "undo-task-moves", "doing"]), "moved undo-task-moves (core, doing)\n");
+    assert_eq!(
+        vault.ok(&["task", "move", "undo-task-moves", "doing"]),
+        "moved undo-task-moves (core, doing)\nno hooks run for doing\n"
+    );
     vault.ok(&["task", "edit", "core/undo-task-moves", "--set", "assignee=david", "--set", "tags=[ux, undo]"]);
     assert_eq!(
         vault.ok(&["task", "list"]),
@@ -210,8 +220,100 @@ fn a_task_started_is_yours_and_with_you_unknown_it_moves_and_says_why_it_has_no_
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(&settings, r#"{"schema":2,"username":"xd4v"}"#).unwrap();
     atl(&["task", "move", "fix-auth", "todo"]);
-    assert_eq!(atl(&["task", "move", "fix-auth", "ongoing"]), "moved fix-auth (core, ongoing)\n");
+    assert_eq!(
+        atl(&["task", "move", "fix-auth", "ongoing"]),
+        "moved fix-auth (core, ongoing)\nno hooks run for ongoing\n"
+    );
     assert!(fs::read_to_string(&file).unwrap().contains("\nassignee: xd4v\n"));
+}
+
+/// A board whose done column has two hooks, one named, and a task in doing.
+const HOOKED: &str = "columns: [todo, doing, review, done]\nhooks:\n  on_status:\n    done:\n      - name: push\n        cmd: git push\n      - cargo test\n";
+
+#[test]
+fn a_move_says_what_its_column_s_hooks_do() {
+    let vault = Vault::new();
+    fs::create_dir_all(vault.0.join("boards/core")).unwrap();
+    fs::create_dir_all(vault.0.join("boards/web")).unwrap();
+    fs::write(vault.0.join("boards/core/board.yml"), HOOKED).unwrap();
+    fs::write(vault.0.join("boards/core/fix-auth.md"), "---\nstatus: doing\nassignee: xd4v\n---\n\n# Fix auth\n")
+        .unwrap();
+    let home = vault.0.join("home");
+    // Never this Mac's settings nor its default hooks.
+    let atl = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+            .args(args)
+            .env("ATELIER_VAULT", &vault.0)
+            .env("HOME", &home)
+            .env_remove("TASK_ID")
+            .env_remove("ATELIER_WORK")
+            .current_dir(std::env::temp_dir())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "atl {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(
+        atl(&["task", "move", "fix-auth", "done"]),
+        "moved fix-auth (core, done)\ndone's hooks run once the person confirms them in Atelier, in order: push, \
+         cargo test\n"
+    );
+    assert_eq!(
+        atl(&["task", "move", "fix-auth", "review"]),
+        "moved fix-auth (core, review)\nno hooks run for review\n"
+    );
+    assert_eq!(
+        atl(&["task", "move", "fix-auth", "review"]),
+        "moved fix-auth (core, review)\n",
+        "not moved: nothing runs"
+    );
+    // Trusted here, they run without asking; so too with asking off.
+    let trusted = r#"{"schema":1,"trusted":[{"board":"core","column":"done","cmd":"git push"},{"board":"core","column":"done","cmd":"cargo test"}]}"#;
+    fs::create_dir_all(vault.0.join(".atelier")).unwrap();
+    fs::write(vault.0.join(".atelier/hooks-trusted.json"), trusted).unwrap();
+    let now = "moved fix-auth (core, done)\ndone's hooks run now, in order: push, cargo test\n";
+    assert_eq!(atl(&["task", "move", "fix-auth", "done"]), now);
+    fs::remove_file(vault.0.join(".atelier/hooks-trusted.json")).unwrap();
+    let settings = home.join("Library/Application Support/Atelier/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, r#"{"schema":2,"boards":{"confirm_hooks":false}}"#).unwrap();
+    atl(&["task", "move", "fix-auth", "review"]);
+    assert_eq!(atl(&["task", "move", "fix-auth", "--board", "core", "--status", "done"]), now, "on its board");
+    // Going to another board files it: no column's hooks run.
+    assert_eq!(
+        atl(&["task", "move", "fix-auth", "--board", "web"]),
+        "moved fix-auth (web, done)\nno hooks run for a move to another board\n"
+    );
+}
+
+#[test]
+fn a_move_says_what_of_its_hooks_could_not_be_read() {
+    let vault = Vault::new();
+    fs::create_dir_all(vault.0.join("boards/core")).unwrap();
+    fs::write(vault.0.join("boards/core/board.yml"), HOOKED).unwrap();
+    fs::write(vault.0.join("boards/core/fix-auth.md"), "---\nstatus: doing\nassignee: xd4v\n---\n\n# Fix auth\n")
+        .unwrap();
+    fs::create_dir_all(vault.0.join(".atelier")).unwrap();
+    fs::write(vault.0.join(".atelier/hooks-trusted.json"), "not json").unwrap();
+    let home = vault.0.join("home");
+    let support = home.join("Library/Application Support/Atelier");
+    fs::create_dir_all(&support).unwrap();
+    fs::write(support.join("hooks.yml"), "hooks: [nope\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+        .args(["task", "move", "fix-auth", "done"])
+        .env("ATELIER_VAULT", &vault.0)
+        .env("HOME", &home)
+        .env_remove("TASK_ID")
+        .output()
+        .unwrap();
+    let out = String::from_utf8(out.stdout).unwrap();
+    // As the app takes them: the board's hooks, each asked about; what could not be read, said.
+    assert!(
+        out.contains("done's hooks run once the person confirms them in Atelier, in order: push, cargo test\n"),
+        "{out}"
+    );
+    assert!(out.contains("the app's default hooks are not read: "), "{out}");
+    assert!(out.contains("the hooks you trusted are not read: "), "{out}");
 }
 
 #[test]

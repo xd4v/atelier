@@ -192,15 +192,22 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
         Action::TaskMove { task, status, board: None } => {
             let (board, id, path) = locate(root, &vault, Some(&task))?;
             let status = status.ok_or("name the column to move it to")?;
+            let was = column_of(&vault, &task);
             let (moved, assigned) = ops::move_task(root, &vault, &task, &status, &crate::you::Finder::here(root, true))
                 .map_err(|e| e.to_string())?;
             wrote = Some(path.clone());
-            output::changed_saying("moved", &board, &id, &path, &moved, unassigned(&assigned), json)
+            let hooks = hooks_note(root, &vault, &board, was, &moved);
+            let notes: Vec<&str> = unassigned(&assigned).into_iter().chain(hooks.as_deref()).collect();
+            let note = (!notes.is_empty()).then(|| notes.join("\n"));
+            output::changed_saying("moved", &board, &id, &path, &moved, note.as_deref(), json)
         }
         Action::TaskMove { task, status, board: Some(board) } => {
+            let was = column_of(&vault, &task);
             let (moved, id) = to_board(root, &vault, &task, &board, status.as_deref(), &[])?;
             wrote = Some(moved.path.clone());
-            let notes: Vec<&str> = unassigned(&moved.assigned).into_iter().chain(moved.trouble.as_deref()).collect();
+            let hooks = moved_note(root, &vault, &moved, was);
+            let notes = unassigned(&moved.assigned).into_iter().chain(moved.trouble.as_deref());
+            let notes: Vec<&str> = notes.chain(hooks.as_deref()).collect();
             let note = (!notes.is_empty()).then(|| notes.join("\n"));
             output::changed_saying("moved", &moved.to, &id, &moved.path, &moved.task, note.as_deref(), json)
         }
@@ -223,10 +230,13 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
             match board {
                 None => {
                     let you = crate::you::Finder::here(root, true);
+                    let was = column_of(&vault, &task);
                     let (edited, assigned) =
                         ops::edit_task(root, &vault, &task, &edits, &you).map_err(|e| e.to_string())?;
                     wrote = Some(path.clone());
-                    let notes: Vec<&str> = long.as_deref().into_iter().chain(unassigned(&assigned)).collect();
+                    let hooks = hooks_note(root, &vault, &board_now, was, &edited);
+                    let notes = long.as_deref().into_iter().chain(unassigned(&assigned));
+                    let notes: Vec<&str> = notes.chain(hooks.as_deref()).collect();
                     let note = (!notes.is_empty()).then(|| notes.join("\n"));
                     output::changed_saying("edited", &board_now, &id, &path, &edited, note.as_deref(), json)
                 }
@@ -239,10 +249,12 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
                         Some(_) => return Err("a status is one column name, not a list".into()),
                         None => None,
                     };
+                    let was = column_of(&vault, &task);
                     let (moved, id) = to_board(root, &vault, &task, &board, status, &rest)?;
                     wrote = Some(moved.path.clone());
+                    let hooks = moved_note(root, &vault, &moved, was);
                     let notes = long.as_deref().into_iter().chain(unassigned(&moved.assigned));
-                    let notes: Vec<&str> = notes.chain(moved.trouble.as_deref()).collect();
+                    let notes: Vec<&str> = notes.chain(moved.trouble.as_deref()).chain(hooks.as_deref()).collect();
                     let note = (!notes.is_empty()).then(|| notes.join("\n"));
                     output::changed_saying("moved", &moved.to, &id, &moved.path, &moved.task, note.as_deref(), json)
                 }
@@ -270,6 +282,44 @@ fn to_board(
     let shared = vault.boards().any(|other| other.name() != moved.from && other.task_named(&name).is_some());
     let id = if shared { format!("{}/{name}", moved.to) } else { name };
     Ok((moved, TaskId::parse(&id).map_err(|e| e.to_string())?))
+}
+
+/// The column the task `task` names is in, before it moves.
+fn column_of<'a>(vault: &'a Vault, task: &str) -> Option<&'a str> {
+    vault.resolve(task).ok().map(|(board, summary)| board.column_of(summary))
+}
+
+/// What a move to another column of `board` sets off (`moving::hooks_said`), read as the app
+/// will read it: the board's hooks for the column, else this Mac's defaults; the hooks trusted
+/// in the vault; whether Atelier asks first (Settings › Boards). Nothing when it did not
+/// change column, as the app then runs nothing. Defaults or trust that cannot be read are taken
+/// as the app takes them (none; nothing trusted) and said after, as the app says them.
+fn hooks_note(root: &Path, vault: &Vault, board: &str, was: Option<&str>, moved: &Task) -> Option<String> {
+    let board = vault.board(board)?;
+    let column = moved.status().filter(|status| board.config().columns.iter().any(|column| column == status))?;
+    if was == Some(column) {
+        return None;
+    }
+    let machine = crate::machine::Machine::here(root);
+    let (hooks, defaults_unread) = crate::hooks::column_hooks(&machine.hook_defaults, board.config(), column);
+    let (trust, trust_unread) = match crate::hook_trust::load(root) {
+        Ok(trust) => (trust, None),
+        Err(why) => (Default::default(), Some(crate::hook_trust::unread(&why))),
+    };
+    // Unreadable, the Settings' defaults, as the app takes them.
+    let settings = std::env::home_dir().map(|home| crate::settings::file(&home));
+    let settings = settings.and_then(|path| crate::settings::load(&path).ok()).unwrap_or_default();
+    let said = crate::moving::hooks_said(board.name(), column, &hooks, &trust, settings.boards.confirm_hooks);
+    let lines: Vec<String> = std::iter::once(said).chain(defaults_unread).chain(trust_unread).collect();
+    Some(lines.join("\n"))
+}
+
+/// What a move by board sets off: on its own board, its column's hooks; to another, none.
+fn moved_note(root: &Path, vault: &Vault, moved: &ops::MovedToBoard, was: Option<&str>) -> Option<String> {
+    match moved.from == moved.to {
+        true => hooks_note(root, vault, &moved.to, was, &moved.task),
+        false => Some("no hooks run for a move to another board".into()),
+    }
 }
 
 /// The task `task` names (an id, `board/id` or `task/<id>`): its board, its id and its file; or
