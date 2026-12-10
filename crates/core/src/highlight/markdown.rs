@@ -77,8 +77,7 @@ pub fn markdown(line: &str, state: &mut Markdown) -> Vec<Token> {
         out.push((indent..end, Kind::Mark));
         return out;
     }
-    let hashes = b[indent..end].iter().take_while(|c| **c == b'#').count();
-    if (1..=6).contains(&hashes) && (indent + hashes == end || space(b[indent + hashes])) {
+    if let Some(hashes) = heading_level(b, indent, end) {
         let text = skip_spaces(b, indent + hashes, end);
         out.push((indent..(indent + hashes + 1).min(end), Kind::Mark));
         push(&mut out, text..end, Kind::Heading);
@@ -126,8 +125,22 @@ fn fence(b: &[u8], at: usize, end: usize) -> Option<(u8, usize, usize)> {
     (len >= 3).then(|| (mark, len, skip_spaces(b, at + len, end)))
 }
 
-/// `---`, `***` or `___`, spaces allowed between.
-fn rule(b: &[u8]) -> bool {
+/// A heading's level, when `b[at..end]` opens with one: `#` to `######`, then a space or nothing.
+/// The preview's headings are read by it too.
+pub(crate) fn heading_level(b: &[u8], at: usize, end: usize) -> Option<usize> {
+    let hashes = b[at..end].iter().take_while(|c| **c == b'#').count();
+    ((1..=6).contains(&hashes) && (at + hashes == end || space(b[at + hashes]))).then_some(hashes)
+}
+
+/// A fence opening `line` (its indent taken off): its mark, its length, and whether nothing
+/// follows it, as a fence that closes. The task file's sections skip fenced lines by it.
+pub(crate) fn fence_of(line: &str) -> Option<(u8, usize, bool)> {
+    let end = line.trim_end().len();
+    fence(line.as_bytes(), 0, end).map(|(mark, len, info)| (mark, len, info == end))
+}
+
+/// `---`, `***` or `___`, spaces allowed between. The preview's rules are read by it too.
+pub(crate) fn rule(b: &[u8]) -> bool {
     let mut marks = b.iter().filter(|c| !space(**c));
     let Some(first) = marks.next().filter(|c| matches!(c, b'-' | b'*' | b'_')) else { return false };
     let mut count = 1;
@@ -205,21 +218,23 @@ impl<'a> Marks<'a> {
         }
         // For each run, the next of its length, found from the end in one pass: pairing them
         // stays linear however many runs are never closed.
-        let mut next_of_length = vec![None; ticks.len()];
-        let mut last_of_length: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-        for (i, (_, n)) in ticks.iter().enumerate().rev() {
-            next_of_length[i] = last_of_length.insert(*n, i);
-        }
-        let mut i = 0;
-        while i < ticks.len() {
-            let (open, n) = ticks[i];
-            match next_of_length[i] {
-                Some(j) => {
-                    let close = ticks[j].0;
-                    marks.code.push((open..open + n, open + n..close, close..close + n));
-                    i = j + 1;
+        if ticks.len() > 1 {
+            let mut next_of_length = vec![None; ticks.len()];
+            let mut last_of_length = std::collections::HashMap::new();
+            for (i, (_, n)) in ticks.iter().enumerate().rev() {
+                next_of_length[i] = last_of_length.insert(*n, i);
+            }
+            let mut i = 0;
+            while i < ticks.len() {
+                let (open, n) = ticks[i];
+                match next_of_length[i] {
+                    Some(j) => {
+                        let close = ticks[j].0;
+                        marks.code.push((open..open + n, open + n..close, close..close + n));
+                        i = j + 1;
+                    }
+                    None => i += 1,
                 }
-                None => i += 1,
             }
         }
         let mut at = from;

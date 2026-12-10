@@ -4,7 +4,7 @@
 //! alone (inside a fenced block, a block scalar, a comment), so an edit reads again only the
 //! lines it touched, and those after while what they start in changed.
 
-mod markdown;
+pub(crate) mod markdown;
 mod yaml;
 
 use std::ops::Range;

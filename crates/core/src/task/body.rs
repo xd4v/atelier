@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use crate::highlight::markdown::fence_of;
 use crate::text::{line_ending, lines_from, splice};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,17 +39,15 @@ impl Body {
 pub(crate) fn parse(raw: &str, body_start: usize) -> Body {
     let mut title = None;
     let mut sections: Vec<SectionSpan> = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
+    let mut fence: Option<(u8, usize)> = None;
 
     for line in lines_from(raw, body_start) {
         let trimmed = line.content.trim_start_matches(' ');
         let indented = line.content.len() - trimmed.len();
-        if let Some((mark, len)) = fence_marker(trimmed).filter(|_| indented <= 3) {
+        if let Some((mark, len, bare)) = fence_of(trimmed).filter(|_| indented <= 3) {
             match fence {
                 None => fence = Some((mark, len)),
-                Some((open, open_len)) if open == mark && len >= open_len && trimmed[len..].trim().is_empty() => {
-                    fence = None
-                }
+                Some((open, open_len)) if open == mark && len >= open_len && bare => fence = None,
                 Some(_) => {}
             }
             continue;
@@ -78,13 +77,6 @@ pub(crate) fn parse(raw: &str, body_start: usize) -> Body {
         }
     }
     Body { title, sections }
-}
-
-/// The fence character and run length when `line` opens or closes a code fence.
-fn fence_marker(line: &str) -> Option<(char, usize)> {
-    let mark = line.chars().next().filter(|c| *c == '`' || *c == '~')?;
-    let len = line.chars().take_while(|c| *c == mark).count();
-    (len >= 3).then_some((mark, len))
 }
 
 /// `raw` with its title set: the `# ` line is rewritten, or added at the top of the body.
