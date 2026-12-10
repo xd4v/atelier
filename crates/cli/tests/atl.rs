@@ -256,7 +256,7 @@ fn a_move_says_what_its_column_s_hooks_do() {
     assert_eq!(
         atl(&["task", "move", "fix-auth", "done"]),
         "moved fix-auth (core, done)\ndone's hooks run once the person confirms them in Atelier, in order: push, \
-         cargo test\n"
+         cargo test. How they end reaches your next turn.\n"
     );
     assert_eq!(
         atl(&["task", "move", "fix-auth", "review"]),
@@ -271,7 +271,8 @@ fn a_move_says_what_its_column_s_hooks_do() {
     let trusted = r#"{"schema":1,"trusted":[{"board":"core","column":"done","cmd":"git push"},{"board":"core","column":"done","cmd":"cargo test"}]}"#;
     fs::create_dir_all(vault.0.join(".atelier")).unwrap();
     fs::write(vault.0.join(".atelier/hooks-trusted.json"), trusted).unwrap();
-    let now = "moved fix-auth (core, done)\ndone's hooks run now, in order: push, cargo test\n";
+    let now = "moved fix-auth (core, done)\ndone's hooks run now, in order: push, cargo test. How they end reaches \
+               your next turn.\n";
     assert_eq!(atl(&["task", "move", "fix-auth", "done"]), now);
     fs::remove_file(vault.0.join(".atelier/hooks-trusted.json")).unwrap();
     let settings = home.join("Library/Application Support/Atelier/settings.json");
@@ -309,7 +310,7 @@ fn a_move_says_what_of_its_hooks_could_not_be_read() {
     let out = String::from_utf8(out.stdout).unwrap();
     // As the app takes them: the board's hooks, each asked about; what could not be read, said.
     assert!(
-        out.contains("done's hooks run once the person confirms them in Atelier, in order: push, cargo test\n"),
+        out.contains("done's hooks run once the person confirms them in Atelier, in order: push, cargo test."),
         "{out}"
     );
     assert!(out.contains("the app's default hooks are not read: "), "{out}");
@@ -919,5 +920,63 @@ fn open_asks_the_app_to_show_a_file_beside_the_pane_it_runs_in() {
     let Request::OpenFile { caller, path: opened, line, .. } = app.join().unwrap() else { panic!("not an open") };
     assert_eq!((caller, line), (Some(PaneId(2)), Some(3)));
     assert_eq!(std::fs::canonicalize(&opened).unwrap(), std::fs::canonicalize(dir.join("docs/plan.md")).unwrap());
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// Runs `atl status <args>` with `stdin` written to it, as a hook does: (exit code, stdout).
+fn status_said(env: &[(&str, &str)], args: &[&str], stdin: &str) -> (i32, String) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_atl"));
+    command.arg("status").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.env_remove("ATELIER_VAULT").envs(env.iter().copied());
+    let mut child = command.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
+}
+
+#[test]
+fn a_turn_s_start_prints_its_task_s_news_as_its_harness_reads_it() {
+    use atelier_core::json::Json;
+    use atelier_core::protocol::{Reply, Request};
+    use atelier_core::socket;
+
+    const NEWS: &str = "Since your last turn, in Atelier: your task moved from review to done, by the person.";
+    let dir = socket_dir("news");
+    let path = dir.join("atelier.sock");
+    let listener = socket::listen(&path).unwrap();
+    // An app with news for a turn's start (and `noted` for anything else), until the test's ping.
+    let app = std::thread::spawn(move || {
+        let mut turns = 0;
+        loop {
+            let mut stream = listener.accept().unwrap();
+            let sent = socket::read_request(&mut stream).unwrap();
+            let turn = matches!(&sent.request, Request::Status { detail, .. } if detail.turn);
+            turns += usize::from(turn);
+            let reply = if turn { Reply::Said { text: NEWS.into() } } else { Reply::Noted };
+            socket::answer(&mut stream, &Ok(reply)).unwrap();
+            if sent.request == Request::Ping {
+                return turns;
+            }
+        }
+    });
+    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2"), ("ATELIER_SOCKET", path.to_str().unwrap())];
+    // Claude Code: its prompt, read from the payload; the news as the context its hook adds.
+    let prompt = r#"{"session_id":"5f1c","hook_event_name":"UserPromptSubmit","prompt":"is it merged?"}"#;
+    let (code, out) = status_said(&env, &["working", "--harness", "claude"], prompt);
+    assert_eq!(code, 0);
+    let json = Json::parse(&out).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    let context = json.get("hookSpecificOutput").and_then(|output| output.get("additionalContext"));
+    assert_eq!(context.and_then(Json::as_str), Some(NEWS), "{out}");
+    // The same `working` mid-turn says nothing.
+    let tool = r#"{"session_id":"5f1c","hook_event_name":"PostToolUse","tool_name":"Edit"}"#;
+    assert_eq!(status_said(&env, &["working", "--harness", "claude"], tool), (0, String::new()));
+    // pi's extension says a turn starts with a flag, and hands the text on as it is.
+    let (code, out) = status_said(&env, &["working", "--harness", "pi", "--turn", "--session", "01a2"], "");
+    assert_eq!((code, out.as_str()), (0, NEWS));
+
+    let _ = socket::call(&path, &Request::Ping.into(), std::time::Duration::from_secs(2));
+    assert_eq!(app.join().unwrap(), 2, "two turns started");
     let _ = fs::remove_dir_all(dir);
 }

@@ -25,7 +25,8 @@ macro_rules! about_tasks {
          change them (get_task gives a task's file, update_task its fields, column and board); in an Atelier \
          pane, `task` defaults to the pane's own task. A task's status is yours to keep true: move it as \
          its work moves, without asking. A move sets off its new column's hooks (a merge, a push), and \
-         its answer names them: whether they run now or wait for the person to confirm them. "
+         its answer names them: whether they run now or wait for the person to confirm them. How they end, \
+         and any move the person makes, reach you as your next turn starts. "
     };
 }
 

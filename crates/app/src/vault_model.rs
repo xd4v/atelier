@@ -50,6 +50,8 @@ pub struct VaultModel {
     said_unassigned: bool,
     /// Moves being written, by file: the status each should end at.
     moves: HashMap<PathBuf, String>,
+    /// The column each move being written left, by file: said to the task's agent (`news`).
+    moved_from: HashMap<PathBuf, String>,
     /// Files changed by someone else while a move was being written: read again after it.
     read_after_move: HashSet<PathBuf>,
     /// The number of the last read applied, by file; and of the last whole reload.
@@ -96,6 +98,8 @@ pub struct Entered {
     pub board: String,
     pub task: TaskId,
     pub status: String,
+    /// The column it left, when known.
+    pub from: Option<String>,
     /// Moved in this app (a drag, a menu, ⌥← →), not seen in its file: its hooks' confirmation
     /// takes the keys.
     pub here: bool,
@@ -173,6 +177,7 @@ impl VaultModel {
             unassigned: None,
             said_unassigned: false,
             moves: HashMap::new(),
+            moved_from: HashMap::new(),
             read_after_move: HashSet::new(),
             applied: HashMap::new(),
             reloaded: 0,
@@ -214,9 +219,10 @@ impl VaultModel {
         self.checks.get(task)
     }
 
-    /// A task's checks as they stand now: shown at once, kept off the UI thread; checks that
-    /// cannot be kept are said.
+    /// A task's checks as they stand now: shown at once, told to its agents' next turns, kept
+    /// off the UI thread; checks that cannot be kept are said.
     pub fn set_checks(&mut self, task: &TaskId, checks: Checks, cx: &mut Context<Self>) {
+        self.agents.update(cx, |agents, _| agents.news().checks(task, &checks));
         let (root, task, kept) = (self.root.clone(), task.clone(), checks.clone());
         self.checks.insert(task.clone(), checks);
         // Its card says them: its board is drawn again.
@@ -294,9 +300,10 @@ impl VaultModel {
                         });
                     }
                     if let Some((board, task, column)) = after
-                        && before.is_some_and(|before| before != column)
+                        && let Some(from) = before.filter(|before| *before != column)
                     {
-                        cx.emit(Entered { board: board.name().to_string(), task, status: column, here: false });
+                        let (board, from) = (board.name().to_string(), Some(from));
+                        cx.emit(Entered { board, task, status: column, from, here: false });
                     }
                 }
                 for (name, from, to) in crossed {
@@ -349,6 +356,7 @@ impl VaultModel {
                                 board: board.name().to_string(),
                                 task: task.id.clone(),
                                 status: column.to_string(),
+                                from: Some(was_on.column_of(was).to_string()),
                                 here: false,
                             });
                         }
@@ -397,6 +405,9 @@ impl VaultModel {
             return;
         }
         let path = task_path(board.name(), id);
+        // Where quick moves written as one came from: the first's column.
+        let from = board.column_of(task).to_string();
+        self.moved_from.entry(path.clone()).or_insert(from);
         if let Some(board) = self.vault.set_status(id, status, SystemTime::now()) {
             cx.emit(VaultChanged(Some(board)));
             cx.notify();
@@ -495,12 +506,13 @@ impl VaultModel {
                     (None, Some(wanted)) if wanted != status => model.write_status(id, path, wanted, cx),
                     (failed, _) => {
                         model.moves.remove(&path);
+                        let from = model.moved_from.remove(&path);
                         // Written: the task is in its column now, by its file.
                         if failed.is_none()
                             && let Some((board, _, _)) = model.vault.column_at(&path)
                         {
                             let board = board.name().to_string();
-                            cx.emit(Entered { board, task: id.clone(), status: status.clone(), here: true });
+                            cx.emit(Entered { board, task: id.clone(), status: status.clone(), from, here: true });
                         }
                         let unreadable = unreadable.into_iter().collect();
                         model.apply(Update::Files { changes: vec![change], unreadable }, cx);

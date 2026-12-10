@@ -55,6 +55,7 @@ pub fn described(harness: Harness) -> Vec<(String, String)> {
     let said = |left: &str, right: String| (left.to_string(), right);
     let mut lines: Vec<(String, String)> = match harness {
         Harness::Pi => vec![
+            ("before_agent_start", "working --turn"),
             ("agent_start", "working"),
             ("agent_settled", "done"),
             ("tool_execution_start \u{b7} bash", "running"),
@@ -295,19 +296,29 @@ const RESUME = {resume};
 export default function (pi: any) {{
   // Outside an Atelier pane there is nothing to tell.
   if (!process.env.TASK_ID || !process.env.ATELIER_PANE) return;
-  // One call at a time, in pi's order: separate processes would arrive in any order. Never
-  // awaited, so pi is never held up.
-  let queue: Promise<void> = Promise.resolve();
-  const status = (word: string, ctx: any, more: string[] = []) => {{
+  // One call at a time, in pi's order: separate processes would arrive in any order. Awaited only
+  // at a turn's start, for what it prints (atl answers within a fraction of a second).
+  let queue: Promise<string> = Promise.resolve("");
+  const status = (word: string, ctx: any, more: string[] = []): Promise<string> => {{
     const session = ctx?.sessionManager?.getSessionId?.();
     const args = ["status", word, "--harness", "pi", "--resume", RESUME, ...(session ? ["--session", session] : []), ...more];
-    queue = queue.then(() => new Promise<void>((done) => {{
+    queue = queue.then(() => new Promise<string>((done) => {{
       // Its arguments as a list, never through a shell.
-      const call = spawn(ATL, args, {{ stdio: "ignore" }});
-      call.on("exit", done);
-      call.on("error", () => done());
+      const call = spawn(ATL, args, {{ stdio: ["ignore", "pipe", "ignore"] }});
+      let said = "";
+      call.stdout.on("data", (chunk: any) => {{ said += chunk; }});
+      call.on("close", () => done(said));
+      call.on("error", () => done(""));
     }}));
+    return queue;
   }};
+  // What happened to its task since its last turn (a move, how its hooks went), for the model
+  // only: never shown. Not for a turn an extension's own message starts.
+  pi.on("before_agent_start", async (event: any, ctx: any) => {{
+    if (event.messageType !== "user") return;
+    const said = await status("working", ctx, ["--turn"]);
+    if (said) return {{ message: {{ customType: "atelier", content: said, display: false }} }};
+  }});
   pi.on("agent_start", (_event: any, ctx: any) => status("working", ctx));
   pi.on("agent_settled", (_event: any, ctx: any) => status("done", ctx));
   // Where it runs, and how a command ended: for Atelier's command log.
@@ -1070,7 +1081,8 @@ mod tests {
         assert!(claude.contains(&line("asks you first", "run, open_pane, close_pane, open_space")));
         assert!(described(Harness::Codex).contains(&line("asks you first", "run, open_pane, close_pane, open_space")));
         let pi = described(Harness::Pi);
-        assert_eq!(pi[1], line("agent_settled", "atl status done"));
+        assert_eq!(pi[0], line("before_agent_start", "atl status working --turn"), "its task's news, read");
+        assert_eq!(pi[2], line("agent_settled", "atl status done"));
         assert_eq!(pi.last(), Some(&line("mcp server atelier", "atl mcp")), "pi asks no permissions");
         let profile = |harness, folder: &str| Profile { harness, folder: PathBuf::from(folder) };
         assert_eq!(profile(Harness::Claude, "/Users/me/.claude").label(), None);
@@ -1284,7 +1296,12 @@ mod tests {
         assert!(extension.contains("--harness") && extension.contains("\"pi\""));
         // One at a time, in pi's order: separate processes would arrive in any order.
         assert!(extension.contains("queue = queue.then("), "{extension}");
-        assert!(extension.contains("on(\"exit\", done)"));
+        assert!(extension.contains("on(\"close\", () => done(said))"), "done once what it printed is read");
+        // A prompt's turn: its task's news, for the model only (never shown), and none for a turn
+        // an extension's own message starts.
+        assert!(extension.contains("pi.on(\"before_agent_start\""), "{extension}");
+        assert!(extension.contains("event.messageType !== \"user\"") && extension.contains("\"--turn\""));
+        assert!(extension.contains("display: false"));
         // How a command ended (pi names none: an exit or a time says it), and where (no longer
         // read, said by extensions already written).
         for flag in ["--cwd", "--exit", "--duration-ms"] {

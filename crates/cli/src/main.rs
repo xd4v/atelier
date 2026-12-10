@@ -14,7 +14,7 @@ use atelier_core::board::Hook;
 use atelier_core::date::today;
 use atelier_core::json::Json;
 use atelier_core::machine::Machine;
-use atelier_core::protocol::{Request, Sent};
+use atelier_core::protocol::{Reply, Request, Sent};
 use atelier_core::settings;
 use atelier_core::setup::{self, Answer, Copy, Ended, Ink, Setup};
 use atelier_core::socket::{self, ClientError};
@@ -322,6 +322,7 @@ const STATUS_TIMEOUT: Duration = Duration::from_millis(200);
 /// `atl status working | waiting | done` (decisions.md §7): tells the app that owns this pane
 /// what its agent is doing. Outside a task's pane, or with no app running, it does nothing, at
 /// once, silently: the hooks are global. What is wrong is said on stderr, never as a failure.
+/// At a turn's start, what the app answers (its task's news) is printed for the harness to read.
 fn status(args: &[String]) {
     let Some((word, flags)) = args.split_first() else {
         eprintln!("atl status: say working, waiting or done");
@@ -336,6 +337,11 @@ fn status(args: &[String]) {
     let mut said = Detail::default();
     let mut flags = flags.iter();
     while let Some(flag) = flags.next() {
+        // A turn starts (pi's `before_agent_start`): its task's news is printed. Takes no value.
+        if flag == "--turn" {
+            said.turn = true;
+            continue;
+        }
         let value = flags.next().cloned();
         let number = || {
             let read = value.as_deref().and_then(|value| value.parse::<i64>().ok());
@@ -358,7 +364,7 @@ fn status(args: &[String]) {
             "--duration-ms" => said.duration_ms = number().and_then(|ms| u64::try_from(ms).ok()),
             other => {
                 eprintln!(
-                    "atl status: `{other}` is not one of --harness, --session, --resume, --message, --command, --cwd, --ended, --exit, --duration-ms"
+                    "atl status: `{other}` is not one of --harness, --session, --resume, --message, --command, --cwd, --ended, --exit, --duration-ms, --turn"
                 );
                 return;
             }
@@ -381,6 +387,9 @@ fn status(args: &[String]) {
     let harness = said.harness.or(payload.harness);
     // A command is the one starting (`running`); after a tool runs, its payload still names it.
     let command = said.command.or(payload.command).filter(|_| running);
+    // At a turn's start, its task's news comes back, printed as the harness reads it.
+    let turn = said.turn || payload.turn;
+    let printed_for = harness.clone();
     let detail = Detail {
         harness,
         session: said.session.or(payload.session),
@@ -391,11 +400,15 @@ fn status(args: &[String]) {
         ended: said.ended.or(payload.ended),
         exit: said.exit.or(payload.exit),
         duration_ms: said.duration_ms.or(payload.duration_ms),
+        turn,
     };
     let request = Request::Status { task, pane: PaneId(pane), report, detail };
     // Its pane's vault: the app finds the agent there, then its task and pane (several vaults).
     let sent = Sent { vault: var("ATELIER_VAULT").map(PathBuf::from), request };
     match socket::call(&path, &sent, STATUS_TIMEOUT) {
+        Ok(Ok(Reply::Said { text })) if turn => {
+            print!("{}", atelier_core::news::for_harness(printed_for.as_deref(), &text))
+        }
         Ok(Ok(_)) | Err(ClientError::NotRunning) => {}
         Ok(Err(refused)) => eprintln!("atl status: {refused}"),
         Err(failed) => eprintln!("atl status: {failed}"),

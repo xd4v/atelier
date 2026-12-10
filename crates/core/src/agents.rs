@@ -157,6 +157,9 @@ pub struct Detail {
     pub duration_ms: Option<u64>,
     /// The command that ended (`PostToolUse`), so commands run at once each end as their own.
     pub ended: Option<String>,
+    /// A turn starts (Claude Code's and Codex's `UserPromptSubmit`, pi's `before_agent_start`):
+    /// the app answers with what happened to its task since this agent's last (`news`).
+    pub turn: bool,
 }
 
 /// The most of an agent's commands followed at once: past it, the oldest ends, said unknown.
@@ -196,6 +199,7 @@ pub fn from_payload(payload: &Json) -> Detail {
             .and_then(|ms| u64::try_from(ms).ok()),
         ended,
         command,
+        turn: event.as_deref() == Some("UserPromptSubmit"),
         ..Detail::default()
     }
 }
@@ -858,6 +862,14 @@ mod tests {
         let edit = read(r#"{"tool_name":"Edit","tool_input":{"file_path":"/a.rs"}}"#);
         assert_eq!(edit.command, None, "not a shell");
         assert_eq!(read("{}"), Detail::default());
+    }
+
+    #[test]
+    fn a_prompt_sent_starts_a_turn_and_nothing_else_does() {
+        let read = |text: &str| from_payload(&Json::parse(text).unwrap());
+        assert!(read(r#"{"session_id":"5f1c","hook_event_name":"UserPromptSubmit","prompt":"is it merged?"}"#).turn);
+        assert!(!read(r#"{"hook_event_name":"PostToolUse","tool_name":"Edit"}"#).turn, "the same `working`, mid-turn");
+        assert!(!read("{}").turn);
     }
 
     #[test]

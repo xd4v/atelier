@@ -265,7 +265,10 @@ fn a_move_says_what_its_column_s_hooks_do_as_atl_says_it() {
     let note = |said: &str| Json::parse(said).unwrap().get("note").and_then(Json::as_str).map(String::from);
     let (failed, said) = call(&mut server, "update_task", r#"{"status":"done"}"#);
     assert!(!failed, "{said}");
-    assert_eq!(note(&said).as_deref(), Some("done's hooks run now, in order: push, cargo test"));
+    assert_eq!(
+        note(&said).as_deref(),
+        Some("done's hooks run now, in order: push, cargo test. How they end reaches your next turn.")
+    );
     let (_, said) = call(&mut server, "update_task", r#"{"status":"review"}"#);
     assert_eq!(note(&said).as_deref(), Some("no hooks run for review"));
     let (_, said) = call(&mut server, "update_task", r#"{"title":"Fix the refresh race"}"#);

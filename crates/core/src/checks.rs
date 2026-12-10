@@ -232,6 +232,23 @@ pub fn save(vault: &Path, task: &TaskId, checks: &Checks) -> Result<(), StateFil
     crate::fs::write_atomic(&path, format!("{}\n", checks.to_json()).as_bytes()).map_err(StateFileError::Io)
 }
 
+/// Where the output of the hook that last failed for a task is kept: text an agent reads, named
+/// in what its next turn is told (`news`).
+pub fn output_path(vault: &Path, task: &TaskId) -> PathBuf {
+    vault.join(STATE_DIR).join(output_relative(task))
+}
+
+fn output_relative(task: &TaskId) -> PathBuf {
+    Path::new("hook-output").join(format!("{task}.log"))
+}
+
+/// Keeps the output of the hook that failed for a task (its tail, `hooks::TAIL_BYTES` at most), in
+/// place of the last, atomically.
+pub fn save_output(vault: &Path, task: &TaskId, output: &str) -> Result<(), StateFileError> {
+    let path = state::prepare(vault, &output_relative(task)).map_err(StateFileError::Io)?;
+    crate::fs::write_atomic(&path, output.as_bytes()).map_err(StateFileError::Io)
+}
+
 /// Every task's checks in a vault, by task, as an app that is not running them reads them: a run
 /// left half way (the app quit mid-hook) ran no further. One that cannot be read is left out, and
 /// said.
@@ -417,6 +434,21 @@ mod tests {
         assert!(all.contains_key(&readme), "read from its board's folder");
         assert_eq!(said.len(), 1, "the broken one said: {said:?}");
         assert!(path(&dir, &task).is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_hook_s_output_is_kept_as_text_an_agent_can_read() {
+        let dir = std::env::temp_dir().join(format!("atl-checks-output-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let task = TaskId::parse("infra/README").unwrap();
+        save_output(&dir, &task, "error[E0308]: mismatched types\n").unwrap();
+        save_output(&dir, &task, "test result: FAILED. 40 passed; 1 failed\n").unwrap();
+        let kept = output_path(&dir, &task);
+        assert_eq!(kept, dir.join(".atelier/hook-output/infra/README.log"));
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "test result: FAILED. 40 passed; 1 failed\n", "the last");
+        assert_eq!(load_all(&dir).1, Vec::<String>::new(), "not a task's checks");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

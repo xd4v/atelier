@@ -773,6 +773,13 @@ impl Workspace {
     /// A task landed in a column, its file saying so: laid out as the column says, and its hooks
     /// run after it, whoever moved it (you, an agent, `atl`, a pull, an editor).
     pub fn entered(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
+        // Told to its agents' next turns, once a move (seen again going where the move under way
+        // goes, it is the same one).
+        if !self.moves.get(&entered.task).is_some_and(|moving| moving.to == entered.status) {
+            let agents = self.model.read(cx).agents().clone();
+            let (from, by_person) = (entered.from.as_deref(), entered.here);
+            agents.update(cx, |agents, _| agents.news().moved(&entered.task, from, &entered.status, by_person));
+        }
         self.lay_out_arrived(entered, window, cx);
         // Moved on: its last move's failure is no longer to retry, its output no longer shown.
         self.clear_stopped(&entered.task, window, cx);
@@ -1116,12 +1123,42 @@ impl Workspace {
         let failed = atelier_core::moving::failed_words(&title, &ran);
         self.note = Some(Note::Done { said, failed: Some(failed) });
         self.change_checks(task, &moving.to, |checks| checks.stopped(), cx);
+        self.keep_output(task, &moving.to, &ran.tail, cx);
         self.stopped.insert(task.clone(), Stopped { moving, ran });
         self.show_check(task, window, cx);
         self.next_move(task, window, cx);
         // Behind another vault, it is said in that vault's window: drawn again now.
         cx.refresh_windows();
         cx.notify();
+    }
+
+    /// The output of a hook that failed, kept off the UI thread where the task's agent can read
+    /// it, and named to its next turn once it is there; one that cannot be kept is said.
+    fn keep_output(&mut self, task: &TaskId, column: &str, output: &str, cx: &mut Context<Self>) {
+        if output.trim().is_empty() {
+            return;
+        }
+        let (root, task, column, output) =
+            (self.model.read(cx).root().to_path_buf(), task.clone(), column.to_string(), output.to_string());
+        let keeping = cx.background_executor().spawn({
+            let (root, task) = (root.clone(), task.clone());
+            async move { atelier_core::checks::save_output(&root, &task, &output) }
+        });
+        cx.spawn(async move |this, cx| {
+            let kept = keeping.await;
+            let _ = this.update(cx, |workspace, cx| match kept {
+                Ok(()) => {
+                    let place = atelier_core::checks::output_path(&root, &task).display().to_string();
+                    let agents = workspace.model.read(cx).agents().clone();
+                    agents.update(cx, |agents, _| agents.news().output(&task, &column, &place));
+                }
+                Err(why) => {
+                    workspace.trouble = Some(format!("{task}'s hook output not kept for its agent: {why}").into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Cancel, said of a hook: the rest do not run; the task stays where it moved.
@@ -3602,6 +3639,50 @@ mod tests {
     fn you_move(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, to: &str) {
         let model = workspace.read_with(cx, |w, _| w.model.clone());
         model.update(cx, |model, cx| model.move_task(&task("fix-auth"), to, cx));
+    }
+
+    #[gpui::test]
+    fn the_agent_s_next_turn_hears_where_its_task_went_and_how_its_hooks_ended(cx: &mut TestAppContext) {
+        use atelier_core::agents::{Detail, Report};
+        use atelier_core::protocol::Reply;
+        let board = "columns: [todo, done]\nhooks:\n  on_status:\n    done:\n      - name: check\n        cmd: \"true\"\n      - name: push\n        cmd: echo rejected; exit 3\n      - name: install\n        cmd: \"true\"\n";
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", board),
+            ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
+        ]);
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let boards = atelier_core::settings::Boards { confirm_hooks: false, ..Default::default() };
+        cx.update(|_, cx| crate::prefs::know(boards, None, cx));
+        let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
+        agents.update(cx, |agents, _| agents.opened(&task("fix-auth"), PaneId(1)));
+        let turn = |cx: &mut VisualTestContext| {
+            let detail = Detail { turn: true, ..Detail::default() };
+            agents.update(cx, |agents, cx| {
+                agents.report_with(
+                    &task("fix-auth"),
+                    PaneId(1),
+                    Report::Working,
+                    detail,
+                    std::time::SystemTime::now(),
+                    cx,
+                )
+            })
+        };
+        assert_eq!(turn(cx), Ok(Reply::Noted), "nothing happened yet");
+        you_move(&workspace, cx, "done");
+        assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.stopped(&task("fix-auth")).is_some())));
+        let output = atelier_core::checks::output_path(&vault.0, &task("fix-auth"));
+        assert!(until(cx, &|_| std::fs::read_to_string(&output).is_ok_and(|kept| kept.contains("rejected"))), "kept");
+        let Ok(Reply::Said { text }) = turn(cx) else { panic!("said nothing") };
+        assert_eq!(
+            text,
+            format!(
+                "Since your last turn, in Atelier: your task moved from todo to done, by the person; its hooks: \
+                 check ok, push failed (its output: {}), install not run.",
+                output.display()
+            )
+        );
+        assert_eq!(turn(cx), Ok(Reply::Noted), "once");
     }
 
     #[gpui::test]
