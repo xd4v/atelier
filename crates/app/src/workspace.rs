@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use atelier_core::delete;
 use atelier_core::history::History;
 use atelier_core::hooks;
+use atelier_core::lighten;
 use atelier_core::machine::Machine;
 use atelier_core::space::PaneId;
 use atelier_core::task::TaskId;
@@ -146,6 +147,8 @@ pub struct Workspace {
     repos_file: Option<Entity<ReaderView>>,
     /// The done timeline, once shown (`atelier-done-timeline`): one, following the board.
     timeline: Option<(Entity<crate::timeline::TimelineView>, Subscription)>,
+    /// Keeping its task folders light: a pass a minute after it is made, then once a day.
+    _lightening: Task<()>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -260,6 +263,15 @@ impl Workspace {
             board_files: HashMap::new(),
             repos_file: None,
             timeline: None,
+            _lightening: cx.spawn(async move |this, cx| {
+                let mut wait = lighten::FIRST_AFTER;
+                loop {
+                    cx.background_executor().timer(wait).await;
+                    let Ok(pass) = this.update(cx, |workspace, cx| workspace.lighten_copies(cx)) else { return };
+                    pass.await;
+                    wait = lighten::EVERY;
+                }
+            }),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -1367,6 +1379,55 @@ impl Workspace {
     /// What the last delete came to, for the status bar.
     pub fn note(&self) -> Option<&Note> {
         self.note.as_ref()
+    }
+
+    /// A pass keeping task folders light (`docs/plans/light-task-folders.md`): each done task's
+    /// copies, unless it is busy, go once its work has landed; what it freed is said in the status
+    /// bar. Git and the disk off the UI thread, one task at a time.
+    fn lighten_copies(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let done = lighten::done_tasks(self.model.read(cx).vault(), &self.busy());
+        let work = self.machine.work.clone();
+        cx.spawn(async move |this, cx| {
+            let mut report = lighten::Report::default();
+            for (board, task) in done {
+                // Claimed here, where spaces open and moves start, so one that starts after waits
+                // for its copies to have gone and makes them again; busy or moved back since the
+                // pass began, left.
+                let claimed = this.update(cx, |workspace, cx| {
+                    let done = lighten::is_done(workspace.model.read(cx).vault(), &board, &task);
+                    (done && !workspace.busy().contains(&task)).then(|| lighten::claim(&work, &task)).flatten()
+                });
+                let claim = match claimed {
+                    Ok(Some(claim)) => claim,
+                    Ok(None) => continue,
+                    Err(_) => return,
+                };
+                let lightening = cx.background_executor().spawn({
+                    let (work, task) = (work.clone(), task.clone());
+                    async move {
+                        let outcomes = lighten::lighten_task(&work, &board, &task);
+                        drop(claim);
+                        outcomes
+                    }
+                });
+                report.add(&task, &lightening.await);
+            }
+            if let Some((said, failed)) = report.said() {
+                let _ = this.update(cx, |workspace, cx| {
+                    workspace.note = Some(Note::Done { said, failed });
+                    cx.notify();
+                });
+            }
+        })
+    }
+
+    /// The tasks whose copies are in use: a space open or starting, a move's hooks running,
+    /// waiting, asked about or stopped, a folder following its task to another board.
+    fn busy(&self) -> HashSet<TaskId> {
+        let spaces = self.spaces.keys().chain(&self.starting).chain(self.opening.keys());
+        let moves = self.moves.keys().chain(self.moves_next.keys()).chain(self.stopped.keys());
+        let asked = self.confirming.iter().map(|(task, _, _)| task);
+        spaces.chain(moves).chain(asked).chain(self.following.keys()).cloned().collect()
     }
 
     /// Deletes a task (⌘⌫, its menu): what goes and what stays is planned off the UI thread;
@@ -3493,6 +3554,84 @@ mod tests {
         let folder = workspace.read_with(cx, |w, _| w.folder(&task("web-task")).cloned()).expect("its folder");
         assert_eq!(folder.missing, ["github.com/org/web"]);
         assert_eq!(space.read_with(cx, |s, _| s.first_folder()), Some(root_work(&vault).join("b/web-task")));
+    }
+
+    #[gpui::test]
+    fn copies_are_lightened_a_minute_after_launch_then_once_a_day(cx: &mut TestAppContext) {
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", "columns: [todo, done]\n"),
+            ("boards/b/landed.md", "---\nstatus: done\nrepos: [github.com/org/api]\n---\n# Done\n"),
+        ]);
+        known_clone(&vault, "api");
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let machine = workspace.read_with(cx, |w, _| w.machine.clone());
+        let copy = root_work(&vault).join("b/landed/api");
+        let make = || {
+            atelier_core::task_folder::make(&vault.0, &machine, "b", &task("landed"), &["github.com/org/api".into()])
+        };
+        let gone = |cx: &mut VisualTestContext| {
+            for _ in 0..300 {
+                settle(cx);
+                if !copy.exists() {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        make();
+        cx.executor().advance_clock(lighten::FIRST_AFTER - std::time::Duration::from_secs(1));
+        settle(cx);
+        assert!(copy.exists(), "launch settles first");
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        assert!(gone(cx), "a minute after launch");
+        make();
+        cx.executor().advance_clock(lighten::EVERY - std::time::Duration::from_secs(1));
+        settle(cx);
+        assert!(copy.exists(), "not before a day has passed");
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        assert!(gone(cx), "then once a day");
+    }
+
+    #[gpui::test]
+    fn a_landed_done_task_s_copy_goes_unless_its_space_is_open(cx: &mut TestAppContext) {
+        let done = "---\nstatus: done\nrepos: [github.com/org/api]\n---\n# Done\n";
+        let vault = TempDir::vault(&[
+            ("boards/b/board.yml", "columns: [todo, done]\n"),
+            ("boards/b/landed.md", done),
+            ("boards/b/looked-at.md", done),
+        ]);
+        known_clone(&vault, "api");
+        let (workspace, cx) = workspace(cx, &vault, None);
+        let machine = workspace.read_with(cx, |w, _| w.machine.clone());
+        let repos = ["github.com/org/api".to_string()];
+        // Both copies made, their branches no further than main: landed.
+        atelier_core::task_folder::make(&vault.0, &machine, "b", &task("landed"), &repos);
+        workspace.update_in(cx, |w, window, cx| w.open_task(&task("looked-at"), window, cx));
+        until_started(&workspace, cx, "looked-at");
+        let pass = workspace.update(cx, |w, cx| w.lighten_copies(cx));
+        let finished = std::rc::Rc::new(std::cell::Cell::new(false));
+        let heard = finished.clone();
+        cx.spawn(async move |_| {
+            pass.await;
+            heard.set(true);
+        })
+        .detach();
+        for _ in 0..300 {
+            settle(cx);
+            if finished.get() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(finished.get(), "the pass ended");
+        assert!(!root_work(&vault).join("b/landed/api").exists(), "a landed done task's copy went");
+        assert!(root_work(&vault).join("b/looked-at/api/README").is_file(), "an open space's stays");
+        let said = workspace.read_with(cx, |w, _| w.note().cloned());
+        assert!(
+            matches!(&said, Some(Note::Done { said, failed: None }) if said.ends_with("from a merged task's copy")),
+            "{said:?}"
+        );
     }
 
     fn settle(cx: &mut VisualTestContext) {
