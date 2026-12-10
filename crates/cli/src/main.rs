@@ -47,6 +47,7 @@ fn main() -> ExitCode {
         Command::Setup => Some(setup(cli.vault.as_deref())),
         Command::Link(file) => Some(link(cli.vault.as_deref(), file)),
         Command::Open { path, line } => Some(open(path, *line)),
+        Command::Send(text) => Some(send(text)),
         _ => None,
     };
     if let Some(done) = done {
@@ -258,8 +259,22 @@ fn open(path: &str, line: Option<u32>) -> Result<ExitCode, String> {
     }
     let request =
         Request::OpenFile { task, caller, path: path.to_string_lossy().into_owned(), line: line.map(u64::from) };
-    let sent = Sent { vault: var("ATELIER_VAULT").map(PathBuf::from), request };
-    match socket::call(&app_socket(), &sent, OPEN_WAIT) {
+    ask_app(request)
+}
+
+/// Types `text` into this task's agent's pane and sends it (`atl send`), from its pane or a
+/// column's hook: refused outside a task, and failing when it could not, so a hook says so.
+fn send(text: &str) -> Result<ExitCode, String> {
+    let outside = "atl send types into a task's agent: run it in a task's pane or hook in Atelier";
+    let task = std::env::var("TASK_ID").ok().and_then(|task| TaskId::parse(&task).ok()).ok_or(outside)?;
+    ask_app(Request::Send { task, text: text.to_string() })
+}
+
+/// Asks the app that owns this pane (`atl open`, `atl send`), from its task's vault: done, or why
+/// not.
+fn ask_app(request: Request) -> Result<ExitCode, String> {
+    let vault = std::env::var("ATELIER_VAULT").ok().filter(|vault| !vault.is_empty()).map(PathBuf::from);
+    match socket::call(&app_socket(), &Sent { vault, request }, APP_WAIT) {
         Ok(Ok(_)) => Ok(ExitCode::SUCCESS),
         Ok(Err(refused)) => Err(refused.message),
         Err(ClientError::NotRunning) => Err("Atelier is not running: open it, then again".into()),
@@ -267,8 +282,8 @@ fn open(path: &str, line: Option<u32>) -> Result<ExitCode, String> {
     }
 }
 
-/// How long `atl open` waits for the app to answer: it answers at once.
-const OPEN_WAIT: Duration = Duration::from_secs(5);
+/// How long `atl open` and `atl send` wait for the app to answer: it answers at once.
+const APP_WAIT: Duration = Duration::from_secs(5);
 
 /// Where the app that owns this pane listens: `ATELIER_SOCKET`, else where an app listens by
 /// default.

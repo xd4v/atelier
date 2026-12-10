@@ -48,6 +48,9 @@ pub enum Request {
     /// Opens the file at `path` (absolute) in a tab beside `caller`, at `line` if given, the
     /// keyboard left where it was (`atl open`, MCP `open_file`). Answered `Said`.
     OpenFile { task: TaskId, caller: Option<PaneId>, path: String, line: Option<u64> },
+    /// Types `text` into the pane of the task's agent that last said something, and sends it, as
+    /// ⌘L does (`atl send`, from you or a column's hook). Answered `Said`: who got it.
+    Send { task: TaskId, text: String },
     /// An agent wrote `path` of the vault (relative to it) through its MCP tools, from `pane` of
     /// `task`: its edit, to be committed under its name (decisions.md §12). Answered `Noted`.
     Wrote { task: TaskId, pane: PaneId, path: String },
@@ -203,6 +206,10 @@ impl Request {
                 fields.extend([("path", Json::str(path))]);
                 fields.extend(line.map(|line| ("line", Json::Int(i64::try_from(line).unwrap_or(i64::MAX)))));
             }
+            Request::Send { task, text } => {
+                fields.extend([("kind", Json::str("send")), ("task", Json::str(task.as_str()))]);
+                fields.push(("text", Json::str(text)));
+            }
         }
         fields
     }
@@ -270,6 +277,7 @@ impl Request {
                 path: text("path")?.to_string(),
                 line: number("line"),
             }),
+            "send" => Ok(Request::Send { task: task()?, text: text("text")?.to_string() }),
             "wrote" => Ok(Request::Wrote { task: task()?, pane: pane("pane")?, path: text("path")?.to_string() }),
             "status" => {
                 let task = TaskId::parse(text("task")?).map_err(|e| malformed(&e.to_string()))?;
@@ -463,12 +471,15 @@ mod tests {
                 line: Some(12),
             },
             Request::OpenFile { task: task(), caller: None, path: "/w/a b.yml".into(), line: None },
+            Request::Send { task: task(), text: "/quality-check and \"x\"\nthen more".into() },
         ];
         for request in requests {
             let line = request.to_line();
             assert_eq!(line.matches('\n').count(), 1, "{line:?}");
             assert_eq!(Request::from_line(&line), Ok(request));
         }
+        let no_text = r#"{"v":1,"kind":"send","task":"fix-auth"}"#;
+        assert_eq!(Request::from_line(no_text).unwrap_err().code, Code::Malformed);
         let no_pane = r#"{"v":1,"kind":"wait_for_exit","task":"fix-auth","seconds":5}"#;
         assert_eq!(Request::from_line(no_pane).unwrap_err().code, Code::Malformed);
         // A pane read may name none, never a garbled one: that is refused, not read as none.
