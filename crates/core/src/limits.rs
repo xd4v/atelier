@@ -1,9 +1,11 @@
-//! The open files a check's tests need: the app's tests open many at once, in parallel, and a
-//! shell started by Atelier (a pane, a column's hook) inherits launchd's 256, which fails them by
-//! the hundred (`Too many open files`). The check raises its own limit, which `cargo test`
-//! inherits, so it runs alike wherever it is run.
+//! How many files a process may hold open (decisions.md §13). An app started from the Dock gets
+//! launchd's 256, meant for old tools, not for a terminal: every pane holds its terminal open, so
+//! a few dozen panes and the git reads beside them run out (`Too many open files`, a board read
+//! as empty). The app raises its own limit first thing, as terminals do, and what it starts (a
+//! pane's shell, a hook, `cargo test`) inherits it. `cargo xtask check` raises its own too, for
+//! the tests, wherever it is run: it builds this file as its own (`#[path]`), with no dependency.
 
-/// What the tests need: macOS's `OPEN_MAX`, the most a process may ask for.
+/// What Atelier asks for: macOS's `OPEN_MAX`, the most a process may ask for.
 pub const WANTED: u64 = 10_240;
 
 /// The open files limit to set, from the current one and the hard one: `WANTED` within the hard
@@ -46,6 +48,11 @@ pub fn raise_open_files() -> Result<Option<(u64, u64)>, String> {
     Ok(Some((limit.current, wanted)))
 }
 
+/// What the status bar says of `raise_open_files`: nothing once raised, why not otherwise.
+pub fn note(raised: &Result<Option<(u64, u64)>, String>) -> Option<String> {
+    raised.as_ref().err().map(|why| format!("{why}; many open panes may run out"))
+}
+
 /// Elsewhere, left as it is.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn raise_open_files() -> Result<Option<(u64, u64)>, String> {
@@ -55,6 +62,16 @@ pub fn raise_open_files() -> Result<Option<(u64, u64)>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_cannot_be_raised_is_said_and_what_was_raised_is_not() {
+        assert_eq!(note(&Ok(Some((256, WANTED)))), None);
+        assert_eq!(note(&Ok(None)), None);
+        assert_eq!(
+            note(&Err("cannot raise the open files limit: Operation not permitted".into())).as_deref(),
+            Some("cannot raise the open files limit: Operation not permitted; many open panes may run out")
+        );
+    }
 
     #[test]
     fn the_open_files_limit_is_raised_to_what_the_tests_need_within_the_hard_limit() {

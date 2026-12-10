@@ -201,6 +201,9 @@ fn main() {
             unsafe { std::env::remove_var(&key) };
         }
     }
+    // Before the first file, pane or thread: launchd's 256 runs out at a few dozen panes. What the
+    // app starts inherits it, so `cargo test` in a pane or a hook runs as in any terminal.
+    let limit_note = atelier_core::limits::note(&atelier_core::limits::raise_open_files());
     // A panic leaves a report in Atelier's folder, said at the next launch.
     let crashes = std::env::home_dir().map(|home| settings::support_dir(&home).join("crashes"));
     if let Some(crashes) = crashes.clone() {
@@ -286,7 +289,7 @@ fn main() {
             }
             // The vault: ATELIER_VAULT, else the one this Mac remembers, else ~/Atelier. Atelier
             // never makes one behind your back: with none there, the first run asks.
-            let mut notes: Vec<String> = shell_note.into_iter().chain(socket_note).collect();
+            let mut notes: Vec<String> = limit_note.into_iter().chain(shell_note).chain(socket_note).collect();
             let (remembered, known, boards, agents) = match loaded {
                 Some(Ok(settings)) => (
                     settings.current().map(std::path::PathBuf::from),
