@@ -65,6 +65,8 @@ fn it_introduces_itself_in_the_version_the_agent_speaks() {
     // Its status is the agent's to keep true as the work goes, without asking (David, 9 December
     // 2026): which column when is the template's to say.
     assert!(instructions.contains("without asking"), "{instructions}");
+    // A move sets off its column's hooks, which its answer names (David, 10 December 2026).
+    assert!(instructions.contains("its answer names them"), "{instructions}");
     // What its tools do, never a way to work: what to write and when is the task file's to say.
     for workflow in ["## Implementation", "Read in this order", "review", "work log"] {
         assert!(!instructions.contains(workflow), "{workflow}: {instructions}");
@@ -248,6 +250,26 @@ fn a_title_too_long_to_read_whole_is_said_when_it_is_changed_too() {
     assert!(note.contains("characters"), "{said}");
     let (_, said) = call(&mut server, "update_task", r#"{"title":"Fix the refresh race"}"#);
     assert!(Json::parse(&said).unwrap().get("note").is_none(), "{said}");
+}
+
+#[test]
+fn a_move_says_what_its_column_s_hooks_do_as_atl_says_it() {
+    let vault = Vault::new();
+    let board = "columns: [todo, doing, review, done]\nhooks:\n  on_status:\n    done:\n      - name: push\n        cmd: git push\n      - cargo test\n    review: []\n";
+    fs::write(vault.0.join("boards/core/board.yml"), board).unwrap();
+    // Trusted, so they run now whatever this Mac's Settings say.
+    let trusted = r#"{"schema":1,"trusted":[{"board":"core","column":"done","cmd":"git push"},{"board":"core","column":"done","cmd":"cargo test"}]}"#;
+    fs::create_dir_all(vault.0.join(".atelier")).unwrap();
+    fs::write(vault.0.join(".atelier/hooks-trusted.json"), trusted).unwrap();
+    let mut server = vault.server(Some("fix-auth"));
+    let note = |said: &str| Json::parse(said).unwrap().get("note").and_then(Json::as_str).map(String::from);
+    let (failed, said) = call(&mut server, "update_task", r#"{"status":"done"}"#);
+    assert!(!failed, "{said}");
+    assert_eq!(note(&said).as_deref(), Some("done's hooks run now, in order: push, cargo test"));
+    let (_, said) = call(&mut server, "update_task", r#"{"status":"review"}"#);
+    assert_eq!(note(&said).as_deref(), Some("no hooks run for review"));
+    let (_, said) = call(&mut server, "update_task", r#"{"title":"Fix the refresh race"}"#);
+    assert_eq!(note(&said), None, "not moved");
 }
 
 #[test]
