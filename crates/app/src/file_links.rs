@@ -43,7 +43,7 @@ pub fn open<V: Opener>(opens: &Opens, cx: &mut Context<V>) {
 
 /// The tasks a name in text may be (decisions.md §6, ⌘-click a task's id): the vault's names as
 /// last taken, and the board a bare id on several boards is read from. Read off the UI thread.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Tasks {
     names: Arc<TaskNames>,
     board: Option<String>,

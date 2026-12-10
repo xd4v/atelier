@@ -9,7 +9,7 @@ use crate::task::TaskId;
 use crate::vault::Vault;
 
 /// Every name a task of a vault is written by, and the tasks each names (with their boards).
-#[derive(Clone, Debug, Default)]
+#[derive(Debug)]
 pub struct TaskNames {
     names: HashMap<String, Vec<(String, TaskId)>>,
 }

@@ -1,6 +1,7 @@
-//! What ⌘-click could open on a row (decisions.md §6 Space): the paths and URLs around a column,
-//! read from the row's text alone. Which path exists is asked of the disk elsewhere, off the UI
-//! thread; here, only what the text could mean, most likely first.
+//! What ⌘-click could open on a row (decisions.md §6 Space): the paths, URLs and task ids around a
+//! column, read from the row's text alone. Which path exists is asked of the disk, and which task
+//! is the vault's, by the caller, off the UI thread; here, only what the text could mean, most
+//! likely first.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -101,7 +102,7 @@ pub struct Link {
 
 /// The link at character `index` of `line`, if any: an OSC 8 link the program printed; else the
 /// first candidate that is a URL or a path that exists, as `kind_of` says (the disk: called off
-/// the UI thread, a dozen times at most).
+/// the UI thread, a dozen times at most); else the first that names a task, as `task` says.
 pub fn find(
     line: &TextLine,
     index: usize,
