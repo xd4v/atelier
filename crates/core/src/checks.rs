@@ -37,6 +37,13 @@ pub struct Check {
     pub said: Option<String>,
 }
 
+impl Check {
+    /// Of a failed test run, what failed: `1 failed` of `40 passed, 1 failed`.
+    pub fn failed_said(&self) -> Option<&str> {
+        self.said.as_deref().map(|said| said.rsplit(", ").next().unwrap_or(said))
+    }
+}
+
 /// What a card says of its checks (`atelier-task-states`, `atelier-board`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Card {
@@ -139,11 +146,7 @@ impl Checks {
                     State::Running => (format!("{} \u{b7} running", check.title), false),
                     State::NotRun => (format!("{} \u{b7} not run", check.title), false),
                     State::Passed => (with(format!("\u{2713} {}", check.title), said), false),
-                    // Of a failed test run, what failed: `1 failed`.
-                    State::Failed => {
-                        let failed = said.map(|said| said.rsplit(", ").next().unwrap_or(said));
-                        (with(format!("\u{d7} {}", check.title), failed), true)
-                    }
+                    State::Failed => (with(format!("\u{d7} {}", check.title), check.failed_said()), true),
                 }
             })
             .collect()

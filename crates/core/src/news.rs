@@ -168,9 +168,9 @@ impl Move {
             State::Running => ("running", None),
             State::NotRun => ("not run", None),
             State::Passed => ("ok", said.map(String::from)),
-            // Of a failed test run, what failed (`3 failed`); then where its output is.
+            // What failed (`3 failed`), then where its output is.
             State::Failed => {
-                let failed = said.map(|said| said.rsplit(", ").next().unwrap_or(said));
+                let failed = hook.failed_said();
                 let output = self.output.as_deref().map(|place| format!("its output: {place}"));
                 let both: Vec<&str> = failed.into_iter().chain(output.as_deref()).collect();
                 ("failed", (!both.is_empty()).then(|| both.join("; ")))
