@@ -52,6 +52,7 @@ mod trash;
 mod vault_git;
 mod vault_model;
 mod vaults;
+mod watch;
 mod window;
 mod workspace;
 

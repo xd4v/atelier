@@ -697,7 +697,6 @@ mod tests {
             vault: &TempDir,
             file: &str,
         ) -> (Entity<TaskFileView>, &'a mut VisualTestContext) {
-            cx.executor().allow_parking();
             cx.update(gpui_base::init);
             let root = vault.0.clone();
             let model = cx.new(|cx| VaultModel::new(root.clone(), Vault::load(&root).unwrap(), cx));
@@ -739,8 +738,7 @@ mod tests {
         }
 
         fn until_heard(heard: &Rc<std::cell::RefCell<Option<PathBuf>>>, cx: &mut VisualTestContext) -> Option<PathBuf> {
-            (0..300).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            crate::test_support::until(|| {
                 cx.run_until_parked();
                 heard.borrow().is_some()
             });
@@ -788,12 +786,7 @@ mod tests {
             for at in [task.find("README").unwrap() + 2, task.find("other/README").unwrap() + 2] {
                 editor.update(cx, |editor, cx| editor.set_selected_range(at..at, cx));
                 cx.simulate_mouse_up(text.center(), MouseButton::Left, Modifiers::command());
-                let count = heard.borrow().len();
-                (0..300).any(|_| {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                    cx.run_until_parked();
-                    heard.borrow().len() > count
-                });
+                cx.run_until_parked();
             }
             assert_eq!(*heard.borrow(), ["b/README", "other/README"], "its own board's, then the one named");
         }
@@ -839,8 +832,7 @@ mod tests {
             let on_plan = point(table.left() + gpui::px(advance * 5.5), table.top() + table.size.height * 0.75);
             cx.simulate_mouse_down(on_plan, MouseButton::Left, Modifiers::command());
             cx.simulate_mouse_up(on_plan, MouseButton::Left, Modifiers::command());
-            let opened = (0..300).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            let opened = crate::test_support::until(|| {
                 cx.run_until_parked();
                 heard.borrow().is_some()
             });
@@ -885,17 +877,13 @@ mod tests {
 
         /// Lets saves fall due (their clock is the test's) and the watcher report (its clock is
         /// real), until `done` holds; five seconds at most.
+        /// Runs what was set off (the watcher's events, reads, a save once typing pauses), then
+        /// asks `done`.
         fn until(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) -> bool {
-            for _ in 0..250 {
-                cx.run_until_parked();
-                cx.executor().advance_clock(motion::SAVE_SETTLE);
-                cx.run_until_parked();
-                if done(cx) {
-                    return true;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            false
+            cx.run_until_parked();
+            cx.executor().advance_clock(motion::SAVE_SETTLE);
+            cx.run_until_parked();
+            done(cx)
         }
 
         fn disk(vault: &TempDir) -> String {
@@ -933,7 +921,6 @@ mod tests {
                 })
             };
             assert_eq!(headings(cx), 1, "## Spec");
-            std::thread::sleep(Duration::from_millis(200));
             vault.write("boards/b/fix-auth.md", &format!("{TASK}\n## Implementation\nDone.\n"));
             assert!(until(cx, |cx| headings(cx) == 2), "an agent's edit shows as it lands");
             redraw(cx);
@@ -967,7 +954,7 @@ mod tests {
             let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK), ("boards/c/board.yml", "")]);
             let (view, cx) = pane(cx, &vault);
             let model = view.read_with(cx, |view, _| view.model.clone());
-            std::fs::rename(vault.0.join("boards/b/fix-auth.md"), vault.0.join("boards/c/fix-auth.md")).unwrap();
+            crate::test_support::rename(vault.0.join("boards/b/fix-auth.md"), vault.0.join("boards/c/fix-auth.md"));
             let moved = vault.0.canonicalize().unwrap().join("boards/c/fix-auth.md");
             assert!(until(cx, |cx| view.read_with(cx, |view, _| view.path() == moved)), "it follows its file");
             let copies = view.read_with(cx, |view, cx| view.links.folders(cx).copies.unwrap());
@@ -986,8 +973,8 @@ mod tests {
             type_at_end(&view, cx, "Log them.\n");
             assert!(until(cx, |_| disk(&vault).ends_with("Log them.\n")));
             // Our own write comes back through the watcher: the text is left as it is.
-            std::thread::sleep(Duration::from_millis(200));
-            until(cx, |_| true);
+            crate::watch::changed(&vault.0.join("boards/b/fix-auth.md"));
+            cx.run_until_parked();
             assert_eq!(text(&view, cx), format!("{TASK}Log them.\n"));
         }
 
@@ -995,7 +982,6 @@ mod tests {
         fn an_agent_s_edit_is_followed_or_merged_with_yours(cx: &mut TestAppContext) {
             let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
             let (view, cx) = pane(cx, &vault);
-            std::thread::sleep(Duration::from_millis(200));
             vault.write("boards/b/fix-auth.md", &TASK.replace("todo", "in-progress"));
             assert!(until(cx, |cx| text(&view, cx).contains("in-progress")), "followed while nothing is unsaved");
 
@@ -1037,22 +1023,26 @@ mod tests {
             let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
             let (view, cx) = pane(cx, &vault);
             let path = vault.0.join("boards/b/fix-auth.md");
-            let agent = std::thread::spawn(move || {
-                for i in 0..20 {
-                    let status = ["todo", "in-progress", "review"][i % 3];
-                    atelier_core::task::Task::edit_file(&path, |task| task.set_status(status)).unwrap();
-                    std::thread::sleep(Duration::from_millis(15));
-                }
-                atelier_core::task::Task::edit_file(&path, |task| task.set_status("done")).unwrap();
-            });
+            // The agent's move, as `atl` writes it, its watcher told.
+            let agent_moves = |status: &str| {
+                atelier_core::task::Task::edit_file(&path, |task| task.set_status(status)).unwrap();
+                crate::watch::changed(&path);
+            };
             for line in 0..20 {
+                let status = ["todo", "in-progress", "review"][line % 3];
                 type_at_end(&view, cx, &format!("line {line}\n"));
                 cx.run_until_parked();
+                // Before the pause saves what was typed, and after.
+                if line % 2 == 0 {
+                    agent_moves(status);
+                }
                 cx.executor().advance_clock(motion::SAVE_SETTLE);
                 cx.run_until_parked();
-                std::thread::sleep(Duration::from_millis(10));
+                if line % 2 == 1 {
+                    agent_moves(status);
+                }
             }
-            agent.join().unwrap();
+            agent_moves("done");
             let done = |cx: &mut VisualTestContext| {
                 let disk = disk(&vault);
                 disk.contains("status: done")

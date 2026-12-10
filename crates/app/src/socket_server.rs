@@ -219,7 +219,7 @@ mod tests {
         let path = dir.socket();
         let mut app = AppSocket::start(&path).unwrap();
         assert_eq!(app.path(), path);
-        let answer = socket::call(&path, &Request::Ping.into(), Duration::from_secs(2)).unwrap();
+        let answer = socket::call(&path, &Request::Ping.into(), crate::test_support::HANG).unwrap();
         assert_eq!(answer, Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }));
         app.stop();
         assert!(!path.exists());
@@ -243,7 +243,7 @@ mod tests {
         let dir = SocketDir::new();
         let app = AppSocket::start(&dir.socket()).unwrap();
         let path = dir.socket();
-        let client = std::thread::spawn(move || socket::call(&path, &status().into(), Duration::from_secs(2)));
+        let client = std::thread::spawn(move || socket::call(&path, &status().into(), crate::test_support::HANG));
         // The UI's side: woken, it takes what was asked and answers it.
         let asked = loop {
             let asked = app.take_asked();
@@ -267,7 +267,7 @@ mod tests {
         let start = Instant::now();
         let failed = socket::call(&dir.socket(), &status().into(), Duration::from_millis(100));
         assert!(matches!(failed, Err(socket::ClientError::NoAnswer)), "{failed:?}");
-        assert!(start.elapsed() < Duration::from_millis(300));
+        assert!(start.elapsed() < UI_WAIT, "on its own time, not the app's: {:?}", start.elapsed());
     }
 
     #[test]
@@ -285,16 +285,12 @@ mod tests {
         let dir = SocketDir::new();
         let path = dir.socket();
         let _app = AppSocket::start(&path).unwrap();
-        // Clients that connect and say nothing hold their threads.
+        // Clients that connect and say nothing hold their threads; connections are taken in turn,
+        // so the next is refused whenever it is taken. Busy, not answered: never waiting for one.
         let held: Vec<UnixStream> = (0..MAX_CONNECTIONS).map(|_| UnixStream::connect(&path).unwrap()).collect();
-        std::thread::sleep(Duration::from_millis(100));
-        let start = Instant::now();
-        let answer = socket::call(&path, &Request::Ping.into(), Duration::from_secs(2)).unwrap();
-        assert_eq!(answer.unwrap_err().code, Code::Busy);
-        assert!(start.elapsed() < Duration::from_millis(100), "{:?}", start.elapsed());
+        let ping = || socket::call(&path, &Request::Ping.into(), crate::test_support::HANG).unwrap();
+        assert_eq!(ping().unwrap_err().code, Code::Busy);
         drop(held);
-        std::thread::sleep(Duration::from_millis(100));
-        let answer = socket::call(&path, &Request::Ping.into(), Duration::from_secs(2)).unwrap();
-        assert!(answer.is_ok(), "free again once they go");
+        assert!(crate::test_support::until(|| ping().is_ok()), "free again once they go");
     }
 }

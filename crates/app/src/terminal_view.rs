@@ -287,6 +287,8 @@ impl TerminalView {
         env.extend(extra_env);
         // Which app owns the pane: `atl` in it reports there, even with two apps open.
         env.extend(crate::socket_server::env(cx));
+        // Its program starts as every child of Atelier does, one at a time (`process::spawning`).
+        let spawning = atelier_core::process::spawning();
         let session = Session::spawn(Options {
             program,
             working_directory: cwd,
@@ -299,6 +301,11 @@ impl TerminalView {
             palette: terminal::PALETTE,
         })
         .map_err(|e| format!("could not start your shell: {e}"));
+        drop(spawning);
+        #[cfg(test)]
+        if let Some(pid) = session.as_ref().ok().and_then(Session::pid) {
+            crate::test_support::ends_with_the_test(pid);
+        }
 
         let wakeups = session.as_ref().ok().map(|session| {
             let wakeup = session.wakeup();
@@ -2082,21 +2089,17 @@ mod tests {
         })
     }
 
-    /// Lets the program run and the window redraw until `done` holds, for up to five seconds.
+    /// Lets the program run and the window redraw until `done` holds (`test_support::until`).
     fn wait_for(
         view: &Entity<TerminalView>,
         cx: &mut VisualTestContext,
         done: impl Fn(&Entity<TerminalView>, &mut VisualTestContext) -> bool,
     ) -> bool {
-        for _ in 0..500 {
+        crate::test_support::until(|| {
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
-            if done(view, cx) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        false
+            done(view, cx)
+        })
     }
 
     #[gpui::test]
@@ -2220,13 +2223,10 @@ mod tests {
         });
         view.update(cx, |view, _| view.type_into("exit 3\r"));
         // Never drawn meanwhile: a run kept out of view ends all the same.
-        for _ in 0..300 {
+        crate::test_support::until(|| {
             cx.run_until_parked();
-            if !ended.borrow().is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+            !ended.borrow().is_empty()
+        });
         assert_eq!(*ended.borrow(), [Some(3)]);
         cx.simulate_keystrokes("x ctrl-c");
         assert_eq!(interrupted.get(), 1, "only Ctrl-C");
