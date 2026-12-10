@@ -501,3 +501,22 @@ fn a_session_let_go_as_soon_as_it_starts_ends_login() {
     }
     assert!(!left, "login {login} still running, with {shells:?}");
 }
+
+#[test]
+fn a_program_that_ends_lets_go_of_its_terminal_while_its_pane_stays() {
+    // macOS has a few hundred terminals in all: a pane whose program ended (its view kept, or
+    // never let go of, as a test's) must not hold one.
+    let session = Session::spawn(options("/bin/sh", &["-c", "tty; read x"])).unwrap();
+    let mut screen = Screen::default();
+    assert!(wait_for(&session, &mut screen, |screen| screen.text().contains("/dev/ttys")));
+    let tty = screen.text().lines().find(|line| line.starts_with("/dev/ttys")).unwrap().trim().to_string();
+    assert!(std::path::Path::new(&tty).exists());
+    session.write(b"\n".to_vec());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while std::path::Path::new(&tty).exists() && Instant::now() < deadline {
+        sleep(Duration::from_millis(10));
+    }
+    assert!(session.exit_code().is_some(), "it ended");
+    assert!(!std::path::Path::new(&tty).exists(), "{tty} let go of, the session still here");
+    drop(session);
+}
