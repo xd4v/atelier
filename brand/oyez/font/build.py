@@ -413,14 +413,14 @@ def wordmark_shapes():
     return shapes, lefts
 
 
-# C, G and Q are the O's ring opened as Archivo opens its own: a level cut,
-# the mouth as tall as a stroke, so they read as O with a bite.
-MOUTH = T / 2  # half the C's opening, either side of the centre line
+# The gap between E's arms (37 - 26): C's mouth and G's slit.
+COUNTER = 11
 
 
 def letter_C():
-    """The O's ring with a slit on the right, both ends cut level."""
-    return minus(ring(R_OUT, 50, R_OUT, R_IN), rect(R_OUT, 50 - MOUTH, 2 * R_OUT + 1, 50 + MOUTH))
+    """The O's ring with a slit on the right as tall as E's counters, both
+    ends cut level."""
+    return minus(ring(R_OUT, 50, R_OUT, R_IN), rect(R_OUT, 50 - COUNTER / 2, 2 * R_OUT + 1, 50 + COUNTER / 2))
 
 
 def letter_G():
@@ -431,8 +431,9 @@ def letter_G():
     Archivo's, narrower than the O, which gives the terminal a short
     vertical face as Archivo's has."""
     width = 96
-    bar_top = 50 + MOUTH - 11  # the slit: E's counter
-    bowl = minus(ring(R_OUT, 50, R_OUT, R_IN), rect(R_OUT, bar_top, 2 * R_OUT + 1, 50 + MOUTH))
+    terminal = 50 + T / 2  # where the upper terminal is cut, as Archivo's
+    bar_top = terminal - COUNTER
+    bowl = minus(ring(R_OUT, 50, R_OUT, R_IN), rect(R_OUT, bar_top, 2 * R_OUT + 1, terminal))
     bar = rect(46, bar_top - T, width, bar_top)
     side = rect(width - T, 0, width, bar_top)
     return clip(union(bowl, bar, side), rect(-1, -1, width, 101))
@@ -440,8 +441,9 @@ def letter_G():
 
 def letter_Q():
     """The O, and a tail as Archivo draws it: a diagonal 27 across from
-    inside the ring's lower right down past the baseline, cut level."""
-    top, bottom = (68, 16), (85, -9)  # the stroke's centre line
+    inside the ring's lower right, cut level on the baseline like every
+    other letter (nothing in the font goes under it but the comma)."""
+    top, bottom = (66, 24), (88, 0)  # the stroke's centre line
     dx, dy = bottom[0] - top[0], top[1] - bottom[1]
     w = across(TD, dx, dy)
     tail = poly(
@@ -454,8 +456,11 @@ def letter_Q():
 
 
 def letter_F(e: pathops.Path):
-    """The E without its bottom bar: the same stem, top bar and middle bar."""
-    return clip(e, union(rect(0, 0, T, 100), rect(0, 37, 200, 100)))
+    """The E without its bottom bar, its middle bar set a little lower than
+    E's (32 against 37) to give it a character of its own."""
+    _, _, w, _ = bounds(e)
+    mid = 32
+    return union(rect(0, 0, T, 100), rect(0, 100 - T, w, 100), rect(0, mid, w - 8, mid + T))
 
 
 def _tangent(cx, cy, r, px, py, side):
