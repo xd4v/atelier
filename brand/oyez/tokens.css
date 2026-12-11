@@ -1,0 +1,86 @@
+/* OYEZ.: generated from tokens.json. Brand and product layers: read README.md before using. */
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@900&family=JetBrains+Mono:wght@400;700&display=swap');
+
+:root {
+  color-scheme: dark;
+
+  /* Colour */
+  --night: #0E0F13;
+  --bone: #ECE8DF;
+  --ground: var(--night);
+  --ground-sunken: #0B0C0F;
+  --row-selected: #16171D;
+  --hairline: #1D1E24;
+  --tool-ground: #1D3027;
+  --text: #E6E6EA;
+  --text-muted: #8B8D98;
+  --text-faint: #6B7175;
+  --working: #C9FF3B;
+  --act: #7C9CFF;
+  --failure: #FF7A6B;
+  --automation: #AE88BA;
+
+  /* Type families */
+  --font-display: "Archivo", "Arial Black", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Type: Brand · shout (family display) */
+  --display-xl-size: 120px;
+  --display-xl-line: 0.86;
+  --display-xl-weight: 900;
+  --display-l-size: 92px;
+  --display-l-line: 0.88;
+  --display-l-weight: 900;
+  --display-m-size: 56px;
+  --display-m-line: 0.92;
+  --display-m-weight: 900;
+  --display-s-size: 40px;
+  --display-s-line: 0.9;
+  --display-s-weight: 900;
+
+  /* Type: Brand · type (family mono) */
+  --brand-lede-size: 16px;
+  --brand-lede-line: 1.6;
+  --brand-lede-weight: 400;
+  --brand-body-size: 15px;
+  --brand-body-line: 1.6;
+  --brand-body-weight: 400;
+  --brand-label-size: 13px;
+  --brand-label-line: 1.4;
+  --brand-label-weight: 400;
+  --brand-strong-size: 13px;
+  --brand-strong-line: 1.4;
+  --brand-strong-weight: 700;
+
+  /* Type: Product (family mono) */
+  --ui-size: 14px;
+  --ui-line: 22px;
+  --ui-weight: 400;
+  --ui-sm-size: 12px;
+  --ui-sm-line: 18px;
+  --ui-sm-weight: 400;
+  --ui-sm-strong-size: 12px;
+  --ui-sm-strong-line: 18px;
+  --ui-sm-strong-weight: 700;
+  --doc-h1-size: 20px;
+  --doc-h1-line: 28px;
+  --doc-h1-weight: 700;
+
+  /* Spacing */
+  --space-page: 30px;
+  --space-stack: 14px;
+  --space-col: 24px;
+  --space-section: 48px;
+
+  /* Radius */
+  --radius-none: 0px;
+  --radius-row: 6px;
+  --radius-dot: 50%;
+
+  /* Border */
+  --rule-brand: 2px;
+  --rule-product: 1px;
+
+  /* Archivo display styles are always uppercase with -0.045em tracking. */
+  --display-tracking: -0.045em;
+}

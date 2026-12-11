@@ -1,0 +1,3 @@
+# Terminal
+
+The box as plain text, for the top of `oyez --help` and the GitHub README. `banner-80.txt` is 80 columns by 10 rows; `banner-40.txt` is 40 columns by 6 rows. Both use only █ ▀ ▄ and space. Print them in the terminal's default text colour, or in bone (`ESC[38;2;236;232;223m`) when `COLORTERM` is `truecolor` or `24bit`. Below 40 columns print ` OYEZ. ` in reverse video (`ESC[7m`) followed by the version. With `TERM=dumb`, print `OYEZ. 1.0.0`. Under the banner: `NEVER LEAVE AN AGENT WAITING.` in bold with the version right-aligned at column 80, then `Your agents work. You decide.` Only on `--help`, never on every command.

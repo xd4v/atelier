@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>B reworked: the terminal</title>
+<link rel="stylesheet" href="./vendor/google-fonts/fonts.css">
+<script src="./vendor/open-from-disk.js" data-key="088f410d-a5c1-4123-bafb-e838cec27e9e" data-page="B2-Terminal.dc.html" onerror="if(location.protocol==='file:')document.addEventListener('DOMContentLoaded',function(){document.body.textContent='This page needs the files beside it. Extract the whole .zip file first, then open the page from the extracted folder.'})"></script>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#0E0F13}
+.win{border-radius:10px;overflow:hidden;font-family:'JetBrains Mono',monospace;font-size:14px;line-height:1.32}
+.bar{height:30px;display:flex;align-items:center;gap:7px;padding:0 12px;font-size:11px}
+.dot{width:11px;height:11px;border-radius:50%}
+.cap{font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.5;color:#8C887F;margin:12px 0 0}
+</style>
+</helmet>
+<div style="width: 1600px; box-sizing: border-box; padding: 0 0 64px; background: #0E0F13; color: #ECE8DF; font-family: 'JetBrains Mono', monospace">
+  <div style="display: flex; justify-content: space-between; padding: 28px 30px; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; border-bottom: 2px solid #ECE8DF">
+    <span>OYEZ. / B, reworked / The terminal</span>
+    <span>80 columns. Plain text. No images.</span>
+  </div>
+
+  <div style="display: grid; grid-template-columns: 720px minmax(0, 1fr); gap: 56px; padding: 48px 30px 0">
+    <div style="display: flex; flex-direction: column; gap: 40px">
+      <figure style="margin: 0">
+        <div class="win" style="background: #08090B; border: 1px solid #2A2C33">
+          <div class="bar" style="background: #17181C; color: #6E6B64"><span class="dot" style="background: #3A3C42"></span><span class="dot" style="background: #3A3C42"></span><span class="dot" style="background: #3A3C42"></span><span style="margin-left: 10px">zsh · 80 × 24</span></div>
+          <div style="padding: 16px 24px 22px; color: #D9D6CF">
+            <div><span style="color: #8C887F">~ $</span> oyez --help</div>
+            <div style="height: 18px"></div>
+            <dc-import name="SlabBanner" width="672" hint-size="672px,185px"></dc-import>
+            <div style="height: 18px"></div>
+            <div style="display: flex; justify-content: space-between; font-weight: 700; color: #ECE8DF"><span>NEVER LEAVE AN AGENT WAITING.</span><span>1.0.0</span></div>
+            <div>Your agents work. You decide.</div>
+            <div style="height: 18px"></div>
+            <div>USAGE   oyez &lt;command&gt; [options]</div>
+          </div>
+        </div>
+        <figcaption class="cap">oyez --help, dark theme · the box logo is 10 rows of █ ▀ ▄ and spaces, set across the full 80 columns</figcaption>
+      </figure>
+      <figure style="margin: 0">
+        <div class="win" style="background: #F4F3EF; border: 1px solid #D6D3CB">
+          <div class="bar" style="background: #E4E2DC; color: #7A776F"><span class="dot" style="background: #C4C1B9"></span><span class="dot" style="background: #C4C1B9"></span><span class="dot" style="background: #C4C1B9"></span><span style="margin-left: 10px">zsh · 80 × 24</span></div>
+          <div style="padding: 16px 24px 22px; color: #1A1B1F">
+            <div><span style="color: #7A776F">~ $</span> oyez --help</div>
+            <div style="height: 18px"></div>
+            <dc-import name="SlabBanner" width="672" color="#111215" hint-size="672px,185px"></dc-import>
+            <div style="height: 18px"></div>
+            <div style="display: flex; justify-content: space-between; font-weight: 700; color: #111215"><span>NEVER LEAVE AN AGENT WAITING.</span><span>1.0.0</span></div>
+            <div>Your agents work. You decide.</div>
+          </div>
+        </div>
+        <figcaption class="cap">The same characters in a light theme · the slab takes the terminal's own text colour, so the box inverts itself</figcaption>
+      </figure>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 40px">
+      <div style="display: flex; flex-direction: column; gap: 18px">
+        <h1 style="margin: 0; font-family: Archivo, sans-serif; font-size: 96px; font-weight: 900; letter-spacing: -0.045em; line-height: 0.88; text-transform: uppercase">It's just<br>text.</h1>
+        <p style="margin: 0; font-size: 15px; line-height: 1.6; color: #D9D6CF">Every terminal tool prints its name in small letters, or as figlet art from 1991. oyez prints a solid slab with its name cut out of it, edge to edge. Then it gets out of the way.</p>
+        <div style="display: flex; flex-direction: column; border-top: 2px solid #ECE8DF">
+          <div style="padding: 12px 0; border-bottom: 1px solid #2A2C33; font-size: 14px; line-height: 1.55; color: #B9B5AC"><span style="color: #ECE8DF">Four characters.</span> █ ▀ ▄ and space, so each cell holds two square pixels. Any font with block elements draws it, and nearly every terminal font has them.</div>
+          <div style="padding: 12px 0; border-bottom: 1px solid #2A2C33; font-size: 14px; line-height: 1.55; color: #B9B5AC"><span style="color: #ECE8DF">No colour needed.</span> It prints in the terminal's text colour. With true colour on, the slab is bone #ECE8DF. Never lime, blue, coral or violet.</div>
+          <div style="padding: 12px 0; border-bottom: 1px solid #2A2C33; font-size: 14px; line-height: 1.55; color: #B9B5AC"><span style="color: #ECE8DF">Steps down.</span> Under 80 columns it prints the 40-column slab. Under 40, or with TERM=dumb, it prints the box in reverse video, or just the words.</div>
+          <div style="padding: 12px 0; border-bottom: 1px solid #2A2C33; font-size: 14px; line-height: 1.55; color: #B9B5AC"><span style="color: #ECE8DF">Only on --help.</span> Never on every command. A brand that prints itself every time is a brand you start piping to /dev/null.</div>
+        </div>
+      </div>
+
+      <figure style="margin: 0">
+        <div class="win" style="background: #08090B; border: 1px solid #2A2C33">
+          <div class="bar" style="background: #17181C; color: #6E6B64"><span class="dot" style="background: #3A3C42"></span><span class="dot" style="background: #3A3C42"></span><span class="dot" style="background: #3A3C42"></span><span style="margin-left: 10px">zsh · 44 × 16</span></div>
+          <div style="padding: 16px 20px 20px; color: #D9D6CF; display: flex; flex-direction: column; gap: 4px">
+            <div><span style="color: #8C887F">~ $</span> oyez --help</div>
+            <div style="height: 10px"></div>
+            <svg width="336" height="92" viewBox="0 0 40 12" preserveAspectRatio="none" shape-rendering="crispEdges" role="img" aria-label="The 40-column slab"><g fill="#ECE8DF"><rect x="0" y="0" width="40" height="1"></rect><rect x="0" y="1" width="40" height="1"></rect><rect x="0" y="2" width="5" height="1"></rect><rect x="9" y="2" width="2" height="1"></rect><rect x="13" y="2" width="3" height="1"></rect><rect x="18" y="2" width="1" height="1"></rect><rect x="26" y="2" width="1" height="1"></rect><rect x="33" y="2" width="7" height="1"></rect><rect x="0" y="3" width="4" height="1"></rect><rect x="10" y="3" width="2" height="1"></rect><rect x="14" y="3" width="1" height="1"></rect><rect x="17" y="3" width="2" height="1"></rect><rect x="26" y="3" width="1" height="1"></rect><rect x="33" y="3" width="7" height="1"></rect><rect x="0" y="4" width="3" height="1"></rect><rect x="6" y="4" width="2" height="1"></rect><rect x="11" y="4" width="1" height="1"></rect><rect x="17" y="4" width="2" height="1"></rect><rect x="22" y="4" width="8" height="1"></rect><rect x="33" y="4" width="7" height="1"></rect><rect x="0" y="5" width="3" height="1"></rect><rect x="5" y="5" width="4" height="1"></rect><rect x="11" y="5" width="2" height="1"></rect><rect x="16" y="5" width="3" height="1"></rect><rect x="25" y="5" width="4" height="1"></rect><rect x="32" y="5" width="8" height="1"></rect><rect x="0" y="6" width="3" height="1"></rect><rect x="5" y="6" width="4" height="1"></rect><rect x="11" y="6" width="2" height="1"></rect><rect x="16" y="6" width="3" height="1"></rect><rect x="25" y="6" width="3" height="1"></rect><rect x="31" y="6" width="9" height="1"></rect><rect x="0" y="7" width="3" height="1"></rect><rect x="6" y="7" width="2" height="1"></rect><rect x="11" y="7" width="3" height="1"></rect><rect x="16" y="7" width="3" height="1"></rect><rect x="22" y="7" width="5" height="1"></rect><rect x="30" y="7" width="10" height="1"></rect><rect x="0" y="8" width="4" height="1"></rect><rect x="10" y="8" width="4" height="1"></rect><rect x="16" y="8" width="3" height="1"></rect><rect x="26" y="8" width="1" height="1"></rect><rect x="33" y="8" width="2" height="1"></rect><rect x="37" y="8" width="3" height="1"></rect><rect x="0" y="9" width="5" height="1"></rect><rect x="9" y="9" width="5" height="1"></rect><rect x="16" y="9" width="3" height="1"></rect><rect x="26" y="9" width="1" height="1"></rect><rect x="33" y="9" width="2" height="1"></rect><rect x="37" y="9" width="3" height="1"></rect><rect x="0" y="10" width="40" height="1"></rect><rect x="0" y="11" width="40" height="1"></rect></g></svg>
+            <div style="height: 14px"></div>
+            <div><span style="color: #8C887F">~ $</span> oyez --version</div>
+            <div><span style="background: #ECE8DF; color: #0E0F13; font-weight: 700; padding: 1px 0"> OYEZ. </span> 1.0.0</div>
+            <div style="height: 14px"></div>
+            <div><span style="color: #8C887F">~ $</span> TERM=dumb oyez --version</div>
+            <div>OYEZ. 1.0.0</div>
+          </div>
+        </div>
+        <figcaption class="cap">Narrow window · the 40-column slab, the one-line box in reverse video (ESC[7m), and the dumb-terminal fallback</figcaption>
+      </figure>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1600,"height":1200}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

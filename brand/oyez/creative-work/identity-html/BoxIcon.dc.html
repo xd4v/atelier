@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Box app icon</title>
+<link rel="stylesheet" href="./vendor/google-fonts/fonts.css">
+<script src="./vendor/open-from-disk.js" data-key="59235a45-e791-4ccf-95b7-8336d8ed2724" data-page="BoxIcon.dc.html" onerror="if(location.protocol==='file:')document.addEventListener('DOMContentLoaded',function(){document.body.textContent='This page needs the files beside it. Extract the whole .zip file first, then open the page from the extracted folder.'})"></script>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: {{size}}px; height: {{size}}px; line-height: 0">
+<sc-if value="{{isMaster}}" hint-placeholder-val="{{ true }}">
+<svg width="{{size}}" height="{{size}}" viewBox="0 0 1024 1024" role="img" aria-label="App icon: a bone slab with a black O and full stop">
+<rect x="100" y="100" width="824" height="824" rx="185" fill="{{body}}"></rect>
+<rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="{{edge}}" stroke-width="2"></rect>
+<circle cx="440" cy="512" r="195" fill="none" stroke="{{glyph}}" stroke-width="110"></circle>
+<circle cx="788" cy="700" r="62" fill="{{glyph}}"></circle>
+</svg>
+</sc-if>
+<sc-if value="{{is32}}" hint-placeholder-val="{{ false }}">
+<svg width="{{size}}" height="{{size}}" viewBox="0 0 32 32" role="img" aria-label="App icon drawn for 32 px">
+<rect x="2" y="2" width="28" height="28" rx="6.5" fill="{{body}}"></rect>
+<circle cx="13.5" cy="16" r="6.1" fill="none" stroke="{{glyph}}" stroke-width="3.6"></circle>
+<circle cx="24" cy="21.6" r="2.3" fill="{{glyph}}"></circle>
+</svg>
+</sc-if>
+<sc-if value="{{is16}}" hint-placeholder-val="{{ false }}">
+<svg width="{{size}}" height="{{size}}" viewBox="0 0 16 16" role="img" aria-label="App icon drawn for 16 px">
+<rect x="1" y="1" width="14" height="14" rx="3" fill="{{body}}" shape-rendering="crispEdges"></rect>
+<circle cx="6.5" cy="8" r="3.4" fill="none" stroke="{{glyph}}" stroke-width="2.2"></circle>
+<rect x="11" y="10" width="2" height="2" fill="{{glyph}}" shape-rendering="crispEdges"></rect>
+</svg>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"size":{"editor":"int","default":1024,"min":16,"max":1024},"look":{"editor":"enum","options":["default","dark","clear","tinted"],"default":"default"},"grid":{"editor":"enum","options":["master","32","16"],"default":"master"},"$preview":{"width":1024,"height":1024}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const size = Number(this.props.size ?? 1024);
+    const look = this.props.look ?? 'default';
+    const grid = String(this.props.grid ?? 'master');
+    const L = {
+      default: { body: '#ECE8DF', edge: 'rgba(0,0,0,0.08)', glyph: '#0E0F13' },
+      dark: { body: '#17181C', edge: 'rgba(255,255,255,0.08)', glyph: '#ECE8DF' },
+      clear: { body: 'rgba(255,255,255,0.26)', edge: 'rgba(255,255,255,0.45)', glyph: 'rgba(255,255,255,0.96)' },
+      tinted: { body: '#231E16', edge: 'rgba(233,194,126,0.16)', glyph: '#E9C27E' }
+    };
+    const c = L[look] || L.default;
+    return Object.assign({ size: size, isMaster: grid === 'master', is32: grid === '32', is16: grid === '16' }, c);
+  }
+}
+</script>
+</body>
+</html>

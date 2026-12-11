@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>B reworked: volume</title>
+<link rel="stylesheet" href="./vendor/google-fonts/fonts.css">
+<script src="./vendor/open-from-disk.js" data-key="d298690e-83b3-4b15-8f86-6e3868d542ba" data-page="B2-Volume.dc.html" onerror="if(location.protocol==='file:')document.addEventListener('DOMContentLoaded',function(){document.body.textContent='This page needs the files beside it. Extract the whole .zip file first, then open the page from the extracted folder.'})"></script>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#0E0F13}
+.big{font-family:Archivo,sans-serif;font-weight:900;letter-spacing:-.045em;text-transform:uppercase}
+.col{display:flex;flex-direction:column;gap:14px}
+.meter{font-size:22px;letter-spacing:-.02em;line-height:1}
+.k{font-size:11px;letter-spacing:.06em;color:#8C887F}
+.t{font-size:13px;line-height:1.55;color:#B9B5AC;margin:0}
+.panel{height:300px;box-sizing:border-box;overflow:hidden}
+.row{display:grid;grid-template-columns:260px minmax(0,1fr);gap:40px;padding-top:30px;border-top:2px solid #ECE8DF}
+</style>
+</helmet>
+<div style="width: 1600px; box-sizing: border-box; padding: 0 30px 64px; background: #0E0F13; color: #ECE8DF; font-family: 'JetBrains Mono', monospace; display: flex; flex-direction: column; gap: 44px">
+  <div style="display: flex; justify-content: space-between; padding: 28px 0 0; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase">
+    <span>OYEZ. / B, reworked / Volume</span>
+    <span>Loud outside. Silent inside.</span>
+  </div>
+
+  <h1 class="big" style="margin: 0; font-size: 120px; line-height: 0.86">Loud brand.<br>Quiet tool.</h1>
+  <p style="margin: -16px 0 0; max-width: 900px; font-size: 16px; line-height: 1.6; color: #D9D6CF">The brand shouts where its job is to be noticed. Once you're inside, the product's job is to stay out of your way, so the brand goes silent. Same rules at four volumes.</p>
+
+  <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; padding-top: 30px; border-top: 2px solid #ECE8DF">
+    <div class="col">
+      <div class="meter">████████</div>
+      <div class="big" style="font-size: 40px; line-height: 0.9">Loud</div>
+      <div class="panel" style="background: #0B0C0F; border: 1px solid #2A2C33; padding: 16px 18px; display: flex; flex-direction: column; gap: 18px">
+        <div style="display: flex; justify-content: space-between; align-items: center"><dc-import name="BoxLogo" height="10" hint-size="51px,17px"></dc-import><span style="background: #7C9CFF; color: #0E0F13; font-size: 9px; font-weight: 700; padding: 5px 7px">Download for Mac</span></div>
+        <div class="big" style="font-size: 44px; line-height: 0.86">Never leave an agent waiting.</div>
+        <div style="flex: 1; background: #17181D; border: 1px solid #2A2C33"></div>
+      </div>
+      <p class="t"><span style="color: #ECE8DF">Where:</span> the site, launch posts, the film, stickers, social cards.<br><span style="color: #ECE8DF">Job:</span> get noticed, get picked.</p>
+    </div>
+    <div class="col">
+      <div class="meter">█████<span style="color: #2E3036">███</span></div>
+      <div class="big" style="font-size: 40px; line-height: 0.9">Medium</div>
+      <div class="panel" style="background: #08090B; border: 1px solid #2A2C33; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; font-size: 11px; color: #D9D6CF">
+        <div><span style="color: #8C887F">~ $</span> oyez --help</div>
+        <dc-import name="SlabBanner" width="318" hint-size="318px,87px"></dc-import>
+        <div style="font-weight: 700">NEVER LEAVE AN AGENT WAITING.</div>
+        <div>USAGE   oyez &lt;command&gt; [options]</div>
+      </div>
+      <p class="t"><span style="color: #ECE8DF">Where:</span> the README, and --help, printed only when someone asks for it.<br><span style="color: #ECE8DF">Job:</span> be recognised, like the sign on a front door.</p>
+    </div>
+    <div class="col">
+      <div class="meter">██<span style="color: #2E3036">██████</span></div>
+      <div class="big" style="font-size: 40px; line-height: 0.9">Quiet</div>
+      <div class="panel" style="background: #15161B; border: 1px solid #2A2C33; padding: 18px; display: flex; flex-direction: column; gap: 10px; font-size: 12px; color: #D9D6CF">
+        <div style="display: flex; justify-content: space-between; color: #8C887F"><span>WEEK [N]</span><span>[REPO]</span></div>
+        <div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid #2A2C33"><span>Mon</span><span>[task shipped]</span></div>
+        <div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid #2A2C33"><span>Tue</span><span>[task shipped]</span></div>
+        <div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid #2A2C33"><span>Wed</span><span>[task shipped]</span></div>
+        <div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid #2A2C33"><span>Thu</span><span>[task shipped]</span></div>
+        <div style="margin-top: auto; display: flex; justify-content: flex-end"><dc-import name="BoxLogo" height="9" hint-size="46px,15px"></dc-import></div>
+      </div>
+      <p class="t"><span style="color: #ECE8DF">Where:</span> the app icon, the weekly “what you shipped” card, the About window.<br><span style="color: #ECE8DF">Job:</span> sign off. The work is the hero.</p>
+    </div>
+    <div class="col">
+      <div class="meter" style="color: #2E3036">████████</div>
+      <div class="big" style="font-size: 40px; line-height: 0.9">Silent</div>
+      <div class="panel" style="background: #0E0F13; border: 1px solid #2A2C33; display: flex; flex-direction: column">
+        <div data-picture-slot="contain" style="flex: 1; background: #17181D; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #8C887F">board-calm screenshot</div>
+        <div style="height: 34px; padding: 0 14px; border-top: 1px solid #2A2C33; display: flex; align-items: center; gap: 7px; font-size: 11px; color: #B9B5AC"><span style="width: 6px; height: 6px; border-radius: 50%; background: #C9FF3B"></span>2 agents working<span style="color: #5A5D66">·</span><span style="width: 6px; height: 6px; border-radius: 50%; background: #7C9CFF"></span>1 waiting on you</div>
+      </div>
+      <p class="t"><span style="color: #ECE8DF">Where:</span> the app window and everyday command output.<br><span style="color: #ECE8DF">Job:</span> get out of the way. No wordmark, no capitals, no Archivo.</p>
+    </div>
+  </div>
+
+  <div class="row">
+    <div><h2 class="big" style="margin: 0; font-size: 40px; line-height: 0.9">One filled shape.</h2><p class="t" style="margin-top: 14px">This is the bridge. Recognising the restraint doesn't need a logo.</p></div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px">
+      <div style="height: 220px; background: #15161B; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px">
+        <dc-import name="BoxLogo" height="56" hint-size="285px,96px"></dc-import>
+        <p class="t" style="text-align: center">Outside, the box is the only solid shape. Everything else is type.</p>
+      </div>
+      <div style="height: 220px; background: #15161B; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px">
+        <div style="display: flex; align-items: center; gap: 28px; height: 96px; font-size: 13px; color: #B9B5AC"><span style="display: flex; align-items: center; gap: 10px"><span style="width: 14px; height: 14px; border-radius: 50%; background: #C9FF3B"></span>working</span><span style="display: flex; align-items: center; gap: 10px"><span style="width: 14px; height: 14px; border-radius: 50%; background: #7C9CFF"></span>waiting on you</span></div>
+        <p class="t" style="text-align: center">Inside, the dot is the only solid shape. Everything else is hairlines and mono.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div><h2 class="big" style="margin: 0; font-size: 40px; line-height: 0.9">The four feelings.</h2><p class="t" style="margin-top: 14px">The brand stays quiet through the work and comes back for the part people want to show off.</p></div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px">
+      <div class="col"><div class="meter" style="color: #2E3036">████████</div><div class="big" style="font-size: 30px; line-height: 0.9">Anxiety</div><p class="t">Silent. The film shows nine tabs and no brand at all. The problem doesn't get a logo.</p></div>
+      <div class="col"><div class="meter" style="color: #2E3036">████████</div><div class="big" style="font-size: 30px; line-height: 0.9">Relief</div><p class="t">Silent. One glance at the dot. Nothing to read, nothing to admire.</p></div>
+      <div class="col"><div class="meter">██<span style="color: #2E3036">██████</span></div><div class="big" style="font-size: 30px; line-height: 0.9">Confidence</div><p class="t">Quiet. Your checks pass and the task moves on. Nothing celebrates on your behalf.</p></div>
+      <div class="col"><div class="meter">████████</div><div class="big" style="font-size: 30px; line-height: 0.9">Pride</div><p class="t">Loud. The week you shipped, posted on the bone card with the box on it. The one time the brand speaks for you.</p></div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div><h2 class="big" style="margin: 0; font-size: 40px; line-height: 0.9">Never inside.</h2></div>
+    <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 24px; font-size: 13px; line-height: 1.55; color: #D9D6CF">
+      <span>Archivo in the app.</span>
+      <span>Capitals aimed at the user.</span>
+      <span>The box in a toolbar or title bar.</span>
+      <span>The banner on every command.</span>
+      <span>Slogans in empty states. “Nothing waiting on you.” is enough.</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1600,"height":1700}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
