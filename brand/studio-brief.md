@@ -1,11 +1,11 @@
-# OYEZ: brief for the studio
+# oyez: brief for the studio
 
 From David Baussart, founder · [date] · Confidential: the name is not public yet.
 
-OYEZ is a native Mac app for developers who run several AI coding agents at once. We have chosen
+oyez is a native Mac app for developers who run several AI coding agents at once. We have chosen
 its name and the direction of its identity. We are looking for a studio to **finish the identity**
 and **build the design system** that carries it across everything outside the product: the site,
-launch posts, the film, social, the README, stickers. This brief says what OYEZ is, the one rule
+launch posts, the film, social, the README, stickers. This brief says what oyez is, the one rule
 the brand lives by, what is already decided, what is yours, what we need delivered, the budget and
 the schedule.
 
@@ -31,9 +31,9 @@ another way, argue it once, early, with a drawing.
 
 ---
 
-## 2. OYEZ in one paragraph
+## 2. oyez in one paragraph
 
-OYEZ is a native Mac workspace for running coding agents (Claude Code, Codex and others). Each
+oyez is a native Mac workspace for running coding agents (Claude Code, Codex and others). Each
 piece of work is a **task**, a markdown file on a board. Opening a task opens its **space**: real
 terminals where the agents work in plain sight, and the task's own copy of the code. One small
 dot, the same on every screen, says whether each agent is **working** or **waiting on you**. The
@@ -41,7 +41,7 @@ line at the bottom of the window, `2 agents working · 1 waiting on you`, sums u
 review the work, your own checks run, and the task moves on. Everything is plain files in your
 own git repository.
 
-OYEZ has no AI of its own: no model, no account, no tracking. You bring the agents; you decide
+oyez has no AI of its own: no model, no account, no tracking. You bring the agents; you decide
 when the work is done. It is free for individuals.
 
 ## 3. The insight
@@ -51,20 +51,21 @@ when the work is done. It is free for individuals.
 Someone running five coding agents is no longer limited by how fast code gets written. They are
 limited by noticing things: which agent finished, which one has been asking for permission for
 twelve minutes in a terminal tab nobody has looked at. An agent waiting on you is doing nothing,
-and nothing tells you. OYEZ makes that impossible to miss.
+and nothing tells you. oyez makes that impossible to miss.
 
 The site's headline: **Never leave an agent waiting.** Its closing line: **Your agents work.
 You decide.**
 
 ## 4. The name
 
-**OYEZ** (said "oh-YAY") is the call a court crier makes before an announcement: "hear ye,
+**oyez** (said "oh-YAY") is the call a court crier makes before an announcement: "hear ye,
 listen". It comes into English from Anglo-Norman French, the old command form of _ouïr_, to hear.
 It is the sound of something calling for your attention, which is what the product does.
 
-- **How it is written:** OYEZ, in capitals, where the brand speaks at full volume (the wordmark,
-  display headlines). `oyez`, lowercase, wherever it is written as a word: running text, the app's
-  name, the command a developer types, a Hacker News title. Never "Oyez".
+- **How it is written:** `oyez`, lowercase, wherever it is written as a word: running text, the
+  app's name, the command a developer types, a Hacker News title. `OYEZ.`, in capitals with its
+  full stop, only as the wordmark and in the terminal banner. Never "Oyez", never OYEZ without its
+  full stop.
 - **Help people say it.** Some will read "oh-yez". If the system can teach "oh-yay" without a
   phonetic footnote, good.
 - **No town criers.** Nothing medieval, heraldic or legal: no bells, scrolls, parchment, gavels or
@@ -77,7 +78,7 @@ It is the sound of something calling for your attention, which is what the produ
 
 **The brand is loud outside the product and silent inside it.** The box is the cover; the product
 is the pages. A Supreme box logo works because the tee under it is just a very good tee; VICE had
-a loud cover and long, quiet reporting inside. Using OYEZ, you are not using a loud tool: you are
+a loud cover and long, quiet reporting inside. Using oyez, you are not using a loud tool: you are
 using a quiet tool from a loud brand, and that is why it feels cool.
 
 | Volume | Where                                                              | Its job                                | What it may use                                                       |
@@ -102,7 +103,11 @@ its visual system is fixed and stays silent.
 
 ## 6. What is decided: direction B, "the box"
 
-Five boards are attached (`direction-b/`). They are our reference, not finished drawings.
+It is attached as a working system (`brand/oyez/`): its rules (`README.md`, `volume.md`,
+`voice.md`), tokens (`tokens.json`, `tokens.css`), working masters of the box, the wordmark, `O.`
+and the icon as outlined SVG (`assets/logos/`), the banner as text (`assets/terminal/`), five
+boards (`boards/`, with a note on where our documents override them) and the HTML they were made
+from (`creative-work/`). It is a strong start, not finished work.
 
 - **The wordmark:** `OYEZ.` in Archivo at its blackest weight, in capitals, tight. Its full stop
   is round, and it matters: it is the product's dot at rest, bone because nothing is working. In
@@ -123,8 +128,8 @@ Five boards are attached (`direction-b/`). They are our reference, not finished 
 - **Motion:** it does not move, it cuts. Hard cuts and linear slides, nothing loops. The only
   thing that breathes is the product's working dot.
 
-**What we want from you on it:** draw it properly. The wordmark is Archivo Black set and spaced by
-us; it needs a designer's hand (the O's roundness against the straight letters, the spacing of
+**What we want from you on it:** take our working masters to finished. The wordmark was drawn from
+Archivo Black by us; it needs a designer's hand (the O's roundness against the straight letters, the spacing of
 Y, E and Z, the full stop's size and position, the box's proportions at every size). The icon
 needs drawing for the Dock at each size. The banner needs a pixel drawing that holds in real
 terminals.
@@ -144,7 +149,7 @@ The outside takes its thinking from Gretel's 2016 identity for VICELAND, not its
 - **Monochrome, so that colour means something:** our colours belong to the product (section 8).
 - **Unmotion:** "hard cuts and linear slides".
 
-What we leave behind: VICELAND's provocation and swearing (OYEZ is blunt and calm: the type is
+What we leave behind: VICELAND's provocation and swearing (oyez is blunt and calm: the type is
 loud, the voice never is), its white ground (we are dark first), its photography of people (we
 frame the product). If a piece could be mistaken for VICELAND, it has gone too far.
 
@@ -253,7 +258,7 @@ suit me best. Written feedback comes in one consolidated document per round, fro
   rather than during.
 - **Rights:** on final payment, all rights in the identity, the system, their files and sources
   are assigned to us, with no reuse of their distinctive elements for another client. You may
-  show the work once OYEZ has launched publicly.
+  show the work once oyez has launched publicly.
 - **Trademark:** we run our own clearance on the name and the mark. Tell us if anything you find
   while working looks close to an existing mark.
 - **Confidentiality:** the name is not public. Please do not show it, or the work, outside the
@@ -265,15 +270,16 @@ In order:
 
 1. Is each piece at the right volume for where it is?
 2. Does it make the dot, an agent working or waiting on you, more felt?
-3. Does OYEZ pop at a glance, the way VICE does?
+3. Does the box pop at a glance, the way VICE does?
 4. Would a developer who hates marketing respect it?
 5. Does it hold at 16 px, in the Dock and in a browser tab?
 6. Will it still feel right in five years, when "AI" is no longer the selling point?
 
 ## 15. Attached
 
-- `direction-b/`: the five boards (overview, identity, terminal, applied, volume) and the notes
-  that correct them.
+- `brand/oyez/`: our working system for the box: rules, tokens, SVG masters, the terminal banner,
+  the five boards (overview, identity, terminal, applied, volume) with the notes that correct
+  them, and the boards' HTML.
 - The page's copy, section by section.
 - Screenshots of the product, as designed (the app is the content the brand frames).
 - The current site: https://a5r.baussart.me (temporary; it still says Atelier).

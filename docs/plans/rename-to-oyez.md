@@ -5,7 +5,7 @@
   org, anything shipped) wait on the domain being bought and the trademark search (§2 Open).
   **Mode: PLAN FIRST**: it touches the user's real config (the agents' hooks and MCP entries).
 - **Spec:** decisions.md §2 (name, app and command, Volume, the box), §16 (Logotype);
-  `positioning.md` §7 rule 9 and §8; the boards in `brand/direction-b/`.
+  `positioning.md` §7 rule 9 and §8; the boards in `brand/oyez/boards/`.
 - **When:** before M6.1. The bundle identifier and the folder in Application Support are for good
   once a signed build ships; every rename after that needs a migration for every user, not for
   one Mac.

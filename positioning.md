@@ -256,9 +256,9 @@ says, and these rules, do not.
    a point of view ("Never leave an agent waiting."), never an order to click or a claim about
    you. Inside the product the same thought is plain: `1 waiting on you`.
 9. **The name is `oyez`, lowercase, wherever it is written as a word:** running text, the app, the
-   command, the cask, a title tag, a Hacker News title. **OYEZ**, in capitals, only where the brand
-   speaks at full volume: the wordmark (the box, §8 here) and headlines set in display capitals.
-   Never "Oyez".
+   command, the cask, a title tag, a Hacker News title. **`OYEZ.`**, in capitals with its full
+   stop, only as the wordmark (the box, §8 here) and in the terminal banner. Never "Oyez", never
+   OYEZ without its full stop, never "the oyez app".
 10. **Headlines end with a full stop.** Outside, a loud headline is set in capitals; inside, and in
     running text, sentence case.
 11. **No emoji, no em dashes, no exclamation marks.** Anywhere: the app, the page, posts, commits.
@@ -316,8 +316,8 @@ form of _ouïr_, to hear; French speakers still know it from "oyez, oyez, braves
 sound of something calling for your attention, which is what the product does when an agent waits
 on you, and it keeps the French roots the old name had.
 
-- **Written:** `oyez` as a word, OYEZ at full volume (§7 rule 9 here). The command and the app are
-  both `oyez` (§2).
+- **Written:** `oyez` as a word, `OYEZ.` only as the wordmark and the banner (§7 rule 9 here).
+  The command and the app are both `oyez` (§2).
 - **Why it replaced Atelier:** Atelier clashed with tools in the same category under the same
   metaphor (`atelier.so`, `atelier.dev`, `bipa-app/atelier`), and every plain atelier domain was
   taken (`landing-page/name-and-domain`).
@@ -330,6 +330,10 @@ on you, and it keeps the French roots the old name had.
   pictures. The name is a call for attention; the product is a modern, plain tool.
 
 ### Volume: a loud brand, a quiet tool
+
+**The positioning does not change** (David, 11 December 2026): what oyez is, who it is for, what
+it says and the voice it says it in are as §1 to §7 here have them. What changes is how boldly it
+is said outside the product: remarkable, in the plain sense, worth remarking on.
 
 **The brand is loud outside the product and silent inside it** (David, 11 December 2026). The box
 is the cover; the product is the pages. A Supreme box logo works because the tee under it is just
@@ -370,13 +374,18 @@ tool: you are using a quiet tool from a loud brand, and that is why it feels coo
 
 ### Identity: the box
 
-Direction B, "the box" (David, 11 December 2026). The boards are `brand/direction-b/`; a studio
-draws the finished identity and the outside's design system from them (`brand/studio-brief.md`).
-Until it delivers, the boards are the reference and nothing is drawn from them in the app.
+Direction B, "the box" (David, 11 December 2026). Its system is `brand/oyez/`: the rules
+(`README.md`, `volume.md`, `voice.md`), the tokens (`tokens.json`, `tokens.css`), working masters
+of the box, the wordmark, `O.` and the icon (`assets/logos/`, outlined SVG), the banner
+(`assets/terminal/`), the boards (`boards/`) and their HTML (`creative-work/`). Where it and this
+document differ, this document wins; `brand/oyez/boards/README.md` lists where. A studio finishes
+the identity and draws the outside's design system from it (`brand/studio-brief.md`). Nothing is
+drawn from it in the app until the studio's icon and banner land.
 
-- **The wordmark:** `OYEZ.` in Archivo at its blackest weight, in capitals, tight. Its full stop
-  is round: it is the product's dot at rest, bone because nothing is working. In the app the same
-  dot is lime or blue.
+- **The wordmark:** `OYEZ.`, drawn from Archivo at its blackest weight, in capitals, tight; an
+  outlined drawing, never retyped. Its full stop is round: it is the product's dot at rest, bone
+  because nothing is working (never a meaning colour). In the app the same dot is lime or blue.
+- **Square corners** outside: the box, cards, buttons. The product keeps its own radii (§16).
 - **The box:** the wordmark knocked out of a solid slab. Bone on night is the default, night on
   bone the light version. Its padding is fixed: half the letter height at the sides, a third above
   and below. The wordmark without the box only on images and in motion.
@@ -392,8 +401,9 @@ Until it delivers, the boards are the reference and nothing is drawn from them i
   branded.
 - **Motion:** it does not move, it cuts. Hard cuts and linear slides; nothing loops. The breathing
   dot is the product's, and the only thing that breathes.
-- The files and their rules, once drawn: `brand/`, §2 and §16. Until then, `brand/` holds Cell's
-  files, retired (§11 here).
+- **Minimum sizes:** the box 64 px wide on screen, the wordmark 48 px, `O.` 16 px.
+- The files: `brand/oyez/`, §2 and §16. `brand/`'s other folders hold Cell's files, retired (§11
+  here), until the studio's replace them.
 
 ### Colour: two materials, four meanings
 
@@ -415,7 +425,8 @@ dot. A brand that splashes lime everywhere teaches the wrong language before any
 
 - **Outside, two typefaces: one shouts, one types.** Archivo at its blackest weight, in capitals,
   tight (about -4.5% tracking, leading 0.88), for anything said out loud. JetBrains Mono for every
-  other word, the site's body text included. Both under the SIL Open Font License.
+  other word, the site's body text included. Both under the SIL Open Font License, and
+  self-hosted on the site, never from a font CDN.
 - **Inside, one:** the app is JetBrains Mono only, at two sizes, two weights and two tones (§16).
   No Archivo, no capitals.
 
@@ -474,7 +485,7 @@ time, the task going quiet, the done timeline, then a hard cut to the box. No vo
 | ---------------------------------------------- | ------------------------------------------------------- |
 | What it says, how it sounds (this)             | `positioning.md`, this repo                             |
 | What the product does                          | `decisions.md`, this repo                               |
-| The box: direction B's boards                  | `brand/direction-b/`, this repo                         |
+| The box: its system, masters, boards and HTML  | `brand/oyez/`, this repo                                |
 | The brief for the studio                       | `brand/studio-brief.md`, this repo                      |
 | Brand files and their rules                    | `brand/`, `brand/design-system/` (Cell's until redrawn) |
 | Renaming the product to oyez                   | `docs/plans/rename-to-oyez.md`, this repo               |
