@@ -5024,6 +5024,73 @@ mod tests {
     }
 
     #[gpui::test]
+    fn in_a_file_s_text_command_up_is_the_text_s_top_not_the_board(cx: &mut TestAppContext) {
+        // David, 11 December 2026: in a space, the editor focused, ⌘↑ went to the board.
+        let vault = TempDir::vault(FILES);
+        vault.write("work/notes.txt", "one\ntwo\nthree\n");
+        let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
+        let space = until_started(&workspace, cx, "drag-cards");
+        let file = space.read_with(cx, |space, _| space.task_file().cloned()).expect("the task file");
+        let editor = file.read_with(cx, |file, _| file.editor().clone());
+        let read = crate::test_support::until(|| {
+            settle(cx);
+            editor.read_with(cx, |editor, _| editor.value().contains("Drag tasks"))
+        });
+        assert!(read, "the task file is shown");
+        let at_end = |editor: &Entity<gpui_base::input::EditorState>, cx: &mut VisualTestContext| {
+            editor.update_in(cx, |editor, window, cx| {
+                let end = editor.value().len();
+                editor.set_selected_range(end..end, cx);
+                window.focus(&editor.focus_handle(cx), cx);
+                end
+            })
+        };
+        let selected = |editor: &Entity<gpui_base::input::EditorState>, cx: &mut VisualTestContext| {
+            editor.read_with(cx, |editor, _| editor.selected_range())
+        };
+        let end = at_end(&editor, cx);
+        cx.simulate_keystrokes("cmd-up");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("drag-cards")), "the space stays");
+        assert_eq!(selected(&editor, cx), 0..0, "the cursor at the top");
+        cx.simulate_keystrokes("cmd-down");
+        settle(cx);
+        assert_eq!(selected(&editor, cx), end..end, "⌘↓, the bottom");
+        cx.simulate_keystrokes("cmd-shift-up");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("drag-cards")));
+        assert_eq!(selected(&editor, cx), 0..end, "⇧⌘↑ selects to the top");
+        // A file in a tab, the same.
+        let notes = vault.0.join("work/notes.txt");
+        space.update_in(cx, |space, window, cx| space.open_file_tab(notes.clone(), window, cx));
+        let opened = crate::test_support::until(|| {
+            settle(cx);
+            space.read_with(cx, |space, cx| {
+                space.reader().is_some_and(|reader| reader.read(cx).editor().read(cx).value() == "one\ntwo\nthree\n")
+            })
+        });
+        assert!(opened, "the file in a tab");
+        let reader = space.read_with(cx, |space, _| space.reader().cloned()).unwrap();
+        let editor = reader.read_with(cx, |reader, _| reader.editor().clone());
+        let end = at_end(&editor, cx);
+        cx.simulate_keystrokes("cmd-up");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Space(task("drag-cards")), "the space stays");
+        assert_eq!(selected(&editor, cx), 0..0);
+        cx.simulate_keystrokes("cmd-shift-down");
+        settle(cx);
+        assert_eq!(selected(&editor, cx), 0..end, "⇧⌘↓ selects to the bottom");
+        // In a terminal, the board, as ever.
+        space.update_in(cx, |space, window, cx| {
+            let terminal = space.terminal(PaneId(0)).cloned().expect("the shell");
+            window.focus(&terminal.focus_handle(cx), cx);
+        });
+        cx.simulate_keystrokes("cmd-up");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::Board("b".into()), "a terminal's ⌘↑ goes up");
+    }
+
+    #[gpui::test]
     fn edit_board_yml_from_the_palette_opens_the_board_s_file(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);

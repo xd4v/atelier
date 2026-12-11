@@ -77,6 +77,7 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
         ToggleSidebar => Box::new(chrome::ToggleSidebar),
         GoBack => Box::new(workspace::GoBack),
         GoUp => Box::new(workspace::GoUp),
+        TextTop => Box::new(gpui_base::input::MoveToStart),
         GoForward => Box::new(workspace::GoForward),
         MoveTaskLeft => Box::new(board::MoveTaskLeft),
         MoveTaskRight => Box::new(board::MoveTaskRight),

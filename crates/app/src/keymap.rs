@@ -15,6 +15,8 @@ pub enum Command {
     ToggleSidebar,
     GoBack,
     GoUp,
+    /// In text you type in, its top: ⌘↑ as every Mac text view has it, not up to the board.
+    TextTop,
     GoForward,
     MoveTaskLeft,
     MoveTaskRight,
@@ -149,10 +151,12 @@ pub enum Scope {
     Markdown,
     /// The Settings window.
     Settings,
+    /// Text you type in, anywhere: a file's, a field's (gpui-base's own keys work there).
+    Text,
 }
 
 impl Scope {
-    pub const ALL: [Scope; 11] = [
+    pub const ALL: [Scope; 12] = [
         Scope::App,
         Scope::Board,
         Scope::Space,
@@ -164,6 +168,7 @@ impl Scope {
         Scope::Check,
         Scope::Markdown,
         Scope::Settings,
+        Scope::Text,
     ];
 
     /// The GPUI key context of a scope; the app scope works everywhere.
@@ -180,6 +185,7 @@ impl Scope {
             Scope::Check => Some("Check"),
             Scope::Markdown => Some("Markdown"),
             Scope::Settings => Some("Settings"),
+            Scope::Text => Some("Input"),
         }
     }
 }
@@ -207,6 +213,9 @@ pub const DEFAULTS: &[Binding] = &[
     // Up a level, as Finder's enclosing folder: from a task, or a board's file, its board. On a
     // board (and its done timeline), ⌘↑ is the column's top (its scope's, nearer).
     bind(Command::GoUp, "cmd-up", Scope::App),
+    // In text, the text's top. GPUI ranks the app's keys (no context) with the innermost, the
+    // later bound winning: so after `GoUp`. ⇧⌘↑, ⌘↓ and ⇧⌘↓ are gpui-base's, the app's none.
+    bind(Command::TextTop, "cmd-up", Scope::Text),
     // On a board only: in a terminal ⌥← and ⌥→ move by word.
     bind(Command::MoveTaskLeft, "alt-left", Scope::Board),
     bind(Command::MoveTaskRight, "alt-right", Scope::Board),
@@ -525,12 +534,13 @@ pub enum Refused {
     Taken(Command),
 }
 
-/// Whether two scopes can both be where the keyboard is: the app's is everywhere, and a space
-/// holds its terminals, its diff, a hook's output and the task file.
+/// Whether two scopes can both be where the keyboard is: the app's and text's are everywhere, and a
+/// space holds its terminals, its diff, a hook's output and the task file.
 fn overlap(a: Scope, b: Scope) -> bool {
     let in_space =
         |scope| matches!(scope, Scope::Space | Scope::Terminal | Scope::Diff | Scope::Check | Scope::Markdown);
-    a == b || a == Scope::App || b == Scope::App || (in_space(a) && in_space(b))
+    let everywhere = |scope| matches!(scope, Scope::App | Scope::Text);
+    a == b || everywhere(a) || everywhere(b) || (in_space(a) && in_space(b))
 }
 
 /// The keys `keystroke` gives `command` in `table`, in GPUI's notation; or why not.
@@ -902,6 +912,7 @@ mod tests {
             (ToggleSidebar, "cmd-b", Scope::App),
             (GoBack, "cmd-[", Scope::App),
             (GoUp, "cmd-up", Scope::App),
+            (TextTop, "cmd-up", Scope::Text),
             (GoForward, "cmd-]", Scope::App),
             (MoveTaskLeft, "alt-left", Scope::Board),
             (MoveTaskRight, "alt-right", Scope::Board),
@@ -1076,6 +1087,20 @@ mod tests {
         assert_eq!(scopes_where(&contexts(&["Space", "Terminal"])), [Scope::Terminal, Scope::Space, Scope::App]);
         assert_eq!(scopes_where(&contexts(&["Board"])), [Scope::Board, Scope::App]);
         assert_eq!(scopes_where(&[]), [Scope::App], "the app's, wherever");
+    }
+
+    #[test]
+    fn in_text_command_up_is_the_text_s_top_elsewhere_the_board() {
+        let in_task_file = [Scope::Text, Scope::Markdown, Scope::Space, Scope::App];
+        assert_eq!(resolve(&key("cmd-up"), &in_task_file), Some(TextTop));
+        assert_eq!(resolve(&key("cmd-up"), &[Scope::Markdown, Scope::Space, Scope::App]), Some(GoUp), "a preview");
+        assert_eq!(resolve(&key("cmd-up"), IN_TERMINAL), Some(GoUp));
+        let contexts = [KeyContext::parse("Space").unwrap(), KeyContext::parse("Input mode=editor").unwrap()];
+        assert_eq!(scopes_where(&contexts), [Scope::Text, Scope::Space, Scope::App], "gpui-base's text");
+        // GPUI ranks a binding with no context (the app's) with the innermost: of two, the later
+        // bound wins, so the text's comes after the app's.
+        let at = |command| DEFAULTS.iter().position(|binding| binding.command == command);
+        assert!(at(TextTop) > at(GoUp));
     }
 
     #[test]
