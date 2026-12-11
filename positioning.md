@@ -367,15 +367,20 @@ when "AI" is no longer the selling point?
 ## 9. The story: anxiety, relief, confidence, pride
 
 Every surface that tells the story (the page, the 30-second film, a launch post) tells it in four
-feelings, and anything that belongs to none is cut:
+feelings, and anything that belongs to none is cut. Each act has its title (David, 11 December
+2026), read in a row as the story itself: from panic, to seeing, to calm, to pride.
 
-1. **Anxiety.** Nine terminal tabs. One of them has been asking for permission since lunch. (The
-   problem.)
-2. **Relief.** One dot, everywhere, tells you where you are needed. (Pillars 1 and 2.)
-3. **Confidence.** You are sure of the work before anyone else sees it. (Pillar 3, the
-   foundations.)
-4. **Pride.** A week of finished work, laid out by day: the done timeline (§6). Not a report for
-   anyone else. Yours.
+1. **Anxiety: "Which tab was it?"** Nine terminal tabs. One of them has been asking for
+   permission since lunch. (The problem; "Agents got fast. Your attention didn't." is its
+   insight.)
+2. **Relief: "Every agent. One glance."** One dot, everywhere, tells you where you are needed.
+   (Pillars 1 and 2.)
+3. **Confidence: "Push without the flinch."** You are sure of the work before anyone else sees
+   it: no half-second of doubt as the PR goes out. (Pillar 3, the foundations.)
+4. **Pride: "Look at what you shipped."** A week of finished work, laid out by day: the done
+   timeline (§6). Not a report for anyone else. Yours.
+
+Then the close, the release: **"Your agents work. You decide."** (§7 here).
 
 The brand lives mostly in the last three. The pride is where the flattery lives in the product:
 possessive copy, and the done timeline (§2).
