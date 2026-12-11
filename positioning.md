@@ -289,7 +289,8 @@ The app's own words follow the same rules, and a few of its own (§6, §7, §12,
 - **Terminals have no idea what they are for.**
 - **If Atelier disappeared tomorrow, you would still have every task.**
 - **your atelier.** The lockup's tagline, possessive and lowercase.
-- The close is open: §12 here.
+- **Your agents work. You decide.** The close (David, 11 December 2026): the release after the
+  story, the person in charge. The opening is them waiting on you; the close is you deciding.
 
 ---
 
@@ -406,7 +407,7 @@ surface, it is a bug.
 | Retired                                                                                  | Since                                                         | Say instead                                                                |
 | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | "sign off", "signed off", the Sign off button, `review and sign off ↵`                   | 5 December 2026, the sign-off screen gone (revamp item 3, §9) | the task moves on; done; you decide when the work is done                  |
-| "Your agents work. You sign off." / "The master composes. The atelier paints. You sign." | the same                                                      | the close is open (§12 here)                                               |
+| "Your agents work. You sign off." / "The master composes. The atelier paints. You sign." | the same                                                      | "Your agents work. You decide."                                            |
 | `3 to review` in the status bar                                                          | the same                                                      | `2 agents working · 1 waiting on you`                                      |
 | "five meanings", five states                                                             | 9 December 2026, automating (violet) added (§7)               | six meanings                                                               |
 | "checks run first", "a failing check stops the move"                                     | 9 and 10 December 2026 (§9)                                   | the task moves at once; its checks run after; one that fails takes it back |
@@ -422,7 +423,6 @@ surface, it is a bug.
 
 ## 12. Open
 
-- [ ] **The close line**, now "Your agents work. You sign off." on the page. Proposed: **"Your
-      agents work. You decide."** (the loop's last words, §1 here). David's call.
+- [x] **The close line**: "Your agents work. You decide." (David, 11 December 2026; §7 here).
 - [ ] **The name and its domain** (L0 call 1, `landing-page/name-and-domain`). §8 here changes
       first when it is picked.
