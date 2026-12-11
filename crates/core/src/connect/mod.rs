@@ -91,8 +91,25 @@ pub fn hook_command(oyez: &Path, word: &str, harness: Harness, resume: &str) -> 
 /// Whether `program` is oyez's command, or Atelier's `atl` before it (decisions.md §2): what either
 /// connected is ours, so connecting again moves Atelier's over.
 fn ours_program(program: &str) -> bool {
-    let name = program.rsplit('/').next().unwrap_or(program);
-    name == "oyez" || name == renamed::PROGRAM
+    matches!(program_name(program), "oyez" | renamed::PROGRAM)
+}
+
+/// A program's file name, wherever it is.
+fn program_name(program: &str) -> &str {
+    program.rsplit('/').next().unwrap_or(program)
+}
+
+/// Every hook handler in a config, of any event or group.
+fn handlers(fields: &[(String, Json)]) -> Vec<&Json> {
+    let Some((_, Json::Object(events))) = fields.iter().find(|(key, _)| key == "hooks") else { return Vec::new() };
+    let groups = events.iter().flat_map(|(_, groups)| groups.as_array().unwrap_or_default());
+    groups.flat_map(|group| group.get("hooks").and_then(Json::as_array).unwrap_or_default()).collect()
+}
+
+/// The rules in a config's `permissions.allow`.
+fn allowed(fields: &[(String, Json)]) -> Vec<&str> {
+    let allow = fields.iter().find(|(key, _)| key == "permissions").and_then(|(_, p)| p.get("allow"));
+    allow.and_then(Json::as_array).unwrap_or_default().iter().filter_map(Json::as_str).collect()
 }
 
 /// The program a hook handler of ours runs, if it is ours: `<path to oyez> status ... --harness ...`.
@@ -126,8 +143,13 @@ const RETIRED: [&str; 3] = ["mcp__oyez", "mcp__oyez__append_log", "mcp__oyez__ad
 
 /// Whether a rule is one oyez no longer writes: retired, or Atelier's, for its server's old name.
 fn retired(rule: &str) -> bool {
-    let atelier = rule.strip_prefix("mcp__").and_then(|rest| rest.strip_prefix(renamed::SERVER));
-    RETIRED.contains(&rule) || atelier.is_some_and(|rest| rest.is_empty() || rest.starts_with("__"))
+    RETIRED.contains(&rule) || atelier_rule(rule)
+}
+
+/// Whether a rule trusts Atelier's server (`mcp__atelier`) or one of its tools.
+fn atelier_rule(rule: &str) -> bool {
+    let rest = rule.strip_prefix("mcp__").and_then(|rest| rest.strip_prefix(renamed::SERVER));
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with("__"))
 }
 
 /// Whether a rule in `permissions.allow` is one of oyez's, now or once.
@@ -137,8 +159,7 @@ fn ours_rule(rule: &Json) -> bool {
 
 /// Whether a config's `permissions.allow` trusts oyez's tools as it does now.
 fn trusts(fields: &[(String, Json)]) -> bool {
-    let allow = fields.iter().find(|(key, _)| key == "permissions").and_then(|(_, p)| p.get("allow"));
-    let rules: Vec<&str> = allow.and_then(Json::as_array).unwrap_or_default().iter().filter_map(Json::as_str).collect();
+    let rules = allowed(fields);
     !rules.iter().any(|rule| retired(rule)) && trust_rules().all(|ours| rules.contains(&ours.as_str()))
 }
 
@@ -265,16 +286,10 @@ pub fn hooked(text: Option<&str>, oyez: &Path, harness: Harness, resume: &str) -
     let Ok(fields) = fields(text) else { return Hooked::No };
     let tag = format!("--harness {}", harness.name());
     let mut found = Vec::new();
-    if let Some((_, Json::Object(events))) = fields.iter().find(|(key, _)| key == "hooks") {
-        for (_, groups) in events {
-            for group in groups.as_array().unwrap_or_default() {
-                for handler in group.get("hooks").and_then(Json::as_array).unwrap_or_default() {
-                    let command = handler.get("command").and_then(Json::as_str).unwrap_or_default();
-                    if let Some(program) = ours(handler).filter(|_| command.contains(&tag)) {
-                        found.push((program, command.contains(&says)));
-                    }
-                }
-            }
+    for handler in handlers(&fields) {
+        let command = handler.get("command").and_then(Json::as_str).unwrap_or_default();
+        if let Some(program) = ours(handler).filter(|_| command.contains(&tag)) {
+            found.push((program, command.contains(&says)));
         }
     }
     let here = oyez.to_string_lossy();
@@ -975,20 +990,8 @@ pub fn migrate(home: &Path, oyez: &Path, backups: &Path, claude: Option<&Path>) 
 /// Whether a hooks config still has Atelier's hooks, or its trust in Atelier's tools.
 fn atelier_hooks(text: &str) -> bool {
     let Ok(fields) = fields(Some(text)) else { return false };
-    let atelier = |program: &str| program.rsplit('/').next() == Some(renamed::PROGRAM);
-    let hooks = fields.iter().find(|(key, _)| key == "hooks").map(|(_, events)| events);
-    let handlers = match hooks {
-        Some(Json::Object(events)) => events
-            .iter()
-            .flat_map(|(_, groups)| groups.as_array().unwrap_or_default())
-            .flat_map(|group| group.get("hooks").and_then(Json::as_array).unwrap_or_default())
-            .collect(),
-        _ => Vec::new(),
-    };
-    let rules = fields.iter().find(|(key, _)| key == "permissions").and_then(|(_, p)| p.get("allow"));
-    let rules = rules.and_then(Json::as_array).unwrap_or_default();
-    handlers.iter().any(|handler| ours(handler).is_some_and(|program| atelier(&program)))
-        || rules.iter().filter_map(Json::as_str).any(|rule| retired(rule) && !RETIRED.contains(&rule))
+    let atelier = |handler: &&Json| ours(handler).is_some_and(|program| program_name(&program) == renamed::PROGRAM);
+    handlers(&fields).iter().any(atelier) || allowed(&fields).into_iter().any(atelier_rule)
 }
 
 /// The agents' config folders in a home folder: the default of each, then its other profiles
@@ -1032,6 +1035,20 @@ mod tests {
     const BEFORE: &str = "{\n  \"model\": \"opus\"\n}\n";
     /// What the agent writes meanwhile: a `/model` switch.
     const SWITCHED: &str = "{\n  \"model\": \"sonnet\"\n}\n";
+
+    #[test]
+    fn atelier_s_rules_and_programs_are_its_server_s_and_its_atl_only() {
+        for rule in ["mcp__atelier", "mcp__atelier__update_task"] {
+            assert!(atelier_rule(rule) && retired(rule), "{rule}");
+        }
+        for rule in ["mcp__atelierx__run", "mcp__atelier_run", "mcp__oyez__update_task", "Bash(atl:*)"] {
+            assert!(!atelier_rule(rule), "{rule}");
+        }
+        assert!(retired("mcp__oyez__append_log") && !atelier_rule("mcp__oyez__append_log"), "oyez's own retired");
+        assert_eq!(program_name("/Applications/Atelier.app/Contents/MacOS/atl"), "atl");
+        assert_eq!(program_name("oyez"), "oyez");
+        assert!(ours_program("/x/atl") && ours_program("/x/oyez") && !ours_program("/x/atlas"));
+    }
 
     #[test]
     fn an_agent_s_own_write_during_a_connect_is_kept_and_merged() {
