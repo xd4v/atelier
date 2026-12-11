@@ -1,5 +1,5 @@
 //! The app's icon in the Dock and in ⌘-Tab (decisions.md §2), set at launch so a development build,
-//! a bare binary with no bundle, shows the Cell instead of macOS's generic `exec`. A bundled build
+//! a bare binary with no bundle, shows the box instead of macOS's generic `exec`. A bundled build
 //! carries the same `AppIcon.icns` and shows it before launch too.
 
 use objc2::{AllocAnyThread, MainThreadMarker};

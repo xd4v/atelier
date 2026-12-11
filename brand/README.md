@@ -2,7 +2,7 @@
 
 > **Retired on 11 December 2026** with the name (David): the product is now oyez, and its identity
 > is "the box", direction B (`oyez/`, and `positioning.md` §8). These files stay as they are
-> until the studio's replace them (`studio-brief.md`); the app still ships Cell's icon until then.
+> until the studio's replace them (`studio-brief.md`); the app ships the box's icon since the same day.
 > Use nothing here for anything new.
 
 Production files for the Cell identity. The rules live in the Atelier design system (decisions.md §2 and §16); what Atelier says and how it sounds, in `positioning.md` at the repo's root; this folder is what you ship.
@@ -15,7 +15,7 @@ Production files for the Cell identity. The rules live in the Atelier design sys
 ## icon/
 - `svg/cell-1024.svg` the vector master (macOS grid: body 824, radius 185). `cell-128`, `-64`, `-32`, `-16` are drawn on their own pixel grids.
 - `png/` every size, each from its own master up to 128.
-- The app's own copy, `AppIcon.iconset/` (Apple's file names) and the `AppIcon.icns` made from it, lives in [`crates/app/icon/`](../crates/app/icon/README.md).
+- The app's own copy, `AppIcon.iconset/` and `AppIcon.icns` in [`crates/app/icon/`](../crates/app/icon/README.md), is the box's now, not Cell's.
 - `layers/` three flat 1024 layers for Icon Composer (macOS Tahoe's layered icons): background, pits, dot.
 - `appearances/` previews of the default, dark and monochrome renderings.
 - The dot is bone, never lime: the icon cannot change with agents' state.

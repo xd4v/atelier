@@ -15,8 +15,8 @@ pub const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/JetBrainsMono-SemiBoldItalic.ttf"),
 ];
 
-/// The app's icon, the Cell (decisions.md §2), as the bundle will carry it: every size, the
-/// small ones hand-tuned, so macOS picks the right one wherever it draws it.
+/// The app's icon, the box (decisions.md §2), as the bundle will carry it: every size, so macOS
+/// picks the right one wherever it draws it.
 pub const APP_ICON: &[u8] = include_bytes!("../icon/AppIcon.icns");
 
 const ICONS: [(&str, &[u8]); 10] = [

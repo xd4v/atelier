@@ -379,8 +379,9 @@ Direction B, "the box" (David, 11 December 2026). Its system is `brand/oyez/`: t
 of the box, the wordmark, `O.` and the icon (`assets/Logos/`, outlined SVG), the banner
 (`assets/Terminal/`), the boards (`boards/`) and their HTML (`creative-work/`). Where it and this
 document differ, this document wins; `brand/oyez/boards/README.md` lists where. A studio finishes
-the identity and draws the outside's design system from it (`brand/studio-brief.md`). Nothing is
-drawn from it in the app until the studio's icon and banner land.
+the identity and draws the outside's design system from it (`brand/studio-brief.md`). The app's
+icon is rendered from its working master (David, 11 December 2026) until the studio's lands;
+nothing else is drawn from it in the app until the studio's banner does.
 
 - **The wordmark:** `OYEZ.`, drawn from Archivo at its blackest weight, in capitals, tight; an
   outlined drawing, never retyped. Its full stop is round: it is the product's dot at rest, bone
