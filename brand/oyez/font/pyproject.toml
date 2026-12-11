@@ -1,0 +1,16 @@
+[project]
+name = "oyez-display"
+version = "0.1.0"
+description = "Oyez Display: Archivo 900 with the wordmark's O Y E Z and round dots"
+requires-python = ">=3.11"
+dependencies = [
+    # Reads Archivo, instances it at weight 900, writes the OTF and the woff2
+    # (brotli compresses the woff2).
+    "fonttools[woff]==4.60.1",
+    # Boolean union and difference of outlines. Robust boolean ops on Bezier
+    # paths are out of reach to write well ourselves; Skia's are what fontmake uses.
+    "skia-pathops==0.8.0.post2",
+]
+
+[tool.uv]
+package = false
