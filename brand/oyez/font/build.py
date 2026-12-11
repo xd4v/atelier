@@ -563,7 +563,7 @@ def ink_runs(shape: pathops.Path, x: float) -> list[tuple[float, float]]:
     return sorted((c.bounds[1], c.bounds[3]) for c in contours(hit))
 
 
-def letter_G(font: Font) -> pathops.Path:
+def archivo_G(font: Font) -> pathops.Path:
     """Archivo's G, made monoline like every other letter, with its slit
     where Archivo has it: thickening the horizontals grows the bar up and
     the terminal down until the slit all but closes, so the slit is cut
@@ -575,6 +575,51 @@ def letter_G(font: Font) -> pathops.Path:
     # from inside the counter (past the bowl's left stroke) to the right edge
     g = minus(g, rect(x0 + (x1 - x0) * 0.32, font.y_of(bar[1]), x1 + 1, font.y_of(terminal[0])))
     return moved(g, dx=-bounds(g)[0])
+
+
+# How round G's bowl is: the cubic handle of its quarter curves, from the
+# O's circle (KAPPA, 0.55) to about Archivo's own (0.70). A little rounder
+# than Archivo's, to recall the O.
+G_ROUND = 0.64
+
+
+def squircle(cx, cy, a, b, h) -> pathops.Path:
+    """An oval of half sizes a and b, its four quarters cubic curves whose
+    handles are h of the half size: a circle at KAPPA, squarer above."""
+    p = pathops.Path()
+    pen = p.getPen()
+    pen.moveTo((cx + a, cy))
+    pen.curveTo((cx + a, cy + h * b), (cx + h * a, cy + b), (cx, cy + b))
+    pen.curveTo((cx - h * a, cy + b), (cx - a, cy + h * b), (cx - a, cy))
+    pen.curveTo((cx - a, cy - h * b), (cx - h * a, cy - b), (cx, cy - b))
+    pen.curveTo((cx + h * a, cy - b), (cx + a, cy - h * b), (cx + a, cy))
+    pen.closePath()
+    return p
+
+
+def ink_across(shape: pathops.Path, y: float) -> list[tuple[float, float]]:
+    """Where a level line at y crosses ink: (left, right), from the left."""
+    x0, _, x1, _ = bounds(shape)
+    hit = clip(shape, rect(x0 - 1, y - 0.5, x1 + 1, y + 0.5))
+    return sorted((c.bounds[0], c.bounds[2]) for c in contours(hit))
+
+
+def letter_G(font: Font) -> pathops.Path:
+    """Archivo's G with a rounder bowl: its bar, its straight side down to
+    the spur, its slit and its width, measured from Archivo's (made
+    monoline), around a bowl drawn as an oval G_ROUND round, stroke 26, on
+    the cap and baseline like the O. In font units, ink from x 0."""
+    g = archivo_G(font)
+    _, _, w, _ = bounds(g)
+    side, terminal = ink_runs(g, w * 0.85)[:2]
+    bar_top, cut = side[1], terminal[0]
+    bar_left = ink_across(g, bar_top - U)[1][0]
+    bar_bottom = ink_runs(g, bar_left + U)[1][0]
+    side_left = ink_across(g, U / 2)[-1][0]
+    a, b, t = w / 2, 50 * U, T * U
+    bowl = minus(squircle(a, b, a, b, G_ROUND), squircle(a, b, a - t, b - t, G_ROUND))
+    bowl = minus(bowl, rect(a, bar_top, w + 1, cut))
+    return union(bowl, rect(bar_left, bar_bottom, w, bar_top), rect(side_left, 0, w, bar_top))
 
 
 def white(shape: pathops.Path, side: int, depth: float = 20 * U, step: float = U) -> float:
