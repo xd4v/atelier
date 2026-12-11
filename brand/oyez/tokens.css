@@ -1,86 +1,126 @@
-/* OYEZ.: generated from tokens.json. Brand and product layers: read README.md before using. */
-@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@900&family=JetBrains+Mono:wght@400;700&display=swap');
-
+/* OYEZ.: generated from tokens.json */
+:root, [data-theme="night"] {
+  --night: #0e0f13; /* BRAND. The only dark: site ground, ink on bone, the box's letters. Same value as the product's ground. */
+  --bone: #ece8df; /* BRAND. The only light: brand type on night, the box, the app icon's body. Not a text colour inside the product: the app uses text. */
+  --ground: var(--night); /* PRODUCT. App window background. Dark only; the product has no light theme. */
+  --ground-sunken: #0b0c0f; /* PRODUCT. Wells a step below the ground: the agent pane's input, terminal areas. Measured from screenshots. */
+  --row-selected: #16171d; /* PRODUCT. Selected sidebar item, hovered row. The only filled area besides the dots. Measured. */
+  --hairline: #1d1e24; /* PRODUCT. Every divider: columns, rows, panes, title bar, status bar. 1px. The product draws lines, never boxes. Measured. */
+  --tool-ground: #1d3027; /* PRODUCT. Background of an agent's tool-call blocks in the agent pane. Text on it: text (11.2:1); text-muted is only 4.2:1 there. Measured. */
+  --text: #e6e6ea; /* PRODUCT. Primary text on ground: task titles, selected items, document body. 15.4:1 on ground. Measured. */
+  --text-muted: #8b8d98; /* PRODUCT. Secondary text on ground: metadata, column headers, timestamps, unselected sidebar items. 5.8:1 on ground. Measured. */
+  --text-faint: #6b7175; /* PRODUCT. Paths and counters in the agent pane footer. Measured at about 3.9:1 on ground: below 4.5:1. Flagged: use text-muted for anything a person must read. */
+  --working: #c9ff3b; /* MEANING. An agent is working, and nothing else. Only ever on a dot. Never decoration, never a brand colour, never the app icon. */
+  --act: #7c9cff; /* MEANING. You can act: an agent waiting on you, a button, a link. On the site, the one solid blue is the download button. */
+  --failure: #ff7a6b; /* MEANING. Failure, danger, something destructive. Nothing else. */
+  --automation: #ae88ba; /* MEANING. Automation: something the person's own files run for them. Nothing else. */
+}
 :root {
-  color-scheme: dark;
-
-  /* Colour */
-  --night: #0E0F13;
-  --bone: #ECE8DF;
-  --ground: var(--night);
-  --ground-sunken: #0B0C0F;
-  --row-selected: #16171D;
-  --hairline: #1D1E24;
-  --tool-ground: #1D3027;
-  --text: #E6E6EA;
-  --text-muted: #8B8D98;
-  --text-faint: #6B7175;
-  --working: #C9FF3B;
-  --act: #7C9CFF;
-  --failure: #FF7A6B;
-  --automation: #AE88BA;
-
-  /* Type families */
+  --space-page: 30px; /* BRAND. Page margin on posters, cards and the site's full-bleed sections. */
+  --space-stack: 14px; /* BRAND. Between a headline and its line of mono. */
+  --space-col: 24px; /* BRAND. Between columns of a grid. */
+  --space-section: 48px; /* BRAND. Between sections, each opened by a 2px bone rule. */
+  --radius-none: 0px; /* BRAND. Everything: the box, buttons, cards, stickers. The brand is square. */
+  --radius-row: 6px; /* PRODUCT. Selected sidebar row. Estimated from screenshots: confirm in code. */
+  --radius-dot: 50%; /* PRODUCT. The status dot, the only round shape in either layer besides the O. */
+  --rule-brand: 2px; /* BRAND. Bone rule that opens a section. */
+  --rule-product: 1px; /* PRODUCT. Every hairline, in the hairline colour. */
   --font-display: "Archivo", "Arial Black", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
-
-  /* Type: Brand · shout (family display) */
-  --display-xl-size: 120px;
-  --display-xl-line: 0.86;
-  --display-xl-weight: 900;
-  --display-l-size: 92px;
-  --display-l-line: 0.88;
-  --display-l-weight: 900;
-  --display-m-size: 56px;
-  --display-m-line: 0.92;
-  --display-m-weight: 900;
-  --display-s-size: 40px;
-  --display-s-line: 0.9;
-  --display-s-weight: 900;
-
-  /* Type: Brand · type (family mono) */
-  --brand-lede-size: 16px;
-  --brand-lede-line: 1.6;
-  --brand-lede-weight: 400;
-  --brand-body-size: 15px;
-  --brand-body-line: 1.6;
-  --brand-body-weight: 400;
-  --brand-label-size: 13px;
-  --brand-label-line: 1.4;
-  --brand-label-weight: 400;
-  --brand-strong-size: 13px;
-  --brand-strong-line: 1.4;
-  --brand-strong-weight: 700;
-
-  /* Type: Product (family mono) */
-  --ui-size: 14px;
-  --ui-line: 22px;
-  --ui-weight: 400;
-  --ui-sm-size: 12px;
-  --ui-sm-line: 18px;
-  --ui-sm-weight: 400;
-  --ui-sm-strong-size: 12px;
-  --ui-sm-strong-line: 18px;
-  --ui-sm-strong-weight: 700;
-  --doc-h1-size: 20px;
-  --doc-h1-line: 28px;
-  --doc-h1-weight: 700;
-
-  /* Spacing */
-  --space-page: 30px;
-  --space-stack: 14px;
-  --space-col: 24px;
-  --space-section: 48px;
-
-  /* Radius */
-  --radius-none: 0px;
-  --radius-row: 6px;
-  --radius-dot: 50%;
-
-  /* Border */
-  --rule-brand: 2px;
-  --rule-product: 1px;
-
-  /* Archivo display styles are always uppercase with -0.045em tracking. */
-  --display-tracking: -0.045em;
+  --text-display-xl: 900 120px/0.86 var(--font-display);
+  --text-display-l: 900 92px/0.88 var(--font-display);
+  --text-display-m: 900 56px/0.92 var(--font-display);
+  --text-display-s: 900 40px/0.9 var(--font-display);
+  --text-brand-lede: 400 16px/1.6 var(--font-mono);
+  --text-brand-body: 400 15px/1.6 var(--font-mono);
+  --text-brand-label: 400 13px/1.4 var(--font-mono);
+  --text-brand-strong: 700 13px/1.4 var(--font-mono);
+  --text-ui: 400 14px/22px var(--font-mono);
+  --text-ui-sm: 400 12px/18px var(--font-mono);
+  --text-ui-sm-strong: 700 12px/18px var(--font-mono);
+  --text-doc-h1: 700 20px/28px var(--font-mono);
+}
+.display-xl {
+  font-family: var(--font-display);
+  font-size: 120px;
+  line-height: 0.86;
+  font-weight: 900;
+  letter-spacing: 0;
+}
+.display-l {
+  font-family: var(--font-display);
+  font-size: 92px;
+  line-height: 0.88;
+  font-weight: 900;
+  letter-spacing: 0;
+}
+.display-m {
+  font-family: var(--font-display);
+  font-size: 56px;
+  line-height: 0.92;
+  font-weight: 900;
+  letter-spacing: 0;
+}
+.display-s {
+  font-family: var(--font-display);
+  font-size: 40px;
+  line-height: 0.9;
+  font-weight: 900;
+  letter-spacing: 0;
+}
+.brand-lede {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  line-height: 1.6;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.brand-body {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.6;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.brand-label {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.brand-strong {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.ui {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.ui-sm {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.ui-sm-strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.doc-h1 {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: 0;
 }

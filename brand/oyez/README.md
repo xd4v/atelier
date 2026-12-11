@@ -36,7 +36,7 @@ Two families, both free under the OFL, loaded from Google Fonts:
 - **Archivo**, weight 900, capitals only, tracking −4.5%, line height 0.86–0.92 (`display-*` styles). For anything said out loud: headlines, the film's cards, stickers. **Brand layer only.** Never lowercase, never for body text, never inside the app.
 - **JetBrains Mono** for every other word. On the site that includes body copy (`brand-body`, `brand-lede`) and labels (`brand-label`, in capitals with +4% tracking). In the product it is the only face (`ui` 14px, `ui-sm` 12px, `doc-h1` 20px, regular and bold). The product sizes were measured from screenshots; confirm in code.
 
-## The marks (`assets/logos/`)
+## The marks (assets › Logos)
 
 - **The box** (`oyez-box-bone.svg`, `oyez-box-night.svg`) is the primary logo: the wordmark knocked out of a solid slab. Padding is fixed: half the letter height at the sides, about a third above and below. Never rounded, outlined, rotated (stickers aside), recoloured, or set on a busy image.
 - **The wordmark** (`oyez-wordmark-bone.svg`, `oyez-wordmark-night.svg`) is for places the box can't sit, such as over a full-bleed screenshot or in motion. It is custom-drawn, not a font, so never retype it. Its full stop is always the wordmark's own colour, never a meaning colour.
@@ -48,7 +48,7 @@ Two families, both free under the OFL, loaded from Google Fonts:
 
 In running text, always **oyez**, lowercase, the same as the command. **OYEZ.** in capitals with the full stop appears only as the wordmark and in the terminal banner. Say it "oh-YAY". Never write Oyez, OYEZ without the full stop, or "the oyez app".
 
-## The terminal (`assets/terminal/`)
+## The terminal (assets › Terminal)
 
 The box also exists as plain text. `banner-80.txt` is the full-width slab printed at the top of `oyez --help`. It is made of four characters (█ ▀ ▄ and space) and prints in the terminal's own text colour, or in `bone` when true colour is on. `banner-40.txt` is for windows under 80 columns. Below 40 columns, or with `TERM=dumb`, print ` OYEZ. ` in reverse video (`ESC[7m`), or just `OYEZ. 1.0.0`. The banner prints on `--help` only, never on every command.
 
@@ -59,10 +59,3 @@ The box also exists as plain text. `banner-80.txt` is the full-width slab printe
 - A lime app icon, or any meaning colour used to decorate.
 - Archivo, capitals or the box inside the app window.
 - Copy that flatters the AI. The person decides; the agents are the hands.
-
-## This folder
-
-- `README.md` (start here), `volume.md`, `voice.md`: the rules.
-- `tokens.json`: every token with a usage note. `tokens.css`: the same tokens as CSS custom properties, plus the Google Fonts import.
-- `assets/logos/`: outlined SVG masters, plus 2400 px PNGs for places that can't take SVG.
-- `assets/terminal/`: the 80- and 40-column banners as plain text, and `oyez-banner.sh`, which prints the top of `--help` the way the README describes.

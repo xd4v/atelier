@@ -105,7 +105,7 @@ its visual system is fixed and stays silent.
 
 It is attached as a working system (`brand/oyez/`): its rules (`README.md`, `volume.md`,
 `voice.md`), tokens (`tokens.json`, `tokens.css`), working masters of the box, the wordmark, `O.`
-and the icon as outlined SVG (`assets/logos/`), the banner as text (`assets/terminal/`), five
+and the icon as outlined SVG (`assets/Logos/`), the banner as text (`assets/Terminal/`), five
 boards (`boards/`, with a note on where our documents override them) and the HTML they were made
 from (`creative-work/`). It is a strong start, not finished work.
 

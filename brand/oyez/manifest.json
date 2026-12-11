@@ -1,0 +1,100 @@
+{
+  "manifestVersion": 3,
+  "name": "OYEZ.",
+  "namespace": "Oyez",
+  "files": [
+    "assets/Logos/README.md",
+    "assets/Terminal/README.md",
+    "assets/Terminal/banner-40.txt",
+    "assets/Terminal/banner-80.txt",
+    "tokens.css",
+    "voice.md",
+    "volume.md"
+  ],
+  "libraries": [],
+  "components": [],
+  "assetGroups": [
+    {
+      "name": "Logos",
+      "tile": "l",
+      "order": [
+        "oyez-box-bone.svg",
+        "oyez-box-night.svg",
+        "oyez-wordmark-bone.svg",
+        "oyez-wordmark-night.svg",
+        "oyez-monogram-bone.svg",
+        "oyez-app-icon-1024.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Logos/oyez-box-bone.svg",
+          "id": "8e1133b20773609c4fb5dd216e391c8f"
+        },
+        {
+          "path": "assets/Logos/oyez-box-night.svg",
+          "id": "5c67f861e5c6efac886dde892e2136a9"
+        },
+        {
+          "path": "assets/Logos/oyez-wordmark-bone.svg",
+          "id": "ddc945cce9d25aa0109391db452d057f"
+        },
+        {
+          "path": "assets/Logos/oyez-wordmark-night.svg",
+          "id": "d563b759e57a4aed2eb1d4483efd73aa"
+        },
+        {
+          "path": "assets/Logos/oyez-monogram-bone.svg",
+          "id": "f3c55d71ae9d40cc5fc29d274af691ae"
+        },
+        {
+          "path": "assets/Logos/oyez-app-icon-1024.svg",
+          "id": "cf862a44de15cc8f50ac558e3115db11"
+        }
+      ]
+    },
+    {
+      "name": "Terminal"
+    }
+  ],
+  "storage": {
+    "files": {
+      "assets/Logos/oyez-app-icon-1024.svg": {
+        "store": "blob",
+        "id": "cf862a44de15cc8f50ac558e3115db11",
+        "bytes": 8125,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/oyez-box-bone.svg": {
+        "store": "blob",
+        "id": "8e1133b20773609c4fb5dd216e391c8f",
+        "bytes": 8451,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/oyez-box-night.svg": {
+        "store": "blob",
+        "id": "5c67f861e5c6efac886dde892e2136a9",
+        "bytes": 8458,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/oyez-monogram-bone.svg": {
+        "store": "blob",
+        "id": "f3c55d71ae9d40cc5fc29d274af691ae",
+        "bytes": 8027,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/oyez-wordmark-bone.svg": {
+        "store": "blob",
+        "id": "ddc945cce9d25aa0109391db452d057f",
+        "bytes": 8376,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/oyez-wordmark-night.svg": {
+        "store": "blob",
+        "id": "d563b759e57a4aed2eb1d4483efd73aa",
+        "bytes": 8376,
+        "type": "image/svg+xml"
+      }
+    },
+    "blobBytesUsed": 49813
+  }
+}

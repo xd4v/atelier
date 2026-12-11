@@ -376,8 +376,8 @@ tool: you are using a quiet tool from a loud brand, and that is why it feels coo
 
 Direction B, "the box" (David, 11 December 2026). Its system is `brand/oyez/`: the rules
 (`README.md`, `volume.md`, `voice.md`), the tokens (`tokens.json`, `tokens.css`), working masters
-of the box, the wordmark, `O.` and the icon (`assets/logos/`, outlined SVG), the banner
-(`assets/terminal/`), the boards (`boards/`) and their HTML (`creative-work/`). Where it and this
+of the box, the wordmark, `O.` and the icon (`assets/Logos/`, outlined SVG), the banner
+(`assets/Terminal/`), the boards (`boards/`) and their HTML (`creative-work/`). Where it and this
 document differ, this document wins; `brand/oyez/boards/README.md` lists where. A studio finishes
 the identity and draws the outside's design system from it (`brand/studio-brief.md`). Nothing is
 drawn from it in the app until the studio's icon and banner land.
