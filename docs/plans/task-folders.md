@@ -5,11 +5,11 @@
 
 ## Where
 
-A task's folder is `<work>/<board>/<task-id>/`, where `<work>` is `ATELIER_WORK`, or `work/` in the
-vault: `~/Atelier/work` for the default vault, as §5 says. It holds a `.gitignore` of `*`, so the
+A task's folder is `<work>/<board>/<task-id>/`, where `<work>` is `OYEZ_WORK`, or `work/` in the
+vault: `~/oyez/work` for the default vault, as §5 says. It holds a `.gitignore` of `*`, so the
 vault's git never sees it. A work folder inside some other git repository is refused, and the
-status bar says so: on a case-insensitive disk `~/Atelier` is also a code repo called
-`~/atelier`, and worktrees must never land inside one.
+status bar says so: on a case-insensitive disk `~/oyez` is also a code repo called
+`~/oyez`, and worktrees must never land inside one.
 
 ## What opening a task does
 
@@ -20,7 +20,7 @@ in the task folder (no repo, or several) or in the one worktree (one repo). Ever
 
 ## Safety
 
-Atelier only adds to a clone: a worktree, and its branch. It never changes a clone's own
+oyez only adds to a clone: a worktree, and its branch. It never changes a clone's own
 checkout, never deletes a branch, never forces; a worktree goes only once its done task's work
 has landed (`light-task-folders.md`), and comes back on the next open. An existing worktree of
 the task's branch is reused; an existing branch without one is checked out as it is. A new branch
@@ -34,7 +34,7 @@ The space opens anyway, in the task folder, and the status bar says `github.com/
 this Mac` with two actions, blue: **link a folder** (the system's folder picker; the folder's
 `origin` must be that repo) and **clone** (the picker chooses where; it clones off the UI thread,
 then adds the worktree). The answer is remembered per machine in
-`~/Library/Application Support/Atelier/repos.json`: remote URL to clone, outside the vault.
+`~/Library/Application Support/oyez/repos.json`: remote URL to clone, outside the vault.
 `git@github.com:org/api.git` and `https://github.com/org/api` are both `github.com/org/api`.
 
 ## Done when

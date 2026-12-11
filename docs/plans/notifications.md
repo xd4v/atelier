@@ -13,7 +13,7 @@
   apps, never to the bare binary `cargo run` launches: `cargo xtask bundle`, signed ad hoc
   (`docs/plans/dev-bundle.md`). If an ad-hoc signed bundle gets no banners on this macOS, this
   waits on M6.1's signing after all.
-- **Design:** `mockups/atelier-notifications.html` (decisions.md §18 item 7, now drawn; rules in
+- **Design:** `mockups/oyez-notifications.html` (decisions.md §18 item 7, now drawn; rules in
   §7 "Away from the window").
 
 ## What the mockup decides
@@ -33,7 +33,7 @@ board::drag?`), or what happened (`cargo test failed · nothing was pushed`).
 
 Rules: only waiting notifies (working, done or idle never do); one action, the one that opens the
 right place; grouped per task, so a busy task stacks instead of flooding; nothing while you are
-looking at that task in Atelier; changes within 10 seconds merge into one banner; no sound by
+looking at that task in oyez; changes within 10 seconds merge into one banner; no sound by
 default (Settings › Notifications can turn on a soft one); the Dock icon stays as it is, and its
 badge counts what waits on you, and can be turned off. With several vaults, banners and the badge
 are the current vault's only (decisions.md §4 Several vaults).

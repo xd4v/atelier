@@ -10,7 +10,7 @@ A pane's row is 1.7 times its text size; a font draws a glyph about 1.2 times it
 right. For the characters meant to fill their cell it is not: Powerlevel10k's separators (from a
 fallback font, a Nerd Font) stop short of the coloured segments around them, a `│` stops short of
 the next row's, so a TUI's borders have gaps. Ghostty, kitty, WezTerm and iTerm2 draw these
-characters themselves, sized to the cell, and so does Atelier now.
+characters themselves, sized to the cell, and so does oyez now.
 
 ## The rule
 
@@ -26,7 +26,7 @@ Everything else is text, as before.
 
 ## How it is built
 
-- **`atelier_terminal::drawn`, pure geometry:** a character and a cell (its size, the screen's
+- **`oyez_terminal::drawn`, pure geometry:** a character and a cell (its size, the screen's
   scale, a light line's thickness) give the shapes that draw it, rectangles and polygons in
   pixels from the cell's top left. Lines sit on whole device pixels, so they stay crisp and meet
   their neighbours'; shapes that touch the cell's edges reach them exactly, so cells join without

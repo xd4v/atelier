@@ -4,8 +4,8 @@
   component as renaming the task, click on the title bar, or right click with menu with items:
   rename, show in finder and delete").
 - **Spec:** decisions.md §6 Board. The patterns: the task's title renamed where it is said
-  (`task_title.rs`), the vault's right-click menu (`atelier-vault-remove-menu`), the task's
-  delete (`atelier-task-delete`, "everything goes").
+  (`task_title.rs`), the vault's right-click menu (`oyez-vault-remove-menu`), the task's
+  delete (`oyez-task-delete`, "everything goes").
 
 ## The rules
 

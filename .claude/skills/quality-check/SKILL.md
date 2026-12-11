@@ -11,7 +11,7 @@ cheap to fix, and reports the rest honestly.
 
 ## The non-negotiables (read this first)
 
-Atelier has **one chance at a good first impression.** It replaces the terminal people live in. If
+oyez has **one chance at a good first impression.** It replaces the terminal people live in. If
 a keystroke lags, a pane tears on resize, or the board stalls on a big vault, they'll call it
 "slow and bad" and go back to their tabs. So:
 

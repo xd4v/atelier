@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oyez · file reader, YAML and markdown in colour</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,600;1,400&amp;display=swap">
+<!--
+  Syntax colour for the files oyez asks you to edit (YAML and markdown), decisions.md §16.
+  Tone does most of the work; one muted hue from the terminal palette, never lime, blue, coral
+  or violet; blue only for a link, which ⌘-click opens.
+
+  token            hex       theme.rs                 drawn for
+  syntax mark      #8B8D98   colour::TEXT_SECONDARY   comments, `:` `-` `[ ]` `,` `|`, anchors and tags, `#`, `**`, backticks, fences, `---`, the front matter
+  syntax key       #E6E6EA   colour::TEXT             a key, a heading (second weight), strong (second weight)
+  syntax value     #B8BAC2   colour::SYNTAX_VALUE     a YAML value written plain, numbers and true too (the terminal palette's white)
+  syntax string    #74AEAE   colour::SYNTAX_STRING    a quoted string, inline and fenced code (the palette's cyan)
+  link             #7C9CFF   colour::YOU              a link's text: something you can act on
+-->
+<style>
+body{margin:0;background:#0e0f13;font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
+a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
+@keyframes breathe{0%,100%{opacity:.3}50%{opacity:1}}
+.dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+.thinking{background:#c9ff3b;animation:breathe 2.4s ease-in-out infinite}
+.waiting{background:#7c9cff}
+.term{margin:0;padding:16px;font:inherit;font-size:12px;line-height:1.7;color:#e6e6ea;white-space:pre-wrap;overflow:auto}
+.pt{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid #1d1e24;font-size:12px;color:#8b8d98}
+.tl{width:12px;height:12px;border-radius:50%;display:inline-block}.ic{all:unset;cursor:pointer;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;border-radius:4px;color:#8b8d98}.ic:hover{background:#1a1b21;color:#e6e6ea}
+@media (prefers-reduced-motion:reduce){.thinking{animation:none}}
+.rd{margin:0;padding:16px 0;font:inherit;font-size:12px;line-height:1.7;color:#e6e6ea;overflow:auto}
+.rd div{padding:0 16px;white-space:pre}
+.rd i{font-style:normal;display:inline-block;width:2ch;margin-right:16px;text-align:right;color:#4a4c55}
+/* The syntax tokens. */
+.m{color:#8b8d98}
+.k{color:#e6e6ea}
+.v{color:#b8bac2}
+.s{color:#74aeae}
+.h{color:#e6e6ea;font-weight:600}
+.b{color:#e6e6ea;font-weight:600}
+.e{font-style:italic}
+.u{color:#7c9cff}
+</style>
+</head>
+<body>
+<div style="min-height: 900px; display: flex; flex-direction: column; background: #0e0f13; color: #e6e6ea; font-size: 14px; line-height: 1.5">
+<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid #1d1e24; font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><a href="oyez-board.html" style="color: #8b8d98">oyez</a><span aria-hidden="true" style="color: #4a4c55">/</span><span>Syntax colour for YAML and markdown</span></span></header>
+<div style="flex: 1; display: flex; flex-wrap: wrap">
+
+<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid #1d1e24; display: flex; flex-direction: column; position: relative">
+<nav style="flex: 1; padding: 16px 16px 20px; display: flex; flex-direction: column">
+<a href="oyez-board.html" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: #16171c; color: #e6e6ea">oyez<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="padding: 6px 8px; color: #8b8d98">tomo</a>
+</nav>
+<div style="border-top: 1px solid #1d1e24; padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: #8b8d98"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
+</aside>
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+
+<div style="flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: #1d1e24; min-height: 832px">
+
+<section style="display: flex; flex-direction: column; background: #0e0f13; min-height: 0">
+<div class="pt">board.yml</div>
+<div class="rd" style="flex: 1; min-height: 0"><div><i>1</i><span class="k">columns</span><span class="m">: [</span><span class="v">todo</span><span class="m">,</span> <span class="v">ongoing</span><span class="m">,</span> <span class="v">review</span><span class="m">,</span> <span class="v">done</span><span class="m">]</span></div><div><i>2</i><span class="k">hooks</span><span class="m">:</span></div><div><i>3</i>  <span class="k">on_status</span><span class="m">:</span></div><div><i>4</i>    <span class="m"># A task landing in review: the agent that did the work is asked,</span></div><div><i>5</i>    <span class="m"># in its own pane, for the repo's quality check.</span></div><div><i>6</i>    <span class="k">review</span><span class="m">:</span></div><div><i>7</i>    <span class="m">-</span> <span class="k">name</span><span class="m">:</span> <span class="v">quality check</span></div><div><i>8</i>      <span class="k">cmd</span><span class="m">:</span> <span class="v">oyez send "Run the quality-check skill on this task's work"</span></div><div><i>9</i>    <span class="m"># Signing off brings main into the task's branch, checks it,</span></div><div><i>10</i>    <span class="m"># then lands, pushes and installs it.</span></div><div><i>11</i>    <span class="k">done</span><span class="m">:</span></div><div><i>12</i>    <span class="m">-</span> <span class="k">name</span><span class="m">:</span> <span class="v">bring main in</span></div><div><i>13</i>      <span class="k">cmd</span><span class="m">:</span> <span class="v">git merge --no-edit main || { git merge --abort; exit 1; }</span></div><div><i>14</i>    <span class="m">-</span> <span class="k">name</span><span class="m">:</span> <span class="v">check</span></div><div><i>15</i>      <span class="k">cmd</span><span class="m">:</span> <span class="v">cargo xtask check --since main</span></div><div><i>16</i>    <span class="m">-</span> <span class="k">name</span><span class="m">:</span> <span class="s">"land on main"</span></div><div><i>17</i>      <span class="k">cmd</span><span class="m">:</span> <span class="v">git -C "$ROOT" merge --ff-only "$TASK_BRANCH"</span></div><div><i>18</i>    <span class="m">-</span> <span class="k">name</span><span class="m">:</span> <span class="v">push</span></div><div><i>19</i>      <span class="k">cmd</span><span class="m">:</span> <span class="v">git -C "$ROOT" push</span></div><div><i>20</i>    <span class="m">-</span> <span class="k">name</span><span class="m">:</span> <span class="v">clean its build</span></div><div><i>21</i>      <span class="k">cmd</span><span class="m">: |</span></div><div><i>22</i><span class="v">        cargo clean</span></div><div><i>23</i><span class="v">        echo "cleaned # every target"</span></div><div><i>24</i></div></div>
+</section>
+
+<section style="display: flex; flex-direction: column; background: #0e0f13; min-height: 0">
+<div class="pt">yaml-markdown-colours.md<span role="group" aria-label="View" style="margin-left: auto; display: flex; gap: 16px"><button type="button" class="ic" aria-label="Preview" aria-pressed="false" style="width: 24px; height: 24px; margin: -4px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"></path><circle cx="8" cy="8" r="2"></circle></svg></button></span></div>
+<pre class="term" style="flex: 1; min-height: 0; font-variant-ligatures: none"><span class="m">---
+title: Syntax colour for YAML and markdown
+status: ongoing
+assignee: xd4v
+tags: [editor, design]
+---</span>
+
+<span class="m">## </span><span class="h">Spec</span>
+
+A file open as text (<span class="m">`</span><span class="s">board.yml</span><span class="m">`</span>, the task file, any <span class="m">`</span><span class="s">.md</span><span class="m">`</span>) is
+one white tone today, so keys, values and comments
+<span class="m">**</span><span class="b">blur together</span><span class="m">**</span>. Give them their structure back.
+
+<span class="m">-</span> Tokenizers in <span class="m">`</span><span class="s">core</span><span class="m">`</span>, line by line, <span class="m">*</span><span class="e">no grammar crate</span><span class="m">*</span>.
+<span class="m">-</span> Picked by name: <span class="m">`</span><span class="s">.yml</span><span class="m">`</span>, <span class="m">`</span><span class="s">.yaml</span><span class="m">`</span>, <span class="m">`</span><span class="s">.md</span><span class="m">`</span>, <span class="m">`</span><span class="s">.markdown</span><span class="m">`</span>.
+<span class="m">-</span> Every colour a token, as <span class="m">[</span><span class="u">the type and colour</span><span class="m">](oyez-type-and-colour.html)</span> draws them.
+
+<span class="m">&gt;</span> Tone does most of the work.
+
+<span class="m">```rust</span>
+<span class="s">pub fn yaml(line: &amp;str, state: &amp;mut Yaml) -&gt; Vec&lt;Token&gt;</span>
+<span class="m">```</span>
+
+<span class="m">## </span><span class="h">Implementation</span>
+<span class="m">&lt;!-- the agent moves the task as its work goes, without asking: to
+ongoing when it starts the work, to review with its summary --&gt;</span>
+
+<span class="m">## </span><span class="h">Open questions</span>
+</pre>
+</section>
+
+</div>
+
+<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border-top: 1px solid #1d1e24; font-size: 12px">
+<span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>1 agent working</span>
+<span aria-hidden="true" style="color: #4a4c55">·</span>
+<a href="oyez-board.html" style="display: inline-flex; align-items: center; gap: 8px"><span class="dot waiting"></span>1 waiting on you</a>
+<span style="margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 4px 16px; color: #8b8d98"><span>task/yaml-markdown-colours</span><span>12m</span></span>
+</footer>
+</div>
+
+</div>
+</div>
+</body>
+</html>

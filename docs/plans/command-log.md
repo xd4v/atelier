@@ -8,7 +8,7 @@
 ## What it gives
 
 Every command run in a task's panes, by you or by an agent, is one line appended to
-`<vault>/.atelier/log/<task>.jsonl`: on this Mac only (`.atelier/` is gitignored), only you can read
+`<vault>/.oyez/log/<task>.jsonl`: on this Mac only (`.oyez/` is gitignored), only you can read
 it (0600), never its output. Sign-off (M3.8) distils it into the task's `## Commands`.
 
 ```json
@@ -27,7 +27,7 @@ it (0600), never its output. Sign-off (M3.8) distils it into the task's `## Comm
   | | exit code | duration | folder |
   |---|---|---|---|
   | Claude Code 2.1.336 | 0 on `PostToolUse`; `Exit code N` on `PostToolUseFailure` | `duration_ms` | `cwd` |
-  | Codex 0.173 | not said | Atelier's clock, from its `PreToolUse` | `cwd` |
+  | Codex 0.173 | not said | oyez's clock, from its `PreToolUse` | `cwd` |
   | pi 1.7.0 | its result's `exit_code`, else 0 or unknown by `isError` | `durationMs` | `ctx.cwd` |
 
   Connect adds Claude Code's `PostToolUseFailure`: without it, a failed command left the agent's

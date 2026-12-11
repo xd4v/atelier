@@ -7,14 +7,14 @@ after 64 KB a turn); the image is drawn from those cells over its whole width, l
 layer. An image taller than the screen is held from its top on screen.
 
 An agent that reads a screenshot should show it where it works. pi draws images with the Kitty
-graphics protocol when the terminal says it can; Atelier's terminal cannot yet, so pi falls back
+graphics protocol when the terminal says it can; oyez's terminal cannot yet, so pi falls back
 to a text line (`32ec8dc`). This plan draws them, in the subset pi uses, with no new dependency
 and nothing for the user to set up.
 
 ## What pi sends, read from its code (`pi-tui/dist/terminal-image.js`)
 
-- **Detection:** environment only. `PI_IMAGE_PROTOCOL=kitty` wins over its guess, so Atelier sets
-  it in a pane, beside `TERM_PROGRAM=Atelier`. pi itself is untouched.
+- **Detection:** environment only. `PI_IMAGE_PROTOCOL=kitty` wins over its guess, so oyez sets
+  it in a pane, beside `TERM_PROGRAM=oyez`. pi itself is untouched.
 - **Cell size:** it asks `CSI 16 t` and reads `CSI 6 ; height ; width t`; unanswered, it assumes
   9 x 18 px and sizes images wrong. alacritty answers `14 t`, not `16 t`: we answer it.
 - **Upload and place:** `ESC _ G a=T,f=100,q=2,c=<cols>,r=<rows>,i=<id>[,C=1] ; <base64> ESC \`,

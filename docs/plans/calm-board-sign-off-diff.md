@@ -4,8 +4,8 @@
   below under "Not yet". Its sign-off was removed the same day by the simplify revamp (item 3);
   the calm board and the diff stay, the diff reached from a task's space until it becomes a pane
   (item 5). Drawn by David's design agent, 5 December
-  2026: `atelier-board-calm`, `atelier-sign-off` (replacing the M3.8 drawing),
-  `atelier-diff-all`, `atelier-diff-file`, `atelier-diff-split`, `atelier-diff-palette`. This is M5.8, and the calm board
+  2026: `oyez-board-calm`, `oyez-sign-off` (replacing the M3.8 drawing),
+  `oyez-diff-all`, `oyez-diff-file`, `oyez-diff-split`, `oyez-diff-palette`. This is M5.8, and the calm board
   comes with it.
 - **Why together:** the three screens are one path, from a card in review, to its sign-off, to its
   changes, and back with esc. They share the changes' data (files, counts, the diff) and its
@@ -13,7 +13,7 @@
 
 ## What the drawings change
 
-### The board (`atelier-board-calm`, against `atelier-board` and the app today)
+### The board (`oyez-board-calm`, against `oyez-board` and the app today)
 
 1. **A title is at most two lines**, then cut with `…` (`M5.7 Board settings, new board, empty
    states, full log, diff,…`).
@@ -31,10 +31,10 @@
 7. **The status bar says `2 agents working · 3 to review`.** No card on the board is blue, the
    review cards' dots are idle. See call 1: this touches the unread rule (§7).
 
-### Sign-off (`atelier-sign-off`, against the M3.8 drawing)
+### Sign-off (`oyez-sign-off`, against the M3.8 drawing)
 
 1. **`checks`, in place of `work log`:** the distilled commands, a failure's counts in coral
-   (`cargo test -p atelier-app · 76 failed · 231 passed`), then `14 commands · 22m · open log`.
+   (`cargo test -p oyez-app · 76 failed · 231 passed`), then `14 commands · 22m · open log`.
 2. **The changes list each file as its folder (secondary tone) then its name (primary),** its
    `+a −r`, or `image` for one that is not text. A row can be selected: the hover ground and `↵`;
    ↵ or a click opens its diff. The footer: `5 files · +36 −2 · all files`, `all files` a link (it
@@ -46,16 +46,16 @@
 5. **A decision can be quiet:** the third is in the secondary tone (`Leave the add-vault sheet as
    is, another task`). See call 6.
 
-### The diff (`atelier-diff-all`, `atelier-diff-file`, `atelier-diff-palette`)
+### The diff (`oyez-diff-all`, `oyez-diff-file`, `oyez-diff-palette`)
 
-1. **A place in the window**, from sign-off: the breadcrumb `atelier / <task> / changes`, and
+1. **A place in the window**, from sign-off: the breadcrumb `oyez / <task> / changes`, and
    `/ workspace.rs` for one file. Esc goes back to sign-off (so does ⌘[).
 2. **At the left, the files:** `changes · 2 commits`, `all files +36 −2`, then each file by name
    with its counts (`image` for a binary one), the one shown on the hover ground; under them the
    keys: `↑ ↓ file`, `n p next change`, `esc back to sign off`.
 3. **At the right, each file as a card:** its header (folder, name, `3 of 5` when one file is
-   shown, counts) sticks as it scrolls; then **unified** lines (`atelier-diff-all`) or **split**
-   (`atelier-diff-split`), as you choose: `unified | split` under the file list, `s` to switch, the
+   shown, counts) sticks as it scrolls; then **unified** lines (`oyez-diff-all`) or **split**
+   (`oyez-diff-split`), as you choose: `unified | split` under the file list, `s` to switch, the
    choice kept per Mac (David, 5 December 2026: both). Split hides the sidebar for room, puts the
    old side at the left and the new at the right, a run of removals beside the additions after
    it, the shorter side hatched, a long line cut with `…`. Unified: the old and new
@@ -76,7 +76,7 @@
    or a question stays blue on its card and counts as waiting (that is urgent); a task in review
    counts as to review, its card's dot idle; a turn over elsewhere, unseen, is no longer blue (the
    banner says it). §7 is amended to say so.
-2. ~~**Where `testing` and `editing` come from.**~~ Decided (David, 5 December 2026), as recommended: Atelier sees an agent's shell commands, not its
+2. ~~**Where `testing` and `editing` come from.**~~ Decided (David, 5 December 2026), as recommended: oyez sees an agent's shell commands, not its
    file edits. Recommended: `testing` while it runs a test runner (the rule the command log
    already has), `running` for another command, `thinking` with nothing running; `editing`
    waits, as it needs the agents' edit tools hooked (a change to their config, plan first). The
@@ -94,14 +94,14 @@
    ```
 
    Both forms mix in one list. A map without `cmd` is a problem on `board.yml` (said, its other
-   hooks kept), as an unknown hook key is. Atelier's own YAML reader learns list items that are
+   hooks kept), as an unknown hook key is. oyez's own YAML reader learns list items that are
    maps (today a list holds text only), and renaming a column keeps both forms as written.
 4. ~~**Unified, not side by side.**~~ Decided (David, 5 December 2026): both, drawn in
-   `atelier-diff-split`.
+   `oyez-diff-split`.
 5. ~~**`27 more`.**~~ Decided (David, 5 December 2026), as recommended: a click shows the whole
    column until you leave the board.
 6. **The quiet decision.** No rule given: all decisions in the primary tone until there is one.
-7. ~~**`atelier-sign-off-failed`**~~ Decided (David, 5 December 2026), as recommended: built as the
+7. ~~**`oyez-sign-off-failed`**~~ Decided (David, 5 December 2026), as recommended: built as the
    new sign-off with the M3.8 failed state (coral header, output tail, retry).
 
 ## How it is built, in order (red/green throughout)

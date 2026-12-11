@@ -3,7 +3,7 @@
 - **Status:** built (M2.3); the spike passed (10,000 lines open in 1.4 ms, typing under 1 ms a
   frame). The preview waits for its design.
 - **Spec:** decisions.md §6 Space and Board (breadcrumb, back and forward), §16 Terminal (`bell`),
-  `mockups/atelier-space.html`; execution plan M2.3.
+  `mockups/oyez-space.html`; execution plan M2.3.
 
 ## What you see
 
@@ -13,7 +13,7 @@ breadcrumb reads `board / task title`, the board part clickable. ⌘[ and ⌘] g
 through boards and spaces; from a space just opened, back is its board. Spaces stay alive while
 you are on the board (agents keep running); quitting ends them. A space starts only when its task
 opens; relaunch reopens the window's last board or space. The untitled space and
-`ATELIER_SPACE=1` retire. Panes open in your home folder until task folders (M2.4).
+`OYEZ_SPACE=1` retire. Panes open in your home folder until task folders (M2.4).
 
 ## The task file pane
 
@@ -43,7 +43,7 @@ editor of our own.
   silently (an agent's `status:` move and your Spec edit).
 - Only when both changed the same lines: autosave pauses and the pane header says `changed on
   disk` in coral, with keep mine and take theirs. The side not kept is saved under
-  `.atelier/drafts/`, never thrown away.
+  `.oyez/drafts/`, never thrown away.
 
 ## Bell
 
@@ -52,6 +52,6 @@ A pane that rings while its space is out of view puts `bell` on its task's row
 
 ## Done when
 
-The space matches `atelier-space` by screenshot (preview excepted); edits save atomically; an
+The space matches `oyez-space` by screenshot (preview excepted); edits save atomically; an
 agent's edit during yours is merged, or shown as a clash, never lost: tested on a real file with
 a concurrent writer.

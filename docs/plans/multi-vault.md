@@ -2,26 +2,26 @@
 
 - **Status:** built (M4.5), as decisions.md §4 says under "As built".
 - **Spec:** decisions.md §4 "Several vaults". Screens, each with its PNG in `screenshots/`:
-  - [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html)
-    ([png](../../screenshots/atelier-vault-menu.png)): the switcher open.
-  - [`atelier-vault-add`](../../mockups/atelier-vault-add.html)
-    ([png](../../screenshots/atelier-vault-add.png)): adding a vault.
-  - [`atelier-vault-remove-menu`](../../mockups/atelier-vault-remove-menu.html)
-    ([png](../../screenshots/atelier-vault-remove-menu.png)): a vault's right-click menu.
-  - [`atelier-vault-remove`](../../mockups/atelier-vault-remove.html)
-    ([png](../../screenshots/atelier-vault-remove.png)): removing a vault.
-  - [`atelier-board`](../../mockups/atelier-board.html)
-    ([png](../../screenshots/atelier-board.png)): the switcher closed, at the top of the sidebar,
+  - [`oyez-vault-menu`](../../mockups/oyez-vault-menu.html)
+    ([png](../../screenshots/oyez-vault-menu.png)): the switcher open.
+  - [`oyez-vault-add`](../../mockups/oyez-vault-add.html)
+    ([png](../../screenshots/oyez-vault-add.png)): adding a vault.
+  - [`oyez-vault-remove-menu`](../../mockups/oyez-vault-remove-menu.html)
+    ([png](../../screenshots/oyez-vault-remove-menu.png)): a vault's right-click menu.
+  - [`oyez-vault-remove`](../../mockups/oyez-vault-remove.html)
+    ([png](../../screenshots/oyez-vault-remove.png)): removing a vault.
+  - [`oyez-board`](../../mockups/oyez-board.html)
+    ([png](../../screenshots/oyez-board.png)): the switcher closed, at the top of the sidebar,
     as on every screen with a sidebar (the board and its menus, new task, go to, search,
     commands, space, sign-off, the task menu and delete).
-  - [`atelier-notification-desktop`](../../mockups/atelier-notification-desktop.html)
-    ([png](../../screenshots/atelier-notification-desktop.png)): a banner while you are in
+  - [`oyez-notification-desktop`](../../mockups/oyez-notification-desktop.html)
+    ([png](../../screenshots/oyez-notification-desktop.png)): a banner while you are in
     another app, with the Dock.
 
 ## What the mockups decide
 
 - **A vault is a set of boards with its own folder and its own git**, as §4 describes one; a Mac
-  can hold several (`personal` in `~/Atelier`, `whimsical` cloned from the team's remote, `oss`).
+  can hold several (`personal` in `~/oyez`, `whimsical` cloned from the team's remote, `oss`).
   The window shows one at a time.
 - **The switcher** sits at the top of the sidebar, above the boards: the current vault's name and
   a chevron, in grey. A blue dot beside it says another vault has something waiting on you
@@ -43,9 +43,9 @@
 
 ## What already holds
 
-- Every pane carries `ATELIER_VAULT`, its own vault (`workspace.rs`), and `atl mcp` passes it on
-  (`connect/server.rs`): `atl status`, `atl` and the MCP tools already act on the pane's vault.
-- Task folders (`<vault>/work`), spaces and the command log (`<vault>/.atelier/`), auto-commit and
+- Every pane carries `OYEZ_VAULT`, its own vault (`workspace.rs`), and `oyez mcp` passes it on
+  (`connect/server.rs`): `oyez status`, `oyez` and the MCP tools already act on the pane's vault.
+- Task folders (`<vault>/work`), spaces and the command log (`<vault>/.oyez/`), auto-commit and
   sync (M4.1, M4.2) are all per vault already: a second vault is a second instance of each.
 - The first run already clones and creates a vault (M2.5): Add vault reuses it and adds Open
   folder.
@@ -54,7 +54,7 @@
 
 1. **This Mac's vaults, in `core::settings`.** `settings.json` goes from one `vault` to a list:
    name, folder, in the menu's order, and the current one. Schema up; a schema 1 file reads as one
-   vault named after its folder. Pure and tested. `ATELIER_VAULT` still opens that vault, as the
+   vault named after its folder. Pure and tested. `OYEZ_VAULT` still opens that vault, as the
    only one, for that launch.
 2. **The app holds several vaults.** One `VaultModel` (watcher, auto-commit, sync) per vault, all
    following their files from launch, so the counts and dots of a vault you are not looking at are
@@ -63,12 +63,12 @@
    vaults are separate. The menu's counts and the switcher's dot read each vault; the status bar,
    ⇧⌘U, notifications and the badge read the current one. One function still.
 4. **The socket** stays one per app. A status names its pane; the app knows each pane's vault.
-5. **Windows** (`.atelier/windows.json`, M1.5) are saved per vault today; each window's location
+5. **Windows** (`.oyez/windows.json`, M1.5) are saved per vault today; each window's location
    gains its vault, saved once for the app (Application Support), so a relaunch reopens each
    window on its own vault.
 6. **The switcher, its menu and Add vault** in `app`, from the mockups, keys in the M1.4 keymap.
 7. **A vault's menu** (right-click a row): Switch to (its ⌃⌘ key), Show in Finder, Rename…, Remove
-   from Atelier….
+   from oyez….
 8. **Removing a vault** forgets it in `settings.json`, never touches its folder: what the sheet
    lists is worked out off the UI thread (its live agents from the rollup, commits not pushed from
    its sync, M4.2); `push first` pushes now and the row updates; Remove vault ends its agents,
@@ -88,8 +88,8 @@
   a vault you are not looking at still follows its files, commits, syncs and hears its agents.
   This replaces the per-app globals (the agents, the code, the git, the socket's one window).
 - **An agent is found by vault, then task, then pane.** Every request a pane sends names its vault
-  (`ATELIER_VAULT`, which every pane and `atl mcp` already carry): the socket hands it to that
-  vault's agents or workspace. A request naming no vault (an `atl` from before) goes to the one
+  (`OYEZ_VAULT`, which every pane and `oyez mcp` already carry): the socket hands it to that
+  vault's agents or workspace. A request naming no vault (an `oyez` from before) goes to the one
   vault open, or is refused when there are several.
 - **The rollup stops at the vault on its own:** each vault's agents are its own, so the status
   bar, ⇧⌘U, go to and commands read the current one, and the switcher's dot and the menu's counts
@@ -97,7 +97,7 @@
 - **Switching** shows another vault's workspace in the window: its spaces and agents keep running
   behind, nothing is reloaded.
 - **Settings** go from one `vault` to a list (name, folder) and the current one; a schema 1 file
-  reads as one vault named after its folder. `atl` with no `--vault` uses the current one.
+  reads as one vault named after its folder. `oyez` with no `--vault` uses the current one.
 
 ## Decided (David, 4 December 2026)
 
@@ -121,5 +121,5 @@
   windows reopening on their vaults.
 - **Done when:** the switcher, menu and sheet match their mockups by screenshot; an agent waiting
   in a vault you are not looking at turns the switcher's dot blue and its menu row's count within
-  a frame of `atl status waiting`; a schema 1 `settings.json` reopens as before; adding a cloned
+  a frame of `oyez status waiting`; a schema 1 `settings.json` reopens as before; adding a cloned
   vault and switching to it never reloads the first.

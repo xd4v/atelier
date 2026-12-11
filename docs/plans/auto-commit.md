@@ -8,10 +8,10 @@
 ## What is committed, and when
 
 - **What:** what changed under `boards/` and nothing else of the vault. `work/` (task folders) and
-  `.atelier/` ignore themselves, and other files in the vault are yours to commit. A write's temp
-  file (`*.atelier-tmp`) is never staged; every writer writes atomically (temp file and rename),
+  `.oyez/` ignore themselves, and other files in the vault are yours to commit. A write's temp
+  file (`*.oyez-tmp`) is never staged; every writer writes atomically (temp file and rename),
   so a commit only ever holds whole files.
-- **Found by git, not tracked by hand:** `git status` under `boards/`. Atelier's own writes, `atl`'s,
+- **Found by git, not tracked by hand:** `git status` under `boards/`. oyez's own writes, `oyez`'s,
   agents' and hand edits are all committed, including those made while the app was closed (at
   the next launch).
 - **When:** once the vault has been quiet for `COMMIT_SETTLE` (5 s) after a change, and at most
@@ -27,7 +27,7 @@
   - `fix-auth: deleted`;
   - `fix-auth: title · decisions · work log` (what else changed: the title, fields by name,
     sections by name);
-  - `board atelier: board.yml`.
+  - `board oyez: board.yml`.
 - **Subject:**
   - one change: its line;
   - several: their lines joined with `; `, when that fits in 72 characters;
@@ -40,7 +40,7 @@
   (`Request::Wrote`, from the agent's pane). Those files are committed apart, authored by the
   agent: its harness's name (`Claude Code`) with your git email, so nothing claims an address that
   is not yours. Committer: you.
-- **You, for everything else:** that includes `atl` run in a terminal, which may be you or an agent
+- **You, for everything else:** that includes `oyez` run in a terminal, which may be you or an agent
   and cannot be told apart.
 
 ## Failures

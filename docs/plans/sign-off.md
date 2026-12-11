@@ -9,7 +9,7 @@
 - **Spec:**
   - decisions.md §9 (the screen and its failed state), §8 (the command log and `## Commands`),
     §3 (the task file);
-  - `mockups/atelier-sign-off.html` and `atelier-sign-off-failed.html` (their PNGs in
+  - `mockups/oyez-sign-off.html` and `oyez-sign-off-failed.html` (their PNGs in
     `screenshots/`);
   - execution plan M3.8.
 - **Built on:**
@@ -32,7 +32,7 @@
   - The sign-off screen: ⌘↵ signs off, ⇧⌘↵ sends back.
   - Once a hook has failed: ⌘↵ sends back (the default flips, as §9 says).
 
-## 2. The screen, as drawn (`atelier-sign-off`)
+## 2. The screen, as drawn (`oyez-sign-off`)
 
 **Header.** `● Ready to sign off`, then grey `review · Claude Code finished 6m ago`.
 - **Who finished:** the harness of the agent that last reported in the task, named as everywhere
@@ -107,7 +107,7 @@ The rules every task file will carry forever, so here are each and why. In order
 - §3's fixed structure, so search reads it.
 
 **Writing it.** Sign-off writes the section whole with `write_section`, replacing what was there:
-the section is Atelier's own. It goes through redaction again.
+the section is oyez's own. It goes through redaction again.
 
 **Tests:**
 - on logs recorded from the dogfood vault (with your nod, question 8, else synthesized from
@@ -138,7 +138,7 @@ The numstat parsing is pure and tested (binary files are `-`, and renames are on
      between leaves the task in review;
    - the window goes back to the board, the row now quiet, and the status bar says `signed off
      <id>`.
-3. **One fails** (`atelier-sign-off-failed`):
+3. **One fails** (`oyez-sign-off-failed`):
    - The rest do not run and nothing is written.
    - The header turns coral: `Sign-off stopped: cargo test failed · still in review · nothing was
      pushed`.
@@ -189,8 +189,8 @@ The numstat parsing is pure and tested (binary files are `-`, and renames are on
    end of a command.
 3. `core::git` changes and the numstat parsing, with the throwaway repo test.
 4. `core::signoff`: the screen's model and the writes.
-5. The screen, its place in the window and its ways in, drawn to `atelier-sign-off`.
-6. Running the hooks, the failed state (`atelier-sign-off-failed`), retry, without hooks, send
+5. The screen, its place in the window and its ways in, drawn to `oyez-sign-off`.
+6. Running the hooks, the failed state (`oyez-sign-off-failed`), retry, without hooks, send
    back.
 7. decisions.md §8 and §9 as built, the open question in the execution plan settled.
 
@@ -222,7 +222,7 @@ The numstat parsing is pure and tested (binary files are `-`, and renames are on
    says a decision is in progress. *Recommend:* show them all alike. If you want the grey, an
    agent could mark one with a trailing `(in progress)`.
 8. **Fixtures:** distillation tests want real logs. *Recommend:* I copy a few of the dogfood
-   vault's `.atelier/log/*.jsonl` into the test fixtures, after checking they hold no secret or
+   vault's `.oyez/log/*.jsonl` into the test fixtures, after checking they hold no secret or
    private path you'd mind in the repo. Else I synthesize lookalikes.
 9. **Uncommitted changes** in the worktree are counted in "changes" with an `uncommitted` line.
    *Recommend:* yes. Signing with uncommitted work is exactly what this screen should make

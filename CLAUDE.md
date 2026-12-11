@@ -1,17 +1,17 @@
-# atelier: project rules
+# oyez: project rules
 
-Atelier is a fast, native desktop workspace for developers running coding agents. The task is the
+oyez is a fast, native desktop workspace for developers running coding agents. The task is the
 unit of work; opening a task opens its space, where agents work visibly in terminal panes. The
 spec is [`decisions.md`](decisions.md) (**Decided** is fixed, **Open** needs a call) and the
 screens are [`mockups/`](mockups/) with their PNGs in [`screenshots/`](screenshots/). The build
 order is [`docs/plans/execution-plan.md`](docs/plans/execution-plan.md). Read the milestone you
-are on, and the spec sections it cites, before writing code. What Atelier says and how it sounds
+are on, and the spec sections it cites, before writing code. What oyez says and how it sounds
 (who it is for, the pillars, the voice and its words, the brand) is
 [`positioning.md`](positioning.md): read it before writing any copy, in the app or anywhere else.
 
 ## Test-driven development (red/green): required, no exceptions
 
-Everything in Atelier is built test-first:
+Everything in oyez is built test-first:
 
 1. **Red:** write a failing test for the next small behavior. Run it; confirm it fails for the
    expected reason (an assertion, not a compile error in an unrelated place).
@@ -37,7 +37,7 @@ is the line that matters most on screen. Everything else earns its place by deep
    already ships. A feature that does not deepen the loop needs a reason beyond "it would be
    useful". `decisions.md` already says no to plugins, an embedded browser and a git panel.
    Anything a team does its own way (PRs, deploys, cleanup, chat) is a column's hook, not a
-   feature (§11 "The loop is Atelier's; the rest is hooks").
+   feature (§11 "The loop is oyez's; the rest is hooks").
 2. **Fewer, better.** A feature that is merely present is worse than one that is absent: it costs
    surface, upkeep, and the impression of care the whole product trades on. Cut scope before
    cutting quality; never ship a thin version of something just to have it on the list.
@@ -50,7 +50,7 @@ When two options are close, pick the one the user would feel, not the one with m
 
 ## Craft: software that sparks joy, not dread
 
-Atelier has one chance at a first impression. A terminal that drops a frame or a board that stalls
+oyez has one chance at a first impression. A terminal that drops a frame or a board that stalls
 on a big vault gets called "slow" once and never opened again.
 
 - **Speed, robustness and maintainability are not negotiable.** Never take the easy-but-slower or
@@ -72,14 +72,14 @@ Run the `quality-check` skill after each batch of work.
 
 ## Plain files are the truth
 
-Boards and tasks are markdown and YAML a human can read, diff and edit by hand. Atelier edits them
+Boards and tasks are markdown and YAML a human can read, diff and edit by hand. oyez edits them
 **surgically**: changing a status rewrites the `status:` line, not the whole file, so unknown keys,
 ordering and comments survive and git diffs stay one line. Derived and per-machine state (spaces,
-command log, caches) lives in gitignored `.atelier/`, never in the task file.
+command log, caches) lives in gitignored `.oyez/`, never in the task file.
 
 ## Design (required for all UI work)
 
-The visual system is `decisions.md` §16 and `mockups/atelier-type-and-colour.html`. Every colour,
+The visual system is `decisions.md` §16 and `mockups/oyez-type-and-colour.html`. Every colour,
 size, spacing and duration comes from the one theme module; never hardcode a value in a view.
 One family, two sizes, two weights, two tones: hierarchy by tone first, size only when tone is not
 enough. Lime only where an agent is working, blue only where you can act, coral for failure,

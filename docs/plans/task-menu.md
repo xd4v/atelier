@@ -4,8 +4,8 @@
   every recommendation below (12-04). Changed 6 December 2026 (David): everything goes, the task
   folder to the Trash with the task and its branch deleted; where this plan says its folder stays,
   decisions.md §6 Board now says otherwise.
-- **Spec:** `mockups/atelier-task-menu.html`, `atelier-task-delete.html`,
-  `atelier-task-delete-failed.html` (their PNGs in `screenshots/`), decisions.md §6 Board (the
+- **Spec:** `mockups/oyez-task-menu.html`, `oyez-task-delete.html`,
+  `oyez-task-delete-failed.html` (their PNGs in `screenshots/`), decisions.md §6 Board (the
   task menu, deleting a task), execution plan M2.7, §18 item 13.
 - **New since M2.7 was written (David):** a task can be *selected* on the board, moved with the
   arrow keys, so ↵ opens it and ⌘⌫ deletes it without the pointer.
@@ -14,7 +14,7 @@
 
 One task per board is selected, or none. It is what the board's keys act on.
 
-- **How it looks:** as the right-clicked row in `atelier-task-menu`: the sheet's grey (`#121318`)
+- **How it looks:** as the right-clicked row in `oyez-task-menu`: the sheet's grey (`#121318`)
   behind it, a 1 px `#2A2B32` ring, 4 px corners, reaching 8 px past the column on each side so
   the row's text does not move. Its hairline stays. The ring is drawn over the row (an overlay),
   not as a border, so selecting never shifts a pixel of layout.
@@ -32,12 +32,12 @@ One task per board is selected, or none. It is what the board's keys act on.
   - Escape lets go of it.
 - **Right-click selects the row** and opens its menu: the mockup's ringed row is the menu's task.
 - **A click still opens the task** (question 1).
-- **It follows the task, not the place.** Moved by an agent or `atl`, it stays selected in its new
+- **It follows the task, not the place.** Moved by an agent or `oyez`, it stays selected in its new
   column. Gone (deleted, filtered out), the selection goes to the row after it in its column,
   else the one before, else none.
 - It is kept per board while the app runs, never saved.
 
-## 2. The menu (`atelier-task-menu`)
+## 2. The menu (`oyez-task-menu`)
 
 - **Opening:** a right-click on a row opens it at the pointer, kept inside the window. It is drawn
   with the `+` menu's tokens: 230 px wide, 4 px padding, `#121318`, hairline border, 6 px corners,
@@ -62,11 +62,11 @@ One task per board is selected, or none. It is what the board's keys act on.
 **What goes and what stays** is pure, in `core` (`core::delete`), from the task and facts read
 off the UI thread:
 
-- **To the Trash:** the task file, its saved layout (`.atelier/spaces/<task>.json`) and its
+- **To the Trash:** the task file, its saved layout (`.oyez/spaces/<task>.json`) and its
   command log, those that exist. Finder's Put Back restores each.
 - **Stays:** the task folder (`<vault>/work/<task>`), its worktrees and its branch. Only what
   exists is named, counted ("2 worktrees · their branches").
-- **The command log** (`.atelier/log/<task>.jsonl`) goes to the Trash too (question 4), so Put
+- **The command log** (`.oyez/log/<task>.jsonl`) goes to the Trash too (question 4), so Put
   Back brings the whole task back: the dialog's line reads `drag-cards.md · saved layout ·
   command log`, naming only what exists.
 
@@ -75,7 +75,7 @@ off the UI thread:
 - **No agent live in the task:** no dialog. The task goes to the Trash at once, and the status bar
   says what went and where its folder stays (question 2).
 - **Live agents** (any agent of the task, working or waiting, in any tab): the dialog of
-  `atelier-task-delete`.
+  `oyez-task-delete`.
   - **Title:** `Delete drag-cards?`.
   - **Body:** the agents named after a dot (lime if any works, else blue), then `are running in
     this task. Deleting stops them.`
@@ -95,14 +95,14 @@ off the UI thread:
 4. The row leaves the board in the same frame, and the selection moves on.
 5. The watcher's event for the file that went is then already accounted for.
 
-**If the task file cannot go** (`atelier-task-delete-failed`), nothing else happens: the row and
+**If the task file cannot go** (`oyez-task-delete-failed`), nothing else happens: the row and
 agents stay, and the status bar's right says, after a coral dot, `couldn't move export-md.md to
 the Trash · permission denied` (the reason in coral), with **retry** in blue, which tries again
 with no dialog. If only the layout cannot go, the task is still deleted and the status bar says
 that its layout stayed, and why.
 
 **Fixing an existing hole along the way:** a task's space is never dropped from the workspace's
-cache today. A task deleted any way (Finder, `atl`, an agent) leaves its shells and agents
+cache today. A task deleted any way (Finder, `oyez`, an agent) leaves its shells and agents
 running, unseen. From now on, a task that leaves the vault takes its space, and its programs,
 with it.
 
@@ -166,13 +166,13 @@ The dialog has its own Form keys: `esc` cancels, and ⌘⌫ confirms (written on
    *Recommend:* keep it. Making click select and double-click open would slow the most common
    act on the board.
 2. **Deleting with no agents:** no dialog; the status bar says `export-md.md is in the Trash ·
-   its folder stays at ~/atelier-vault/work/export-md`. That success line is not drawn.
+   its folder stays at ~/oyez-vault/work/export-md`. That success line is not drawn.
    *Recommend:* the failure's place and size, grey, no dot, gone with the next thing said.
 3. **The dialog's solid blue button** is `form::solid_button`, "the screen's main action", as on
    the new task sheet and first run. But CLAUDE.md and §16 still say "the one solid fill is the
    blue Sign off button". *Recommend:* reword both to "one solid blue button per screen, its main
    action", in the docs commit.
-4. **The command log** (`.atelier/log/<task>.jsonl`): your mockup sends the file and the layout
+4. **The command log** (`.oyez/log/<task>.jsonl`): your mockup sends the file and the layout
    to the Trash. *Recommend:* the log goes too, with the line reading `drag-cards.md · saved
    layout · command log`, so Put Back brings the whole task back and nothing is left orphaned.
 5. **Naming agents by model** (`Claude Opus 5.5`) needs the hooks to report the model, which

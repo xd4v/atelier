@@ -4,7 +4,7 @@ Status: waiting. Dark only for now (David, 6 December 2026): no light theme, so 
 What is left (the size pair, the breathing dot, the cursor shape) is not yet worth a tab of its
 own; the size pair needs the theme's tokens to become values the app holds, not constants.
 
-## What `atelier-settings-theme` draws, and where each stands
+## What `oyez-settings-theme` draws, and where each stands
 
 | Control | Stands | Why |
 |---|---|---|
@@ -14,7 +14,7 @@ own; the size pair needs the theme's tokens to become values the app holds, not 
 | Terminal font (same as app ▾) | out | One font, as above. |
 | Colours: agent, you, failed | recommend out | They carry the product's meaning (§16: lime only where an agent works, blue only where you can act); editable, a screenshot means nothing to the next person, and the dots stop reading the same everywhere. |
 | Breathing dot | small | `dot::agent_dots` already holds still with macOS's reduced motion; a switch is one more reason to. |
-| Terminal: use Atelier colours | unclear | The terminal has one palette, Atelier's; off would need a second (the system's 16 colours), not drawn. |
+| Terminal: use oyez colours | unclear | The terminal has one palette, oyez's; off would need a second (the system's 16 colours), not drawn. |
 | Cursor: block / bar / underline | small | The terminal draws its cursor; the shape is one setting it reads. |
 
 ## Recommendation

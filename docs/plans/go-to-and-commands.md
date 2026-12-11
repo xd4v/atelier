@@ -2,8 +2,8 @@
 
 - **Status:** built (M5.1), as decisions.md §6 says under "As built". The calls below are mine,
   for David to change.
-- **Spec:** decisions.md §6 (Go to, Commands; ⌘P and ⇧⌘P), `mockups/atelier-go-to.html`,
-  `mockups/atelier-commands.html`, execution plan M5.1. Vaults are separate (§4): both act on the
+- **Spec:** decisions.md §6 (Go to, Commands; ⌘P and ⇧⌘P), `mockups/oyez-go-to.html`,
+  `mockups/oyez-commands.html`, execution plan M5.1. Vaults are separate (§4): both act on the
   current vault only.
 
 ## One palette, two lists
@@ -19,7 +19,7 @@ the keyboard back where it was.
 
 - **Nothing typed:** `recent`, then `boards`.
   - **Recent:** the tasks you opened, latest first, at most 5, kept per machine in
-    `.atelier/recent.json` (gitignored; a task gone from the vault is skipped). Fewer than 5 opened
+    `.oyez/recent.json` (gitignored; a task gone from the vault is skipped). Fewer than 5 opened
     yet (a first launch): filled with the vault's most recently changed tasks. Each row: the
     task's dot as its row shows it, its title, `board · column`.
   - **Boards:** each, in the sidebar's order, with `9 tasks`.

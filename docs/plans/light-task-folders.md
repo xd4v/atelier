@@ -21,15 +21,15 @@ One sentence a user remembers, and nothing to set up: no hook, any repo, any lan
 
 - **Done**: the task is in its board's last column (§9), on the board whose folder holds the copy.
   A copy left on another board (its file moved by hand) follows its task when it opens (§5), and
-  is not looked at here. A copy whose task is not in the vault is left alone: with `ATELIER_WORK`
+  is not looked at here. A copy whose task is not in the vault is left alone: with `OYEZ_WORK`
   shared by two vaults it may be the other vault's, and deleting a task already takes everything.
 - **Its work is on the default branch** ("landed"), as this Mac's clone knows it, for each way a
-  team merges (below). Atelier fetches nothing: a PR merged on GitHub counts once the clone has
+  team merges (below). oyez fetches nothing: a PR merged on GitHub counts once the clone has
   fetched it (a pull, a new task, your own `git fetch`).
 - **The copy goes whole** (`git worktree remove`): its build output, its dependencies, whatever git
   ignores, and its source. Not its branch, not its commits, not the stash.
 - **Reopening is as the first open**: `task_folder::make` adds the copy back on `task/<id>` (§5
-  already reuses a branch with no copy), so its first shell pane runs `atl setup` again (`.env`
+  already reuses a branch with no copy), so its first shell pane runs `oyez setup` again (`.env`
   linked again, dependencies installed again, as `repos.yml` says), and an agent resumes in the
   same folder, which is what harnesses key sessions by.
 
@@ -86,7 +86,7 @@ Submodules: `git worktree remove` refuses a copy with them, and it is said.
 At launch, a minute after the workspace is made (`lighten::FIRST_AFTER`: the space you had open
 has started, so it is busy, and launch's own work has settled), then every 24 hours
 (`lighten::EVERY`). CLAUDE.md's "never poll" is about reading the disk to find out what changed;
-this is housekeeping on a clock: nothing it waits on raises an event Atelier can hear (a PR merged
+this is housekeeping on a clock: nothing it waits on raises an event oyez can hear (a PR merged
 elsewhere), a copy going hours later costs nothing, and the pass is bounded (a few git calls per
 done task's copy, once a day). Only vaults with a workspace (shown this launch) run it.
 

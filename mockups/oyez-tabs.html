@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>oyez · tabs</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#0e0f13;font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
+a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
+@keyframes breathe{0%,100%{opacity:.3}50%{opacity:1}}
+@keyframes blink{50%{opacity:0}}
+.dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+.thinking{background:#c9ff3b;animation:breathe 2.4s ease-in-out infinite}
+.waiting{background:#7c9cff}
+.caret{display:inline-block;width:7px;height:14px;vertical-align:-2px;animation:blink 1.1s steps(1) infinite}
+.term{margin:0;padding:16px;font:inherit;font-size:12px;line-height:1.7;color:#e6e6ea;white-space:pre-wrap;overflow:auto}
+.pt{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid #1d1e24;font-size:12px;color:#8b8d98}
+.m{color:#8b8d98}
+.mi{all:unset;cursor:pointer;display:flex;gap:16px;padding:6px 10px;border-radius:4px;font-size:14px;color:#e6e6ea}.mi:hover{background:#1a1b21}.mi span{margin-left:auto;font-size:12px;color:#8b8d98}
+.tl{width:12px;height:12px;border-radius:50%;display:inline-block}.ic{all:unset;cursor:pointer;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;border-radius:4px;color:#8b8d98}.ic:hover{background:#1a1b21;color:#e6e6ea}
+.tabs{display:flex;align-items:stretch;height:34px;flex:none;background:#0b0c0f;border-bottom:1px solid #1d1e24;font-size:12px;color:#8b8d98}
+.tab{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;padding:0 14px;border-right:1px solid #1d1e24;position:relative;white-space:nowrap}
+.tab:hover{color:#e6e6ea}
+.tab[aria-selected=true]{color:#e6e6ea;background:#0e0f13}
+.tab[aria-selected=true]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;background:#0e0f13}
+.ln{display:inline-block;width:3ch;margin-right:2ch;text-align:right;color:#4a4c55}
+@media (prefers-reduced-motion:reduce){.thinking,.caret{animation:none}}
+</style>
+</head>
+<body>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; padding: 80px 96px; background: #0e0f13; color: #e6e6ea; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 14px; line-height: 1.5; display: grid; grid-template-columns: minmax(0, 1fr) 420px; column-gap: 72px; row-gap: 48px; align-content: start">
+<div style="grid-column: 1 / -1; display: flex; align-items: baseline; gap: 24px"><div style="font-weight: 600">Tabs</div><div style="font-size: 12px; color: #8b8d98">terminals, agents and files share a pane</div></div>
+<div style="display: flex; flex-direction: column; gap: 32px"><div style="display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 32px; align-items: center"><div><div>active and not</div><div style="font-size: 12px; color: #8b8d98">the active tab joins its pane</div></div><div><div class="tabs" role="tablist" style="border: 1px solid #1d1e24; border-bottom-color: #1d1e24"><button type="button" role="tab" class="tab" aria-selected="true" style="">drag-cards.md</button><button type="button" role="tab" class="tab" aria-selected="false" style="">README.md</button></div></div></div><div style="display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 32px; align-items: center"><div><div>agent tab</div><div style="font-size: 12px; color: #8b8d98">keeps its status dot</div></div><div><div class="tabs" role="tablist" style="border: 1px solid #1d1e24; border-bottom-color: #1d1e24"><button type="button" role="tab" class="tab" aria-selected="true" style=""><span class="dot thinking"></span>Claude Opus 5.5 high</button><button type="button" role="tab" class="tab" aria-selected="false" style="">zsh</button></div></div></div><div style="display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 32px; align-items: center"><div><div>agent waiting, in the background</div><div style="font-size: 12px; color: #8b8d98">blue dot, text turns white</div></div><div><div class="tabs" role="tablist" style="border: 1px solid #1d1e24; border-bottom-color: #1d1e24"><button type="button" role="tab" class="tab" aria-selected="true" style="">zsh</button><button type="button" role="tab" class="tab" aria-selected="false" style="color: #e6e6ea"><span class="dot waiting"></span>pi</button></div></div></div><div style="display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 32px; align-items: center"><div><div>unsaved file</div><div style="font-size: 12px; color: #8b8d98">an asterisk, nothing louder</div></div><div><div class="tabs" role="tablist" style="border: 1px solid #1d1e24; border-bottom-color: #1d1e24"><button type="button" role="tab" class="tab" aria-selected="false" style="">zsh</button><button type="button" role="tab" class="tab" aria-selected="true" style="">drag.rs*</button></div></div></div><div style="display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 32px; align-items: center"><div><div>hover</div><div style="font-size: 12px; color: #8b8d98">the close button appears</div></div><div><div class="tabs" role="tablist" style="border: 1px solid #1d1e24; border-bottom-color: #1d1e24"><button type="button" role="tab" class="tab" aria-selected="false" style="color: #e6e6ea; background: #121318">cargo test<span aria-label="Close tab" style="display: inline-flex; margin-left: 2px; color: #e6e6ea"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg></span></button><button type="button" role="tab" class="tab" aria-selected="true" style="">drag.rs</button></div></div></div></div>
+<div style="display: flex; flex-direction: column; gap: 32px">
+<div><div style="font-size: 12px; color: #8b8d98; padding-bottom: 8px; border-bottom: 1px solid #1d1e24; margin-bottom: 12px">rules</div><ul style="margin: 0; padding-left: 18px; font-size: 12px; color: #c4c5cc"><li style="margin-bottom: 6px">A pane holds tabs. A tab is a terminal, an agent or a file.</li><li style="margin-bottom: 6px">⌘T new terminal, then type an agent’s name (claude, pi, codex) to start one · ⌘O open a file · ⌘W close the tab (the last one closes the pane) · ⌃⇥ next tab.</li><li style="margin-bottom: 6px">Drag a tab onto another pane to move it there, onto a pane’s edge to split.</li><li style="margin-bottom: 6px">Agents keep running in background tabs. When one needs you, its tab shows the blue dot.</li><li style="margin-bottom: 6px">Files open from the task’s worktree, editable, with an asterisk until saved.</li><li style="margin-bottom: 6px">Tabs are saved with the space’s layout and come back when the task reopens.</li></ul></div></div>
+</div>
+</body>
+</html>

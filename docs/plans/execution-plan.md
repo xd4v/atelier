@@ -1,4 +1,4 @@
-# Atelier: execution plan (TDD milestones)
+# oyez: execution plan (TDD milestones)
 
 - **Status:** draft for review, 2 December 2026. Derived from `decisions.md` (the *what*, and §17's
   build order) and the mockups.
@@ -15,7 +15,7 @@
    comes before the code.
 3. Red/green TDD, one behavior per cycle, pure logic split from IO.
 4. Finish with the `quality-check` skill, then commit per `CLAUDE.md`.
-5. Note here anything that shifted. Progress lives in the dogfood vault from M0.4 on (`~/vault`, first made as `~/atelier-vault`):
+5. Note here anything that shifted. Progress lives in the dogfood vault from M0.4 on (`~/vault`, first made as `~/oyez-vault`):
    move the milestone's task to done there; this file's checkboxes are not the record. If a
    decision changed, update `decisions.md` in the same commit.
 
@@ -30,59 +30,59 @@ milestone builds the rest of its screen and leaves that slot to M4.5.
 
 | Mockup | Picture | Screen | Milestone |
 |---|---|---|---|
-| [`atelier-type-and-colour`](../../mockups/atelier-type-and-colour.html) | [png](../../screenshots/atelier-type-and-colour.png) | the type and colour sheet | M1.1 |
-| [`atelier-task-states`](../../mockups/atelier-task-states.html) | [png](../../screenshots/atelier-task-states.png) | the six dots, and a card as its hooks run | M1.1 |
-| [`atelier-tabs`](../../mockups/atelier-tabs.html) | [png](../../screenshots/atelier-tabs.png) | tabs in a pane: the strip, its menu, dragging | M1.8 |
-| [`atelier-board`](../../mockups/atelier-board.html) | [png](../../screenshots/atelier-board.png) | the board, the vault switcher on top of the sidebar | M2.1, M4.5 |
-| [`atelier-space`](../../mockups/atelier-space.html) | [png](../../screenshots/atelier-space.png) | a space: panes of tabs, agents, the task file, a file | M2.3, M1.8 |
-| [`atelier-new-task`](../../mockups/atelier-new-task.html) | [png](../../screenshots/atelier-new-task.png) | the new task sheet | M2.5 |
-| [`atelier-new-board`](../../mockups/atelier-new-board.html), [`-taken`](../../mockups/atelier-new-board-taken.html) | [png](../../screenshots/atelier-new-board.png) | the new board sheet | M5.7 |
-| [`atelier-new-hover`](../../mockups/atelier-new-hover.html), [`atelier-new-menu`](../../mockups/atelier-new-menu.html) | [png](../../screenshots/atelier-new-menu.png) | the title bar's `+` and its menu | M5.7 |
-| [`atelier-empty-first-run`](../../mockups/atelier-empty-first-run.html), [`atelier-empty-board`](../../mockups/atelier-empty-board.html) | [png](../../screenshots/atelier-empty-board.png) | a board with no task | M5.7 |
-| [`atelier-empty-vault`](../../mockups/atelier-empty-vault.html) | [png](../../screenshots/atelier-empty-vault.png) | a vault with no board | M5.7 |
-| [`atelier-agents-none`](../../mockups/atelier-agents-none.html) | [png](../../screenshots/atelier-agents-none.png) | Settings › Agents, no agent found | M5.7 |
-| [`atelier-find`](../../mockups/atelier-find.html) | [png](../../screenshots/atelier-find.png) | find in a terminal pane | §6 Open |
-| [`atelier-done-timeline`](../../mockups/atelier-done-timeline.html), [`-range`](../../mockups/atelier-done-range.html) | [png](../../screenshots/atelier-done-timeline.png) | the done timeline | §6 Board |
-| [`atelier-tip-rules`](../../mockups/atelier-tip-rules.html) | [png](../../screenshots/atelier-tip-rules.png) | shortcut hints | §6 |
-| [`atelier-setup`](../../mockups/atelier-setup.html) | [png](../../screenshots/atelier-setup.png) | a new task's first pane: its setup, what its copies lack | §5 |
-| [`atelier-first-run`](../../mockups/atelier-first-run.html) | [png](../../screenshots/atelier-first-run.png) | choosing or cloning the first vault | M2.5 |
-| [`atelier-file-reader`](../../mockups/atelier-file-reader.html) | [png](../../screenshots/atelier-file-reader.png) | a file opened with ⌘-click | M2.6 |
-| [`atelier-task-menu`](../../mockups/atelier-task-menu.html) | [png](../../screenshots/atelier-task-menu.png) | a task row's right-click menu | M2.7 |
-| [`atelier-task-delete`](../../mockups/atelier-task-delete.html) | [png](../../screenshots/atelier-task-delete.png) | deleting a task with live agents | M2.7 |
-| [`atelier-task-delete-failed`](../../mockups/atelier-task-delete-failed.html) | [png](../../screenshots/atelier-task-delete-failed.png) | a delete that could not finish | M2.7 |
-| [`atelier-settings-agents`](../../mockups/atelier-settings-agents.html) | [png](../../screenshots/atelier-settings-agents.png) | connecting agents | M3.3 |
-| [`atelier-settings-boards`](../../mockups/atelier-settings-boards.html) | [png](../../screenshots/atelier-settings-boards.png) | settings, boards | revamp item 12 |
-| [`atelier-space-run`](../../mockups/atelier-space-run.html) | [png](../../screenshots/atelier-space-run.png) | a long run popped into view | M3.5 |
-| ~~`atelier-sign-off`~~ | | removed by the simplify revamp, item 3 ([plan](simplify-revamp.md)) | M3.8 |
-| ~~`atelier-sign-off-failed`~~ | | removed by the simplify revamp, item 3 | M3.8 |
-| [`atelier-board-calm`](../../mockups/atelier-board-calm.html) | [png](../../screenshots/atelier-board-calm.png) | the board, calmer: one-line meta, the last column quiet | M5.8 |
-| [`atelier-review`](../../mockups/atelier-review.html) | [png](../../screenshots/atelier-review.png) | review: the task file, the agent, the diff pane | revamp 4, 5 |
-| [`atelier-review-comment`](../../mockups/atelier-review-comment.html) | [png](../../screenshots/atelier-review-comment.png) | a note to the agent from lines of the diff (⌘L) | revamp 5 |
-| [`atelier-move-confirm`](../../mockups/atelier-move-confirm.html) | [png](../../screenshots/atelier-move-confirm.png) | before a hook runs, one hook at a time | revamp 6 |
-| [`atelier-check-failed`](../../mockups/atelier-check-failed.html) | [png](../../screenshots/atelier-check-failed.png) | a hook that failed after a move: the task back where it was, its output, retry, move anyway | revamp 6 |
-| ~~`atelier-diff-all`, `-file`, `-split`, `-palette`~~ | | replaced by the diff pane (revamp item 5, [plan](simplify-revamp.md)) | M5.8 |
-| [`atelier-sync-states`](../../mockups/atelier-sync-states.html) | [png](../../screenshots/atelier-sync-states.png) | the status bar's sync states | M4.2 |
-| [`atelier-sync-resolve`](../../mockups/atelier-sync-resolve.html) | [png](../../screenshots/atelier-sync-resolve.png) | settling a sync conflict, piece by piece | Later: multiplayer |
-| [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html) | [png](../../screenshots/atelier-vault-menu.png) | the vault switcher open; a vault dragged to reorder it | M4.5 |
-| [`atelier-vault-add`](../../mockups/atelier-vault-add.html) | [png](../../screenshots/atelier-vault-add.png) | adding a vault | M4.5 |
-| [`atelier-vault-remove-menu`](../../mockups/atelier-vault-remove-menu.html) | [png](../../screenshots/atelier-vault-remove-menu.png) | a vault's right-click menu | M4.5 |
-| [`atelier-vault-remove`](../../mockups/atelier-vault-remove.html) | [png](../../screenshots/atelier-vault-remove.png) | removing a vault | M4.5 |
-| [`atelier-go-to`](../../mockups/atelier-go-to.html) | [png](../../screenshots/atelier-go-to.png) | ⌘P go to | M5.1 |
-| [`atelier-commands`](../../mockups/atelier-commands.html) | [png](../../screenshots/atelier-commands.png) | ⇧⌘P commands | M5.1 |
-| ~~`atelier-board-views-menu`~~ | | removed (revamp item 11) | |
-| ~~`atelier-new-view`~~ | | removed (revamp item 11) | |
-| [`atelier-search`](../../mockups/atelier-search.html) | [png](../../screenshots/atelier-search.png) | ⇧⌘F search | M5.3 |
-| [`atelier-board-column-menu`](../../mockups/atelier-board-column-menu.html) | [png](../../screenshots/atelier-board-column-menu.png) | a column's `···` menu | M5.4 |
-| [`atelier-board-app-menu`](../../mockups/atelier-board-app-menu.html) | [png](../../screenshots/atelier-board-app-menu.png) | the app menu | M5.5 |
-| [`atelier-settings-shortcuts`](../../mockups/atelier-settings-shortcuts.html) | [png](../../screenshots/atelier-settings-shortcuts.png) | settings, shortcuts | M5.5 |
-| [`atelier-settings-theme`](../../mockups/atelier-settings-theme.html) | [png](../../screenshots/atelier-settings-theme.png) | settings, theme | M5.5 |
-| [`atelier-notifications`](../../mockups/atelier-notifications.html) | [png](../../screenshots/atelier-notifications.png) | banners, light and dark, and their rules | M5.6 |
-| [`atelier-notification-desktop`](../../mockups/atelier-notification-desktop.html) | [png](../../screenshots/atelier-notification-desktop.png) | a banner while you are in another app, with the Dock | M5.6 |
+| [`oyez-type-and-colour`](../../mockups/oyez-type-and-colour.html) | [png](../../screenshots/oyez-type-and-colour.png) | the type and colour sheet | M1.1 |
+| [`oyez-task-states`](../../mockups/oyez-task-states.html) | [png](../../screenshots/oyez-task-states.png) | the six dots, and a card as its hooks run | M1.1 |
+| [`oyez-tabs`](../../mockups/oyez-tabs.html) | [png](../../screenshots/oyez-tabs.png) | tabs in a pane: the strip, its menu, dragging | M1.8 |
+| [`oyez-board`](../../mockups/oyez-board.html) | [png](../../screenshots/oyez-board.png) | the board, the vault switcher on top of the sidebar | M2.1, M4.5 |
+| [`oyez-space`](../../mockups/oyez-space.html) | [png](../../screenshots/oyez-space.png) | a space: panes of tabs, agents, the task file, a file | M2.3, M1.8 |
+| [`oyez-new-task`](../../mockups/oyez-new-task.html) | [png](../../screenshots/oyez-new-task.png) | the new task sheet | M2.5 |
+| [`oyez-new-board`](../../mockups/oyez-new-board.html), [`-taken`](../../mockups/oyez-new-board-taken.html) | [png](../../screenshots/oyez-new-board.png) | the new board sheet | M5.7 |
+| [`oyez-new-hover`](../../mockups/oyez-new-hover.html), [`oyez-new-menu`](../../mockups/oyez-new-menu.html) | [png](../../screenshots/oyez-new-menu.png) | the title bar's `+` and its menu | M5.7 |
+| [`oyez-empty-first-run`](../../mockups/oyez-empty-first-run.html), [`oyez-empty-board`](../../mockups/oyez-empty-board.html) | [png](../../screenshots/oyez-empty-board.png) | a board with no task | M5.7 |
+| [`oyez-empty-vault`](../../mockups/oyez-empty-vault.html) | [png](../../screenshots/oyez-empty-vault.png) | a vault with no board | M5.7 |
+| [`oyez-agents-none`](../../mockups/oyez-agents-none.html) | [png](../../screenshots/oyez-agents-none.png) | Settings › Agents, no agent found | M5.7 |
+| [`oyez-find`](../../mockups/oyez-find.html) | [png](../../screenshots/oyez-find.png) | find in a terminal pane | §6 Open |
+| [`oyez-done-timeline`](../../mockups/oyez-done-timeline.html), [`-range`](../../mockups/oyez-done-range.html) | [png](../../screenshots/oyez-done-timeline.png) | the done timeline | §6 Board |
+| [`oyez-tip-rules`](../../mockups/oyez-tip-rules.html) | [png](../../screenshots/oyez-tip-rules.png) | shortcut hints | §6 |
+| [`oyez-setup`](../../mockups/oyez-setup.html) | [png](../../screenshots/oyez-setup.png) | a new task's first pane: its setup, what its copies lack | §5 |
+| [`oyez-first-run`](../../mockups/oyez-first-run.html) | [png](../../screenshots/oyez-first-run.png) | choosing or cloning the first vault | M2.5 |
+| [`oyez-file-reader`](../../mockups/oyez-file-reader.html) | [png](../../screenshots/oyez-file-reader.png) | a file opened with ⌘-click | M2.6 |
+| [`oyez-task-menu`](../../mockups/oyez-task-menu.html) | [png](../../screenshots/oyez-task-menu.png) | a task row's right-click menu | M2.7 |
+| [`oyez-task-delete`](../../mockups/oyez-task-delete.html) | [png](../../screenshots/oyez-task-delete.png) | deleting a task with live agents | M2.7 |
+| [`oyez-task-delete-failed`](../../mockups/oyez-task-delete-failed.html) | [png](../../screenshots/oyez-task-delete-failed.png) | a delete that could not finish | M2.7 |
+| [`oyez-settings-agents`](../../mockups/oyez-settings-agents.html) | [png](../../screenshots/oyez-settings-agents.png) | connecting agents | M3.3 |
+| [`oyez-settings-boards`](../../mockups/oyez-settings-boards.html) | [png](../../screenshots/oyez-settings-boards.png) | settings, boards | revamp item 12 |
+| [`oyez-space-run`](../../mockups/oyez-space-run.html) | [png](../../screenshots/oyez-space-run.png) | a long run popped into view | M3.5 |
+| ~~`oyez-sign-off`~~ | | removed by the simplify revamp, item 3 ([plan](simplify-revamp.md)) | M3.8 |
+| ~~`oyez-sign-off-failed`~~ | | removed by the simplify revamp, item 3 | M3.8 |
+| [`oyez-board-calm`](../../mockups/oyez-board-calm.html) | [png](../../screenshots/oyez-board-calm.png) | the board, calmer: one-line meta, the last column quiet | M5.8 |
+| [`oyez-review`](../../mockups/oyez-review.html) | [png](../../screenshots/oyez-review.png) | review: the task file, the agent, the diff pane | revamp 4, 5 |
+| [`oyez-review-comment`](../../mockups/oyez-review-comment.html) | [png](../../screenshots/oyez-review-comment.png) | a note to the agent from lines of the diff (⌘L) | revamp 5 |
+| [`oyez-move-confirm`](../../mockups/oyez-move-confirm.html) | [png](../../screenshots/oyez-move-confirm.png) | before a hook runs, one hook at a time | revamp 6 |
+| [`oyez-check-failed`](../../mockups/oyez-check-failed.html) | [png](../../screenshots/oyez-check-failed.png) | a hook that failed after a move: the task back where it was, its output, retry, move anyway | revamp 6 |
+| ~~`oyez-diff-all`, `-file`, `-split`, `-palette`~~ | | replaced by the diff pane (revamp item 5, [plan](simplify-revamp.md)) | M5.8 |
+| [`oyez-sync-states`](../../mockups/oyez-sync-states.html) | [png](../../screenshots/oyez-sync-states.png) | the status bar's sync states | M4.2 |
+| [`oyez-sync-resolve`](../../mockups/oyez-sync-resolve.html) | [png](../../screenshots/oyez-sync-resolve.png) | settling a sync conflict, piece by piece | Later: multiplayer |
+| [`oyez-vault-menu`](../../mockups/oyez-vault-menu.html) | [png](../../screenshots/oyez-vault-menu.png) | the vault switcher open; a vault dragged to reorder it | M4.5 |
+| [`oyez-vault-add`](../../mockups/oyez-vault-add.html) | [png](../../screenshots/oyez-vault-add.png) | adding a vault | M4.5 |
+| [`oyez-vault-remove-menu`](../../mockups/oyez-vault-remove-menu.html) | [png](../../screenshots/oyez-vault-remove-menu.png) | a vault's right-click menu | M4.5 |
+| [`oyez-vault-remove`](../../mockups/oyez-vault-remove.html) | [png](../../screenshots/oyez-vault-remove.png) | removing a vault | M4.5 |
+| [`oyez-go-to`](../../mockups/oyez-go-to.html) | [png](../../screenshots/oyez-go-to.png) | ⌘P go to | M5.1 |
+| [`oyez-commands`](../../mockups/oyez-commands.html) | [png](../../screenshots/oyez-commands.png) | ⇧⌘P commands | M5.1 |
+| ~~`oyez-board-views-menu`~~ | | removed (revamp item 11) | |
+| ~~`oyez-new-view`~~ | | removed (revamp item 11) | |
+| [`oyez-search`](../../mockups/oyez-search.html) | [png](../../screenshots/oyez-search.png) | ⇧⌘F search | M5.3 |
+| [`oyez-board-column-menu`](../../mockups/oyez-board-column-menu.html) | [png](../../screenshots/oyez-board-column-menu.png) | a column's `···` menu | M5.4 |
+| [`oyez-board-app-menu`](../../mockups/oyez-board-app-menu.html) | [png](../../screenshots/oyez-board-app-menu.png) | the app menu | M5.5 |
+| [`oyez-settings-shortcuts`](../../mockups/oyez-settings-shortcuts.html) | [png](../../screenshots/oyez-settings-shortcuts.png) | settings, shortcuts | M5.5 |
+| [`oyez-settings-theme`](../../mockups/oyez-settings-theme.html) | [png](../../screenshots/oyez-settings-theme.png) | settings, theme | M5.5 |
+| [`oyez-notifications`](../../mockups/oyez-notifications.html) | [png](../../screenshots/oyez-notifications.png) | banners, light and dark, and their rules | M5.6 |
+| [`oyez-notification-desktop`](../../mockups/oyez-notification-desktop.html) | [png](../../screenshots/oyez-notification-desktop.png) | a banner while you are in another app, with the Dock | M5.6 |
 
 ## What changed from §17's build order, and why
 
-- **`atl` moves up to Phase 0.** File-only commands need just `core`, they make `core`'s API real
-  before any UI depends on it, and from M0.4 on, **Atelier's own build is tracked in an Atelier
+- **`oyez` moves up to Phase 0.** File-only commands need just `core`, they make `core`'s API real
+  before any UI depends on it, and from M0.4 on, **oyez's own build is tracked in an oyez
   vault** (these milestones become its tasks). Dogfooding starts on day three, not month two.
 - **Theme tokens and the dot come before the terminal.** Every surface renders through them,
   including the terminal's colours.
@@ -113,7 +113,7 @@ regression is a number, not a feeling.
 ## Phase 0: Foundations
 
 ### M0.1 Workspace, git, and an empty window · PLAN FIRST · §13
-- `git init`, `.gitignore` (`target/`, `.atelier/`), the four crates (`core`, `cli`, `mcp`, `app`).
+- `git init`, `.gitignore` (`target/`, `.oyez/`), the four crates (`core`, `cli`, `mcp`, `app`).
 - Pin one GPUI version (crates.io release or a Zed git rev) and a compatible `gpui-component`;
   record the pin and the reason in `decisions.md` §13.
 - *Shifted:* pinned `gpui-pre =0.3.15` with `gpui-base =0.12.0` (the unstyled layer) instead of
@@ -142,7 +142,7 @@ regression is a number, not a feeling.
   builds on it.
 
 ### M0.3 Vault and boards · GO · §4, §11
-- Vault discovery (`~/Atelier`, overridable), `boards/<board>/board.yml` (columns, hooks), list
+- Vault discovery (`~/oyez`, overridable), `boards/<board>/board.yml` (columns, hooks), list
   boards and tasks; `Vault::from_raw` over an in-memory tree vs `Vault::load` from disk.
 - Incremental update API: `apply(FsEvent)` changes one task without a rescan (the watcher plugs
   into it in M2.1).
@@ -152,28 +152,28 @@ regression is a number, not a feeling.
   it, the OS floor; parsing is under 10 ms. Faster needs a summary cache, not worth it while under
   budget. `crates/core/tests/vault_budget.rs`, in CI at twice the budget.
 
-### M0.4 `atl`, file commands · GO · §10
-- `atl board list|new`, `atl task list|new|show|move|edit`, all over `core`, no app needed.
+### M0.4 `oyez`, file commands · GO · §10
+- `oyez board list|new`, `oyez task list|new|show|move|edit`, all over `core`, no app needed.
 - Human output by default, `--json` for scripts and agents.
 - *Shifted:* no `clap` and no `serde_json`: our own argument parser and JSON writer (CLAUDE.md,
   dependencies). The operations live in `core::ops`, so the MCP server (M3.4) reuses them as is.
-- **Done when:** the dogfood vault exists at `~/atelier-vault` (separate from the default `~/Atelier`) and
+- **Done when:** the dogfood vault exists at `~/oyez-vault` (separate from the default `~/oyez`) and
   this plan's milestones live in it as tasks.
 
 ---
 
 ## Phase 1: A terminal worth living in
 
-### M1.1 Tokens, the dot, the chrome · GO · §16, §7, `atelier-type-and-colour`, `atelier-task-states`
+### M1.1 Tokens, the dot, the chrome · GO · §16, §7, `oyez-type-and-colour`, `oyez-task-states`
 - One theme module: colours, the two sizes, two weights, spacing scale, durations. Golden test on
   the values.
 - The 6 px dot in its four states; breathing honours macOS reduce motion.
 - Window chrome: title bar with the breadcrumb slot, sidebar slot, status bar slot. Empty, but
-  pixel-faithful to `atelier-board`.
-- **Done when:** David confirms the chrome is loyal to `screenshots/atelier-board.png` in spacing
+  pixel-faithful to `oyez-board`.
+- **Done when:** David confirms the chrome is loyal to `screenshots/oyez-board.png` in spacing
   and colour.
 - *Shifted:* the chrome's measures are also checked by headless layout tests (GPUI's
-  `test-support`), and `ATELIER_GALLERY=1` shows the type, colour and task-state sheets drawn with
+  `test-support`), and `OYEZ_GALLERY=1` shows the type, colour and task-state sheets drawn with
   the real tokens, font and dot, to judge against their screenshots. JetBrains Mono 2.304 (400,
   600) is bundled; gpui-base's theme is filled from our tokens.
 
@@ -193,7 +193,7 @@ regression is a number, not a feeling.
   for that stream (76 MB/s by `script`); a typed line reaches the program during a flood in
   0.9 ms median, 2.3 ms p99, none dropped. `yes` runs at only 2 MB/s, as it does for `script`:
   macOS's PTY spends that time on newlines, one every two bytes. Drawing cost per frame is logged
-  by the app with `ATELIER_FRAME_LOG=1`.
+  by the app with `OYEZ_FRAME_LOG=1`.
 
 ### M1.3 Terminal fidelity · GO
 - Selection and copy, paste (bracketed), scrollback with a cap, mouse reporting, cursor shapes
@@ -207,7 +207,7 @@ regression is a number, not a feeling.
   reports it, and the row shows it from M2.1.
 
 ### M1.4 Panes · GO · §6 Space
-- **One keymap.** Every action Atelier binds lives in one table: the action, its default keys from
+- **One keymap.** Every action oyez binds lives in one table: the action, its default keys from
   §6 Shortcuts, the context it applies in (board, space, pane, terminal). A pure function from a
   key press and the current context to an action, with tests. Every later milestone adds its keys
   here, never a stray `KeyBinding`; M5.5 rebinds by editing this table. The bindings already in
@@ -227,14 +227,14 @@ regression is a number, not a feeling.
   from 8 to 32 px. A pane closes when its program exits, except the last.
 
 ### M1.5 Layout persistence · GO · §6 Space
-- `.atelier/spaces/<task-id>.json`: tree, ratios, cwd per pane, agent session ids; saved on every
+- `.oyez/spaces/<task-id>.json`: tree, ratios, cwd per pane, agent session ids; saved on every
   change (debounced), restored on reopen. A missing cwd falls back to the task folder.
 - The last location (a board or a task's space) is saved and reopened on launch (§6 Space,
   restore on relaunch). ⇧⌘N opens a new window on the current board; each window keeps its own
   location. Agent panes store their session id; resuming them lands in M3.3.
 - **Done when:** serialize/restore round-trips in tests, and a schema version is written so later
   changes can migrate.
-- *Shifted:* ⇧⌘N (a second window) is not built: Atelier has one window for now. It waits for
+- *Shifted:* ⇧⌘N (a second window) is not built: oyez has one window for now. It waits for
   windows, with "Move pane to a new window" (M5.1 leaves it out of the commands).
 
 ### M1.6 OSC 133 and shell integration · PLAN FIRST · §8
@@ -247,7 +247,7 @@ regression is a number, not a feeling.
   an integration test, a failing command and a `cd` included, and the user's own rc file still
   runs.
 - ⌘K clears the pane, screen and scrollback, keeping the prompt being typed on: at one of our
-  prompts the shell redraws it whole on a key only Atelier sends, so a two-line prompt survives;
+  prompts the shell redraws it whole on a key only oyez sends, so a two-line prompt survives;
   else the cursor's line. Nothing in a full-screen program. Added to the M1.4 keymap (§16
   Terminal).
 - **Plan first because:** it sits in every user's shell startup; a mistake there breaks their
@@ -268,15 +268,15 @@ regression is a number, not a feeling.
 - In `core::space`, pure and tested: a pane holds an ordered list of tabs and a focused one; new,
   close (the pane goes with its last), next and previous, by number, move along the strip, move
   to the pane that way. The focused pane's focused tab is what keys reach.
-- The space file (`.atelier/spaces/`, M1.5) stores tabs per pane: schema version up, and a file
+- The space file (`.oyez/spaces/`, M1.5) stores tabs per pane: schema version up, and a file
   from before reads as one tab per pane.
 - A tab is the terminal the protocol already calls a pane: its own PTY, pane id in its
-  environment, its own state in the rollup (M3.2), so `atl status`, `read_pane` and `run` need no
+  environment, its own state in the rollup (M3.2), so `oyez status`, `read_pane` and `run` need no
   change. A tab out of view keeps running and keeps its dot on its tab; ⇧⌘U focuses that tab.
 - Keys from §6 in the M1.4 keymap: ⌘T, ⇧⌘] / ⇧⌘[, ⌃1 to ⌃9, ⌥⇧⌘[ / ⌥⇧⌘], ⌥⇧⌘ + arrow; ⌘W
   and ⌘R move from pane to tab. Tabs drag along their strip and onto another pane's.
 - **Done when:** the strip matches its mockup by screenshot; the tab model is fully unit-tested;
-  an agent in a hidden tab turns its tab blue within a frame of `atl status waiting`; a space
+  an agent in a hidden tab turns its tab blue within a frame of `oyez status waiting`; a space
   saved with tabs reopens with them, and one saved before tabs reopens as it was.
 
 ### M1.9 The app's icon in the Dock · GO · §2 App icon
@@ -300,14 +300,14 @@ regression is a number, not a feeling.
 
 ## Phase 2: Boards
 
-### M2.1 Sidebar and board · GO · §6 Board, `atelier-board`
+### M2.1 Sidebar and board · GO · §6 Board, `oyez-board`
 - Read-only board from the vault: columns, counts, task rows (dot, title, avatar, meta line), signed
   tasks grey; sidebar of boards.
 - File watcher feeding `Vault::apply`; our own writes don't bounce.
 - ~~A task whose pane rang the bell while out of view says `bell` in its meta line~~: moved to
   M2.3, where tasks first have panes.
 - ⌘B shows and hides the sidebar; ⌘1 to ⌘9 open the boards in sidebar order.
-- **Done when:** matches `atelier-board` by screenshot; editing a task file in another editor
+- **Done when:** matches `oyez-board` by screenshot; editing a task file in another editor
   updates its row within a frame of the watcher event; the 1,000-task board scrolls within budget.
 
 ### M2.2 Moving tasks · GO · §6 Board
@@ -315,15 +315,15 @@ regression is a number, not a feeling.
   comes with the new task sheet (M2.5): no control before what it does.
 - **Done when:** a drag is one line in one file; Escape cancels; order inside a column is kept.
 
-### M2.3 Opening a task · PLAN FIRST · §6 Space, `atelier-space`
+### M2.3 Opening a task · PLAN FIRST · §6 Space, `oyez-space`
 - Task → space, breadcrumb. ⌘[ and ⌘] go back and forward through where you have been, a pure
   history (boards and spaces) with tests; from a space just opened, back is its board.
 - A task whose pane rang the bell while out of view says `bell` in its meta line (§16 Terminal;
-  moved from M2.1). The untitled space and `ATELIER_SPACE=1` retire (`docs/plans/last-location.md`).
+  moved from M2.1). The untitled space and `OYEZ_SPACE=1` retire (`docs/plans/last-location.md`).
 - The markdown pane: plain-text editing with highlighting, rendered preview on ⇧⌘V (our own
   renderer over `pulldown-cmark`; Zed's is GPL). Closable like any pane; a title bar toggle brings
   it back. Plan: `docs/plans/opening-a-task.md`.
-- **Done when:** matches `atelier-space` by screenshot (preview is DESIGN FIRST, §18 item 3, and
+- **Done when:** matches `oyez-space` by screenshot (preview is DESIGN FIRST, §18 item 3, and
   ships behind it); edits save atomically and are not clobbered by an agent editing the same file
   (external change while dirty is surfaced, never lost).
 - **Plan first because:** text editing in GPUI (`gpui-base`'s input vs our own) is a big,
@@ -331,14 +331,14 @@ regression is a number, not a feeling.
 
 ### M2.4 Task folders and worktrees · PLAN FIRST · §5
 - Remote URL → local clone config (per machine, outside the vault); ask once or offer to clone.
-- `~/Atelier/work/<board>/<task-id>/`, one worktree per repo on `task/<id>`; panes open in the
+- `~/oyez/work/<board>/<task-id>/`, one worktree per repo on `task/<id>`; panes open in the
   right place; `TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD` in every pane.
 - **Done when:** the no-repo, one-repo and several-repo cases each have an integration test against
   throwaway repos.
 - **Plan first because:** it creates branches and worktrees in the user's real repos. Plan:
   `docs/plans/task-folders.md`.
 
-### M2.5 New task and first run · GO · `atelier-new-task`, `atelier-first-run`
+### M2.5 New task and first run · GO · `oyez-new-task`, `oyez-first-run`
 - ⌘N sheet (title, column, repo, branch, spec; its agent picker removed, 6 December 2026), Create and Create and open. A
   column's `+` opens it with that column chosen (moved from M2.2).
 - First run: start fresh (choose the vault) or join a team (clone a remote).
@@ -359,13 +359,13 @@ regression is a number, not a feeling.
   URL and an OSC 8 link each does the right thing (scripted, against a real shell in a temp
   folder); hovering never stalls a frame; the reader matches its mockup by screenshot.
 
-### M2.7 The task menu · PLAN FIRST (drawn: `atelier-task-menu`, `-delete`, `-delete-failed`) · §6 Board, §18 item 13
+### M2.7 The task menu · PLAN FIRST (drawn: `oyez-task-menu`, `-delete`, `-delete-failed`) · §6 Board, §18 item 13
 - Right-click a task row: Open, Move to ▸ (writes the `status:` line through M2.2's path), Delete
   task. Plan: `docs/plans/task-menu.md`.
 - A selected task on the board (David): arrows move it, ↵ opens it, ⌘⌫ deletes it, ⌥← / ⌥→ move
   it; drawn as the menu's ringed row.
 - Delete in `core`, pure where it can be: which files go (the task file to the Trash, its
-  `.atelier/spaces/` state), which stay (task folder, worktrees, branches), whether to confirm
+  `.oyez/spaces/` state), which stay (task folder, worktrees, branches), whether to confirm
   (live agents). The Trash call and the file removal run off the UI thread; a failure shows in
   the status bar and the row stays.
 - **Done when:** the menu matches its mockup by screenshot; moving is one line in one file;
@@ -383,8 +383,8 @@ regression is a number, not a feeling.
   message; a stale socket file is recovered.
 - **Plan first because:** three binaries depend on this protocol; changing it later is a migration.
 
-### M3.2 `atl status` and the dots everywhere · GO · §7
-- `atl status working|waiting|done` reads `TASK_ID` and the pane id from the env. With no
+### M3.2 `oyez status` and the dots everywhere · GO · §7
+- `oyez status working|waiting|done` reads `TASK_ID` and the pane id from the env. With no
   `TASK_ID` or no app running it is a fast, silent no-op (exit 0, no file written): the Claude Code
   hooks are global, so it runs in every Claude session on the machine. No status ever moves a card
   (§7).
@@ -397,11 +397,11 @@ regression is a number, not a feeling.
 - **Done when:** the rollup is unit-tested; a scripted fake agent flips every surface within one
   frame. **This is the first build that replaces tabs for daily work.**
 
-### M3.3 Connecting agents · PLAN FIRST · §6 Settings → Agents, `atelier-settings-agents`
+### M3.3 Connecting agents · PLAN FIRST · §6 Settings → Agents, `oyez-settings-agents`
 - Detect Claude Code, pi and Codex (version, status). Connect writes the three status hooks plus
   observe-only `PreToolUse`/`PostToolUse` on shell commands into `~/.claude/settings.json`;
   disconnect removes exactly those.
-- Resume per harness: `atl status` forwards the session id from the hook payload into the space
+- Resume per harness: `oyez status` forwards the session id from the hook payload into the space
   file; opening the space runs the harness's resume command (`claude --resume <session>`, pi's
   equivalent) and the pane comes back waiting on you (§6 Space, restore on relaunch). ⇧⌘T on a
   closed agent pane (M1.7) resumes it the same way.
@@ -415,7 +415,7 @@ regression is a number, not a feeling.
 ### M3.4 MCP server, file tools · GO · §10
 - MCP spoken by our own code over core's JSON (David, M3.4: not `rmcp`, which would bring an async
   runtime and two serialization crates for newline-delimited JSON-RPC and a handful of methods),
-  served by `atl mcp` (the `mcp` crate is a library); `list_boards`, `create_board`,
+  served by `oyez mcp` (the `mcp` crate is a library); `list_boards`, `create_board`,
   `list_tasks`, `get_task`, `create_task`, `update_task`, `append_log`, `add_decision`, all over
   `core`, working with the app closed. `update_task` to `review` carries the agent's summary (§9).
 - **Done when:** each tool has a test; a Claude Code session can create and move a task.
@@ -431,7 +431,7 @@ regression is a number, not a feeling.
   run stopped with Ctrl-C reaches the agent as stopped by the user.
 
 ### M3.6 The command log · GO · §8
-- Append-only JSONL per task in `.atelier/`, from OSC 133 and agent hooks (`PostToolUse`); fields
+- Append-only JSONL per task in `.oyez/`, from OSC 133 and agent hooks (`PostToolUse`); fields
   per §8; secrets redacted before the write; no output stored.
 - **Done when:** redaction has a test corpus (tokens, keys, URLs with credentials, `export`
   lines); appends are O(1); reading is bounded.
@@ -441,7 +441,7 @@ regression is a number, not a feeling.
   output tail kept, timeouts.
 - **Done when:** the runner is tested with fake hooks (pass, fail, hang, several repos).
 
-### M3.8 Sign-off · PLAN FIRST · §9, `atelier-sign-off`, `atelier-sign-off-failed`
+### M3.8 Sign-off · PLAN FIRST · §9, `oyez-sign-off`, `oyez-sign-off-failed`
 - The screen: summary, decisions, the distilled commands, changes (diff stats), hooks in order;
   Sign off ⌘↵ and Send back ⇧⌘↵; the failed state and its flipped actions.
 - Distillation: a pure function from the log to the `## Commands` list.
@@ -463,7 +463,7 @@ regression is a number, not a feeling.
   at quit. An agent's edits through its MCP tools are its own commit (`Request::Wrote`), authored
   by its harness with your email. [Plan](auto-commit.md).
 
-### M4.2 Pull, push, sync states · GO · §12, `atelier-sync-states`
+### M4.2 Pull, push, sync states · GO · §12, `oyez-sync-states`
 - Interval and focus-triggered pull/push, never prompting; the six status bar states.
 - **Done when:** each state is reproduced in an integration test against a local bare remote.
 - *Built:* at launch, on window focus (at most once in 30 s), every 5 minutes, after each commit,
@@ -471,7 +471,7 @@ regression is a number, not a feeling.
   more. A pull's or a clash's note stays until the window has been in front 10 s. [Plan](sync.md).
 
 ### M4.3 A clash keeps yours, and says so · GO · §12
-- Atelier is a solo product that uses git with good defaults; multiplayer is what git gives as a
+- oyez is a solo product that uses git with good defaults; multiplayer is what git gives as a
   by-product (David, 4 December 2026). So no merge driver and no resolve screen yet: a sync whose
   merge clashes keeps your side of the clashing lines (`git merge -X ours`), takes everything
   else, and says it (`drag-cards.md: you and Sam changed the same lines; yours kept`). Theirs
@@ -490,39 +490,39 @@ regression is a number, not a feeling.
   and each known clone's `.git`; a clone's base moving reads only that clone's tasks again.
 
 ### M4.5 Several vaults · built · §4 Several vaults · [plan](multi-vault.md)
-- Screens: [`atelier-vault-menu`](../../mockups/atelier-vault-menu.html)
-  ([png](../../screenshots/atelier-vault-menu.png)), the switcher open;
-  [`atelier-vault-add`](../../mockups/atelier-vault-add.html)
-  ([png](../../screenshots/atelier-vault-add.png)), adding a vault;
-  [`atelier-vault-remove-menu`](../../mockups/atelier-vault-remove-menu.html)
-  ([png](../../screenshots/atelier-vault-remove-menu.png)), a vault's right-click menu;
-  [`atelier-vault-remove`](../../mockups/atelier-vault-remove.html)
-  ([png](../../screenshots/atelier-vault-remove.png)), removing one;
-  [`atelier-board`](../../mockups/atelier-board.html)
-  ([png](../../screenshots/atelier-board.png)), the switcher closed on top of the sidebar, as on
+- Screens: [`oyez-vault-menu`](../../mockups/oyez-vault-menu.html)
+  ([png](../../screenshots/oyez-vault-menu.png)), the switcher open;
+  [`oyez-vault-add`](../../mockups/oyez-vault-add.html)
+  ([png](../../screenshots/oyez-vault-add.png)), adding a vault;
+  [`oyez-vault-remove-menu`](../../mockups/oyez-vault-remove-menu.html)
+  ([png](../../screenshots/oyez-vault-remove-menu.png)), a vault's right-click menu;
+  [`oyez-vault-remove`](../../mockups/oyez-vault-remove.html)
+  ([png](../../screenshots/oyez-vault-remove.png)), removing one;
+  [`oyez-board`](../../mockups/oyez-board.html)
+  ([png](../../screenshots/oyez-board.png)), the switcher closed on top of the sidebar, as on
   every screen with one.
 - This Mac's vaults in `core::settings` (a list; a schema 1 file is one vault); one `VaultModel`
   per vault, all live from launch; the rollup stops at the vault (M3.2); windows remember their
   vault; the switcher, its menu, Add vault (the first run's clone and create, plus Open folder),
-  Show in Finder, and a vault's own menu: switch to, rename, remove from Atelier (never its
+  Show in Finder, and a vault's own menu: switch to, rename, remove from oyez (never its
   folder).
 - *Shifted:* the socket did need a change. Task ids and pane numbers repeat across vaults, so
-  every request now names its vault (`ATELIER_VAULT`, which `atl status` and `atl mcp` send), and
+  every request now names its vault (`OYEZ_VAULT`, which `oyez status` and `oyez mcp` send), and
   an agent is found by vault, then task, then pane. Each open vault is one thing in the app (its
   files, agents, git, code state, workspace), which replaced the per-app globals. The calls were
   David's (vaults are separate, ⌃⌘1 to ⌃⌘9); the approach got his nod. A vault removed saves its
   spaces' task files first, as closing their tabs does.
 - **Done when:** the switcher, both menus and both sheets match their mockups by screenshot;
   removing a vault leaves its folder byte for byte as it was; an agent waiting
-  in another vault turns the switcher's dot blue within a frame of `atl status waiting`; a schema 1
+  in another vault turns the switcher's dot blue within a frame of `oyez status waiting`; a schema 1
   `settings.json` reopens as before; adding and switching to a vault never reloads the first.
 
 ### M4.6 From a branch to its task · built · §5 · [plan](task-prs.md)
-- `task/<id>` names its task wherever a task is named (`atl`, its MCP tools, ⌘P); `atl task show`
+- `task/<id>` names its task wherever a task is named (`oyez`, its MCP tools, ⌘P); `oyez task show`
   alone shows the pane's task, else the branch's.
 - *Shifted* (David, 4 December 2026): PRs are a sign-off hook, a line of the `done` column in
-  `board.yml`, so `atl pr`, a task's recorded PRs, their state from `gh` and their design are cut
-  (decisions.md §11 "The loop is Atelier's; the rest is hooks").
+  `board.yml`, so `oyez pr`, a task's recorded PRs, their state from `gh` and their design are cut
+  (decisions.md §11 "The loop is oyez's; the rest is hooks").
 
 ---
 
@@ -530,24 +530,24 @@ regression is a number, not a feeling.
 
 Each matches its mockup by screenshot.
 
-- [x] **M5.1 Go to (⌘P) and commands (⇧⌘P)** · GO · `atelier-go-to`, `atelier-commands`; among
+- [x] **M5.1 Go to (⌘P) and commands (⇧⌘P)** · GO · `oyez-go-to`, `oyez-commands`; among
   the first commands, Show task file (the space's task markdown pane, M2.3). *Built:* the
   mockup's "Close pane" and "Rename pane" are "Close tab" and "Rename tab" since tabs; "Delete
   selected task" is not a command by name (destructive, a typo away in a fuzzy list); no
   `views` (removed, revamp item 11). [Plan](go-to-and-commands.md).
 - [x] ~~**M5.2 Views and the filter query**~~: removed before it was built (revamp item 11).
-- [x] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `atelier-search`. *Built:*
+- [x] **M5.3 Search the vault (⇧⌘F)**, titles, bodies, commands · GO · `oyez-search`. *Built:*
   as decisions.md §6 says under "As built": a phrase, letters in any case, not fuzzy; unfinished
   tasks first; titles and task files only, since the command log went (revamp items 3 and 11).
-  What a terminal shows is found in its pane, with ⌘F (`atelier-find`).
-- [ ] **M5.4 Column menu** · GO · `atelier-board-column-menu` · *Part built:* the menu, Rename,
+  What a terminal shows is found in its pane, with ⌘F (`oyez-find`).
+- [ ] **M5.4 Column menu** · GO · `oyez-board-column-menu` · *Part built:* the menu, Rename,
   Edit board.yml… (for When a task lands here) and Delete column. Sort by and Hide left out
   (David, 6 December 2026); Collapse waits on a drawing: [plan](column-menu.md).
-- [ ] **M5.5 Settings: shortcuts and theme** (*shortcuts built*, M5.5a; dark only, no light theme for now, so the Theme tab waits for what is left in it, [plan](settings-theme.md)), opened with ⌘, · GO · `atelier-settings-shortcuts`, `atelier-settings-theme` · the shortcuts mockup shows 21 of the defaults (redrawn in revamp item 12d), and the page lists all of §6's; rebinding edits the M1.4 keymap
-- [x] **M5.6 Away from the window**, notification and Dock badge · designed (`atelier-notifications`) · needs an app bundle: the development one (`cargo xtask bundle`, [plan](dev-bundle.md)), once it
+- [ ] **M5.5 Settings: shortcuts and theme** (*shortcuts built*, M5.5a; dark only, no light theme for now, so the Theme tab waits for what is left in it, [plan](settings-theme.md)), opened with ⌘, · GO · `oyez-settings-shortcuts`, `oyez-settings-theme` · the shortcuts mockup shows 21 of the defaults (redrawn in revamp item 12d), and the page lists all of §6's; rebinding edits the M1.4 keymap
+- [x] **M5.6 Away from the window**, notification and Dock badge · designed (`oyez-notifications`) · needs an app bundle: the development one (`cargo xtask bundle`, [plan](dev-bundle.md)), once it
   is checked to get banners; else M6.1's signing: `docs/plans/notifications.md`
 - [ ] **M5.7 New board, empty states, General** · DESIGN FIRST (§18) · *New board, the empty board and vault, no agents connected, and no agent found built* (⇧⌘B, the `+` menu) · board settings are `board.yml` (Edit board.yml…), the full log went with the work log, and the light theme is not for now (David, 6 December 2026)
-- [x] **M5.8 The diff** · built, with the calm board and the new sign-off · drawn (`atelier-diff-all`, `-file`, `-split`, `-palette`, with `atelier-board-calm` and the new `atelier-sign-off`): [plan](calm-board-sign-off-diff.md), its calls first · §9, §12 Code · out of M5.7 (David,
+- [x] **M5.8 The diff** · built, with the calm board and the new sign-off · drawn (`oyez-diff-all`, `-file`, `-split`, `-palette`, with `oyez-board-calm` and the new `oyez-sign-off`): [plan](calm-board-sign-off-diff.md), its calls first · §9, §12 Code · out of M5.7 (David,
   4 December 2026): it makes the sign-off trustworthy, so it does not wait on light theme. A view
   of its own, read only, side by side against where the task's branch left the default branch,
   every file or one; a tab in a space (live as an agent works) and a place from sign-off (⌘[ back).
@@ -560,7 +560,7 @@ Each matches its mockup by screenshot.
      to files and hunks, then side-by-side rows (context on both sides; a run of removals beside
      the additions after it, the shorter side padded); the change inside a line by our own small
      diff over words; binary, renamed and deleted files said, not drawn.
-  3. **Draw `atelier-diff`** (§18 item 5): both scopes, the file list, a window too narrow for two
+  3. **Draw `oyez-diff`** (§18 item 5): both scopes, the file list, a window too narrow for two
      sides, a long line, a large or generated file folded, the tones of added and removed lines.
   4. **The view**: only visible rows laid out (a 5,000-line diff opens at once), both sides in one
      row so they scroll as one, read off the UI thread, followed from M4.4's file events, never
@@ -583,8 +583,8 @@ Not before the solo product is lived in. Drawn and planned already, for when it 
 - **The frontmatter merge driver** (was M4.3): field-level merge of task files, registered in the
   vault's `.gitattributes` and its own git config. [Plan](merge-driver.md), parked.
 - **Settling a conflict** in a sheet, piece by piece, yours or theirs, who and when:
-  [`atelier-sync-resolve`](../../mockups/atelier-sync-resolve.html)
-  ([png](../../screenshots/atelier-sync-resolve.png)), four states: one field, a field and a spec
+  [`oyez-sync-resolve`](../../mockups/oyez-sync-resolve.html)
+  ([png](../../screenshots/oyez-sync-resolve.png)), four states: one field, a field and a spec
   passage, deleted against edited, the second of several files. Its "Later" leaves the conflict
   said in the status bar (`conflict in drag-cards.md · resolve`).
 
@@ -592,9 +592,9 @@ Not before the solo product is lived in. Drawn and planned already, for when it 
 
 ## Open questions that block a milestone
 
-Settled 2 December 2026: `rustfmt` from day one (`decisions.md` §13); the budgets above; `atl
+Settled 2 December 2026: `rustfmt` from day one (`decisions.md` §13); the budgets above; `oyez
 status` with the app closed is a no-op (§7); the agent writes the summary when it moves the task to
-review (§9); quitting the app ends every agent, no daemon (§6 Space); MCP served by `atl mcp`
+review (§9); quitting the app ends every agent, no daemon (§6 Space); MCP served by `oyez mcp`
 (§10); JetBrains Mono bundled (§16); the dogfood vault at `~/vault`; the GPUI pin (§13).
 
 | Question | Blocks |

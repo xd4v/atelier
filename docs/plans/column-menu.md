@@ -4,7 +4,7 @@
   here) and **Delete column** are built (decisions.md §6 Board, "As built (M5.4)"). **Sort by**,
   **Collapse** and **Hide** wait on David's calls below, and Collapse and Hide on a drawing (§18):
   until then the menu does not show them, as the board draws no control that does nothing.
-- Drawn: `mockups/atelier-board-column-menu.html` (the menu, 240 wide, on the column's `···`).
+- Drawn: `mockups/oyez-board-column-menu.html` (the menu, 240 wide, on the column's `···`).
 
 ## Built: what follows patterns already decided
 
@@ -28,13 +28,13 @@
 1. ~~**Sort by (updated ▸).**~~ Decided (David, 6 December 2026): left out. Rows are newest
    change first, the order that shows what is moving. The recommendation was: views, where an order could have lived, are removed
    (revamp item 11). Otherwise: which orders (updated, created, title), and whether it is shared (`board.yml`) or
-   yours (`.atelier/`).
+   yours (`.oyez/`).
 2. **Collapse.** Recommendation (David agrees, 6 December 2026): yours, per machine
-   (`.atelier/`), a collapsed column a narrow strip with its name, count and its tasks' dots, so a
+   (`.oyez/`), a collapsed column a narrow strip with its name, count and its tasks' dots, so a
    waiting task still shows. Waits on a drawing.
 3. ~~**Hide.**~~ Decided (David, 6 December 2026): left out. It was to fold into views, whose `all ▾` would
    bring a hidden column back; views are removed (revamp item 11), and a column hidden with no way
    back is a trap.
 4. ~~**When a task lands here (2 hooks).**~~ Decided (David, 4 December 2026): no submenu. The item
-   is **Edit board.yml…** with the column's hook count, the window showing the file in Atelier's
+   is **Edit board.yml…** with the column's hook count, the window showing the file in oyez's
    own editor, as a space with one pane; hooks are the file's (decisions.md §11). Built.

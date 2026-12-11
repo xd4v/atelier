@@ -2,15 +2,15 @@
 
 - **Status:** built (M1.8, M1.7), as decisions.md §6 Space says under "As built (M1.8, M1.7)":
   the strip, its menu, the keys, dragging, ⇧⌘T, and files as editable tabs.
-- **Spec:** `mockups/atelier-tabs.html` (`screenshots/atelier-tabs.png`), decisions.md §6 Space,
+- **Spec:** `mockups/oyez-tabs.html` (`screenshots/oyez-tabs.png`), decisions.md §6 Space,
   execution plan M1.7 and M1.8.
 
 ## The model
 
 - **A pane holds tabs; a tab is a terminal, an agent or a file** (the design's first rule). The
   layout's leaves were panes; each is now an ordered strip of tabs and the one it shows.
-- **A tab keeps the id the protocol already calls a pane** (`PaneId`): its `ATELIER_PANE`, its
-  agent's state, `atl status`, `run`, `read_pane`, the command log and the space file's entries
+- **A tab keeps the id the protocol already calls a pane** (`PaneId`): its `OYEZ_PANE`, its
+  agent's state, `oyez status`, `run`, `read_pane`, the command log and the space file's entries
   all name the tab, unchanged. The layout's own words follow: its focused "pane" is the focused
   tab, of the focused pane.
 - Pure, in `core::space`, tested: a new tab (after the last), closing one (the pane goes with its
@@ -22,7 +22,7 @@
 
 ## The strip, as designed
 
-- **One tab:** the pane header of `atelier-space`, as decided in §6. **Two or more:** the strip.
+- **One tab:** the pane header of `oyez-space`, as decided in §6. **Two or more:** the strip.
   So the + and its menu are in the strip; ⌘T, ⌥⌘T and ⌘O work in every pane.
 - 34 px, `#0b0c0f`, a hairline under it; each tab 0 14 px, its label 12 px, a hairline at its
   right; the active tab `#0e0f13` (the ground) in `#e6e6ea`, over the hairline so it joins its

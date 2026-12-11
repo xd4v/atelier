@@ -1,8 +1,8 @@
 # Setting up a task's copy of a repo
 
 Status: built (6 December 2026), as below. The design changed once on the way (David): the setup
-tab and the footer's "Link it?" became `atl setup` in a new task's first pane, before your shell,
-and `atl link`. Mockup: `atelier-setup`.
+tab and the footer's "Link it?" became `oyez setup` in a new task's first pane, before your shell,
+and `oyez link`. Mockup: `oyez-setup`.
 
 A task's copy of a repo (its worktree in the task folder) holds only what git tracks. A `.env` or a
 `secrets.yml` your code needs stays in your own checkout, so scripts and agents fail in the copy.
@@ -31,28 +31,28 @@ github.com/me/b:
 - A command is a string, or `name:` and `cmd:`, as in `board.yml` (the same `Hook` type).
 - Each runs in the copy, in order, through your login shell (`$SHELL -l -c`, as hooks run), with
   the task's environment, `MAIN_CHECKOUT` (this Mac's checkout of the repo, from `repos.json` in
-  Atelier's folder) and `REPO` (the copy's name). Nothing in the file is per machine.
+  oyez's folder) and `REPO` (the copy's name). Nothing in the file is per machine.
 - Forgiving: no file, or a repo not in it, means no setup; unknown keys are ignored. What cannot
   be used (a key naming no repo, a command beside its repo rather than under `setup:`) is said in
   coral when setup runs, never only dropped.
 - **It fills itself**: the ⌘N sheet adds the repo you pick (`github.com/me/b:`), and its picker
-  offers the repos the file lists; `atl link` adds a link line. **Edit repos.yml** in the command
-  palette opens it in Atelier's own editor (a tab in the pane you are in, in a space), made first,
+  offers the repos the file lists; `oyez link` adds a link line. **Edit repos.yml** in the command
+  palette opens it in oyez's own editor (a tab in the pane you are in, in a space), made first,
   its comments saying how a setup is written.
 
 ## When it runs, and how it looks
 
 - **When opening a task makes copies** (`Folder.added`): the first time it opens, or when a repo
-  was added to its `repos:`. Its first shell pane (never an agent's) runs `atl setup` at your
+  was added to its `repos:`. Its first shell pane (never an agent's) runs `oyez setup` at your
   shell's first prompt, after your `.zshrc` or `.bashrc` (David, 7 December 2026: a Homebrew PATH
   set in `.zshrc` left `direnv` unfound when it ran before the shell): the integration's scripts
-  run the line handed in `ATELIER_FIRST_PROMPT` once (`integration::first`). A shell without the
+  run the line handed in `OYEZ_FIRST_PROMPT` once (`integration::first`). A shell without the
   integration runs it before it starts (`integration::before`), with your login files only.
   Reopening runs nothing.
-- **`atl setup`** runs it again, by hand or by an agent: after editing `repos.yml`, or for a task
+- **`oyez setup`** runs it again, by hand or by an agent: after editing `repos.yml`, or for a task
   made before.
 - Each command is shown as if you had typed it, its output as it comes (colours, progress bars,
-  questions it asks), each line Atelier writes marked with a violet bar where a prompt would be
+  questions it asks), each line oyez writes marked with a violet bar where a prompt would be
   (violet means automation, §16):
 
   ```
@@ -62,8 +62,8 @@ github.com/me/b:
   ```
 
   The repo and source are quiet, the command bright, success grey, a failure coral
-  (`▍ × exit 1 · 4.1s`). A failure stops that copy's setup; the others go on; `atl setup` is
-  offered again at the end, and `atl setup` exits non-zero.
+  (`▍ × exit 1 · 4.1s`). A failure stops that copy's setup; the others go on; `oyez setup` is
+  offered again at the end, and `oyez setup` exits non-zero.
 
 ## Trust
 
@@ -84,15 +84,15 @@ link there, even dangling, counts); five at most, the rest counted. Then how it 
 ```
 ▍ ~/code/web has files that look like secrets or settings, not in this copy:
 ▍   .env.local
-▍ link one into every task's copy: atl link .env.local
+▍ link one into every task's copy: oyez link .env.local
 ▍ how each repo's copy is set up: ~/vault/repos.yml
 ```
 
 The path is ⌘-clickable, and **Edit repos.yml** opens it as a tab in the pane you are in.
 
-**`atl link <file>`**, in the copy (or anywhere in the pane of a task with one copy), checks the
+**`oyez link <file>`**, in the copy (or anywhere in the pane of a task with one copy), checks the
 file is in your checkout, adds `ln -sf "$MAIN_CHECKOUT/<file>" <file>` under the repo in
-`repos.yml`, trusts it (you asked for it) and runs it now. Atelier never links or copies a file
+`repos.yml`, trusts it (you asked for it) and runs it now. oyez never links or copies a file
 you have not named. Only shown when copies are new, so ignoring it is enough: nothing to decline.
 
 Files outside the repo (`~/.aws/credentials`, the keychain, ssh keys) work from any folder and
@@ -104,7 +104,7 @@ need nothing.
 - `core::setup`: `copies`, `of_task` (the copies made where missing, and what went wrong),
   `run` (given how to run, ask and look: pure), `missing`, `missing_in`, `link_line`.
 - `core::ink`: the terminal colours, which the theme reads.
-- `atl setup`, `atl link` (`crates/cli`), tested end to end against real repos.
+- `oyez setup`, `oyez link` (`crates/cli`), tested end to end against real repos.
 - The app: `Folder.added`, `Opened.setup`, `shell::Setup`, `TerminalView::restored`'s `first`.
 - `repos.yml` is committed by the auto-commit and followed by the watcher (`Refresh::Repos`).
 

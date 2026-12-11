@@ -1,8 +1,8 @@
 # Frontmatter merge driver (M4.3): plan
 
-- **Status:** parked for multiplayer (David, 4 December 2026): Atelier is a solo product that uses
+- **Status:** parked for multiplayer (David, 4 December 2026): oyez is a solo product that uses
   git with good defaults, and a clash keeps yours, said (execution plan M4.3). The resolve sheet
-  this plan's question 2 asked for is drawn: `mockups/atelier-sync-resolve.html`. Question 3 had
+  this plan's question 2 asked for is drawn: `mockups/oyez-sync-resolve.html`. Question 3 had
   an answer in the making: the latest column move wins, said, rather than a conflict (commits carry
   their time). Picked up when multiplayer is.
 - **Spec:** decisions.md §12 ("custom git merge driver for frontmatter so concurrent status changes
@@ -17,22 +17,22 @@ Git asks a merge driver to merge one file three ways: the common ancestor, ours,
 driver writes the result over ours and exits 0 (merged) or 1 (a conflict git then records). It is
 named per path in `.gitattributes` and defined, by command, in git config.
 
-- **`.gitattributes` in the vault, committed:** `boards/**/*.md merge=atelier`. Shared with the
-  team through the vault itself. A clone without Atelier has no `atelier` driver defined, and git
+- **`.gitattributes` in the vault, committed:** `boards/**/*.md merge=oyez`. Shared with the
+  team through the vault itself. A clone without oyez has no `oyez` driver defined, and git
   then merges those files as text, as today: nothing breaks for them.
 - **The vault's own `.git/config`, never your global `~/.gitconfig`:**
-  `[merge "atelier"] name = Atelier task merge` and `driver = "<atl> merge-driver %O %A %B %P"`,
-  `<atl>` the absolute path of the `atl` inside Atelier's bundle.
-- **Written at launch, idempotently:** only when missing or different (Atelier moved), merging into
+  `[merge "oyez"] name = oyez task merge` and `driver = "<oyez> merge-driver %O %A %B %P"`,
+  `<oyez>` the absolute path of the `oyez` inside oyez's bundle.
+- **Written at launch, idempotently:** only when missing or different (oyez moved), merging into
   the file through `git config`, never rewriting it. Nothing is backed up because nothing else is
   touched: two keys of one section of one repo's config. Undo is
-  `git config --remove-section merge.atelier` plus the one `.gitattributes` line, and Settings says
-  so; a vault opened elsewhere without Atelier needs no undo.
+  `git config --remove-section merge.oyez` plus the one `.gitattributes` line, and Settings says
+  so; a vault opened elsewhere without oyez needs no undo.
 - `board.yml` and anything that is not a task file keep git's text merge.
 
 ## The merge, field by field
 
-`atl merge-driver` is a thin wrapper over a pure `core::merge::task(base, ours, theirs)`:
+`oyez merge-driver` is a thin wrapper over a pure `core::merge::task(base, ours, theirs)`:
 
 - **Frontmatter, per key:** changed on one side only: that side's value. The same change on both:
   taken once. A key added on one side: added; removed on one side and untouched on the other:

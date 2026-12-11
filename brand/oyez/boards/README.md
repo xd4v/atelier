@@ -39,7 +39,7 @@ Em dashes in the generated files' headers are replaced (the repo's rule); nothin
 - **Never inside: capitals**, all of them, not only "capitals aimed at the user". An empty state
   is the app's own words, lowercase, no full stop (`no tasks yet`): `volume.md`'s "Nothing waiting
   on you.", capital and full stop, is written the way a slogan is. David to confirm the words.
-- **Fonts on the site** are self-hosted, never from Google Fonts (`atelier-site`'s `CLAUDE.md`).
+- **Fonts on the site** are self-hosted, never from Google Fonts (`oyez-site`'s `CLAUDE.md`).
   The README and the cover load them from Google: the site takes the values, not the link.
 - **The product's tokens** were measured from screenshots; the app's are in
   `crates/app/src/theme.rs` (§16), which wins:

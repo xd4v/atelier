@@ -2,13 +2,13 @@
 
 - **Status:** built (M3.5).
 - **Spec:** decisions.md §10 (the tools, the 60-second rule), §6 Space (long runs pop into view),
-  `mockups/atelier-space-run.html`.
+  `mockups/oyez-space-run.html`.
 
 ## What an agent gets
 
-Six tools in `atl mcp`, beside the file tools, over the app's socket. They need the app running
+Six tools in `oyez mcp`, beside the file tools, over the app's socket. They need the app running
 and say so when it is not. "Pane" is what each tool names (a tab, once panes hold tabs, M1.8). An
-agent in a pane calls them from that pane, which `atl mcp` knows from `ATELIER_PANE`.
+agent in a pane calls them from that pane, which `oyez mcp` knows from `OYEZ_PANE`.
 
 | Tool | Takes | Does |
 |---|---|---|
@@ -21,7 +21,7 @@ agent in a pane calls them from that pane, which `atl mcp` knows from `ATELIER_P
 
 ## How a run goes
 
-- Its pane is a login shell with Atelier's shell integration, so the command runs with your PATH
+- Its pane is a login shell with oyez's shell integration, so the command runs with your PATH
   and aliases, and its end and exit code arrive as OSC 133 marks (the shell's own word, not a
   guess).
 - It is kept out of view for its first 10 seconds: quick commands never flash a pane. Then it is
@@ -32,7 +32,7 @@ agent in a pane calls them from that pane, which `atl mcp` knows from `ATELIER_P
 - **Stopped by you:** Ctrl-C typed in its pane while it runs; a second Ctrl-C stops the command's
   whole job at once (twice insists); ⌘W closes the pane and stops it. Either way the agent hears
   `stopped by the user`, not a failure.
-- **Folding away:** when the agent reports its turn done (`atl status done`), its runs that ended
+- **Folding away:** when the agent reports its turn done (`oyez status done`), its runs that ended
   ok close; a failed or stopped one stays until you close it.
 
 ## The socket
@@ -41,7 +41,7 @@ agent in a pane calls them from that pane, which `atl mcp` knows from `ATELIER_P
   connection for up to 60 seconds: the app answers it when the run ends, or at its deadline with
   `still running`, from the UI thread, never blocking it. A connection waits for the UI at most 5
   seconds for anything else, as today.
-- Codex passes `ATELIER_PANE` and `ATELIER_SOCKET` to the server too (its `env_vars`): a Codex
+- Codex passes `OYEZ_PANE` and `OYEZ_SOCKET` to the server too (its `env_vars`): a Codex
   profile connected before reads out of date until connected again.
 
 ## Not in M3.5
@@ -59,5 +59,5 @@ agent in a pane calls them from that pane, which `atl mcp` knows from `ATELIER_P
   away); `wait_for_exit` held and answered at its deadline over a real socket; and real Claude Code
   (2.1.336, Haiku) against a stand-in app, which ran `cargo test`, heard `still running`, waited
   again, read the last line and answered.
-- Needs Atelier's shell integration in the run's pane (zsh, bash): without it the shell says no end,
+- Needs oyez's shell integration in the run's pane (zsh, bash): without it the shell says no end,
   and `wait_for_exit` keeps saying the run goes on.
