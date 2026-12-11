@@ -5012,6 +5012,13 @@ mod tests {
         // the command, from ⇧⌘P); on a board, the column's top as before (nothing moves).
         workspace.update_in(cx, |w, window, cx| w.go(Location::BoardFile("b".into()), window, cx));
         settle(cx);
+        workspace.update_in(cx, |w, window, cx| {
+            let editor = w.board_files.get("b").expect("its file").read(cx).editor().clone();
+            window.focus(&editor.focus_handle(cx), cx);
+        });
+        cx.simulate_keystrokes("cmd-up");
+        settle(cx);
+        assert_eq!(here(&workspace, cx), Location::BoardFile("b".into()), "⌘↑ in its text: the text's");
         cx.simulate_keystrokes("cmd-shift-p");
         settle(cx);
         cx.simulate_input("up to the board");

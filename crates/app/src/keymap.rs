@@ -550,6 +550,10 @@ pub fn take(table: &[Key], command: Command, keystroke: &Keystroke) -> Result<St
     }
     let pressed = keystroke.unparse(gpui::OperatingSystem::Mac);
     let same = |keys: &str| same_keys(keys, &pressed);
+    // Its own default shares keys only where the nearer scope wins by design (⌘↑ in text).
+    if DEFAULTS.iter().any(|binding| binding.command == command && same(binding.keys)) {
+        return Ok(pressed);
+    }
     let scopes: Vec<Scope> = table.iter().filter(|key| key.command == command).map(|key| key.scope).collect();
     let other = table
         .iter()
@@ -830,6 +834,15 @@ mod tests {
         assert_eq!(by_name(&odd), [(SplitRight, "cmd-shift-s".to_string())], "not on the page, or not keys: left");
         choose(Vec::new());
         assert_eq!(shown(SplitRight), "\u{2318}D");
+    }
+
+    #[test]
+    fn a_command_s_own_default_is_never_taken_from_it() {
+        // Its default shares keys only where the nearer scope is meant to win (⌘↑ in text, on a
+        // board): pressed again after a rebinding, it is taken back, never named another's.
+        let table = effective(DEFAULTS, &[(GoUp, "alt-cmd-u".into())]);
+        assert_eq!(take(&table, GoUp, &mac("cmd-up")), Ok("cmd-up".to_string()));
+        assert_eq!(take(&table, NewTask, &mac("cmd-up")), Err(Refused::Taken(TextTop)), "another's, still not");
     }
 
     #[test]
