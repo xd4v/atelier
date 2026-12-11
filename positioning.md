@@ -1,6 +1,6 @@
-# Atelier: what it is, who it is for, what it says and how it sounds
+# oyez: what it is, who it is for, what it says and how it sounds
 
-The one place for Atelier's positioning, voice and brand. Every agent and every surface (the app's
+The one place for oyez's positioning, voice and brand. Every agent and every surface (the app's
 own words, the landing page, a launch post, a README) reads it first and takes its words from it.
 `decisions.md` says what the product does; this says what we say about it. Where they disagree,
 `decisions.md` wins and this document is wrong: fix it.
@@ -16,6 +16,10 @@ own words, the landing page, a launch post, a README) reads it first and takes i
 
 `§` numbers alone (§7) are `decisions.md`'s; this document's own are written "§3 here".
 
+**The name is oyez** (David, 11 December 2026; §8 here). It was Atelier: the code, `decisions.md`
+and the app still say Atelier and `atl` until the rename lands (`docs/plans/rename-to-oyez.md`).
+This document already says what we will say.
+
 ---
 
 ## 1. The one thing
@@ -27,7 +31,7 @@ written. They are limited by noticing: which agent finished, which one is stuck 
 prompt in a tab they have not looked at for ten minutes, which terminal belonged to which task.
 An agent waiting on you is doing nothing, and nothing tells you.
 
-Atelier makes that impossible to miss. One dot, on every surface, says whether a task's agent is
+oyez makes that impossible to miss. One dot, on every surface, says whether a task's agent is
 **working** (lime) or **waiting on you** (blue). The line at the bottom of the window,
 `2 agents working · 1 waiting on you`, is the product in one sentence (§1).
 
@@ -36,8 +40,8 @@ visibly in a task's pane, its dot tells you everywhere whether it is working or 
 and you decide when the work is done.**
 
 **The roles:** the person is the master who composes and decides; the agents are the many hands.
-That is what the name means (§8 here), and why the copy flatters the person's judgement, never
-the AI.
+That is why the copy flatters the person's judgement, never the AI. The name is the call for your
+attention when it is needed (§8 here).
 
 ---
 
@@ -55,7 +59,7 @@ the AI.
 **Not for** (say so: it builds trust with the people it is for):
 
 - Anyone who wants agents to run unseen in the cloud and hand back a pull request.
-- Anyone who wants Atelier to pick, start or prompt their agents for them (§3: it never does).
+- Anyone who wants oyez to pick, start or prompt their agents for them (§3: it never does).
 - Teams looking for a project tracker with sprints, estimates and reports.
 - Windows users. Linux later (§13).
 
@@ -64,7 +68,7 @@ the AI.
 ## 3. The positioning statement
 
 For **developers who run several CLI coding agents at once** (Claude Code, Codex, pi) and lose
-track of them across terminal tabs, **Atelier** is a **native Mac workspace for running coding
+track of them across terminal tabs, **oyez** is a **native Mac workspace for running coding
 agents** that gives every task its own space, terminals, branch and markdown file, and tells you
 at a glance, everywhere, which agent is waiting on you. Unlike a terminal with tabs, it knows what
 each terminal is _for_; unlike background and cloud agents, the work happens where you can see it
@@ -74,7 +78,7 @@ and step in; unlike a task tracker, the board is alive with what the agents are 
 nothing: it never starts an agent or tells it what to do, §3), not "AI IDE" (it has no AI and no
 editor ambitions), not "terminal" (it is one, but that sells it short).
 
-**In one line** (title tags, a bio, a cask's description): Atelier, a native Mac workspace for
+**In one line** (title tags, a bio, a cask's description): oyez, a native Mac workspace for
 running coding agents.
 
 ### What they use today, and where it breaks
@@ -120,7 +124,7 @@ says before your shell starts: dependencies installed, `.env` linked, and the ig
 copy still lacks named (§5).
 
 - Agents run in real terminal panes. You type `claude`, `codex` or `pi` and use them exactly as
-  you do today. Atelier never starts or prompts one (§3).
+  you do today. oyez never starts or prompts one (§3).
 - A long command an agent runs pops into its own pane after 10 seconds, with a timer, and goes
   `quiet 1m` when it stops printing: slow keeps printing, stuck goes quiet (§6).
 - Close the app, come back: the layout, the folders, each agent's session and what each shell
@@ -131,7 +135,7 @@ in the task, not in your head.
 
 ### Pillar 3. Be sure of the work before the PR exists.
 
-_Building blocks, not a process_ (§9). Atelier imposes no review ritual. It puts what you need to
+_Building blocks, not a process_ (§9). oyez imposes no review ritual. It puts what you need to
 judge the work in the task's space, and your board decides what moving on means.
 
 - The agent keeps its task's status true: `ongoing` when it starts, `review` with its summary
@@ -149,7 +153,7 @@ judge the work in the task's space, and your board decides what moving on means.
   output beside the agent, one ⌘L from being sent to it (§9, §11).
 
 **Worth:** the pull request your team reads is one you already trust. GitHub stays where your
-team reviews; Atelier is where you decide the work is ready to go there. The diff is the pass
+team reviews; oyez is where you decide the work is ready to go there. The diff is the pass
 before the PR, never a replacement for GitHub's: David still reviews in GitHub's PR diff
 (December 2026), so the checks and the agent keeping the board true lead this pillar until the
 in-app diff is where he reviews. If GitHub's still reads clearer after real use, that is a fix for
@@ -157,7 +161,7 @@ the diff, not for the copy.
 
 ### Foundation A. Your board, and the way you work, are files in git.
 
-A board is a folder; a task is a `.md` file with a few lines of frontmatter (§3, §4). Atelier
+A board is a folder; a task is a `.md` file with a few lines of frontmatter (§3, §4). oyez
 changes a status by rewriting one line. It commits and syncs on its own, and says nothing while
 all is well (§12).
 
@@ -169,17 +173,17 @@ How you work lives beside the tasks, in three more files, each opened from ⇧�
 - `repos.yml`: how a task's fresh worktree gets ready before your shell starts (§5).
 
 Every hook and setup command asks before it first runs, until you trust it; one that changes, or
-arrives with a pull, asks again (§9, §5). The loop is Atelier's; the rest is your hooks (§11).
+arrives with a pull, asks again (§9, §5). The loop is oyez's; the rest is your hooks (§11).
 
 **Worth:** no lock-in, no account, no database. Read it on GitHub, edit it in vim, grep it, diff
-it. If Atelier disappeared tomorrow you would still have every task. And Atelier bends to the way
+it. If oyez disappeared tomorrow you would still have every task. And oyez bends to the way
 you already work, not the other way round.
 
 ### Foundation B. Works with the agents you already pay for.
 
 Claude Code, Codex and pi connect in one click from Settings › Agents (their hooks merged into
 their config, backed up first, taken out again on Disconnect). Any other CLI agent reports with
-one line, `atl status working | waiting | done`. Agents also get Atelier's MCP tools and the `atl`
+one line, `oyez status working | waiting | done`. Agents also get oyez's MCP tools and the `oyez`
 CLI to manage tasks and run commands in visible panes (§6 Settings, §10).
 
 **Worth:** bring your own agent, your own model, your own subscription. Switch agents tomorrow;
@@ -228,8 +232,9 @@ Nothing is said about a paid plan until there is one to say: no "teams later", n
 ## 7. The voice
 
 **Rams, with a pulse.** Less, but better. Candid like PostHog (say who it is not for, show the real
-product, a dry line about the situation now and then) with Atelier's restraint (no exclamation
-marks, no hype, no mascots).
+product, a dry line about the situation now and then) with oyez's restraint (no exclamation
+marks, no hype, no mascots). How loud it says it depends on where it is (Volume, §8 here); what it
+says, and these rules, do not.
 
 ### Rules
 
@@ -241,15 +246,22 @@ marks, no hype, no mascots).
    per section at most. ("You have nine terminal tabs open. One of them has been asking for
    permission since lunch.")
 5. **Say what it does not do.** It is the fastest way to be believed (§5 here).
-6. **Possessive, not grand:** your board, your agents, your atelier. The person decides; the copy
+6. **Possessive, not grand:** your board, your agents, your week. The person decides; the copy
    flatters their judgement, never the AI.
 7. **Plain at the top, technical as it goes** (David, 11 December 2026: "think like apple.com"):
    on the page and in a post, the first lines say what it does for you in words anyone gets;
    keys, commands, file names and how it works come further down. No shortcut in a caption near
    the top.
-8. **Lowercase where the product is:** `atelier` the logotype, `atl` the CLI, Atelier in running
-   text. Sentence case for headings.
-9. **No emoji, no em dashes, no exclamation marks.** Anywhere: the app, the page, posts, commits.
+8. **Shout about the situation, never at the person** (David, 11 December 2026). Big capitals say
+   a point of view ("Never leave an agent waiting."), never an order to click or a claim about
+   you. Inside the product the same thought is plain: `1 waiting on you`.
+9. **The name is `oyez`, lowercase, wherever it is written as a word:** running text, the app, the
+   command, the cask, a title tag, a Hacker News title. **OYEZ**, in capitals, only where the brand
+   speaks at full volume: the wordmark (the box, §8 here) and headlines set in display capitals.
+   Never "Oyez".
+10. **Headlines end with a full stop.** Outside, a loud headline is set in capitals; inside, and in
+    running text, sentence case.
+11. **No emoji, no em dashes, no exclamation marks.** Anywhere: the app, the page, posts, commits.
 
 ### Words
 
@@ -261,12 +273,13 @@ marks, no hype, no mascots).
 | plain files, your git           | AI-powered, next-generation, revolutionary      |
 | native, fast, measured numbers  | blazing, lightning, magical                     |
 
-The nouns stay plain: boards, tasks, panes. The name carries the theme; the words are not themed
-(§2). "Sign off" is retired (§11 here).
+The nouns stay plain: boards, tasks, panes. The words are not themed (§2): no criers, no
+proclamations, no "hear ye" in the copy. "Sign off" is retired (§11 here).
 
 ### In the app
 
-The app's own words follow the same rules, and a few of its own (§6, §7, §12, §16):
+The app's own words follow the same rules, and a few of its own (§6, §7, §12, §16). The app is
+silent (Volume, §8 here): no capitals, no wordmark, no slogans.
 
 - **A state is a word or two, lowercase:** `thinking`, `needs permission`, `needs you`, `done`,
   `quiet 1m`, `testing 16s`. A fact, then its action, after a middle dot:
@@ -278,7 +291,7 @@ The app's own words follow the same rules, and a few of its own (§6, §7, §12,
 - **Numbers say what was done:** `freed 47 GB from 9 merged tasks' copies`,
   `pulled 2 changes · 1 task assigned to you`.
 - **No "please", no "successfully", no "oops".** An empty place says what it is and the one thing
-  to do: `no tasks yet`, then New task.
+  to do: `no tasks yet`, then New task. Never a slogan.
 - **Escape is never printed**; a dialog's way out is a plain Cancel (§16).
 
 ### Lines we use
@@ -287,8 +300,7 @@ The app's own words follow the same rules, and a few of its own (§6, §7, §12,
 - **Agents got fast. Your attention didn't.** The insight.
 - `2 agents working · 1 waiting on you`. The product in one line.
 - **Terminals have no idea what they are for.**
-- **If Atelier disappeared tomorrow, you would still have every task.**
-- **your atelier.** The lockup's tagline, possessive and lowercase.
+- **If oyez disappeared tomorrow, you would still have every task.**
 - **Your agents work. You decide.** The close (David, 11 December 2026): the release after the
   story, the person in charge. The opening is them waiting on you; the close is you deciding.
 
@@ -298,44 +310,96 @@ The app's own words follow the same rules, and a few of its own (§6, §7, §12,
 
 ### The name
 
-**Atelier**: the workshop where a master works with many hands. The person is the master who
-composes and decides; the agents are the hands. The name carries the theme, so the product's
-words do not have to (§2).
+**oyez** (said "oh-YAY"; David, 11 December 2026): the call a court crier makes before an
+announcement, "hear ye, listen". It came into English from Anglo-Norman French, the old command
+form of _ouïr_, to hear; French speakers still know it from "oyez, oyez, braves gens". It is the
+sound of something calling for your attention, which is what the product does when an agent waits
+on you, and it keeps the French roots the old name had.
 
-The name is being chosen again with its domain (`landing-page/name-and-domain`, L0 call 1):
-Atelier clashes with namesakes in the same category, and every plain atelier domain is taken. The
-CLI is `atl` (§2); the page's `a5r` is a stopgap address, not a name. When the name changes, this
-section changes first and everything else follows.
+- **Written:** `oyez` as a word, OYEZ at full volume (§7 rule 9 here). The command and the app are
+  both `oyez` (§2).
+- **Why it replaced Atelier:** Atelier clashed with tools in the same category under the same
+  metaphor (`atelier.so`, `atelier.dev`, `bipa-app/atelier`), and every plain atelier domain was
+  taken (`landing-page/name-and-domain`).
+- **Where it lives:** `oyez.sh`, free when checked on 11 December 2026 and not yet bought (L0 call
+  1). `oyez.com` is oyez.org's, the US Supreme Court's audio archive since 1998: a namesake outside
+  software. `getoyez.com` is "Oyez AI", a news tool. No developer tool, Homebrew cask, crate or
+  macOS command of the name was found; the trademark search (classes 9 and 42) is a lawyer's, and
+  comes before anything public.
+- **Never themed:** no town criers, bells, scrolls, gavels or courtrooms, in the copy or the
+  pictures. The name is a call for attention; the product is a modern, plain tool.
+
+### Volume: a loud brand, a quiet tool
+
+**The brand is loud outside the product and silent inside it** (David, 11 December 2026). The box
+is the cover; the product is the pages. A Supreme box logo works because the tee under it is just
+a very good tee; VICE had a loud cover and long, quiet reporting inside. You are not using a loud
+tool: you are using a quiet tool from a loud brand, and that is why it feels cool.
+
+| Volume | Where                                                              | Its job                                | What it may use                                                                  |
+| ------ | ------------------------------------------------------------------ | -------------------------------------- | -------------------------------------------------------------------------------- |
+| Loud   | the site, launch posts, the film, social cards, stickers           | get noticed, get picked                | the box, display capitals, the whole width                                       |
+| Medium | the README, `oyez --help`                                          | be recognised, like the sign on a door | the box once, at the top; printed only when someone asks for it                  |
+| Quiet  | the app icon, the About window, the weekly "what you shipped" card | sign off; the work is the hero         | the box small, or the icon's `O.`; on the card, the work in big capitals, not us |
+| Silent | the app window, everyday command output                            | get out of the way                     | the product's own mono, hairlines and dots. No wordmark, no capitals, no Archivo |
+
+- **One filled shape on each side.** Outside, the only filled shapes are the box and the one blue
+  button. Inside, the dots and the one blue button a screen (§16). The button is the same on both
+  sides, because it is where you act. Someone who has seen the box recognises that restraint in
+  the app, with no logo on screen.
+- **The loud moments are the ones people choose to share:** the sticker on a laptop, a `--help`
+  screenshot sent to a colleague, the weekly card posted on X. Cool comes from what people show
+  others, never from the tool shouting while they work.
+- **Never inside:** Archivo; capitals; the box in a toolbar or the title bar; the banner on every
+  command; slogans in empty states.
 
 ### Character
 
-- **A calm, well-run workshop on a good day**, not a control room in an emergency.
-- **Rams, with a pulse.** Swiss grid, hairlines, restraint, real things shown as they are. The
-  pulse is the one living element: a lime dot that breathes while an agent works.
-- **Candid**: honest about what it does not do, numbers over adjectives.
+- **Outside: blunt, plain, loud type.** The reference is Gretel's VICELAND (2016): "an exposed
+  structure, a functional language free of decoration", an objective frame for the content. Ours
+  is the product. Its thinking, never its look; a piece that could be mistaken for VICELAND has
+  gone too far.
+- **Inside: a calm, well-run workshop on a good day**, not a control room in an emergency. Rams,
+  with a pulse: hairlines, restraint, real things shown as they are. The pulse is the one living
+  element: a lime dot that breathes while an agent works.
+- **Candid** on both sides: honest about what it does not do, numbers over adjectives.
 - **Earns respect, not attention**, from developers who notice a dropped frame and leave at the
-  first adjective.
+  first adjective. The loud type is a point of view stated plainly, never hype.
 - **Not an AI product in the hype sense.** If a piece could be mistaken for any other AI coding
   tool launched this year, it has missed.
 
-### Identity: Cell
+### Identity: the box
 
-A braille cell whose one raised dot, dot 1, is the letter a: the first letter of the name, and
-the one dot that matters. Bone `#ECE8DF` on night `#0E0F13` (David, 9 December 2026, §2). The
-product's dot says whether an agent is working or waiting on you; the brand's dot is the same idea
-at rest.
+Direction B, "the box" (David, 11 December 2026). The boards are `brand/direction-b/`; a studio
+draws the finished identity and the outside's design system from them (`brand/studio-brief.md`).
+Until it delivers, the boards are the reference and nothing is drawn from them in the app.
 
-- **Wordmark:** outside the app, redrawn from Archivo, never retyped. In the UI, the word
-  `atelier`, lowercase, JetBrains Mono, no mark.
-- **App icon:** the Cell, its dot bone, never lime. It never changes with the agents' state.
-- **Terminal:** `atl --help` and `atl --version` open with `⠁ atelier <version>`; nothing else in
-  the CLI is branded.
-- The files and their rules: `brand/README.md`, `brand/design-system/`, §2 and §16.
+- **The wordmark:** `OYEZ.` in Archivo at its blackest weight, in capitals, tight. Its full stop
+  is round: it is the product's dot at rest, bone because nothing is working. In the app the same
+  dot is lime or blue.
+- **The box:** the wordmark knocked out of a solid slab. Bone on night is the default, night on
+  bone the light version. Its padding is fixed: half the letter height at the sides, a third above
+  and below. The wordmark without the box only on images and in motion.
+- **`O.`** for small spaces, open or boxed: the favicon, the avatar, the icon.
+- **App icon:** the box made into an object, a bone slab with a black `O.`; the dark appearance
+  inverts it. It never changes with what the agents do, and is never lime; the Dock badge counts
+  what waits on you.
+- **Terminal:** `oyez --help` opens with the box drawn in block characters (`█ ▀ ▄` and space, two
+  square pixels a cell) across 80 columns, in the terminal's own text colour (bone with true
+  colour, never lime, blue, coral or violet), then the headline and the version. Under 80 columns
+  the 40-column box, under 40 or with `TERM=dumb` the box in reverse video or the words alone.
+  Only on `--help`; when its output is not a terminal, plain text. Nothing else in the command is
+  branded.
+- **Motion:** it does not move, it cuts. Hard cuts and linear slides; nothing loops. The breathing
+  dot is the product's, and the only thing that breathes.
+- The files and their rules, once drawn: `brand/`, §2 and §16. Until then, `brand/` holds Cell's
+  files, retired (§11 here).
 
-### Colour: four colours, four meanings
+### Colour: two materials, four meanings
 
-The product is built on people learning this language at a glance. The brand uses these colours
-only with their meaning, never as decoration (§16 has the values):
+The brand is two colours: night `#0E0F13` (ground, ink) and bone `#ECE8DF` (type, the box). The
+product's four colours keep their meanings, and appear only where the product is on screen or
+drawn (§16 has the values):
 
 | Colour | Means, and only means                                   |
 | ------ | ------------------------------------------------------- |
@@ -347,20 +411,26 @@ only with their meaning, never as decoration (§16 has the values):
 On a marketing surface, the one solid blue is the download button and lime is only a working
 dot. A brand that splashes lime everywhere teaches the wrong language before anyone installs.
 
-### Type, ground, imagery
+### Type
 
-- **Type:** Archivo for the brand's and the page's words, JetBrains Mono for the product's. The
-  app's UI is JetBrains Mono only.
-- **Dark first.** The product has no light theme. Bone grounds only for print and the weekly
-  "what you shipped" card.
+- **Outside, two typefaces: one shouts, one types.** Archivo at its blackest weight, in capitals,
+  tight (about -4.5% tracking, leading 0.88), for anything said out loud. JetBrains Mono for every
+  other word, the site's body text included. Both under the SIL Open Font License.
+- **Inside, one:** the app is JetBrains Mono only, at two sizes, two weights and two tones (§16).
+  No Archivo, no capitals.
+
+### Ground, imagery
+
+- **Dark first.** The product has no light theme. Bone grounds for the box, the weekly card, the
+  social card (the bright card in a dark feed) and print.
 - **Show the real product.** Product screens drawn as they are, never fake ones. No laptop
   frames, no stock people, no emoji, no sparkles, no robots, no neural nets, no glowing gradients.
 
 ### How we judge a piece
 
-In order: does it make the dot, an agent working or waiting on you, more felt? Would a developer
-who hates marketing respect it? Does it hold at 16 px? Will it still feel right in five years,
-when "AI" is no longer the selling point?
+In order: is it at the right volume for where it is? Does it make the dot, an agent working or
+waiting on you, more felt? Would a developer who hates marketing respect it? Does it hold at
+16 px? Will it still feel right in five years, when "AI" is no longer the selling point?
 
 ---
 
@@ -382,25 +452,34 @@ feelings, and anything that belongs to none is cut. Each act has its title (Davi
 
 Then the close, the release: **"Your agents work. You decide."** (§7 here).
 
-The brand lives mostly in the last three. The pride is where the flattery lives in the product:
-possessive copy, and the done timeline (§2).
+**The story at each volume** (§8 here). On the page and in a post, outside, all four acts are
+told loud: each title in display capitals, the product drawn under it. In the film, the first
+three acts carry no brand at all (the problem does not get a logo); it cuts to the box at the end.
+In daily use, anxiety, relief and confidence happen while you work, so they stay silent: one
+glance at the dot, a check passing, the task moving on, and nothing celebrating on your behalf.
+**Pride is the one moment the brand comes back at full volume**, and even then the work is what is
+loud: the weekly card, on bone, sets your week in big capitals with the box small in a corner.
+The done timeline in the app stays silent.
 
 The landing page's sections, in order, with their copy: `atelier-site`, `docs/positioning.md`
 §7. The film: the board breathing, one dot turning blue, ⇧⌘U, the agent working again, its card
 sliding into review on its own, a note sent with ⌘L, the move to done and its checks one line at a
-time, the task going quiet, and it ends on the done timeline. No voice-over, no music.
+time, the task going quiet, the done timeline, then a hard cut to the box. No voice-over, no music.
 
 ---
 
 ## 10. Where each thing lives
 
-| What                                           | Where                                             |
-| ---------------------------------------------- | ------------------------------------------------- |
-| What it says, how it sounds (this)             | `positioning.md`, this repo                       |
-| What the product does                          | `decisions.md`, this repo                         |
-| Brand files and their rules                    | `brand/`, `brand/design-system/`, this repo       |
-| The page's copy, section by section, its calls | `docs/positioning.md`, `atelier-site`             |
-| How an agent works in a repo                   | `CLAUDE.md` in each repo, pointing here for words |
+| What                                           | Where                                                   |
+| ---------------------------------------------- | ------------------------------------------------------- |
+| What it says, how it sounds (this)             | `positioning.md`, this repo                             |
+| What the product does                          | `decisions.md`, this repo                               |
+| The box: direction B's boards                  | `brand/direction-b/`, this repo                         |
+| The brief for the studio                       | `brand/studio-brief.md`, this repo                      |
+| Brand files and their rules                    | `brand/`, `brand/design-system/` (Cell's until redrawn) |
+| Renaming the product to oyez                   | `docs/plans/rename-to-oyez.md`, this repo               |
+| The page's copy, section by section, its calls | `docs/positioning.md`, `atelier-site`                   |
+| How an agent works in a repo                   | `CLAUDE.md` in each repo, pointing here for words       |
 
 ---
 
@@ -409,25 +488,41 @@ time, the task going quiet, and it ends on the done timeline. No voice-over, no 
 What the product left behind. Never brought back without a decision; when you meet one on a
 surface, it is a bug.
 
-| Retired                                                                                  | Since                                                         | Say instead                                                                |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| "sign off", "signed off", the Sign off button, `review and sign off ↵`                   | 5 December 2026, the sign-off screen gone (revamp item 3, §9) | the task moves on; done; you decide when the work is done                  |
-| "Your agents work. You sign off." / "The master composes. The atelier paints. You sign." | the same                                                      | "Your agents work. You decide."                                            |
-| `3 to review` in the status bar                                                          | the same                                                      | `2 agents working · 1 waiting on you`                                      |
-| "five meanings", five states                                                             | 9 December 2026, automating (violet) added (§7)               | six meanings                                                               |
-| "checks run first", "a failing check stops the move"                                     | 9 and 10 December 2026 (§9)                                   | the task moves at once; its checks run after; one that fails takes it back |
-| a teams plan, "teams will pay for a hosted relay later", "free for solo use"             | 11 December 2026 (David)                                      | free for individuals; nothing about paid plans                             |
-| Grille, the speaker-grille icon with a lit lens; a lime dot in the icon or the logotype  | 9 December 2026, Cell (§2)                                    | the Cell, its dot bone                                                     |
-| Atelier starting an agent, telling it its task, a Claude Code tab with ⌥⌘T               | 6 December 2026 (revamp item 2, §3)                           | you type `claude`, `codex` or `pi`; Atelier never starts or prompts one    |
-| a command log, a summary and commands list at sign-off                                   | 5 December 2026 (revamp item 3, §8)                           | what runs is shown, never kept; the task file is the record                |
-| saved views and filters                                                                  | 5 December 2026 (revamp item 11, §6)                          | `1 waiting on you` and ⇧⌘U                                                 |
-| a "ready for review" notification                                                        | 6 December 2026 (§7)                                          | a turn over is a banner like any (`pi finished`)                           |
-| `at` as the command                                                                      | §2                                                            | `atl`                                                                      |
+| Retired                                                                                  | Since                                                          | Say instead                                                                |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| the name Atelier, "the workshop where a master works with many hands"                    | 11 December 2026 (David): namesakes in the category, no domain | oyez, the call for your attention (§8 here)                                |
+| `atl` as the command                                                                     | 11 December 2026 (David), with the name                        | `oyez`                                                                     |
+| Cell: the braille mark, dot 1 as the letter a, the redrawn lowercase wordmark `atelier`  | 11 December 2026 (David), direction B                          | the box, `OYEZ.`; `O.` for small spaces                                    |
+| `⠁ atelier <version>` at the top of `--help`; the brand's spinner resting on dot 1       | the same                                                       | the box in block characters, on `--help` only                              |
+| "your atelier", the lockup's tagline                                                     | the same                                                       | no tagline; "your board", "your agents", "your week"                       |
+| "a calm, well-run workshop" as the whole brand's character                               | 11 December 2026 (David), Volume                               | a loud brand, a quiet tool: the workshop is the product's character        |
+| sentence case for every heading; Archivo for the site's body text                        | the same                                                       | loud headlines in capitals; JetBrains Mono for every word that is not one  |
+| "sign off", "signed off", the Sign off button, `review and sign off ↵`                   | 5 December 2026, the sign-off screen gone (revamp item 3, §9)  | the task moves on; done; you decide when the work is done                  |
+| "Your agents work. You sign off." / "The master composes. The atelier paints. You sign." | the same                                                       | "Your agents work. You decide."                                            |
+| `3 to review` in the status bar                                                          | the same                                                       | `2 agents working · 1 waiting on you`                                      |
+| "five meanings", five states                                                             | 9 December 2026, automating (violet) added (§7)                | six meanings                                                               |
+| "checks run first", "a failing check stops the move"                                     | 9 and 10 December 2026 (§9)                                    | the task moves at once; its checks run after; one that fails takes it back |
+| a teams plan, "teams will pay for a hosted relay later", "free for solo use"             | 11 December 2026 (David)                                       | free for individuals; nothing about paid plans                             |
+| Grille, the speaker-grille icon with a lit lens; a lime dot in the icon or the logotype  | 9 December 2026, Cell (§2)                                     | the box's icon, its `O.` black on bone                                     |
+| the app starting an agent, telling it its task, a Claude Code tab with ⌥⌘T               | 6 December 2026 (revamp item 2, §3)                            | you type `claude`, `codex` or `pi`; oyez never starts or prompts one       |
+| a command log, a summary and commands list at sign-off                                   | 5 December 2026 (revamp item 3, §8)                            | what runs is shown, never kept; the task file is the record                |
+| saved views and filters                                                                  | 5 December 2026 (revamp item 11, §6)                           | `1 waiting on you` and ⇧⌘U                                                 |
+| a "ready for review" notification                                                        | 6 December 2026 (§7)                                           | a turn over is a banner like any (`pi finished`)                           |
+| `at` as the command                                                                      | §2                                                             | `oyez`                                                                     |
 
 ---
 
 ## 12. Open
 
 - [x] **The close line**: "Your agents work. You decide." (David, 11 December 2026; §7 here).
-- [ ] **The name and its domain** (L0 call 1, `landing-page/name-and-domain`). §8 here changes
-      first when it is picked.
+- [x] **The name**: oyez (David, 11 December 2026; §8 here).
+- [ ] **The domain**: buy `oyez.sh` (David; L0 call 1). Check at Porkbun that it is not
+      premium-priced: about USD 31 the first year, 47 after.
+- [ ] **The trademark search** on OYEZ, classes 9 and 42, US and EU: a lawyer's, before anything
+      public and before the studio is paid.
+- [ ] **The studio**: the finished box, the outside's design system, the icon and the banner
+      (`brand/studio-brief.md`). Budget USD 14,500, perhaps more for the design system (David).
+- [ ] **The rename in the code** (`docs/plans/rename-to-oyez.md`): before M6.1, as the bundle
+      identifier is for good once a signed build ships.
+- [ ] **The site's revamp**: the page at full volume (`landing-page/site-goes-loud`), after the
+      studio's design system.

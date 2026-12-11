@@ -1,4 +1,9 @@
-# Atelier brand files: Cell
+# Atelier brand files: Cell (retired)
+
+> **Retired on 11 December 2026** with the name (David): the product is now oyez, and its identity
+> is "the box", direction B (`direction-b/`, and `positioning.md` §8). These files stay as they are
+> until the studio's replace them (`studio-brief.md`); the app still ships Cell's icon until then.
+> Use nothing here for anything new.
 
 Production files for the Cell identity. The rules live in the Atelier design system (decisions.md §2 and §16); what Atelier says and how it sounds, in `positioning.md` at the repo's root; this folder is what you ship.
 

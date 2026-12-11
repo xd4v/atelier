@@ -1,4 +1,4 @@
-# Atelier: product and technical decisions
+# oyez (was Atelier): product and technical decisions
 
 > Status: everything decided as of 2 December 2026, including the mockups in `mockups/`. Atelier is the next version of Monom, rebuilt from scratch.
 > Audience: whoever implements it, human or agent. **Decided** is fixed; **Open** needs a call before or during the relevant phase.
@@ -19,21 +19,20 @@ Atelier is a fast, native desktop workspace for developers running coding agents
 
 ## 2. Name and brand: Decided
 
-- **Name:** Atelier.
-- **CLI:** `atl` (free on the dev machine; `at` is avoided, it's an existing Unix command).
+- **Name: oyez** (David, 11 December 2026, `landing-page/name-and-domain`): the crier's "hear ye", the call for your attention. It replaces Atelier, which clashed with namesakes in the same category and had no domain. Written `oyez` as a word, OYEZ only at full volume (`positioning.md` §7 and §8). **This spec still says Atelier and `atl` throughout: read them as oyez and `oyez`.** The code changes first (`docs/plans/rename-to-oyez.md`), then these words.
+- **App and command: `oyez`, both** (David, 11 December 2026). The app's name in the menu bar, About, Finder and the Homebrew cask is `oyez`, lowercase, as the command is. ~~**CLI:** `atl` (free on the dev machine; `at` is avoided, it's an existing Unix command)~~: as built until the rename lands.
 - **Vocabulary stays plain:** boards, tasks, panes. The brand carries the theme; nouns are not themed.
-- **Direction:** a craft studio. Dieter Rams, "less, but better", Swiss grid. Its voice and lines: `positioning.md` §7.
-- **Flattery lives in the product:** possessive copy ("your atelier"), and the done timeline, what you finished a day at a time (§6). ~~A **sign-off** moment when a task is completed~~: gone with the sign-off screen (§9, revamp item 3); moving a task on is the person's call.
-- **Identity: "Cell"** (David, 9 December 2026): a braille cell whose one raised dot, dot 1, is the letter a. Bone `#ECE8DF` on night `#0E0F13`. The files are in `brand/` (see its README): the mark, the wordmark, the lockups, the landing hero, social cards, README headers, favicons and the terminal banner.
-- **Logotype:** outside the app, the wordmark redrawn from Archivo, never retyped (`brand/logo/`). In the UI, the word `atelier`, lowercase, JetBrains Mono, and no mark.
-- **App icon:** the Cell, its raised dot in bone, never lime. The icon never changes with agents' state (David, 4 December 2026). The app's files and grid live in `crates/app/icon/` (see its README), the masters in `brand/icon/`.
-- **Terminal:** `atl --help` and `atl --version` open with `⠁ atelier <version>`; nothing else in the CLI is branded. The rules, spinner included, are in `brand/launch/terminal/README.md`.
+- **Volume: a loud brand, a quiet tool** (David, 11 December 2026; `positioning.md` §8). Loud outside the product (the site, posts, the film, stickers), medium in the README and `oyez --help`, quiet in the app icon, the About window and the weekly card, **silent in the app window and everyday command output**: no wordmark, no capitals, no Archivo there, only the product's own mono, hairlines and dots (§16).
+- **Flattery lives in the product:** possessive copy ("your board", "your agents"), and the done timeline, what you finished a day at a time (§6). ~~A **sign-off** moment when a task is completed~~: gone with the sign-off screen (§9, revamp item 3); moving a task on is the person's call.
+- **Identity: "the box"** (David, 11 December 2026, direction B; boards in `brand/direction-b/`): the wordmark `OYEZ.` in Archivo at its blackest, knocked out of a solid bone slab; its full stop is the product's dot at rest. `O.` for small spaces. A studio draws the finished files (`brand/studio-brief.md`); until it delivers, nothing in the app is drawn from the boards. ~~**Identity: "Cell"** (David, 9 December 2026): a braille cell whose one raised dot, dot 1, is the letter a~~: retired with the name; its files stay in `brand/` until the studio's replace them.
+- **App icon:** the box made into an object, a bone slab with a black `O.`, inverted in the dark appearance. It never changes with agents' state, and is never lime (David, 4 December 2026). The app's files and grid live in `crates/app/icon/` (see its README): Cell's, until the studio's.
+- **Terminal:** `oyez --help` opens with the box in block characters, 80 columns, in the terminal's text colour; narrower, the 40-column box, then reverse video or the words alone; plain text when its output is not a terminal. Nothing else in the command is branded. ~~`atl --help` and `atl --version` open with `⠁ atelier <version>`~~: as built until the rename and the banner land.
 - Visual system: see §16.
 
 ### Open
-- [ ] Domain: try `atelier.sh`, then `atelier.dev`, `getatelier.com`
-- [ ] GitHub org (`atelier` / `atelier-sh`), crates.io names, Homebrew formula/cask name, social handles
-- [ ] Trademark search for "Atelier" in software (EUIPO, INPI, USPTO; classes 9 and 42)
+- [ ] Domain: `oyez.sh`, free on 11 December 2026, to buy (David; `landing-page` L0 call 1). ~~try `atelier.sh`, then `atelier.dev`, `getatelier.com`~~: all taken.
+- [ ] GitHub org (`oyez` is taken by a dormant org; `oyez-sh` and `oyezhq` were free), crates.io names, the Homebrew cask `oyez` (free), social handles.
+- [ ] Trademark search for "OYEZ" in software (EUIPO, INPI, USPTO; classes 9 and 42), before anything public.
 
 ---
 
@@ -614,7 +613,7 @@ Our own readers in `core::highlight`, a line at a time, no grammar: an edit read
 - **A pane draws images** (David, 6 December 2026, `docs/plans/terminal-images.md`): the Kitty graphics protocol as pi sends it, PNG sent in the command, placed (`a=T`, `a=p`), queried and deleted, so an agent reading a screenshot shows it where it works. pi is told through `PI_IMAGE_PROTOCOL=kitty` in a pane, never changed; `CSI 16 t` answers the cell's size in device pixels. Each image holds its place in the grid as a placeholder at the start of each of its rows, so it scrolls, clears and leaves with its text; it is drawn over its cells, decoded once off the UI thread, a pane keeping at most 64 MB of PNG, 4,096 placements and 64 MB decoded. Copy, `read_pane` and ⌘-click read its cells as blanks. One that cannot be decoded says `image could not be shown`. Raw pixels, compression, files and the protocol's own placeholders are not taken; a program asking is told so. Launched from another terminal, Atelier drops that terminal's variables at start, so a program in a pane never mistakes it for one.
 
 ### Logotype
-- The word `atelier`, lowercase, JetBrains Mono. No mark in the UI; the brand's wordmark and the app icon are in §2.
+- The word `oyez`, lowercase, JetBrains Mono (`atelier` until the rename lands). No mark in the UI: the app is silent (§2 Volume); the brand's wordmark and the app icon are in §2.
 
 ### Open
 - [ ] ~~The light theme's palette~~: not for now (David, 6 December 2026: dark only). Kept for when it comes: A candidate: paper `#F2F1EC`, ink `#1D1D1B`, grey `#8C8B86`, rule `#DDDBD4`, agent `#7FA800`, you `#3A5BD9` (from `~/mockups/atelier-brand/quiet.html`).
