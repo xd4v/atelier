@@ -423,22 +423,6 @@ def letter_C():
     return minus(ring(R_OUT, 50, R_OUT, R_IN), rect(R_OUT, 50 - COUNTER / 2, 2 * R_OUT + 1, 50 + COUNTER / 2))
 
 
-def letter_G():
-    """Archivo's G on the O's ring: C's mouth above, then a bar 26 thick
-    reaching past the centre, and the right side straight down from it to
-    the baseline, where it leaves a spur. The slit between the terminal and
-    the bar is as tall as E's counters, and the letter is cut level with
-    Archivo's, narrower than the O, which gives the terminal a short
-    vertical face as Archivo's has."""
-    width = 96
-    terminal = 50 + T / 2  # where the upper terminal is cut, as Archivo's
-    bar_top = terminal - COUNTER
-    bowl = minus(ring(R_OUT, 50, R_OUT, R_IN), rect(R_OUT, bar_top, 2 * R_OUT + 1, terminal))
-    bar = rect(46, bar_top - T, width, bar_top)
-    side = rect(width - T, 0, width, bar_top)
-    return clip(union(bowl, bar, side), rect(-1, -1, width, 101))
-
-
 def letter_Q():
     """The O, and a tail as Archivo draws it: a diagonal 27 across from
     inside the ring's lower right, cut level on the baseline like every
@@ -530,8 +514,8 @@ def new_letters(font: Font):
             name: shape
             for name, shape in {
                 "C": (wm(letter_C()), "C"),
-                "G": (wm(letter_G()), "G"),
-                "Q": (wm(letter_Q()), "O"),
+                "G": (letter_G(font), "G"),
+                "Q": (wm(letter_Q()), "Q"),
                 "F": (wm(letter_F(e)), "F"),
             }.items()
             if name in DERIVED
@@ -572,6 +556,62 @@ def comma_family(font: Font):
     }
 
 
+def ink_runs(shape: pathops.Path, x: float) -> list[tuple[float, float]]:
+    """Where a vertical line at x crosses ink: (bottom, top), from the bottom."""
+    x0, y0, x1, y1 = bounds(shape)
+    hit = clip(shape, rect(x - 0.5, y0 - 1, x + 0.5, y1 + 1))
+    return sorted((c.bounds[1], c.bounds[3]) for c in contours(hit))
+
+
+def letter_G(font: Font) -> pathops.Path:
+    """Archivo's G, made monoline like every other letter, its slit opened
+    again: thickening the horizontals all but closed it (2 units), so the
+    terminal is cut level higher, leaving E's counter between it and the bar.
+    In font units, ink from x 0."""
+    g = font.rounded(path_of(font.gs, "G"))
+    g = moved(g, dx=-bounds(g)[0])
+    _, _, width, _ = bounds(g)
+    bar, terminal = ink_runs(g, width * 0.85)[:2]  # the bar and side, then the terminal
+    bar_top = bar[1]
+    if terminal[0] - bar_top < COUNTER * U:
+        g = minus(g, rect(width / 2, bar_top, width + 1, bar_top + COUNTER * U))
+    return g
+
+
+def white(shape: pathops.Path, side: int, depth: float = 20 * U, step: float = U) -> float:
+    """How much room a side leaves, on average over the cap height: at each
+    height, the distance from the glyph's outermost ink on that side (-1
+    left, 1 right) in to its outline, up to a depth, so an open side (C, L)
+    does not count as a hole."""
+    x0, _, x1, _ = bounds(shape)
+    total, n = 0.0, 0
+    y = step / 2
+    while y < CAP_FU:
+        band = clip(shape, rect(x0 - 1, y - step / 2, x1 + 1, y + step / 2))
+        if band.points:
+            bx0, _, bx1, _ = band.bounds
+            d = bx0 - x0 if side < 0 else x1 - bx1
+        else:
+            d = depth
+        total += min(d, depth)
+        n += 1
+        y += step
+    return total / n
+
+
+def optical_sides(font: Font, shape: pathops.Path, like: str):
+    """Side bearings that leave the room Archivo's own glyph leaves: its
+    side bearing, plus the white it holds inside that side, minus the white
+    the new shape holds. A perfect circle holds more than Archivo's squarish
+    O at its shoulders, so it sits closer."""
+    lsb, rsb = font.sides(like)
+    ref = path_of(font.gs, like)
+    return (
+        lsb + white(ref, -1) - white(shape, -1),
+        rsb + white(ref, 1) - white(shape, 1),
+    )
+
+
 def placed(shape: pathops.Path, lsb: float, rsb: float):
     x0, _, x1, _ = bounds(shape)
     return moved(shape, dx=lsb - x0), round(lsb + (x1 - x0) + rsb)
@@ -601,8 +641,8 @@ def build_glyphs(font: Font):
     """Every glyph's outline and advance, in font units."""
     out: dict[str, tuple[pathops.Path, int]] = {}
     new = new_letters(font)
-    for name, (shape, sides_of) in new.items():
-        out[name] = placed(shape, *font.sides(sides_of))
+    for name, (shape, like) in new.items():
+        out[name] = placed(shape, *optical_sides(font, shape, like))
 
     for name, base in accented_bases(font, set(new)).items():
         old_base = path_of(font.gs, base)

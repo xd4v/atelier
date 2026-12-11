@@ -20,16 +20,18 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
 3. **The wordmark's letters:** O Y E Z and the full stop are read from
    `assets/Logos/oyez-wordmark-night.svg` itself.
 4. **What follows from them:** C is the O's ring opened by a level slit as tall as E's counters (11);
-   G is Archivo's G (terminal, bar, a straight side down to a spur) drawn on the O's ring, its slit
-   the same 11; Q is the O with a diagonal tail cut level on the baseline (only the comma goes under
+   G is Archivo's own, made monoline, its slit reopened to the same 11 (thickening had closed it); Q is the O with a diagonal tail cut level on the baseline (only the comma goes under
    it); F is the E without its bottom bar, its middle bar a little lower than E's (32 against 37);
    Ø and Œ are built from the O and the E; the accented capitals carry the new letters.
 5. **Round dots everywhere:** every square dot (full stop, colon, ! ? ¡ ¿, the ellipsis, ·, the
    accents' dots) becomes a circle, sized by the same ratio as the full stop. The comma is the full
    stop with a tail (two tangents to a level cut), and the quotes, the semicolon and the comma
    accents below (Ģ Ķ Ļ Ņ Ŗ) are made from it.
-6. **Spacing:** Archivo's, plus four pairs (OY, YE, EZ, Z.) that land `OYEZ.` on the mark. The word
-   space is a third of the O. Hyphens and dashes sit on the capitals' height.
+6. **Spacing:** Archivo's. A changed glyph keeps the room Archivo's leaves: its side bearing moves
+   by the difference in white each holds inside that side (averaged over the cap height, up to 20
+   units deep), so the round O sits closer than Archivo's squarish one and the dense E further.
+   Four pairs (OY, YE, EZ, Z.) land `OYEZ.` on the mark. The word space is a third of the O.
+   Hyphens and dashes sit on the capitals' height.
 
 The build ends by setting `OYEZ.` and comparing it with the SVG, position and outline; it fails if
 anything is more than one unit off.
