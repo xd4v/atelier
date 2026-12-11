@@ -1,6 +1,6 @@
 # Atelier brand files: Cell
 
-Production files for the Cell identity. The rules live in the Atelier design system (decisions.md §2 and §16); this folder is what you ship.
+Production files for the Cell identity. The rules live in the Atelier design system (decisions.md §2 and §16); what Atelier says and how it sounds, in `positioning.md` at the repo's root; this folder is what you ship.
 
 ## logo/
 - `svg/` the cell, the redrawn wordmark, horizontal and stacked lockups and the name in braille, in four colourways: `bone` (on night, default), `night` (on bone or paper), `white` and `black` (one colour).

@@ -5,7 +5,9 @@ unit of work; opening a task opens its space, where agents work visibly in termi
 spec is [`decisions.md`](decisions.md) (**Decided** is fixed, **Open** needs a call) and the
 screens are [`mockups/`](mockups/) with their PNGs in [`screenshots/`](screenshots/). The build
 order is [`docs/plans/execution-plan.md`](docs/plans/execution-plan.md). Read the milestone you
-are on, and the spec sections it cites, before writing code.
+are on, and the spec sections it cites, before writing code. What Atelier says and how it sounds
+(who it is for, the pillars, the voice and its words, the brand) is
+[`positioning.md`](positioning.md): read it before writing any copy, in the app or anywhere else.
 
 ## Test-driven development (red/green): required, no exceptions
 
@@ -27,11 +29,11 @@ their own tests. Tests sit next to the code (`#[cfg(test)]`); cross-crate and re
 ## Focus: fewer features, done great (read before proposing any feature)
 
 One loop is the product: **an agent works visibly in a task's pane, its dot tells you everywhere
-whether it is working or waiting on you, and you sign off.** "2 agents working · 1 waiting on you"
+whether it is working or waiting on you, and you decide when the work is done.** "2 agents working · 1 waiting on you"
 is the line that matters most on screen. Everything else earns its place by deepening that loop.
 
 1. **Default no.** Before building anything, ask whether it makes the agents' state more felt or
-   the sign-off more trustworthy, or whether it is terminal or kanban surface that someone else
+   your call on the work more sure, or whether it is terminal or kanban surface that someone else
    already ships. A feature that does not deepen the loop needs a reason beyond "it would be
    useful". `decisions.md` already says no to plugins, an embedded browser and a git panel.
    Anything a team does its own way (PRs, deploys, cleanup, chat) is a column's hook, not a
@@ -81,8 +83,8 @@ The visual system is `decisions.md` §16 and `mockups/atelier-type-and-colour.ht
 size, spacing and duration comes from the one theme module; never hardcode a value in a view.
 One family, two sizes, two weights, two tones: hierarchy by tone first, size only when tone is not
 enough. Lime only where an agent is working, blue only where you can act, coral for failure,
-danger and destructive actions (§16). One solid blue button per screen, its main action (Sign off,
-Create and open, Stop agents and delete).
+danger and destructive actions (§16). One solid blue button per screen, its main action (Create and
+open, Stop agents and delete).
 
 **Build mockups faithfully.** A mockup is the agreed spec: read its HTML/CSS for exact values,
 map each to a token, and keep layout, spacing and states. If a token cannot match, flag the
@@ -113,7 +115,11 @@ built.
 ## Docs
 
 `decisions.md` decisions are not re-litigated. When an **Open** item gets a call, or the code
-forces a change, update `decisions.md` in the same commit. When a feature depends on something that
+forces a change, update `decisions.md` in the same commit. **A decision that changes what the
+product is or says** (a feature added or removed, a state, a word, a price, the name) **changes
+[`positioning.md`](positioning.md) in the same commit**: a line it no longer supports moves to
+its Retired section, and is never written again. When that touches what the site says, add a task
+on the `landing-page` board for the site to follow. When a feature depends on something that
 does not exist yet, write its plan in `docs/plans/` with a `Status:` line naming the blocker, and
 stop.
 
