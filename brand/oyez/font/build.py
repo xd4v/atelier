@@ -810,6 +810,68 @@ def spacing_kerns(font: Font, glyphs) -> dict[tuple[str, str], int]:
     return kerns
 
 
+# The least room between two letters set at the brand's tracking: at -4.5%,
+# T's bars meet the next T's, A's feet the next A's. Where two edges face
+# each other in parallel (the gap steady within PARALLEL over GAP_SPAN of
+# height: two bars, two diagonals), at least MIN_GAP; anywhere else (two
+# rounds, two feet spreading apart), at least MIN_TOUCH, so the rounds keep
+# their optical spacing.
+MIN_GAP = 4
+GAP_SPAN = 20
+PARALLEL = 0.75
+MIN_TOUCH = 1
+
+
+def _profile(shape: pathops.Path, side: int, step: float) -> dict[int, float]:
+    """The ink's outermost x on one side (-1 left, 1 right), band by band."""
+    out = {}
+    if not shape.points:
+        return out
+    _, y0, _, y1 = bounds(shape)
+    for band in range(math.floor(y0 / step), math.ceil(y1 / step)):
+        hit = clip(shape, rect(-4000, band * step, 8000, (band + 1) * step))
+        if hit.points:
+            hx0, _, hx1, _ = hit.bounds
+            out[band] = hx1 if side > 0 else hx0
+    return out
+
+
+def collision_kerns(font: Font, glyphs, kerns) -> dict[tuple[str, str], int]:
+    """Pairs of capitals and digits that would come closer than MIN_GAP at
+    the brand's tracking, and what to add so they do not."""
+    tracking = TRACKING * font.src["head"].unitsPerEm
+    step = 2 * U
+    names = sorted(
+        {
+            font.cmap[c]
+            for c in UNICODES
+            if c in font.cmap and (chr(c).isupper() or chr(c).isdigit()) and chr(c).isalnum()
+        }
+    )
+    left = {n: _profile(glyphs[n][0], -1, step) for n in names}
+    right = {n: _profile(glyphs[n][0], 1, step) for n in names}
+    gpos = font.src["GPOS"]
+    out = {}
+    for a in names:
+        for b in names:
+            shared = right[a].keys() & left[b].keys()
+            if not shared:
+                continue
+            offset = glyphs[a][1] + tracking + pair_kern(gpos, a, b) + kerns.get((a, b), 0)
+            gaps = {y: left[b][y] + offset - right[a][y] for y in shared}
+            need = MIN_TOUCH * U - min(gaps.values())
+            span = round(GAP_SPAN * U / step)
+            for y in gaps:
+                window = [gaps[y + i] for i in range(span) if y + i in gaps]
+                if len(window) == span and max(window) - min(window) < PARALLEL * U:
+                    need = max(need, MIN_GAP * U - min(window))
+            if need > 0:
+                if (a, b) in kerns:
+                    sys.exit(f"{a} {b}: the wordmark's pair would collide")
+                out[(a, b)] = math.ceil(need)
+    return out
+
+
 def add_kerns(font: TTFont, kerns: dict[tuple[str, str], int]):
     """Append a pair lookup to the kern feature: it adds to Archivo's."""
     gpos = font["GPOS"].table
@@ -993,6 +1055,9 @@ def main():
     glyphs = build_glyphs(font)
     kerns = spacing_kerns(font, glyphs)
     print("spacing kerns (font units):", {f"{a}{b}": v for (a, b), v in kerns.items()})
+    guard = collision_kerns(font, glyphs, kerns)
+    print(f"{len(guard)} pairs kept {MIN_GAP} units apart")
+    kerns.update(guard)
     built = write_font(font, glyphs, kerns, HERE)
     print(f"OyezDisplay.otf: {len(built.getGlyphOrder())} glyphs")
     check_wordmark(built)

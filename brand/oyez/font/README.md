@@ -34,7 +34,11 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
 6. **Spacing:** Archivo's. A changed glyph keeps the room Archivo's leaves: its side bearing moves
    by the difference in white each holds inside that side (averaged over the cap height, up to 20
    units deep), so the round O sits closer than Archivo's squarish one and the dense E further.
-   Four pairs (OY, YE, EZ, Z.) land `OYEZ.` on the mark. The word space is a third of the O.
+   Four pairs (OY, YE, EZ, Z.) land `OYEZ.` on the mark. The brand's -4.5% tracking closes some pairs
+   up entirely (Archivo 900's too: TT's bars, AA's feet, LX), so a last pass kerns every pair of
+   capitals and digits apart: edges facing each other in parallel (two bars, two diagonals) at least
+   4 units, anything else at least 1, so rounds keep their tight optical spacing. The word space is
+   a third of the O.
    Hyphens and dashes sit on the capitals' height.
 
 The build ends by setting `OYEZ.` and comparing it with the SVG, position and outline; it fails if
@@ -48,7 +52,7 @@ uv run specimen.py   # specimen.html and specimen.png (headless Chrome)
 ## What it holds
 
 Capitals (Latin-1 and Latin Extended-A), digits, punctuation, € £ $ © ® ™ and arrows: 249 glyphs,
-18 KB as woff2. No lowercase: the brand sets capitals only, so lowercase is left out to make misuse
+19 KB as woff2. No lowercase: the brand sets capitals only, so lowercase is left out to make misuse
 impossible. `ss01` switches C G Q F back to Archivo's own (made monoline), for comparing.
 
 ## Licence
