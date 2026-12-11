@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Oyez Display: specimen</title>
+<style>
+@font-face { font-family: "Oyez Display"; src: url("OyezDisplay.woff2") format("woff2"); }
+@font-face { font-family: "Archivo 900"; src: url(".cache/archivo/Archivo-VF.ttf"); font-weight: 100 900; font-stretch: 62% 125%; }
+:root { --night: #0e0f13; --bone: #ece8df; --muted: #8b8d98; --hair: #1d1e24; }
+* { margin: 0; }
+body { background: var(--night); color: var(--bone); padding: 48px 30px 64px; width: 1540px;
+  font: 400 15px/1.6 "JetBrains Mono", ui-monospace, Menlo, monospace; }
+section { border-top: 2px solid var(--bone); padding: 14px 0 48px; }
+h2 { font: 700 13px/1.4 "JetBrains Mono", ui-monospace, Menlo, monospace; margin-bottom: 4px; }
+.note { color: var(--muted); font-size: 13px; margin-bottom: 24px; max-width: 900px; }
+.d, .t, .m, .big, .grid { font-family: "Oyez Display"; letter-spacing: -0.045em; line-height: 0.88; }
+.ref { font-family: "Archivo 900"; font-weight: 900; font-stretch: 100%; color: var(--muted); }
+.mark { color: var(--bone); display: block; }
+.d { font-size: 145.349px; line-height: 104px; height: 104px; }
+.overlay { position: relative; height: 104px; }
+.overlay > * { position: absolute; left: 0; top: 0; mix-blend-mode: difference; }
+.row { display: flex; gap: 48px; align-items: flex-start; margin-bottom: 24px; }
+.label { color: var(--muted); font-size: 13px; width: 170px; flex: none; padding-top: 4px; }
+.t { font-size: 72px; margin-top: 18px; }
+.t.ref { font-size: 30px; margin-top: 8px; letter-spacing: -0.045em; }
+.boned { background: var(--bone); color: var(--night); padding: 30px; margin-top: 8px; }
+.t.s { font-size: 92px; }
+.pair { display: flex; gap: 48px; margin-top: 18px; }
+.m { font-size: 56px; flex: 1; }
+.m.alt { font-feature-settings: "ss01"; color: var(--muted); }
+.gs { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+.g { display: flex; align-items: baseline; gap: 10px; }
+.big { font-size: 140px; }
+.big.ref { font-size: 140px; color: #4a4c55; }
+.grid { display: flex; flex-wrap: wrap; font-size: 64px; }
+.grid span { width: 92px; height: 96px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--hair); margin: 0 -1px -1px 0; }
+.small p { font-family: "Oyez Display"; letter-spacing: -0.045em; line-height: 0.92; margin-top: 12px; }
+</style>
+<body>
+<section>
+  <h2>Oyez Display</h2>
+  <p class="note">Archivo at weight 810 and width 92, made monoline like the wordmark (every stroke 26 on a cap of 100),
+  with the wordmark's O Y E Z, its round full stop, and every dot made round. Grey: Archivo 900, the titles' font until now.</p>
+</section>
+<section>
+  <h2>The mark, retyped</h2>
+  <p class="note">The wordmark SVG, then OYEZ. typed in Oyez Display at the brand's tracking (-4.5%), then both at once
+  with a difference blend: where they match, night.</p>
+  <div class="row"><span class="label">wordmark.svg</span><span class="mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="16 -2 424 104" height="104" xmlns:c2pa="http://c2pa.org/manifest"><title>OYEZ.</title><circle cx="66" cy="50" r="37" fill="none" stroke="currentColor" stroke-width="26"></circle><polygon points="112,0 143,0 160,30 177,0 208,0 173,58 173,100 147,100 147,58" fill="currentColor"></polygon><polygon points="220,0 300,0 300,26 246,26 246,37 292,37 292,63 246,63 246,74 300,74 300,100 220,100" fill="currentColor"></polygon><polygon points="312,0 396,0 396,26 350,74 396,74 396,100 312,100 312,74 358,26 312,26" fill="currentColor"></polygon><circle cx="423" cy="85" r="15" fill="currentColor"></circle></svg></span></div>
+  <div class="row"><span class="label">typed</span><span class="mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="16 -2 424 104" height="104"><text x="9.895" y="100" font-family="Oyez Display" font-size="145.349" letter-spacing="-6.541" fill="currentColor">OYEZ.</text></svg></span></div>
+  <div class="row"><span class="label">both, difference</span><div class="overlay"><span class="mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="16 -2 424 104" height="104" xmlns:c2pa="http://c2pa.org/manifest"><title>OYEZ.</title><circle cx="66" cy="50" r="37" fill="none" stroke="currentColor" stroke-width="26"></circle><polygon points="112,0 143,0 160,30 177,0 208,0 173,58 173,100 147,100 147,58" fill="currentColor"></polygon><polygon points="220,0 300,0 300,26 246,26 246,37 292,37 292,63 246,63 246,74 300,74 300,100 220,100" fill="currentColor"></polygon><polygon points="312,0 396,0 396,26 350,74 396,74 396,100 312,100 312,74 358,26 312,26" fill="currentColor"></polygon><circle cx="423" cy="85" r="15" fill="currentColor"></circle></svg></span><span class="mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="16 -2 424 104" height="104"><text x="9.895" y="100" font-family="Oyez Display" font-size="145.349" letter-spacing="-6.541" fill="currentColor">OYEZ.</text></svg></span></div></div>
+</section>
+<section>
+  <h2>Titles from the landing page</h2>
+  <p class="note">Oyez Display at 72px; under each, Archivo 900 as the site sets titles now.</p>
+  <p class="t">NEVER LEAVE AN AGENT WAITING.</p><p class="t ref">NEVER LEAVE AN AGENT WAITING.</p>
+<p class="t">AGENTS GOT FAST. YOUR ATTENTION DIDN’T.</p><p class="t ref">AGENTS GOT FAST. YOUR ATTENTION DIDN’T.</p>
+<p class="t">YOUR BOARD IS A FOLDER. YOUR WORKFLOW IS A FILE.</p><p class="t ref">YOUR BOARD IS A FOLDER. YOUR WORKFLOW IS A FILE.</p>
+<p class="t">ONE DOT. EVERYWHERE.</p><p class="t ref">ONE DOT. EVERYWHERE.</p>
+<p class="t">EVERY TASK GETS ITS OWN DESK.</p><p class="t ref">EVERY TASK GETS ITS OWN DESK.</p>
+<p class="t">BE SURE BEFORE THE PR.</p><p class="t ref">BE SURE BEFORE THE PR.</p>
+<p class="t">LOOK WHAT YOU SHIPPED.</p><p class="t ref">LOOK WHAT YOU SHIPPED.</p>
+<p class="t">QUESTIONS PEOPLE ASK.</p><p class="t ref">QUESTIONS PEOPLE ASK.</p>
+<p class="t">NATIVE, AND MEASURED.</p><p class="t ref">NATIVE, AND MEASURED.</p>
+<p class="t">FREE FOR ONE PERSON.</p><p class="t ref">FREE FOR ONE PERSON.</p>
+<p class="t">BRING YOUR OWN AGENT.</p><p class="t ref">BRING YOUR OWN AGENT.</p>
+<p class="t">WHAT IT DOESN’T DO.</p><p class="t ref">WHAT IT DOESN’T DO.</p>
+</section>
+<section>
+  <h2>On bone</h2>
+  <div class="boned"><p class="t s">NEVER LEAVE AN AGENT WAITING.</p>
+<p class="t s">AGENTS GOT FAST. YOUR ATTENTION DIDN’T.</p>
+<p class="t s">YOUR BOARD IS A FOLDER. YOUR WORKFLOW IS A FILE.</p>
+<p class="t s">ONE DOT. EVERYWHERE.</p></div>
+</section>
+<section>
+  <h2>The call on C G Q F</h2>
+  <p class="note">Left: drawn from the O's ring and the E's bars (the default). Right, grey: Archivo's own, made monoline (ss01).</p>
+  <div class="pair"><p class="m">GO FIGURE: CODE, QUEUE, CHECK.</p><p class="m alt">GO FIGURE: CODE, QUEUE, CHECK.</p></div>
+<div class="pair"><p class="m">FOCUS. FIGHT. QUIET. GIFT.</p><p class="m alt">FOCUS. FIGHT. QUIET. GIFT.</p></div>
+<div class="pair"><p class="m">CLAUDE, CODEX, GEMINI: QUEUED.</p><p class="m alt">CLAUDE, CODEX, GEMINI: QUEUED.</p></div>
+</section>
+<section>
+  <h2>Changed from Archivo</h2>
+  <p class="note">Each glyph in Oyez Display, then Archivo 900's at the same size.</p>
+  <div class="gs"><div class="g"><span class="big">O</span><span class="big ref">O</span></div>
+<div class="g"><span class="big">Y</span><span class="big ref">Y</span></div>
+<div class="g"><span class="big">E</span><span class="big ref">E</span></div>
+<div class="g"><span class="big">Z</span><span class="big ref">Z</span></div>
+<div class="g"><span class="big">.</span><span class="big ref">.</span></div>
+<div class="g"><span class="big">,</span><span class="big ref">,</span></div>
+<div class="g"><span class="big">;</span><span class="big ref">;</span></div>
+<div class="g"><span class="big">:</span><span class="big ref">:</span></div>
+<div class="g"><span class="big">!</span><span class="big ref">!</span></div>
+<div class="g"><span class="big">?</span><span class="big ref">?</span></div>
+<div class="g"><span class="big">…</span><span class="big ref">…</span></div>
+<div class="g"><span class="big">’</span><span class="big ref">’</span></div>
+<div class="g"><span class="big">“</span><span class="big ref">“</span></div>
+<div class="g"><span class="big">„</span><span class="big ref">„</span></div>
+<div class="g"><span class="big">C</span><span class="big ref">C</span></div>
+<div class="g"><span class="big">G</span><span class="big ref">G</span></div>
+<div class="g"><span class="big">Q</span><span class="big ref">Q</span></div>
+<div class="g"><span class="big">F</span><span class="big ref">F</span></div>
+<div class="g"><span class="big">Ø</span><span class="big ref">Ø</span></div>
+<div class="g"><span class="big">Œ</span><span class="big ref">Œ</span></div>
+<div class="g"><span class="big">Ö</span><span class="big ref">Ö</span></div>
+<div class="g"><span class="big">É</span><span class="big ref">É</span></div>
+<div class="g"><span class="big">Ż</span><span class="big ref">Ż</span></div>
+<div class="g"><span class="big">Ÿ</span><span class="big ref">Ÿ</span></div>
+<div class="g"><span class="big">Ģ</span><span class="big ref">Ģ</span></div></div>
+</section>
+<section>
+  <h2>Small</h2>
+  <div class="small">
+    <p style="font-size:40px">NEVER LEAVE AN AGENT WAITING. ONE DOT. EVERYWHERE.</p>
+    <p style="font-size:24px">YOUR BOARD IS A FOLDER. YOUR WORKFLOW IS A FILE. QUESTIONS PEOPLE ASK?</p>
+    <p style="font-size:16px">EVERY TASK GETS ITS OWN DESK. BE SURE BEFORE THE PR. FREE FOR ONE PERSON. 0123456789</p>
+  </div>
+</section>
+<section>
+  <h2>Every glyph</h2>
+  <div class="grid"><span>!</span><span>&quot;</span><span>#</span><span>$</span><span>%</span><span>&amp;</span><span>&#x27;</span><span>(</span><span>)</span><span>*</span><span>+</span><span>,</span><span>-</span><span>.</span><span>/</span><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>:</span><span>;</span><span>&lt;</span><span>=</span><span>&gt;</span><span>?</span><span>@</span><span>A</span><span>B</span><span>C</span><span>D</span><span>E</span><span>F</span><span>G</span><span>H</span><span>I</span><span>J</span><span>K</span><span>L</span><span>M</span><span>N</span><span>O</span><span>P</span><span>Q</span><span>R</span><span>S</span><span>T</span><span>U</span><span>V</span><span>W</span><span>X</span><span>Y</span><span>Z</span><span>[</span><span>\</span><span>]</span><span>^</span><span>_</span><span>`</span><span>{</span><span>|</span><span>}</span><span>~</span><span>¡</span><span>¢</span><span>£</span><span>¤</span><span>¥</span><span>¦</span><span>§</span><span>¨</span><span>©</span><span>ª</span><span>«</span><span>¬</span><span>®</span><span>¯</span><span>°</span><span>±</span><span>²</span><span>³</span><span>´</span><span>µ</span><span>¶</span><span>·</span><span>¸</span><span>¹</span><span>º</span><span>»</span><span>¼</span><span>½</span><span>¾</span><span>¿</span><span>À</span><span>Á</span><span>Â</span><span>Ã</span><span>Ä</span><span>Å</span><span>Æ</span><span>Ç</span><span>È</span><span>É</span><span>Ê</span><span>Ë</span><span>Ì</span><span>Í</span><span>Î</span><span>Ï</span><span>Ð</span><span>Ñ</span><span>Ò</span><span>Ó</span><span>Ô</span><span>Õ</span><span>Ö</span><span>×</span><span>Ø</span><span>Ù</span><span>Ú</span><span>Û</span><span>Ü</span><span>Ý</span><span>Þ</span><span>Ā</span><span>Ă</span><span>Ą</span><span>Ć</span><span>Ĉ</span><span>Ċ</span><span>Č</span><span>Ď</span><span>Đ</span><span>Ē</span><span>Ĕ</span><span>Ė</span><span>Ę</span><span>Ě</span><span>Ĝ</span><span>Ğ</span><span>Ġ</span><span>Ģ</span><span>Ĥ</span><span>Ħ</span><span>Ĩ</span><span>Ī</span><span>Ĭ</span><span>Į</span><span>İ</span><span>Ĳ</span><span>Ĵ</span><span>Ķ</span><span>Ĺ</span><span>Ļ</span><span>Ľ</span><span>Ŀ</span><span>Ł</span><span>Ń</span><span>Ņ</span><span>Ň</span><span>Ŋ</span><span>Ō</span><span>Ŏ</span><span>Ő</span><span>Œ</span><span>Ŕ</span><span>Ŗ</span><span>Ř</span><span>Ś</span><span>Ŝ</span><span>Ş</span><span>Š</span><span>Ţ</span><span>Ť</span><span>Ŧ</span><span>Ũ</span><span>Ū</span><span>Ŭ</span><span>Ů</span><span>Ű</span><span>Ų</span><span>Ŵ</span><span>Ŷ</span><span>Ÿ</span><span>Ź</span><span>Ż</span><span>Ž</span><span>–</span><span>—</span><span>‘</span><span>’</span><span>‚</span><span>“</span><span>”</span><span>„</span><span>•</span><span>…</span><span>‹</span><span>›</span><span>€</span><span>™</span><span>←</span><span>→</span></div>
+</section>
+<script>
+document.fonts.ready.then(() => { document.body.dataset.height = Math.ceil(document.documentElement.scrollHeight); });
+</script>
+</body></html>
