@@ -810,6 +810,10 @@ def write_font(font: Font, glyphs, kerns, out_dir: Path):
     sub.populate(unicodes=UNICODES)
     sub.subset(fb.font)
 
+    # Archivo's own dates, so the same source builds the same bytes.
+    fb.font.recalcTimestamp = False
+    fb.font["head"].created = src["head"].created
+    fb.font["head"].modified = src["head"].modified
     otf = out_dir / "OyezDisplay.otf"
     fb.font.save(otf)
     fb.font.flavor = "woff2"
