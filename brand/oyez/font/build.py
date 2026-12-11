@@ -4,9 +4,10 @@ O Y E Z and its round dot.
 From Archivo's variable font (downloaded at a pinned commit, checked by hash):
 
 1. Instance it where its stems and widths meet the wordmark's (WGHT, WDTH).
-2. Thicken every horizontal to the wordmark's stroke: a Minkowski sum with a
-   vertical segment, then scaled back to the cap height. Stems keep their
-   width, so every stroke is 26 on a cap of 100, as in the mark.
+2. Thicken every horizontal to the wordmark's stroke: each edge moved up or
+   down, away from the ink, its corners where the moved edges meet, then
+   scaled back to the cap height. Stems keep their width, so every stroke
+   is 26 on a cap of 100, as in the mark.
 3. Every square dot becomes a circle, sized as the full stop is.
 4. O Y E Z and the full stop are the wordmark's own shapes. C G Q F, the
    accented capitals, the comma's family, Ø and Œ follow from them.
@@ -30,9 +31,9 @@ from pathlib import Path
 import pathops
 from fontTools import subset
 from fontTools.fontBuilder import FontBuilder
-from fontTools.misc.bezierTools import splitCubicAtT, splitQuadraticAtT
 from fontTools.otlLib import builder as otl
 from fontTools.pens.basePen import BasePen
+from fontTools.pens.recordingPen import RecordingPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
@@ -206,91 +207,114 @@ def across(thickness, dx, dy) -> float:
 # ------------------------------------------------ the monoline transformation
 
 
-def _x_monotone(pts):
-    """Split a quadratic or cubic segment (start point first) at its x extrema."""
-    xs = [p[0] for p in pts]
-    if len(pts) == 3:
-        d = xs[0] - 2 * xs[1] + xs[2]
-        ts = [(xs[0] - xs[1]) / d] if abs(d) > 1e-9 else []
-        split = splitQuadraticAtT
-    else:
-        a = -xs[0] + 3 * xs[1] - 3 * xs[2] + xs[3]
-        b = 2 * (xs[0] - 2 * xs[1] + xs[2])
-        c = xs[1] - xs[0]
-        if abs(a) > 1e-9:
-            disc = b * b - 4 * a * c
-            ts = [(-b + s * math.sqrt(disc)) / (2 * a) for s in (1, -1)] if disc >= 0 else []
+def thicken_y(shape: pathops.Path, d: float) -> pathops.Path:
+    """Every edge of the outline moved d up or down, away from the ink, and
+    every point to where its two moved edges meet: a level stroke grows by
+    2d, a vertical one not at all, a diagonal keeps its corners on the
+    baseline and the cap (A's feet, V's tops), and a round grows smoothly,
+    its counters too. FreeType's emboldening, vertical only. Control points
+    move with their edges, so the outline keeps its points and its curves."""
+    rec = _Explicit()
+    shape.draw(rec)
+    # The ink's side of each edge: the biggest contour's direction says.
+    biggest = max(contours(shape), key=lambda c: abs(c.area), default=None)
+    ink_left = biggest is not None and not biggest.clockwise
+    out = pathops.Path()
+    pen = out.getPen()
+    contour: list[tuple[str, tuple]] = []
+    for op, args in rec.value:
+        if op == "moveTo":
+            contour = [(op, args)]
+        elif op in ("closePath", "endPath"):
+            _draw_thickened(pen, contour, d, ink_left)
         else:
-            ts = [-c / b] if abs(b) > 1e-9 else []
-        split = splitCubicAtT
-    ts = sorted(t for t in ts if 1e-6 < t < 1 - 1e-6)
-    return split(*pts, *ts) if ts else [tuple(pts)]
+            contour.append((op, args))
+    return union(out)
 
 
-def _sweep(seg, d) -> pathops.Path | None:
-    """The area a segment covers moving from d below to d above: the curve
-    shifted down, up its end, the curve shifted up and back."""
-    if len(seg) == 2 and abs(seg[0][0] - seg[1][0]) < 1e-9:
-        return None  # a vertical line sweeps no area
-    down = [(x, y - d) for x, y in seg]
-    up = [(x, y + d) for x, y in reversed(seg)]
-    p = pathops.Path()
-    pen = p.getPen()
-    pen.moveTo(down[0])
-    for part, pen_up in ((down, False), (up, True)):
-        if pen_up:
-            pen.lineTo(part[0])
-        if len(part) == 2:
-            pen.lineTo(part[1])
-        elif len(part) == 3:
-            pen.qCurveTo(*part[1:])
-        else:
-            pen.curveTo(*part[1:])
-    pen.closePath()
-    return p
-
-
-class _Segments(BasePen):
-    """Every segment of an outline as (start, controls..., end), TrueType's
-    implied on-curve points made explicit."""
+class _Explicit(BasePen, RecordingPen):
+    """The outline recorded as single segments: TrueType's implied on-curve
+    points (and its contours of only off-curve points) made explicit."""
 
     def __init__(self):
-        super().__init__(None)
-        self.segs = []
-        self.start = None
+        BasePen.__init__(self, None)
+        RecordingPen.__init__(self)
 
     def _moveTo(self, pt):
-        self.start = pt
+        self.value.append(("moveTo", (pt,)))
 
     def _lineTo(self, pt):
-        self.segs.append((self._getCurrentPoint(), pt))
+        self.value.append(("lineTo", (pt,)))
 
     def _qCurveToOne(self, p1, p2):
-        self.segs.append((self._getCurrentPoint(), p1, p2))
+        self.value.append(("qCurveTo", (p1, p2)))
 
     def _curveToOne(self, p1, p2, p3):
-        self.segs.append((self._getCurrentPoint(), p1, p2, p3))
+        self.value.append(("curveTo", (p1, p2, p3)))
 
     def _closePath(self):
-        cur = self._getCurrentPoint()
-        if cur != self.start:
-            self.segs.append((cur, self.start))
+        self.value.append(("closePath", ()))
+
+    _endPath = _closePath
 
 
-def thicken_y(shape: pathops.Path, d: float) -> pathops.Path:
-    """The Minkowski sum of a shape with a vertical segment 2d long: every
-    horizontal stroke grows by 2d, every vertical one stays as it is, and a
-    curve grows by how level it runs. Exact: the shape shifted both ways,
-    and the band each edge sweeps between them."""
-    parts = [moved(shape, dy=d), moved(shape, dy=-d)]
-    pen = _Segments()
-    shape.draw(pen)
-    for seg in pen.segs:
-        for piece in _x_monotone(seg) if len(seg) > 2 else [seg]:
-            sw = _sweep(piece, d)
-            if sw is not None:
-                parts.append(sw)
-    return union(*parts)
+def _draw_thickened(pen, contour, d, ink_left):
+    pts = [pt for _, args in contour for pt in args]
+    on = [i == len(args) - 1 for _, args in contour for i in range(len(args))]
+    closing = len(pts) > 1 and pts[-1] == pts[0]  # a last segment back onto the start
+    ring_ = pts[:-1] if closing else pts
+    n = len(ring_)
+    new, around = [], []
+    for i, p in enumerate(ring_):
+        prev = next((j for j in ((i - k) % n for k in range(1, n)) if ring_[j] != p), i)
+        nxt = next((j for j in ((i + k) % n for k in range(1, n)) if ring_[j] != p), i)
+        around.append((prev, nxt))
+        new.append(_offset_point(ring_[prev], p, ring_[nxt], d, ink_left))
+    # A smooth on-curve point stays on the line between its moved neighbours,
+    # at the same place along it, or the curve kinks there.
+    for i, p in enumerate(ring_):
+        prev, nxt = around[i]
+        a, b = ring_[prev], ring_[nxt]
+        la, lb = math.dist(a, p), math.dist(p, b)
+        if not on[i] or not la or not lb:
+            continue
+        cross = (p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0])
+        if abs(cross) / (la * lb) < 0.02:
+            t = la / (la + lb)
+            a2, b2 = new[prev], new[nxt]
+            new[i] = (a2[0] + (b2[0] - a2[0]) * t, a2[1] + (b2[1] - a2[1]) * t)
+    if closing:
+        new.append(new[0])
+    k = 0
+    for op, args in contour:
+        getattr(pen, op)(*new[k : k + len(args)])
+        k += len(args)
+    pen.closePath()
+
+
+def _offset_point(prev, p, nxt, d, ink_left):
+    """Where p goes when the edges prev-p and p-nxt each move d up or down,
+    away from the ink."""
+
+    def normal(a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy) or 1.0
+        return (dy / length, -dx / length) if ink_left else (-dy / length, dx / length)
+
+    n1, n2 = normal(prev, p), normal(p, nxt)
+    t1, t2 = d * abs(n1[1]), d * abs(n2[1])  # a line moved d up or down moves d |ny| across
+    det = n1[0] * n2[1] - n1[1] * n2[0]
+    if abs(det) < 0.05:  # the two edges run on: move across both
+        nx, ny = n1[0] + n2[0], n1[1] + n2[1]
+        length = math.hypot(nx, ny) or 1.0
+        t = (t1 + t2) / 2
+        return (p[0] + nx / length * t, p[1] + ny / length * t)
+    dx = (t1 * n2[1] - t2 * n1[1]) / det
+    dy = (n1[0] * t2 - n2[0] * t1) / det
+    reach = math.hypot(dx, dy)
+    if reach > 3 * d:  # a spike: keep its miter short
+        dx, dy = dx * 3 * d / reach, dy * 3 * d / reach
+    return (p[0] + dx, p[1] + dy)
 
 
 # ------------------------------------------------------------------ the font

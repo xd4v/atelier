@@ -15,8 +15,10 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
    100, as the wordmark's, and its E, Y and Z are within two units of the mark's widths. (Archivo 900
    is 32 to the stem and 10% wider: the mark's letters looked light and narrow beside it.)
 2. **Monoline:** Archivo's horizontals are thinner than its stems (20 against 26); the wordmark's are
-   the same. Every glyph is thickened vertically (an exact Minkowski sum with a vertical segment)
-   and scaled back to the cap height, so stems stay 26 and bars become 26.
+   the same. Every glyph is thickened vertically, then scaled back to the cap height, so stems stay
+   26 and bars become 26: each edge moves up or down, away from the ink, and each point goes where
+   its two moved edges meet (FreeType's emboldening, vertical only). A diagonal keeps its corner on
+   the baseline and the cap, and rounds and counters stay smooth.
 3. **The wordmark's letters:** O Y E Z and the full stop are read from
    `assets/Logos/oyez-wordmark-night.svg` itself.
 4. **What follows from them:** C is the O's ring opened by a level slit as tall as F's gap (16);
