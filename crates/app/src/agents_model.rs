@@ -1,15 +1,15 @@
-//! The agents the app has heard from (decisions.md §7), app-wide: what `atl status` reports over
+//! The agents the app has heard from (decisions.md §7), app-wide: what `oyez status` reports over
 //! the socket, kept per live pane, for every surface that shows a dot.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::SystemTime;
 
-use atelier_core::agents::{Agents, Detail, Report, Running};
-use atelier_core::news::News;
-use atelier_core::protocol::{Code, Refusal, Reply, Request, Response};
-use atelier_core::space::PaneId;
-use atelier_core::task::TaskId;
 use gpui::{App, AppContext, Context};
+use oyez_core::agents::{Agents, Detail, Report, Running};
+use oyez_core::news::News;
+use oyez_core::protocol::{Code, Refusal, Reply, Request, Response};
+use oyez_core::space::PaneId;
+use oyez_core::task::TaskId;
 
 use crate::socket_server::AppSocket;
 use crate::vaults::{self, Vaults};
@@ -108,7 +108,7 @@ impl AgentsModel {
         }
     }
 
-    /// An agent's report, from `atl status` in its pane: noted, or refused for a pane not open.
+    /// An agent's report, from `oyez status` in its pane: noted, or refused for a pane not open.
     #[cfg(test)]
     pub fn report(
         &mut self,
@@ -133,7 +133,7 @@ impl AgentsModel {
         cx: &mut Context<Self>,
     ) -> Response {
         if !self.live.contains(&(task.clone(), pane)) {
-            return Err(Refusal::failed(format!("no pane {} of {task} is open in this Atelier", pane.0)));
+            return Err(Refusal::failed(format!("no pane {} of {task} is open in this oyez", pane.0)));
         }
         let turn = detail.turn;
         let mut changed = self.agents.report_with(task, pane, report, detail, at);
@@ -159,13 +159,13 @@ impl AgentsModel {
             Request::Ping => Ok(Reply::Pong { version: env!("CARGO_PKG_VERSION").into(), pid: std::process::id() }),
             Request::Wrote { task, pane, path } => {
                 if !self.live.contains(&(task.clone(), *pane)) {
-                    return Err(Refusal::failed(format!("no pane {} of {task} is open in this Atelier", pane.0)));
+                    return Err(Refusal::failed(format!("no pane {} of {task} is open in this oyez", pane.0)));
                 }
                 // Its harness's name, as everywhere; an agent that never said what it is, `agent`.
                 let harness = self.agents.of_pane(task, *pane).and_then(|agent| agent.harness.clone());
                 let name = harness.map_or_else(
                     || "agent".to_string(),
-                    |name| atelier_core::agents::Harness::parse(&name).map_or(name, |known| known.title().to_string()),
+                    |name| oyez_core::agents::Harness::parse(&name).map_or(name, |known| known.title().to_string()),
                 );
                 self.writes.insert(path.clone(), name);
                 Ok(Reply::Noted)
@@ -201,7 +201,7 @@ pub fn serve(socket: &AppSocket, cx: &mut App) {
                         continue;
                     }
                     None => {
-                        asked.answer(Err(Refusal::failed("Atelier has no vault open")));
+                        asked.answer(Err(Refusal::failed("oyez has no vault open")));
                         continue;
                     }
                 };
@@ -215,13 +215,13 @@ pub fn serve(socket: &AppSocket, cx: &mut App) {
                     // What runs in a task's space: its vault's window's.
                     _ => {
                         let (request, answer) = asked.into_parts();
-                        let no_window = || Err(Refusal::failed("Atelier has no window open on that vault"));
+                        let no_window = || Err(Refusal::failed("oyez has no window open on that vault"));
                         let Some((window, workspace)) = workspace else {
                             answer(no_window());
                             continue;
                         };
                         // The answer goes with the request: if the window is gone, it is dropped and the
-                        // connection hears Atelier did not get to it.
+                        // connection hears oyez did not get to it.
                         let _ = cx.update_window(window, |_, window, cx| {
                             workspace.update(cx, |workspace, cx| workspace.live(request, answer, window, cx))
                         });
@@ -249,7 +249,7 @@ mod tests {
             let wrote = |path: &str| Request::Wrote { task: task(), pane: PaneId(1), path: path.into() };
             assert!(model.answer(&wrote("boards/b/x.md"), cx).is_err(), "no such pane open");
             model.opened(&task(), PaneId(1));
-            let claude = atelier_core::agents::Detail { harness: Some("claude".into()), ..Default::default() };
+            let claude = oyez_core::agents::Detail { harness: Some("claude".into()), ..Default::default() };
             model.report_with(&task(), PaneId(1), Report::Working, claude, SystemTime::now(), cx).unwrap();
             assert_eq!(model.answer(&wrote("boards/b/x.md"), cx), Ok(Reply::Noted));
             assert_eq!(model.writes().get("boards/b/x.md").map(String::as_str), Some("Claude Code"));
@@ -263,7 +263,7 @@ mod tests {
         let model = cx.new(|_| AgentsModel::default());
         let now = SystemTime::now();
         model.update(cx, |model, cx| {
-            let turn = || atelier_core::agents::Detail { turn: true, ..Default::default() };
+            let turn = || oyez_core::agents::Detail { turn: true, ..Default::default() };
             model.opened(&task(), PaneId(1));
             model.opened(&task(), PaneId(2));
             model.report_with(&task(), PaneId(2), Report::Working, turn(), now, cx).unwrap();

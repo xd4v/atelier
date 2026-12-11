@@ -1,4 +1,4 @@
-//! `atl` end to end: the real binary against a vault in a temp folder.
+//! `oyez` end to end: the real binary against a vault in a temp folder.
 
 use std::fs;
 use std::path::PathBuf;
@@ -12,18 +12,18 @@ impl Vault {
     fn new() -> Vault {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        Vault(std::env::temp_dir().join(format!("atl-test-{}-{n}", std::process::id())))
+        Vault(std::env::temp_dir().join(format!("oyez-test-{}-{n}", std::process::id())))
     }
 
-    /// Runs `atl` with this vault: (exit code, stdout, stderr).
-    fn atl(&self, args: &[&str]) -> (i32, String, String) {
+    /// Runs `oyez` with this vault: (exit code, stdout, stderr).
+    fn oyez(&self, args: &[&str]) -> (i32, String, String) {
         // Never in a task: not the pane's these tests run in, nor the branch of the checkout; task
         // folders in the vault's `work/`, never this Mac's own.
-        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+        let out = Command::new(env!("CARGO_BIN_EXE_oyez"))
             .args(args)
-            .env("ATELIER_VAULT", &self.0)
+            .env("OYEZ_VAULT", &self.0)
             .env_remove("TASK_ID")
-            .env_remove("ATELIER_WORK")
+            .env_remove("OYEZ_WORK")
             .current_dir(std::env::temp_dir())
             .output()
             .unwrap();
@@ -32,8 +32,8 @@ impl Vault {
     }
 
     fn ok(&self, args: &[&str]) -> String {
-        let (code, out, err) = self.atl(args);
-        assert_eq!(code, 0, "atl {args:?}: {err}");
+        let (code, out, err) = self.oyez(args);
+        assert_eq!(code, 0, "oyez {args:?}: {err}");
         out
     }
 }
@@ -51,7 +51,7 @@ fn an_agent_in_a_task_s_pane_moves_its_task_to_review_over_mcp() {
     let vault = Vault::new();
     vault.ok(&["board", "new", "core", "--columns", "todo,doing,review,done"]);
     vault.ok(&["task", "new", "Fix auth", "--board", "core", "--status", "doing"]);
-    let mut server = Command::new(env!("CARGO_BIN_EXE_atl"))
+    let mut server = Command::new(env!("CARGO_BIN_EXE_oyez"))
         .args(["mcp", "--vault"])
         .arg(&vault.0)
         .env("TASK_ID", "fix-auth")
@@ -88,11 +88,11 @@ fn with_agents_panes_off_in_settings_mcp_offers_no_tool_to_open_one() {
     let vault = Vault::new();
     vault.ok(&["board", "new", "core"]);
     let home = vault.0.join("home");
-    let support = home.join("Library/Application Support/Atelier");
+    let support = home.join("Library/Application Support/oyez");
     fs::create_dir_all(&support).unwrap();
     let tools = |settings: &str| {
         fs::write(support.join("settings.json"), settings).unwrap();
-        let mut server = Command::new(env!("CARGO_BIN_EXE_atl"))
+        let mut server = Command::new(env!("CARGO_BIN_EXE_oyez"))
             .args(["mcp", "--vault"])
             .arg(&vault.0)
             .env("HOME", &home)
@@ -112,21 +112,21 @@ fn with_agents_panes_off_in_settings_mcp_offers_no_tool_to_open_one() {
 }
 
 #[test]
-fn an_empty_atelier_vault_is_no_vault_said() {
+fn an_empty_oyez_vault_is_no_vault_said() {
     let home = Vault::new();
     fs::create_dir_all(&home.0).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+    let out = Command::new(env!("CARGO_BIN_EXE_oyez"))
         .args(["board", "list"])
-        .env("ATELIER_VAULT", "")
+        .env("OYEZ_VAULT", "")
         .env("HOME", &home.0)
         .output()
         .unwrap();
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains(&format!("no vault at {}", home.0.join("Atelier").display())), "{err}");
+    assert!(err.contains(&format!("no vault at {}", home.0.join("oyez").display())), "{err}");
 }
 
 #[test]
-fn a_task_made_by_atl_starts_as_the_vault_s_template() {
+fn a_task_made_by_oyez_starts_as_the_vault_s_template() {
     let vault = Vault::new();
     vault.ok(&["board", "new", "core"]);
     fs::write(vault.0.join("template.md"), "# {title}\n\n## Context\n{spec}\n\n## Summary\n").unwrap();
@@ -153,7 +153,7 @@ fn a_task_moves_to_another_board_with_its_folder() {
         vault.ok(&["task", "move", "undo", "--board", "core", "--status", "done"]),
         "moved undo (core, done)\nno hooks run for a move to another board\n"
     );
-    let (code, _, err) = vault.atl(&["task", "move", "undo", "--board", "core", "--status", "review"]);
+    let (code, _, err) = vault.oyez(&["task", "move", "undo", "--board", "core", "--status", "review"]);
     assert!(code != 0 && err.contains("todo, doing, done"), "{err}");
 }
 
@@ -199,29 +199,29 @@ fn a_task_started_is_yours_and_with_you_unknown_it_moves_and_says_why_it_has_no_
     vault.ok(&["task", "new", "Fix auth", "--board", "core"]);
     let home = vault.0.join("home");
     // Never this Mac's settings, nor its git name.
-    let atl = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+    let oyez = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_oyez"))
             .args(args)
-            .env("ATELIER_VAULT", &vault.0)
+            .env("OYEZ_VAULT", &vault.0)
             .env("HOME", &home)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .unwrap();
-        assert!(out.status.success(), "atl {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "oyez {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap()
     };
-    let out = atl(&["task", "move", "fix-auth", "ongoing"]);
+    let out = oyez(&["task", "move", "fix-auth", "ongoing"]);
     assert!(out.starts_with("moved fix-auth (core, ongoing)\nno assignee set: "), "{out}");
     assert!(out.contains("\"username\""), "where to say who you are: {out}");
     let file = vault.0.join("boards/core/fix-auth.md");
     assert!(!fs::read_to_string(&file).unwrap().contains("assignee"));
-    let settings = home.join("Library/Application Support/Atelier/settings.json");
+    let settings = home.join("Library/Application Support/oyez/settings.json");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(&settings, r#"{"schema":2,"username":"xd4v"}"#).unwrap();
-    atl(&["task", "move", "fix-auth", "todo"]);
+    oyez(&["task", "move", "fix-auth", "todo"]);
     assert_eq!(
-        atl(&["task", "move", "fix-auth", "ongoing"]),
+        oyez(&["task", "move", "fix-auth", "ongoing"]),
         "moved fix-auth (core, ongoing)\nno hooks run for ongoing\n"
     );
     assert!(fs::read_to_string(&file).unwrap().contains("\nassignee: xd4v\n"));
@@ -240,49 +240,49 @@ fn a_move_says_what_its_column_s_hooks_do() {
         .unwrap();
     let home = vault.0.join("home");
     // Never this Mac's settings nor its default hooks.
-    let atl = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+    let oyez = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_oyez"))
             .args(args)
-            .env("ATELIER_VAULT", &vault.0)
+            .env("OYEZ_VAULT", &vault.0)
             .env("HOME", &home)
             .env_remove("TASK_ID")
-            .env_remove("ATELIER_WORK")
+            .env_remove("OYEZ_WORK")
             .current_dir(std::env::temp_dir())
             .output()
             .unwrap();
-        assert!(out.status.success(), "atl {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "oyez {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap()
     };
     assert_eq!(
-        atl(&["task", "move", "fix-auth", "done"]),
-        "moved fix-auth (core, done)\ndone's hooks run once the person confirms them in Atelier, in order: push, \
+        oyez(&["task", "move", "fix-auth", "done"]),
+        "moved fix-auth (core, done)\ndone's hooks run once the person confirms them in oyez, in order: push, \
          cargo test; if one fails, the task goes back to doing. How they end reaches your next turn.\n"
     );
     assert_eq!(
-        atl(&["task", "move", "fix-auth", "review"]),
+        oyez(&["task", "move", "fix-auth", "review"]),
         "moved fix-auth (core, review)\nno hooks run for review\n"
     );
     assert_eq!(
-        atl(&["task", "move", "fix-auth", "review"]),
+        oyez(&["task", "move", "fix-auth", "review"]),
         "moved fix-auth (core, review)\n",
         "not moved: nothing runs"
     );
     // Trusted here, they run without asking; so too with asking off.
     let trusted = r#"{"schema":1,"trusted":[{"board":"core","column":"done","cmd":"git push"},{"board":"core","column":"done","cmd":"cargo test"}]}"#;
-    fs::create_dir_all(vault.0.join(".atelier")).unwrap();
-    fs::write(vault.0.join(".atelier/hooks-trusted.json"), trusted).unwrap();
+    fs::create_dir_all(vault.0.join(".oyez")).unwrap();
+    fs::write(vault.0.join(".oyez/hooks-trusted.json"), trusted).unwrap();
     let now = "moved fix-auth (core, done)\ndone's hooks run now, in order: push, cargo test; if one fails, the task \
                goes back to review. How they end reaches your next turn.\n";
-    assert_eq!(atl(&["task", "move", "fix-auth", "done"]), now);
-    fs::remove_file(vault.0.join(".atelier/hooks-trusted.json")).unwrap();
-    let settings = home.join("Library/Application Support/Atelier/settings.json");
+    assert_eq!(oyez(&["task", "move", "fix-auth", "done"]), now);
+    fs::remove_file(vault.0.join(".oyez/hooks-trusted.json")).unwrap();
+    let settings = home.join("Library/Application Support/oyez/settings.json");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     fs::write(&settings, r#"{"schema":2,"boards":{"confirm_hooks":false}}"#).unwrap();
-    atl(&["task", "move", "fix-auth", "review"]);
-    assert_eq!(atl(&["task", "move", "fix-auth", "--board", "core", "--status", "done"]), now, "on its board");
+    oyez(&["task", "move", "fix-auth", "review"]);
+    assert_eq!(oyez(&["task", "move", "fix-auth", "--board", "core", "--status", "done"]), now, "on its board");
     // Going to another board files it: no column's hooks run.
     assert_eq!(
-        atl(&["task", "move", "fix-auth", "--board", "web"]),
+        oyez(&["task", "move", "fix-auth", "--board", "web"]),
         "moved fix-auth (web, done)\nno hooks run for a move to another board\n"
     );
 }
@@ -294,15 +294,15 @@ fn a_move_says_what_of_its_hooks_could_not_be_read() {
     fs::write(vault.0.join("boards/core/board.yml"), HOOKED).unwrap();
     fs::write(vault.0.join("boards/core/fix-auth.md"), "---\nstatus: doing\nassignee: xd4v\n---\n\n# Fix auth\n")
         .unwrap();
-    fs::create_dir_all(vault.0.join(".atelier")).unwrap();
-    fs::write(vault.0.join(".atelier/hooks-trusted.json"), "not json").unwrap();
+    fs::create_dir_all(vault.0.join(".oyez")).unwrap();
+    fs::write(vault.0.join(".oyez/hooks-trusted.json"), "not json").unwrap();
     let home = vault.0.join("home");
-    let support = home.join("Library/Application Support/Atelier");
+    let support = home.join("Library/Application Support/oyez");
     fs::create_dir_all(&support).unwrap();
     fs::write(support.join("hooks.yml"), "hooks: [nope\n").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+    let out = Command::new(env!("CARGO_BIN_EXE_oyez"))
         .args(["task", "move", "fix-auth", "done"])
-        .env("ATELIER_VAULT", &vault.0)
+        .env("OYEZ_VAULT", &vault.0)
         .env("HOME", &home)
         .env_remove("TASK_ID")
         .output()
@@ -311,7 +311,7 @@ fn a_move_says_what_of_its_hooks_could_not_be_read() {
     // As the app takes them: the board's hooks, each asked about; what could not be read, said.
     assert!(
         out.contains(
-            "done's hooks run once the person confirms them in Atelier, in order: push, cargo test; if one fails, \
+            "done's hooks run once the person confirms them in oyez, in order: push, cargo test; if one fails, \
              the task goes back to doing."
         ),
         "{out}"
@@ -323,16 +323,16 @@ fn a_move_says_what_of_its_hooks_could_not_be_read() {
 #[test]
 fn failures_say_why_with_the_right_exit_code() {
     let vault = Vault::new();
-    let (code, _, err) = vault.atl(&["task", "list"]);
+    let (code, _, err) = vault.oyez(&["task", "list"]);
     assert_eq!(code, 1);
-    assert!(err.contains("no vault at") && err.contains("atl board new"), "{err}");
+    assert!(err.contains("no vault at") && err.contains("oyez board new"), "{err}");
 
     vault.ok(&["board", "new", "core"]);
-    let (code, _, err) = vault.atl(&["task", "move", "missing", "done"]);
+    let (code, _, err) = vault.oyez(&["task", "move", "missing", "done"]);
     assert_eq!((code, err.contains("`missing`")), (1, true), "{err}");
-    let (code, _, err) = vault.atl(&["task", "new", "No board"]);
+    let (code, _, err) = vault.oyez(&["task", "new", "No board"]);
     assert_eq!((code, err.contains("--board")), (2, true), "{err}");
-    let (code, _, err) = vault.atl(&["task", "new", "T", "--board", "core", "--status", "blocked"]);
+    let (code, _, err) = vault.oyez(&["task", "new", "T", "--board", "core", "--status", "blocked"]);
     assert_eq!((code, err.contains("todo, ongoing, review, done")), (1, true), "{err}");
 }
 
@@ -341,7 +341,7 @@ fn problems_go_to_stderr_and_stdout_stays_clean() {
     let vault = Vault::new();
     vault.ok(&["board", "new", "core"]);
     fs::write(vault.0.join("boards/core/board.yml"), "columns: [a, a]\n").unwrap();
-    let (code, out, err) = vault.atl(&["--json", "board", "list"]);
+    let (code, out, err) = vault.oyez(&["--json", "board", "list"]);
     assert_eq!(code, 0);
     assert!(out.starts_with("[{\"name\":\"core\""), "{out}");
     assert!(err.contains("boards/core/board.yml: "), "{err}");
@@ -358,17 +358,18 @@ fn the_vault_flag_wins_over_the_environment() {
 
 #[test]
 fn help_needs_no_vault() {
-    let (code, out, _) = Vault::new().atl(&["help"]);
+    let (code, out, _) = Vault::new().oyez(&["help"]);
     assert_eq!(code, 0);
-    assert!(out.starts_with("atl: boards and tasks"));
+    assert!(out.starts_with("oyez: your boards and tasks, from a terminal\n"), "{out}");
+    assert_eq!(Vault::new().oyez(&[]).1, out, "`oyez` alone is its help");
 }
 
-/// Runs `atl status <args>` as an agent's hook would, with only `env` of Atelier's variables set:
+/// Runs `oyez status <args>` as an agent's hook would, with only `env` of oyez's variables set:
 /// (exit code, stdout, stderr, how long it took).
 fn status(env: &[(&str, &str)], args: &[&str]) -> (i32, String, String, std::time::Duration) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_atl"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_oyez"));
     command.arg("status").args(args);
-    for name in ["TASK_ID", "ATELIER_PANE", "ATELIER_SOCKET"] {
+    for name in ["TASK_ID", "OYEZ_PANE", "OYEZ_SOCKET"] {
         command.env_remove(name);
     }
     command.envs(env.iter().copied());
@@ -380,7 +381,7 @@ fn status(env: &[(&str, &str)], args: &[&str]) -> (i32, String, String, std::tim
 
 /// A short folder for a socket (its path must fit in 104 bytes).
 fn socket_dir(name: &str) -> PathBuf {
-    let dir = PathBuf::from(format!("/tmp/atl-cli-{}-{name}", std::process::id()));
+    let dir = PathBuf::from(format!("/tmp/oyez-cli-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -388,16 +389,16 @@ fn socket_dir(name: &str) -> PathBuf {
 
 #[test]
 fn status_is_silent_and_succeeds_without_a_task_or_an_app() {
-    // Outside Atelier: the hooks are global, so this runs in every agent session on the Mac.
+    // Outside oyez: the hooks are global, so this runs in every agent session on the Mac.
     // The first process a test starts pays a one-off cost of its own (about 200 ms here), not
-    // atl's: measured from the second, which is what every hook after the first sees.
+    // oyez's: measured from the second, which is what every hook after the first sees.
     status(&[], &["working"]);
     let (code, out, err, took) = status(&[], &["working"]);
     assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""));
     assert!(took < std::time::Duration::from_millis(200), "{took:?}");
     let dir = socket_dir("none");
-    let socket = dir.join("atelier.sock");
-    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2"), ("ATELIER_SOCKET", socket.to_str().unwrap())];
+    let socket = dir.join("oyez.sock");
+    let env = [("TASK_ID", "fix-auth"), ("OYEZ_PANE", "2"), ("OYEZ_SOCKET", socket.to_str().unwrap())];
     let (code, out, err, took) = status(&env, &["done"]);
     assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""), "no app");
     assert!(took < std::time::Duration::from_millis(200), "{took:?}");
@@ -406,7 +407,7 @@ fn status_is_silent_and_succeeds_without_a_task_or_an_app() {
 
 #[test]
 fn status_never_fails_a_hook_but_says_what_is_wrong() {
-    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2")];
+    let env = [("TASK_ID", "fix-auth"), ("OYEZ_PANE", "2")];
     let (code, _, err, _) = status(&env, &["napping"]);
     assert_eq!(code, 0, "a hook that fails can block an agent");
     assert!(err.contains("working, waiting or done"), "{err}");
@@ -415,14 +416,13 @@ fn status_never_fails_a_hook_but_says_what_is_wrong() {
     assert!(err.contains("working, waiting or done"), "{err}");
 }
 
-/// Runs `atl status <args>` with `stdin` written to it (or held open, never written, if `None`).
+/// Runs `oyez status <args>` with `stdin` written to it (or held open, never written, if `None`).
 fn status_with_input(env: &[(&str, &str)], args: &[&str], stdin: Option<&str>) -> (i32, std::time::Duration) {
     use std::io::Write;
     use std::process::Stdio;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_atl"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_oyez"));
     command.arg("status").args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
-    for name in ["TASK_ID", "ATELIER_PANE", "ATELIER_SOCKET", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "CODEX_HOME"]
-    {
+    for name in ["TASK_ID", "OYEZ_PANE", "OYEZ_SOCKET", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "CODEX_HOME"] {
         command.env_remove(name);
     }
     command.envs(env.iter().copied());
@@ -442,12 +442,12 @@ fn status_with_input(env: &[(&str, &str)], args: &[&str], stdin: Option<&str>) -
 
 #[test]
 fn status_takes_what_an_agent_s_hook_says_from_its_payload_and_flags() {
-    use atelier_core::agents::{Detail, Report};
-    use atelier_core::protocol::{Reply, Request};
-    use atelier_core::socket;
+    use oyez_core::agents::{Detail, Report};
+    use oyez_core::protocol::{Reply, Request};
+    use oyez_core::socket;
 
     let dir = socket_dir("detail");
-    let path = dir.join("atelier.sock");
+    let path = dir.join("oyez.sock");
     let listener = socket::listen(&path).unwrap();
     // The app hears until the test's own ping says it has run everything: a call that never
     // comes fails the test rather than hanging it.
@@ -464,12 +464,8 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_and_flags() {
         }
     });
     let socket_path = path.to_str().unwrap();
-    let env = [
-        ("TASK_ID", "fix-auth"),
-        ("ATELIER_PANE", "2"),
-        ("ATELIER_SOCKET", socket_path),
-        ("ATELIER_VAULT", "/Users/me/vault"),
-    ];
+    let env =
+        [("TASK_ID", "fix-auth"), ("OYEZ_PANE", "2"), ("OYEZ_SOCKET", socket_path), ("OYEZ_VAULT", "/Users/me/vault")];
     // Its profile in its environment, which the hook's resume already sets: not said twice.
     let claude = [env[0], env[1], env[2], env[3], ("CLAUDE_CONFIG_DIR", "/Users/me/.claude-personal")];
     let payload = r#"{"session_id":"5f1c","message":"Claude needs your permission to use Bash"}"#;
@@ -536,11 +532,11 @@ fn status_takes_what_an_agent_s_hook_says_from_its_payload_and_flags() {
 
 #[test]
 fn status_resumes_an_agent_in_the_profiles_it_runs_in() {
-    use atelier_core::protocol::{Reply, Request};
-    use atelier_core::socket;
+    use oyez_core::protocol::{Reply, Request};
+    use oyez_core::socket;
 
     let dir = socket_dir("profiles");
-    let path = dir.join("atelier.sock");
+    let path = dir.join("oyez.sock");
     let listener = socket::listen(&path).unwrap();
     let app = std::thread::spawn(move || {
         let mut stream = listener.accept().unwrap();
@@ -551,8 +547,8 @@ fn status_resumes_an_agent_in_the_profiles_it_runs_in() {
     // pi started as `pi-personal`: its own profile, and the Claude login its bridge runs in.
     let env = [
         ("TASK_ID", "fix-auth"),
-        ("ATELIER_PANE", "2"),
-        ("ATELIER_SOCKET", path.to_str().unwrap()),
+        ("OYEZ_PANE", "2"),
+        ("OYEZ_SOCKET", path.to_str().unwrap()),
         ("PI_CODING_AGENT_DIR", "/Users/me/.pi/agent-personal"),
         ("CLAUDE_CONFIG_DIR", "/Users/me/.claude-personal"),
     ];
@@ -571,14 +567,14 @@ fn status_resumes_an_agent_in_the_profiles_it_runs_in() {
 
 #[test]
 fn status_reaches_the_app_that_owns_the_pane() {
-    use atelier_core::agents::Report;
-    use atelier_core::protocol::{Code, Refusal, Reply, Request};
-    use atelier_core::socket;
-    use atelier_core::space::PaneId;
-    use atelier_core::task::TaskId;
+    use oyez_core::agents::Report;
+    use oyez_core::protocol::{Code, Refusal, Reply, Request};
+    use oyez_core::socket;
+    use oyez_core::space::PaneId;
+    use oyez_core::task::TaskId;
 
     let dir = socket_dir("app");
-    let path = dir.join("atelier.sock");
+    let path = dir.join("oyez.sock");
     let listener = socket::listen(&path).unwrap();
     let app = std::thread::spawn(move || {
         let mut heard = Vec::new();
@@ -589,7 +585,7 @@ fn status_reaches_the_app_that_owns_the_pane() {
         }
         heard
     });
-    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2"), ("ATELIER_SOCKET", path.to_str().unwrap())];
+    let env = [("TASK_ID", "fix-auth"), ("OYEZ_PANE", "2"), ("OYEZ_SOCKET", path.to_str().unwrap())];
     let (code, out, err, _) = status(&env, &["waiting"]);
     assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""));
     let (code, _, err, _) = status(&env, &["done"]);
@@ -611,12 +607,12 @@ fn status_reaches_the_app_that_owns_the_pane() {
     let _ = fs::remove_dir_all(dir);
 }
 
-/// Runs `atl send <args>` as a column's hook would, with only `env` of Atelier's variables set:
+/// Runs `oyez send <args>` as a column's hook would, with only `env` of oyez's variables set:
 /// (exit code, stdout, stderr).
 fn send(env: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_atl"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_oyez"));
     command.arg("send").args(args);
-    for name in ["TASK_ID", "ATELIER_PANE", "ATELIER_SOCKET", "ATELIER_VAULT"] {
+    for name in ["TASK_ID", "OYEZ_PANE", "OYEZ_SOCKET", "OYEZ_VAULT"] {
         command.env_remove(name);
     }
     command.envs(env.iter().copied());
@@ -627,21 +623,21 @@ fn send(env: &[(&str, &str)], args: &[&str]) -> (i32, String, String) {
 
 #[test]
 fn send_types_into_its_task_s_agent_or_fails_saying_why() {
-    use atelier_core::protocol::{Refusal, Reply, Request};
-    use atelier_core::socket;
-    use atelier_core::task::TaskId;
+    use oyez_core::protocol::{Refusal, Reply, Request};
+    use oyez_core::socket;
+    use oyez_core::task::TaskId;
 
     let (code, _, err) = send(&[], &["/quality-check"]);
     assert_eq!(code, 1, "outside a task, nothing to send to");
     assert!(err.contains("task's pane or hook"), "{err}");
 
     let dir = socket_dir("send");
-    let path = dir.join("atelier.sock");
+    let path = dir.join("oyez.sock");
     let socket_path = path.to_str().unwrap();
-    let env = [("TASK_ID", "fix-auth"), ("ATELIER_SOCKET", socket_path), ("ATELIER_VAULT", "/Users/me/vault")];
+    let env = [("TASK_ID", "fix-auth"), ("OYEZ_SOCKET", socket_path), ("OYEZ_VAULT", "/Users/me/vault")];
     let (code, _, err) = send(&env, &["/quality-check"]);
     assert_eq!(code, 1, "no app");
-    assert!(err.contains("Atelier is not running"), "{err}");
+    assert!(err.contains("oyez is not running"), "{err}");
 
     let listener = socket::listen(&path).unwrap();
     let app = std::thread::spawn(move || {
@@ -675,7 +671,7 @@ fn a_task_in_no_repo_is_said_only_in_a_vault_that_has_repos() {
     assert!(!out.contains("no repo"), "a vault without code: {out}");
     fs::write(vault.0.join("repos.yml"), "github.com/acme/api:\n").unwrap();
     let out = vault.ok(&["task", "new", "Fix auth", "--board", "notes"]);
-    assert!(out.contains("no repo") && out.contains("atl task edit fix-auth --set repos="), "names the task: {out}");
+    assert!(out.contains("no repo") && out.contains("oyez task edit fix-auth --set repos="), "names the task: {out}");
 }
 
 #[test]
@@ -684,9 +680,9 @@ fn a_task_made_in_a_task_s_pane_works_in_its_repos_unless_named() {
     vault.ok(&["board", "new", "core"]);
     vault.ok(&["task", "new", "Fix auth", "--board", "core", "--id", "fix", "--repo", "github.com/acme/api"]);
     let in_pane = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+        let out = Command::new(env!("CARGO_BIN_EXE_oyez"))
             .args(args)
-            .env("ATELIER_VAULT", &vault.0)
+            .env("OYEZ_VAULT", &vault.0)
             .env("TASK_ID", "fix")
             .output()
             .unwrap();
@@ -708,7 +704,7 @@ fn a_task_s_path_and_one_of_its_sections_for_its_agent_and_its_hooks() {
     vault.ok(&["task", "new", "Undo", "--board", "core", "--id", "undo", "--spec", "Moves can be undone."]);
     let path = vault.0.join("boards/core/undo.md");
     // The template's own note, whatever it says, replaced by the agent's summary.
-    let note = atelier_core::template::DEFAULT.lines().find(|line| line.starts_with("<!--")).unwrap();
+    let note = oyez_core::template::DEFAULT.lines().find(|line| line.starts_with("<!--")).unwrap();
     let written = fs::read_to_string(&path)
         .unwrap()
         .replace(note, "Moves undo with ⌘Z.\n\nRead in this order:\n1. `src/undo.rs`");
@@ -716,9 +712,9 @@ fn a_task_s_path_and_one_of_its_sections_for_its_agent_and_its_hooks() {
 
     // In the task's pane, no task named: its own.
     let in_pane = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+        let out = Command::new(env!("CARGO_BIN_EXE_oyez"))
             .args(args)
-            .env("ATELIER_VAULT", &vault.0)
+            .env("OYEZ_VAULT", &vault.0)
             .env("TASK_ID", "undo")
             .output()
             .unwrap();
@@ -735,15 +731,15 @@ fn a_task_s_path_and_one_of_its_sections_for_its_agent_and_its_hooks() {
     let json = vault.ok(&["--json", "task", "path", "undo"]);
     assert_eq!(json, format!("{{\"path\":\"{}\"}}\n", path.display()));
 
-    let (code, out, err) = vault.atl(&["task", "section", "Decisions", "undo"]);
+    let (code, out, err) = vault.oyez(&["task", "section", "Decisions", "undo"]);
     assert_eq!((code, out.as_str()), (1, ""), "{err}");
     assert!(err.contains("no `## Decisions`") && err.contains("undo.md"), "{err}");
-    let (code, _, err) = vault.atl(&["task", "path"]);
+    let (code, _, err) = vault.oyez(&["task", "path"]);
     assert_eq!(code, 1);
     assert!(err.contains("name a task"), "{err}");
 }
 
-/// A world for `atl setup` and `atl link`: a vault whose task `fix` works in `github.com/org/api`,
+/// A world for `oyez setup` and `oyez link`: a vault whose task `fix` works in `github.com/org/api`,
 /// that repo checked out at `code/api` with a `.env` git ignores, and this Mac's home and shell
 /// inside it (never the real ones).
 struct World {
@@ -754,7 +750,7 @@ impl World {
     fn new(repos_yml: &str) -> World {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("atl-setup-{}-{n}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("oyez-setup-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let api = root.join("code/api");
         fs::create_dir_all(&api).unwrap();
@@ -779,9 +775,9 @@ impl World {
         fs::write(vault.join("boards/b/fix.md"), "---\nstatus: todo\nrepos: [github.com/org/api]\n---\n# Fix\n")
             .unwrap();
         fs::write(vault.join("repos.yml"), repos_yml).unwrap();
-        let support = atelier_core::settings::support_dir(&root.join("home"));
-        let clones = atelier_core::task_folder::Clones::from([("github.com/org/api".to_string(), api)]);
-        atelier_core::task_folder::save_clones(&support.join("repos.json"), &clones).unwrap();
+        let support = oyez_core::settings::support_dir(&root.join("home"));
+        let clones = oyez_core::task_folder::Clones::from([("github.com/org/api".to_string(), api)]);
+        oyez_core::task_folder::save_clones(&support.join("repos.json"), &clones).unwrap();
         World { root }
     }
 
@@ -794,16 +790,16 @@ impl World {
         self.vault().join("work/b/fix/api")
     }
 
-    /// Runs `atl` in the task's pane, in `dir`: (exit code, stdout, stderr).
-    fn atl(&self, dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_atl"))
+    /// Runs `oyez` in the task's pane, in `dir`: (exit code, stdout, stderr).
+    fn oyez(&self, dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_oyez"))
             .args(args)
             .current_dir(dir)
-            .env("ATELIER_VAULT", self.vault())
+            .env("OYEZ_VAULT", self.vault())
             .env("TASK_ID", "fix")
             .env("HOME", self.root.join("home"))
             .env("SHELL", "/bin/sh")
-            .env_remove("ATELIER_WORK")
+            .env_remove("OYEZ_WORK")
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
@@ -812,8 +808,8 @@ impl World {
     }
 
     fn trust(&self, cmd: &str) {
-        let trusted = atelier_core::hook_trust::Trusted::setup("github.com/org/api", cmd);
-        atelier_core::hook_trust::trust(&self.vault(), &trusted).unwrap();
+        let trusted = oyez_core::hook_trust::Trusted::setup("github.com/org/api", cmd);
+        oyez_core::hook_trust::trust(&self.vault(), &trusted).unwrap();
     }
 }
 
@@ -827,13 +823,13 @@ impl Drop for World {
 fn setup_runs_each_trusted_command_in_the_copy_and_says_what_it_lacks() {
     let world = World::new("github.com/org/api:\n  setup:\n    - touch set-up\n");
     world.trust("touch set-up");
-    let (code, out, err) = world.atl(&world.root, &["setup"]);
+    let (code, out, err) = world.oyez(&world.root, &["setup"]);
     assert_eq!(code, 0, "{out}{err}");
     assert!(world.copy().join("set-up").exists(), "run in the copy, made first: {out}{err}");
     assert!(out.contains("\u{258d}") && out.contains("api \u{b7}") && out.contains("touch set-up"), "{out}");
     assert!(out.contains("\u{2713}"), "{out}");
     assert!(out.contains("has files that look like secrets or settings, not in this copy:"), "{out}");
-    assert!(out.contains("   .env\n") && out.contains("atl link .env"), "{out}");
+    assert!(out.contains("   .env\n") && out.contains("oyez link .env"), "{out}");
     let repos_file = world.vault().join("repos.yml");
     assert!(
         out.contains(&format!("how each repo's copy is set up: {}", repos_file.display())),
@@ -845,7 +841,7 @@ fn setup_runs_each_trusted_command_in_the_copy_and_says_what_it_lacks() {
 #[test]
 fn setup_never_runs_a_command_it_could_not_ask_about() {
     let world = World::new("github.com/org/api:\n  setup:\n    - touch set-up\n");
-    let (code, out, err) = world.atl(&world.root, &["setup"]);
+    let (code, out, err) = world.oyez(&world.root, &["setup"]);
     assert_eq!(code, 0, "skipped is no failure: {out}{err}");
     assert!(!world.copy().join("set-up").exists(), "not run");
     assert!(out.contains("skipped"), "{out}");
@@ -855,31 +851,31 @@ fn setup_never_runs_a_command_it_could_not_ask_about() {
 fn a_failed_command_fails_setup_and_says_how_to_run_it_again() {
     let world = World::new("github.com/org/api:\n  setup:\n    - exit 4\n");
     world.trust("exit 4");
-    let (code, out, _) = world.atl(&world.root, &["setup"]);
+    let (code, out, _) = world.oyez(&world.root, &["setup"]);
     assert_eq!(code, 1);
-    assert!(out.contains("\u{d7} exit 4") && out.contains("atl setup"), "{out}");
+    assert!(out.contains("\u{d7} exit 4") && out.contains("oyez setup"), "{out}");
 }
 
 #[test]
 fn link_links_a_file_of_your_checkout_into_this_copy_and_every_task_s() {
     let world = World::new("");
-    world.atl(&world.root, &["setup"]);
-    let (code, out, err) = world.atl(&world.copy(), &["link", ".env"]);
+    world.oyez(&world.root, &["setup"]);
+    let (code, out, err) = world.oyez(&world.copy(), &["link", ".env"]);
     assert_eq!(code, 0, "{out}{err}");
     let linked = world.copy().join(".env");
     assert_eq!(fs::read_link(&linked).unwrap(), world.root.join("code/api/.env"), "{out}");
     let repos = fs::read_to_string(world.vault().join("repos.yml")).unwrap();
     assert_eq!(repos, "github.com/org/api:\n  setup:\n    - ln -sf \"$MAIN_CHECKOUT/.env\" .env\n");
-    let trust = atelier_core::hook_trust::load(&world.vault()).unwrap();
+    let trust = oyez_core::hook_trust::load(&world.vault()).unwrap();
     assert!(trust.trusts_setup("github.com/org/api", "ln -sf \"$MAIN_CHECKOUT/.env\" .env"), "you asked for it");
     assert!(out.contains("\u{258d}"), "{out}");
-    let (code, _, err) = world.atl(&world.copy(), &["link", "nope"]);
+    let (code, _, err) = world.oyez(&world.copy(), &["link", "nope"]);
     assert_eq!(code, 1);
     assert!(err.contains("nope") && err.contains("code/api"), "{err}");
     // A file inside the repo, never a way out of it.
     fs::write(world.root.join("code/outside"), "x").unwrap();
     for out in ["../outside", "/etc/hosts"] {
-        let (code, _, err) = world.atl(&world.copy(), &["link", out]);
+        let (code, _, err) = world.oyez(&world.copy(), &["link", out]);
         assert_eq!(code, 1, "{out}");
         assert!(err.contains("inside the repo"), "{out}: {err}");
     }
@@ -888,26 +884,26 @@ fn link_links_a_file_of_your_checkout_into_this_copy_and_every_task_s() {
 
 #[test]
 fn open_asks_the_app_to_show_a_file_beside_the_pane_it_runs_in() {
-    use atelier_core::protocol::{Reply, Request};
-    use atelier_core::socket;
-    use atelier_core::space::PaneId;
+    use oyez_core::protocol::{Reply, Request};
+    use oyez_core::socket;
+    use oyez_core::space::PaneId;
 
     let dir = socket_dir("open");
     std::fs::create_dir_all(dir.join("docs")).unwrap();
     std::fs::write(dir.join("docs/plan.md"), "# Plan\n").unwrap();
     let run = |env: &[(&str, &str)], args: &[&str]| {
-        let mut atl = Command::new(env!("CARGO_BIN_EXE_atl"));
-        atl.args(args).current_dir(&dir).env("HOME", &dir).env_remove("TASK_ID").env_remove("ATELIER_PANE");
+        let mut oyez = Command::new(env!("CARGO_BIN_EXE_oyez"));
+        oyez.args(args).current_dir(&dir).env("HOME", &dir).env_remove("TASK_ID").env_remove("OYEZ_PANE");
         for (key, value) in env {
-            atl.env(key, value);
+            oyez.env(key, value);
         }
-        let out = atl.output().unwrap();
+        let out = oyez.output().unwrap();
         (out.status.code().unwrap(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
     let (code, err) = run(&[], &["open", "docs/plan.md"]);
-    assert!(code == 1 && err.contains("task's pane"), "outside Atelier: {err}");
+    assert!(code == 1 && err.contains("task's pane"), "outside oyez: {err}");
 
-    let path = dir.join("atelier.sock");
+    let path = dir.join("oyez.sock");
     let listener = socket::listen(&path).unwrap();
     let app = std::thread::spawn(move || {
         let mut stream = listener.accept().unwrap();
@@ -915,7 +911,7 @@ fn open_asks_the_app_to_show_a_file_beside_the_pane_it_runs_in() {
         socket::answer(&mut stream, &Ok(Reply::Said { text: "opened".into() })).unwrap();
         sent.request
     });
-    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2"), ("ATELIER_SOCKET", path.to_str().unwrap())];
+    let env = [("TASK_ID", "fix-auth"), ("OYEZ_PANE", "2"), ("OYEZ_SOCKET", path.to_str().unwrap())];
     let (code, err) = run(&env, &["open", "nope.md"]);
     assert!(code == 1 && err.contains("no file"), "{err}");
     let (code, err) = run(&env, &["open", "docs/plan.md", "--line", "3"]);
@@ -926,13 +922,13 @@ fn open_asks_the_app_to_show_a_file_beside_the_pane_it_runs_in() {
     let _ = fs::remove_dir_all(dir);
 }
 
-/// Runs `atl status <args>` with `stdin` written to it, as a hook does: (exit code, stdout).
+/// Runs `oyez status <args>` with `stdin` written to it, as a hook does: (exit code, stdout).
 fn status_said(env: &[(&str, &str)], args: &[&str], stdin: &str) -> (i32, String) {
     use std::io::Write;
     use std::process::Stdio;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_atl"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_oyez"));
     command.arg("status").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    command.env_remove("ATELIER_VAULT").envs(env.iter().copied());
+    command.env_remove("OYEZ_VAULT").envs(env.iter().copied());
     let mut child = command.spawn().unwrap();
     child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
     let out = child.wait_with_output().unwrap();
@@ -941,13 +937,13 @@ fn status_said(env: &[(&str, &str)], args: &[&str], stdin: &str) -> (i32, String
 
 #[test]
 fn a_turn_s_start_prints_its_task_s_news_as_its_harness_reads_it() {
-    use atelier_core::json::Json;
-    use atelier_core::protocol::{Reply, Request};
-    use atelier_core::socket;
+    use oyez_core::json::Json;
+    use oyez_core::protocol::{Reply, Request};
+    use oyez_core::socket;
 
-    const NEWS: &str = "Since your last turn, in Atelier: your task moved from review to done, by the person.";
+    const NEWS: &str = "Since your last turn, in oyez: your task moved from review to done, by the person.";
     let dir = socket_dir("news");
-    let path = dir.join("atelier.sock");
+    let path = dir.join("oyez.sock");
     let listener = socket::listen(&path).unwrap();
     // An app with news for a turn's start (and `noted` for anything else), until the test's ping.
     let app = std::thread::spawn(move || {
@@ -964,7 +960,7 @@ fn a_turn_s_start_prints_its_task_s_news_as_its_harness_reads_it() {
             }
         }
     });
-    let env = [("TASK_ID", "fix-auth"), ("ATELIER_PANE", "2"), ("ATELIER_SOCKET", path.to_str().unwrap())];
+    let env = [("TASK_ID", "fix-auth"), ("OYEZ_PANE", "2"), ("OYEZ_SOCKET", path.to_str().unwrap())];
     // Claude Code: its prompt, read from the payload; the news as the context its hook adds.
     let prompt = r#"{"session_id":"5f1c","hook_event_name":"UserPromptSubmit","prompt":"is it merged?"}"#;
     let (code, out) = status_said(&env, &["working", "--harness", "claude"], prompt);

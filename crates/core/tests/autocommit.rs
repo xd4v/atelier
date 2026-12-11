@@ -8,8 +8,8 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use atelier_core::autocommit::{commit_all, pending};
 use common::TempDir;
+use oyez_core::autocommit::{commit_all, pending};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -91,7 +91,7 @@ fn a_file_being_rewritten_is_only_ever_committed_whole() {
         std::thread::spawn(move || {
             for n in 0..400 {
                 let text = format!("---\nstatus: todo\nround: {n}\n---\n# Old\n{}\nend\n", "line\n".repeat(200));
-                atelier_core::fs::write_atomic(&path, text.as_bytes()).unwrap();
+                oyez_core::fs::write_atomic(&path, text.as_bytes()).unwrap();
             }
         })
     };
@@ -109,5 +109,5 @@ fn a_file_being_rewritten_is_only_ever_committed_whole() {
         assert!(text.ends_with("end\n") || text.ends_with("# Old\n"), "a half-written file in {sha}");
     }
     let files = git(&vault.0, &["log", "--name-only", "--format="]);
-    assert!(!files.contains("atelier-tmp"), "never a temp file: {files}");
+    assert!(!files.contains("oyez-tmp"), "never a temp file: {files}");
 }

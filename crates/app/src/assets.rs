@@ -24,13 +24,13 @@ const ICONS: [(&str, &[u8]); 10] = [
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
     ("icons/settings.svg", include_bytes!("../assets/icons/settings.svg")),
     ("icons/file.svg", include_bytes!("../assets/icons/file.svg")),
-    // A tab's close (`atelier-tabs`), drawn heavier than the 1.2 px of the others.
+    // A tab's close (`oyez-tabs`), drawn heavier than the 1.2 px of the others.
     ("icons/close.svg", include_bytes!("../assets/icons/close.svg")),
-    // The vault switcher's (`atelier-vault-menu`), and a column's `···` (`atelier-board-column-menu`).
+    // The vault switcher's (`oyez-vault-menu`), and a column's `···` (`oyez-board-column-menu`).
     ("icons/chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),
     ("icons/chevron-up.svg", include_bytes!("../assets/icons/chevron-up.svg")),
     ("icons/more.svg", include_bytes!("../assets/icons/more.svg")),
-    // The task file's edit and preview (`atelier-space`, `atelier-review`).
+    // The task file's edit and preview (`oyez-space`, `oyez-review`).
     ("icons/edit.svg", include_bytes!("../assets/icons/edit.svg")),
     ("icons/preview.svg", include_bytes!("../assets/icons/preview.svg")),
 ];

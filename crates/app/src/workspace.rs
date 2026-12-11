@@ -5,21 +5,21 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use atelier_core::delete;
-use atelier_core::history::History;
-use atelier_core::hooks;
-use atelier_core::lighten;
-use atelier_core::machine::Machine;
-use atelier_core::space::PaneId;
-use atelier_core::task::TaskId;
-use atelier_core::task_folder::{self, Folder};
-use atelier_core::vault::task_path;
-use atelier_core::windows::{self, Location};
 use gpui::{
     AnchoredPositionMode, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, Styled, Subscription, Task, Window, actions, anchored, deferred, div, point,
     px,
 };
+use oyez_core::delete;
+use oyez_core::history::History;
+use oyez_core::hooks;
+use oyez_core::lighten;
+use oyez_core::machine::Machine;
+use oyez_core::space::PaneId;
+use oyez_core::task::TaskId;
+use oyez_core::task_folder::{self, Folder};
+use oyez_core::vault::task_path;
+use oyez_core::windows::{self, Location};
 
 use crate::add_vault::{AddVaultEvent, AddVaultSheet};
 use crate::board::{BoardView, DeleteColumn, DeleteTask, EditBoardFile, NewTaskIn, OpenTask, RenameColumn};
@@ -35,8 +35,8 @@ use crate::space_view::{CloseTab, Rang, Save, SpaceView, Store};
 use crate::terminal_view::NotPasted;
 use crate::theme::layout;
 use crate::vault_model::{BoardMoved, Entered, TaskRemoved, VaultChanged, VaultModel};
-use atelier_core::goto::{self, Place};
-use atelier_core::ops;
+use oyez_core::goto::{self, Place};
+use oyez_core::ops;
 
 actions!(
     workspace,
@@ -79,7 +79,7 @@ actions!(
 
 /// What the status bar says at its right of something just done: done, in grey (`export-md
 /// deleted`, `renamed column review to qa`), with what failed of it if
-/// anything (in coral); or a delete that failed, with retry (`atelier-task-delete-failed`).
+/// anything (in coral); or a delete that failed, with retry (`oyez-task-delete-failed`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
     Done { said: String, failed: Option<String> },
@@ -138,14 +138,14 @@ pub struct Workspace {
     remove_vault: Option<(Entity<RemoveVaultSheet>, Vec<Subscription>)>,
     /// Go to or commands, while open, and where the keyboard was before it.
     palette: Option<(Entity<Palette>, Subscription, Option<FocusHandle>)>,
-    /// The tasks you opened, latest first (go to's `recent`), kept in `.atelier/recent.json`.
+    /// The tasks you opened, latest first (go to's `recent`), kept in `.oyez/recent.json`.
     recent: Vec<TaskId>,
-    /// Boards' `board.yml`, each in Atelier's editor once opened (Edit board.yml…): kept while you
+    /// Boards' `board.yml`, each in oyez's editor once opened (Edit board.yml…): kept while you
     /// are elsewhere, with what you have not saved.
     board_files: HashMap<String, Entity<ReaderView>>,
     /// The vault's `repos.yml`, while it is open in the window (Edit repos.yml).
     repos_file: Option<Entity<ReaderView>>,
-    /// The done timeline, once shown (`atelier-done-timeline`): one, following the board.
+    /// The done timeline, once shown (`oyez-done-timeline`): one, following the board.
     timeline: Option<(Entity<crate::timeline::TimelineView>, Subscription)>,
     /// Keeping its task folders light: a pass a minute after it is made, then once a day.
     _lightening: Task<()>,
@@ -317,7 +317,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Remove from Atelier… (a vault's own menu): its sheet over the window, what it says read off
+    /// Remove from oyez… (a vault's own menu): its sheet over the window, what it says read off
     /// the UI thread. Removing forgets the vault; push first syncs it, then counts again.
     pub fn open_remove_vault(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if self.sheet.is_some() || self.delete_sheet.is_some() || self.remove_vault.is_some() {
@@ -698,7 +698,7 @@ impl Workspace {
         let reading = cx.background_executor().spawn(async move {
             let clones = task_folder::known_clones(&clones, home.as_deref())
                 .map(|clones| clones.into_keys().collect::<Vec<_>>());
-            let listed = atelier_core::repos_file::load(&root)
+            let listed = oyez_core::repos_file::load(&root)
                 .map(|listed| listed.repos.into_iter().map(|(repo, _)| repo).collect::<Vec<_>>());
             (clones, listed)
         });
@@ -768,7 +768,7 @@ impl Workspace {
         let (root, task) = (self.model.read(cx).root().to_path_buf(), entered.task.clone());
         let asking = cx.background_executor().spawn({
             let task = task.clone();
-            async move { atelier_core::space_file::arrange_on_open(&root, &task, preset) }
+            async move { oyez_core::space_file::arrange_on_open(&root, &task, preset) }
         });
         cx.spawn(async move |this, cx| {
             if let Err(why) = asking.await {
@@ -783,7 +783,7 @@ impl Workspace {
     }
 
     /// A task landed in a column, its file saying so: laid out as the column says, and its hooks
-    /// run after it, whoever moved it (you, an agent, `atl`, a pull, an editor).
+    /// run after it, whoever moved it (you, an agent, `oyez`, a pull, an editor).
     pub fn entered(&mut self, entered: &Entered, window: &mut Window, cx: &mut Context<Self>) {
         // Told to its agents' next turns, once a move (seen again going where the move under way
         // goes, it is the same one).
@@ -864,7 +864,7 @@ impl Workspace {
         let (Some(stopped), Some(space)) = (self.stopped.get(task), self.spaces.get(task).cloned()) else { return };
         let hook = stopped.moving.hook().cloned();
         let (title, cmd) = hook.map(|hook| (hook.title().to_string(), hook.cmd)).unwrap_or_default();
-        let ended = atelier_core::moving::ended_words(&stopped.ran);
+        let ended = oyez_core::moving::ended_words(&stopped.ran);
         let output = stopped.ran.tail.clone();
         let back = stopped.back.as_ref().map(|back| format!(", so it went back to {back}")).unwrap_or_default();
         let message = format!(
@@ -879,7 +879,7 @@ impl Workspace {
     }
 
     /// What happened to a task, told to its agents' next turns (`core::news`).
-    fn tell_news(&self, cx: &mut Context<Self>, tell: impl FnOnce(&mut atelier_core::news::News)) {
+    fn tell_news(&self, cx: &mut Context<Self>, tell: impl FnOnce(&mut oyez_core::news::News)) {
         let agents = self.model.read(cx).agents().clone();
         agents.update(cx, |agents, _| tell(agents.news()));
     }
@@ -957,9 +957,9 @@ impl Workspace {
         let (root, machine) = (self.model.read(cx).root().to_path_buf(), self.machine.clone());
         let handed = crate::shell::hook_env(cx);
         let preparing = cx.background_executor().spawn(async move {
-            let trust = atelier_core::hook_trust::load(&root);
+            let trust = oyez_core::hook_trust::load(&root);
             let mut prepared = hooks::prepare(&root, &machine, &run);
-            // `atl` in a hook is this app's and reaches it, as in its panes.
+            // `oyez` in a hook is this app's and reaches it, as in its panes.
             if let Some(runner) = &mut prepared.runner {
                 runner.env.extend(handed);
             }
@@ -974,7 +974,7 @@ impl Workspace {
                     workspace.trouble = Some(why.clone().into());
                 }
                 let trust = trust.unwrap_or_else(|why| {
-                    workspace.trouble = Some(atelier_core::hook_trust::unread(&why).into());
+                    workspace.trouble = Some(oyez_core::hook_trust::unread(&why).into());
                     Default::default()
                 });
                 let Some(moving) = workspace.moves.get_mut(&task).filter(|moving| moving.id == id) else { return };
@@ -986,8 +986,7 @@ impl Workspace {
                     workspace.model.read(cx).checks(&task).is_some_and(|checks| checks.column == moving.to);
                 if !prepared.hooks.is_empty() || earlier_here {
                     let titles: Vec<String> = prepared.hooks.iter().map(|hook| hook.title().to_string()).collect();
-                    let checks =
-                        atelier_core::checks::Checks::started(&moving.to, std::time::SystemTime::now(), &titles);
+                    let checks = oyez_core::checks::Checks::started(&moving.to, std::time::SystemTime::now(), &titles);
                     workspace.model.update(cx, |model, cx| model.set_checks(&task, checks, cx));
                 }
                 let Some(moving) = workspace.moves.get_mut(&task) else { return };
@@ -1105,7 +1104,7 @@ impl Workspace {
         let Some(moving) = self.moves.get_mut(task) else { return };
         moving.confirmed.insert(moving.at);
         if trust && let Some(hook) = moving.hook().cloned() {
-            let trusted = atelier_core::hook_trust::Trusted {
+            let trusted = oyez_core::hook_trust::Trusted {
                 board: moving.board.clone(),
                 column: moving.to.clone(),
                 cmd: hook.cmd,
@@ -1115,8 +1114,7 @@ impl Workspace {
                 moving.trust.add(&trusted.board, &trusted.column, &trusted.cmd);
             }
             let root = self.model.read(cx).root().to_path_buf();
-            let keeping =
-                cx.background_executor().spawn(async move { atelier_core::hook_trust::trust(&root, &trusted) });
+            let keeping = cx.background_executor().spawn(async move { oyez_core::hook_trust::trust(&root, &trusted) });
             cx.spawn(async move |this, cx| {
                 if let Err(why) = keeping.await {
                     let _ = this.update(cx, |workspace, cx| {
@@ -1141,7 +1139,7 @@ impl Workspace {
         let now = std::time::SystemTime::now();
         self.change_checks(task, &column, |checks| checks.running(at, now), cx);
         cx.notify();
-        let running = crate::own_thread::spawn("atelier-hooks", move || prepared.run_hook(at));
+        let running = crate::own_thread::spawn("oyez-hooks", move || prepared.run_hook(at));
         let task = task.clone();
         cx.spawn_in(window, async move |this, cx| {
             let ran = running.await;
@@ -1150,7 +1148,7 @@ impl Workspace {
                 if !workspace.moves.get(&task).is_some_and(|moving| moving.id == id) {
                     return;
                 }
-                let stopped = atelier_core::moving::stopped_by(&hook, ran.clone());
+                let stopped = oyez_core::moving::stopped_by(&hook, ran.clone());
                 // As it ran: what it said, or, back with nothing, why it stopped.
                 let ran = ran.filter(|ran| !ran.is_empty()).or_else(|| stopped.clone().map(|ran| vec![ran]));
                 workspace.change_checks(&task, &column, |checks| checks.ran(at, &ran.unwrap_or_default()), cx);
@@ -1190,8 +1188,7 @@ impl Workspace {
             let found = vault.find(task).ok().filter(|(board, _)| board.name() == moving.board);
             found.and_then(|(board, summary)| {
                 let now_in = (!moved_since).then(|| board.column_of(summary));
-                atelier_core::moving::back_to(&moving.from, &moving.to, now_in, &board.config().columns)
-                    .map(String::from)
+                oyez_core::moving::back_to(&moving.from, &moving.to, now_in, &board.config().columns).map(String::from)
             })
         };
         if let Some(back) = &back {
@@ -1202,7 +1199,7 @@ impl Workspace {
             Some(_) => format!("{task} not moved to {}", moving.to),
             None => format!("{task} in {}", moving.to),
         };
-        let failed = atelier_core::moving::failed_words(&title, &ran);
+        let failed = oyez_core::moving::failed_words(&title, &ran);
         self.note = Some(Note::Done { said, failed: Some(failed) });
         let went_back = back.clone();
         self.change_checks(
@@ -1239,7 +1236,7 @@ impl Workspace {
         &mut self,
         task: &TaskId,
         column: &str,
-        change: impl FnOnce(&mut atelier_core::checks::Checks),
+        change: impl FnOnce(&mut oyez_core::checks::Checks),
         cx: &mut Context<Self>,
     ) {
         let Some(mut checks) = self.model.read(cx).checks(task).filter(|checks| checks.column == column).cloned()
@@ -1263,12 +1260,12 @@ impl Workspace {
     /// space found by its task, started off screen for `open_space` if it is not running.
     pub fn live(
         &mut self,
-        request: atelier_core::protocol::Request,
+        request: oyez_core::protocol::Request,
         answer: crate::space_view::Answer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use atelier_core::protocol::{Code, Refusal, Reply, Request};
+        use oyez_core::protocol::{Code, Refusal, Reply, Request};
         let failed = |why: String| Err(Refusal::failed(why));
         let task = match &request {
             Request::Run { task, .. }
@@ -1287,7 +1284,7 @@ impl Workspace {
         let opens_panes =
             matches!(request, Request::Run { .. } | Request::OpenPane { .. } | Request::WaitForExit { .. });
         if opens_panes && !crate::prefs::agents(cx).open_panes {
-            return answer(failed(atelier_core::settings::PANES_OFF.into()));
+            return answer(failed(oyez_core::settings::PANES_OFF.into()));
         }
         let space = self.spaces.get(&task).cloned();
         if let Request::OpenSpace { .. } = request {
@@ -1305,10 +1302,10 @@ impl Workspace {
             return;
         }
         let Some(space) = space else {
-            // `atl send` is a person's or a hook's: no space, no agent to send to.
+            // `oyez send` is a person's or a hook's: no space, no agent to send to.
             let then =
                 if let Request::Send { .. } = request { "so no agent is there" } else { "call open_space first" };
-            return answer(failed(format!("the space of `{task}` is not open in Atelier: {then}")));
+            return answer(failed(format!("the space of `{task}` is not open in oyez: {then}")));
         };
         space.update(cx, |space, cx| match request {
             Request::Run { caller, pane, command, name, now, .. } => {
@@ -1520,7 +1517,7 @@ impl Workspace {
     }
 
     /// Deletes a task (⌘⌫, its menu): what goes and what stays is planned off the UI thread;
-    /// with agents live in it, the dialog asks first (`atelier-task-delete`).
+    /// with agents live in it, the dialog asks first (`oyez-task-delete`).
     pub fn delete_task(&mut self, task: &TaskId, window: &mut Window, cx: &mut Context<Self>) {
         self.plan_delete(task, false, window, cx);
     }
@@ -1608,12 +1605,12 @@ impl Workspace {
                 }
                 let rest = plan.rest().to_vec();
                 // What its shell panes showed goes for good, not to the Trash: it may hold secrets.
-                let histories = cx.try_global::<crate::space_view::Histories>().map(|histories| {
-                    atelier_core::histories::dir(&histories.0, workspace.model.read(cx).root(), &task)
-                });
+                let histories = cx
+                    .try_global::<crate::space_view::Histories>()
+                    .map(|histories| oyez_core::histories::dir(&histories.0, workspace.model.read(cx).root(), &task));
                 let branch = task.branch();
                 Some(cx.background_executor().spawn(async move {
-                    let forgot = histories.map_or(Ok(()), |dir| atelier_core::histories::forget(&dir));
+                    let forgot = histories.map_or(Ok(()), |dir| oyez_core::histories::forget(&dir));
                     let sent = delete::run(&rest, |path| trash(path));
                     // Its folder gone, its branches with it (David: everything goes); with its
                     // folder still there, they are checked out in it: left.
@@ -1654,7 +1651,7 @@ impl Workspace {
         // Started by the move with no assignee (a board whose first column is one), yours.
         let you = self.model.read(cx).you().clone();
         let writing = cx.background_executor().spawn(async move {
-            let me = |task: &atelier_core::task::Task| you.of(&planned.to, &planned.id, task);
+            let me = |task: &oyez_core::task::Task| you.of(&planned.to, &planned.id, task);
             ops::write_board_move(&planned, &[], &me)
         });
         let task = task.clone();
@@ -1665,8 +1662,8 @@ impl Workspace {
                     Ok(moved) => {
                         let said = format!("{task} moved to {}", moved.to);
                         workspace.model.update(cx, |model, cx| model.changed(moved.changes, cx));
-                        let unknown = moved.assigned == atelier_core::you::Assigned::Unknown;
-                        Note::Done { said, failed: unknown.then(|| atelier_core::you::UNKNOWN.to_string()) }
+                        let unknown = moved.assigned == oyez_core::you::Assigned::Unknown;
+                        Note::Done { said, failed: unknown.then(|| oyez_core::you::UNKNOWN.to_string()) }
                     }
                     Err(why) => not_moved(&task, why.to_string()),
                 });
@@ -1676,7 +1673,7 @@ impl Workspace {
         .detach();
     }
 
-    /// A task went to another board (dropped on it here, `atl`, an agent, Finder, a pull): its open
+    /// A task went to another board (dropped on it here, `oyez`, an agent, Finder, a pull): its open
     /// space told, keeping its programs; its folder and saved space follow off the UI thread, one
     /// move of a task after another; what could not follow, said.
     fn board_moved(&mut self, moved: &BoardMoved, cx: &mut Context<Self>) {
@@ -1722,10 +1719,10 @@ impl Workspace {
             async move {
                 let changes = ops::rename_board(&root, &vault, &from, &to).map_err(|e| e.to_string())?;
                 // The board renamed, what is left to follow it: said, never undone.
-                let copies = atelier_core::task_folder::move_board(&work, &from, &to)
+                let copies = oyez_core::task_folder::move_board(&work, &from, &to)
                     .err()
                     .map(|why| format!("its tasks' folders stayed: {why}"));
-                let trust = atelier_core::hook_trust::rename_board(&root, &from, &to)
+                let trust = oyez_core::hook_trust::rename_board(&root, &from, &to)
                     .err()
                     .map(|why| format!("the hooks you trusted on it are asked about again: {why}"));
                 Ok::<_, String>((changes, copies.or(trust)))
@@ -1833,7 +1830,7 @@ impl Workspace {
                 for (task, _) in &plan.tasks {
                     workspace.model.update(cx, |model, cx| model.removed(task_path(&plan.board, task), cx));
                 }
-                let folder = atelier_core::vault::Change::Removed { path: Path::new("boards").join(&plan.board) };
+                let folder = oyez_core::vault::Change::Removed { path: Path::new("boards").join(&plan.board) };
                 workspace.model.update(cx, |model, cx| model.changed(vec![folder], cx));
                 // Where you were was on it: another board, the first.
                 let on_it = match workspace.current() {
@@ -1851,17 +1848,14 @@ impl Workspace {
                     .try_global::<crate::space_view::Histories>()
                     .map(|histories| {
                         let root = workspace.model.read(cx).root();
-                        plan.tasks
-                            .iter()
-                            .map(|(task, _)| atelier_core::histories::dir(&histories.0, root, task))
-                            .collect()
+                        plan.tasks.iter().map(|(task, _)| oyez_core::histories::dir(&histories.0, root, task)).collect()
                     })
                     .unwrap_or_default();
                 let root = workspace.model.read(cx).root().to_path_buf();
                 Some(cx.background_executor().spawn(async move {
-                    let forgot = histories.iter().find_map(|dir| atelier_core::histories::forget(dir).err());
+                    let forgot = histories.iter().find_map(|dir| oyez_core::histories::forget(dir).err());
                     // The hooks trusted on it go with it: a new board of its name is asked again.
-                    let untrusted = atelier_core::hook_trust::forget_board(&root, &plan.board).err();
+                    let untrusted = oyez_core::hook_trust::forget_board(&root, &plan.board).err();
                     let sent = delete::run(&plan.rest(), |path| trash(path));
                     // Their folders gone, their branches with them (David: everything goes).
                     let unbranched = sent.is_ok().then(|| {
@@ -1889,7 +1883,7 @@ impl Workspace {
     }
 
     /// The board shown, as it is now: what a column's rename or delete works from.
-    fn board_shown(&self, cx: &App) -> Option<atelier_core::vault::Board> {
+    fn board_shown(&self, cx: &App) -> Option<oyez_core::vault::Board> {
         let name = self.board.read(cx).board()?;
         self.model.read(cx).vault().board(name).cloned()
     }
@@ -1909,10 +1903,10 @@ impl Workspace {
                 // old one: said, not changed, when they ran for this column and now will not.
                 // Theirs when the column's hooks differ with them: a board naming the column (even
                 // `[]`) overrides them, so they never ran for it.
-                let defaults = atelier_core::hooks::load_defaults(&defaults).ok().flatten();
+                let defaults = oyez_core::hooks::load_defaults(&defaults).ok().flatten();
                 let config = board.config();
-                let left = atelier_core::hooks::hooks_for(config, defaults.as_ref(), &from)
-                    != atelier_core::hooks::hooks_for(config, None, &from);
+                let left = oyez_core::hooks::hooks_for(config, defaults.as_ref(), &from)
+                    != oyez_core::hooks::hooks_for(config, None, &from);
                 (ops::rename_column(&root, &board, &from, &to), left)
             }
         });
@@ -1938,7 +1932,7 @@ impl Workspace {
         .detach();
     }
 
-    /// Edit board.yml (a column's menu, the command palette): the board's file in Atelier's editor,
+    /// Edit board.yml (a column's menu, the command palette): the board's file in oyez's editor,
     /// the board shown's, or in a space its task's, as a tab in the pane you are in (as Edit
     /// repos.yml); else the window shows it, as opening a task shows its space. A board on the
     /// defaults gets its file written first, off the UI thread; one that cannot be is said.
@@ -1965,7 +1959,7 @@ impl Workspace {
     fn delete_column(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(board) = self.board_shown(cx) else { return };
         let root = self.model.read(cx).root().to_path_buf();
-        let hooks = atelier_core::hooks::hooks_for(board.config(), None, name).len();
+        let hooks = oyez_core::hooks::hooks_for(board.config(), None, name).len();
         let name = name.to_string();
         let writing = cx.background_executor().spawn({
             let name = name.clone();
@@ -2017,13 +2011,13 @@ impl Workspace {
         }
     }
 
-    /// Edit repos.yml, from the command palette: the vault's `repos.yml` in Atelier's own editor,
+    /// Edit repos.yml, from the command palette: the vault's `repos.yml` in oyez's own editor,
     /// as a tab in the pane you are in when in a space, else in the window, the board behind it; made first (off the UI thread) when it is
     /// not there, saying how a setup is written. One that cannot be made is said.
     fn edit_repos_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(board) = self.board.read(cx).board().map(String::from) else { return };
         let root = self.model.read(cx).root().to_path_buf();
-        let making = cx.background_executor().spawn(async move { atelier_core::repos_file::file_to_edit(&root) });
+        let making = cx.background_executor().spawn(async move { oyez_core::repos_file::file_to_edit(&root) });
         cx.spawn_in(window, async move |this, cx| {
             let made = making.await;
             let _ = this.update_in(cx, |workspace, window, cx| match made {
@@ -2081,7 +2075,7 @@ impl Workspace {
         }
         // Agents waiting for its space hear it is gone.
         for answer in self.opening.remove(task).unwrap_or_default() {
-            answer(Err(atelier_core::protocol::Refusal::failed(format!("task {task} was deleted"))));
+            answer(Err(oyez_core::protocol::Refusal::failed(format!("task {task} was deleted"))));
         }
         if self.rang.remove(task) {
             self.board.update(cx, |board, cx| board.set_rang(self.rang.clone(), cx));
@@ -2130,14 +2124,14 @@ impl Workspace {
             }
             Location::ReposFile(board) => {
                 self.board.update(cx, |view, cx| view.open(&board, cx));
-                let path = self.model.read(cx).root().join(atelier_core::repos_file::FILE);
-                let name = atelier_core::repos_file::FILE;
+                let path = self.model.read(cx).root().join(oyez_core::repos_file::FILE);
+                let name = oyez_core::repos_file::FILE;
                 self.repos_file
                     .get_or_insert_with(|| cx.new(|cx| ReaderView::new(path, name.into(), None, None, window, cx)));
             }
             Location::BoardFile(board) => {
                 self.board.update(cx, |view, cx| view.open(&board, cx));
-                let path = self.model.read(cx).root().join(atelier_core::vault::config_path(&board));
+                let path = self.model.read(cx).root().join(oyez_core::vault::config_path(&board));
                 self.board_files
                     .entry(board)
                     .or_insert_with(|| cx.new(|cx| ReaderView::new(path, "board.yml".into(), None, None, window, cx)));
@@ -2176,7 +2170,7 @@ impl Workspace {
         let load: crate::diff_pane::Load = std::sync::Arc::new({
             let task = task.clone();
             move |boards| {
-                let file = atelier_core::task::Task::load(&root.join(task_path(&board, &task))).ok();
+                let file = oyez_core::task::Task::load(&root.join(task_path(&board, &task))).ok();
                 let repos: Vec<String> =
                     file.as_ref().map(|file| file.repos().into_iter().map(String::from).collect()).unwrap_or_default();
                 load_diff(&root, &machine, &board, &task, &repos, boards)
@@ -2198,7 +2192,7 @@ impl Workspace {
         let machine = self.machine.clone();
         let kept = cx.try_global::<crate::space_view::Histories>().map(|histories| histories.0.clone());
         // Git and the disk, off the UI thread: the task folder first, so the space's shells open
-        // where they work; then what its shell panes showed when Atelier last quit.
+        // where they work; then what its shell panes showed when oyez last quit.
         let load = cx.background_executor().spawn({
             let (root, task) = (root.clone(), task.clone());
             async move {
@@ -2256,7 +2250,7 @@ impl Workspace {
                 // An agent asked for it: it hears its panes.
                 let described = space.read(cx).describe(cx);
                 for answer in workspace.opening.remove(&task).unwrap_or_default() {
-                    answer(Ok(atelier_core::protocol::Reply::Said { text: described.clone() }));
+                    answer(Ok(oyez_core::protocol::Reply::Said { text: described.clone() }));
                 }
                 let shown = workspace.current() == &Location::Space(task.clone()) && !workspace.behind_another(cx);
                 space.update(cx, |space, _| space.set_shown(shown));
@@ -2295,16 +2289,16 @@ fn load_diff(
     board: &str,
     task: &TaskId,
     repos: &[String],
-    boards: atelier_core::settings::Boards,
+    boards: oyez_core::settings::Boards,
 ) -> crate::diff_pane::Loaded {
     let (plan, _, _) = task_folder::make(root, machine, board, task, repos);
     let several = plan.worktrees.len() > 1;
     let (mut files, mut trouble, mut base) = (Vec::new(), None, None);
-    let marks = atelier_core::looked::load(root, task).unwrap_or_else(|why| {
+    let marks = oyez_core::looked::load(root, task).unwrap_or_else(|why| {
         trouble = Some(format!("what you viewed is not read: {why}"));
         Default::default()
     });
-    let mut kept = atelier_core::kept::load(root, task).unwrap_or_else(|why| {
+    let mut kept = oyez_core::kept::load(root, task).unwrap_or_else(|why| {
         trouble = Some(format!("what it brought is not read: {why}"));
         Vec::new()
     });
@@ -2313,7 +2307,7 @@ fn load_diff(
         let repo = worktree.repo.rsplit('/').next().unwrap_or(&worktree.repo).to_string();
         let folder = worktree.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         let range = kept.iter().position(|range| range.repo == folder).map(|at| kept.remove(at));
-        match atelier_core::diff::read(&worktree.path, atelier_core::diff::MAX_LINES) {
+        match oyez_core::diff::read(&worktree.path, oyez_core::diff::MAX_LINES) {
             // Nothing of its own now: what it brought.
             Ok(diffs) if diffs.is_empty() && range.is_some() => {
                 let range = range.expect("matched");
@@ -2326,17 +2320,17 @@ fn load_diff(
                     .iter()
                     .map(|diff| crate::diff_pane::shown_path(several.then_some(worktree.repo.as_str()), &diff.path))
                     .collect();
-                let asked: Vec<(&str, Option<&atelier_core::looked::Mark>)> =
+                let asked: Vec<(&str, Option<&oyez_core::looked::Mark>)> =
                     diffs.iter().zip(&shown).map(|(diff, shown)| (diff.path.as_str(), marks.get(shown))).collect();
-                let since = atelier_core::looked::since(&worktree.path, &asked);
+                let since = oyez_core::looked::since(&worktree.path, &asked);
                 // What git marks generated (`.gitattributes`), in one ask.
                 let mut args = vec!["check-attr", "linguist-generated", "--"];
                 args.extend(diffs.iter().map(|diff| diff.path.as_str()));
-                let generated = atelier_core::git::run_untrimmed(&worktree.path, &args)
-                    .map(|said| atelier_core::review::generated_paths(&said))
+                let generated = oyez_core::git::run_untrimmed(&worktree.path, &args)
+                    .map(|said| oyez_core::review::generated_paths(&said))
                     .unwrap_or_default();
                 files.extend(diffs.into_iter().zip(shown).zip(since).map(|((diff, shown), since)| {
-                    let folded = atelier_core::review::fold_reason(&diff.path, generated.contains(&diff.path))
+                    let folded = oyez_core::review::fold_reason(&diff.path, generated.contains(&diff.path))
                         .filter(|why| boards.folds(why));
                     crate::diff_pane::Changed {
                         shown,
@@ -2350,7 +2344,7 @@ fn load_diff(
             }
             Err(why) => trouble = Some(format!("{repo}: {why}")),
         }
-        base = base.or_else(|| atelier_core::changes::base(&worktree.path).ok().map(|(default, _)| default));
+        base = base.or_else(|| oyez_core::changes::base(&worktree.path).ok().map(|(default, _)| default));
     }
     // Kept for a repo with no worktree now (its repo unlinked, or no longer the task's): still shown.
     for range in kept {
@@ -2368,32 +2362,32 @@ fn load_diff(
 /// stands since you marked it viewed (`marks`) in its worktree, `worktree`, while it has one; its
 /// commits gone from git, its counts said in `note` instead; why git could not read it else.
 fn brought(
-    range: &atelier_core::kept::Range,
+    range: &oyez_core::kept::Range,
     worktree: Option<&Path>,
-    marks: &atelier_core::looked::Marks,
+    marks: &oyez_core::looked::Marks,
     shown: &dyn Fn(&str) -> String,
-    boards: atelier_core::settings::Boards,
+    boards: oyez_core::settings::Boards,
     files: &mut Vec<crate::diff_pane::Changed>,
     note: &mut Option<String>,
 ) -> Result<(), String> {
-    if atelier_core::kept::gone(range) {
-        let counts = atelier_core::changes::counts_words(Some(range.added), Some(range.removed));
+    if oyez_core::kept::gone(range) {
+        let counts = oyez_core::changes::counts_words(Some(range.added), Some(range.removed));
         *note = Some(format!("its commits are gone from git: it changed {counts}"));
         return Ok(());
     }
-    let diffs = atelier_core::diff::read_range(&range.git, &range.fork, &range.tip, atelier_core::diff::MAX_LINES)?;
+    let diffs = oyez_core::diff::read_range(&range.git, &range.fork, &range.tip, oyez_core::diff::MAX_LINES)?;
     let shown: Vec<String> = diffs.iter().map(|diff| shown(&diff.path)).collect();
     let since = match worktree {
         Some(dir) => {
-            let asked: Vec<(&str, Option<&atelier_core::looked::Mark>)> =
+            let asked: Vec<(&str, Option<&oyez_core::looked::Mark>)> =
                 diffs.iter().zip(&shown).map(|(diff, shown)| (diff.path.as_str(), marks.get(shown))).collect();
-            atelier_core::looked::since(dir, &asked)
+            oyez_core::looked::since(dir, &asked)
         }
-        None => diffs.iter().map(|_| atelier_core::looked::Since::Never).collect(),
+        None => diffs.iter().map(|_| oyez_core::looked::Since::Never).collect(),
     };
     let dir = worktree.unwrap_or(&range.git).to_path_buf();
     files.extend(diffs.into_iter().zip(shown).zip(since).map(|((diff, shown), since)| {
-        let folded = atelier_core::review::fold_reason(&diff.path, false).filter(|why| boards.folds(why));
+        let folded = oyez_core::review::fold_reason(&diff.path, false).filter(|why| boards.folds(why));
         crate::diff_pane::Changed { shown, worktree: dir.clone(), path: diff.path.clone(), diff, since, folded }
     }));
     Ok(())
@@ -2403,7 +2397,7 @@ fn brought(
 fn renamed_words(from: &str, to: &str, tasks: usize) -> String {
     match tasks {
         0 => format!("renamed {from} to {to}"),
-        tasks => format!("renamed {from} to {to}, with its {}", atelier_core::words::count(tasks, "task")),
+        tasks => format!("renamed {from} to {to}, with its {}", oyez_core::words::count(tasks, "task")),
     }
 }
 
@@ -2412,7 +2406,7 @@ fn deleted_words(name: &str, hooks: usize) -> String {
     match hooks {
         0 => format!("deleted column {name}"),
         1 => format!("deleted column {name} and its hook"),
-        hooks => format!("deleted column {name} and its {}", atelier_core::words::count(hooks, "hook")),
+        hooks => format!("deleted column {name} and its {}", oyez_core::words::count(hooks, "hook")),
     }
 }
 
@@ -2422,7 +2416,7 @@ fn read_removal(sheet: &Entity<RemoveVaultSheet>, root: PathBuf, cx: &mut App) {
     let home = std::env::home_dir();
     let reading = cx.background_executor().spawn(async move {
         let stays = crate::remove_vault::stays_words(&root, home.as_deref(), root.join(".git").exists());
-        (stays, atelier_core::sync::unpushed(&root))
+        (stays, oyez_core::sync::unpushed(&root))
     });
     let sheet = sheet.downgrade();
     cx.spawn(async move |cx| {
@@ -2470,7 +2464,7 @@ impl Focusable for Workspace {
     }
 }
 
-/// A file in the window, in Atelier's own editor (`board.yml`, `repos.yml`), as a space's one pane:
+/// A file in the window, in oyez's own editor (`board.yml`, `repos.yml`), as a space's one pane:
 /// its ⌘S saves, its ⌘W asks with changes not saved, then `close`s.
 fn file_screen(
     reader: Entity<ReaderView>,
@@ -2604,9 +2598,9 @@ fn board_beside(boards: &[&str], current: &str, down: bool) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::test_support::{Run, TempDir};
-    use atelier_core::board_view::RowState;
-    use atelier_core::vault::Vault;
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use oyez_core::board_view::RowState;
+    use oyez_core::vault::Vault;
 
     const FILES: &[(&str, &str)] = &[
         ("boards/b/drag-cards.md", "---\nstatus: ongoing\n---\n# Drag tasks between columns\n"),
@@ -2663,9 +2657,9 @@ mod tests {
         git(&clone, &["add", "README"]);
         git(&clone, &["commit", "-q", "-m", "first"]);
         let path = vault.0.join("clones.json");
-        let mut clones = atelier_core::task_folder::load_clones(&path).unwrap();
+        let mut clones = oyez_core::task_folder::load_clones(&path).unwrap();
         clones.insert(format!("github.com/org/{name}"), clone.clone());
-        atelier_core::task_folder::save_clones(&path, &clones).unwrap();
+        oyez_core::task_folder::save_clones(&path, &clones).unwrap();
         clone
     }
 
@@ -2774,10 +2768,10 @@ mod tests {
     #[gpui::test]
     fn a_folder_on_this_mac_is_a_repo_to_choose_from_the_sheet(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
-        let folder = vault.0.join("src/atelier");
+        let folder = vault.0.join("src/oyez");
         std::fs::create_dir_all(&folder).unwrap();
         git(&folder, &["init", "-q"]);
-        git(&folder, &["remote", "add", "origin", "git@github.com:xd4v/atelier.git"]);
+        git(&folder, &["remote", "add", "origin", "git@github.com:xd4v/oyez.git"]);
         let (workspace, cx) = workspace(cx, &vault, None);
         cx.simulate_keystrokes("cmd-n");
         cx.simulate_input("Try it");
@@ -2795,15 +2789,15 @@ mod tests {
         assert!(
             crate::test_support::until(|| {
                 settle(cx);
-                field_text(&workspace, cx, "repo") == "github.com/xd4v/atelier"
+                field_text(&workspace, cx, "repo") == "github.com/xd4v/oyez"
             }),
             "its origin, chosen: {}",
             field_text(&workspace, cx, "repo")
         );
         let clones = task_folder::load_clones(&vault.0.join("clones.json")).unwrap();
-        assert_eq!(clones.get("github.com/xd4v/atelier"), Some(&folder), "known to this Mac from now");
+        assert_eq!(clones.get("github.com/xd4v/oyez"), Some(&folder), "known to this Mac from now");
         cx.simulate_keystrokes("cmd-enter");
-        assert!(written_task(&vault, "try-it", cx).contains("repos: [github.com/xd4v/atelier]"));
+        assert!(written_task(&vault, "try-it", cx).contains("repos: [github.com/xd4v/oyez]"));
     }
 
     #[gpui::test]
@@ -3089,7 +3083,7 @@ mod tests {
             let space = w.space(&task("undo-moves")).unwrap().read(cx);
             space.focused_terminal().map(|t| t.read(cx).screen_text()).unwrap_or_default()
         });
-        assert!(!screen.contains("atl task path"), "nothing typed for you: {screen}");
+        assert!(!screen.contains("oyez task path"), "nothing typed for you: {screen}");
     }
 
     #[gpui::test]
@@ -3375,7 +3369,7 @@ mod tests {
         assert_eq!(env["BOARD"], "b");
         assert_eq!(PathBuf::from(&env["TASK_DIR"]), root_work(&vault).join("b/api-task"));
         assert_eq!(PathBuf::from(&env["TASK_FILE"]), vault.0.join("boards/b/api-task.md"));
-        assert_eq!(PathBuf::from(&env["ATELIER_VAULT"]), vault.0, "atl mcp acts on the pane's own vault");
+        assert_eq!(PathBuf::from(&env["OYEZ_VAULT"]), vault.0, "oyez mcp acts on the pane's own vault");
         let made = Folder { added: vec![root_work(&vault).join("b/api-task/api")], ..Folder::default() };
         assert_eq!(workspace.read_with(cx, |w, _| w.folder(&task("api-task")).cloned()), Some(made));
     }
@@ -3386,7 +3380,7 @@ mod tests {
             TempDir::vault(&[("boards/b/api-task.md", "---\nstatus: todo\nrepos: [github.com/org/api]\n---\n# Api\n")]);
         known_clone(&vault, "api");
         let (workspace, cx) = workspace(cx, &vault, None);
-        // What `atl setup` would do, here a mark in the folder the pane starts in.
+        // What `oyez setup` would do, here a mark in the folder the pane starts in.
         cx.update(|_, cx| cx.set_global(crate::shell::SetupLine("touch set-up-here".into())));
         workspace.update_in(cx, |w, window, cx| w.open_task(&task("api-task"), window, cx));
         let space = until_started(&workspace, cx, "api-task");
@@ -3475,8 +3469,8 @@ mod tests {
         git(&worktree, &["add", "."]);
         git(&worktree, &["commit", "-q", "-m", "new"]);
         let folder = worktree.parent().unwrap();
-        let code = atelier_core::code_state::read_task(folder);
-        atelier_core::kept::record(&vault.0, &task("api-task"), &code, &[]).unwrap();
+        let code = oyez_core::code_state::read_task(folder);
+        oyez_core::kept::record(&vault.0, &task("api-task"), &code, &[]).unwrap();
         // Landed, and its worktree cleaned away: opening its space makes it again, at main.
         let clone = code[0].clone.clone().unwrap();
         git(clone.parent().unwrap(), &["merge", "-q", "--ff-only", "task/api-task"]);
@@ -3496,10 +3490,10 @@ mod tests {
         });
         assert!(marked, "{}", view.read_with(cx, |view, _| view.header_words(0)));
         // Git let its commits go: its counts said, in grey.
-        let mut ranges = atelier_core::kept::load(&vault.0, &task("api-task")).unwrap();
+        let mut ranges = oyez_core::kept::load(&vault.0, &task("api-task")).unwrap();
         (ranges[0].fork, ranges[0].tip) = ("1".repeat(40), "2".repeat(40));
-        let json = format!("{}\n", atelier_core::kept::to_json(&ranges));
-        std::fs::write(atelier_core::kept::path(&vault.0, &task("api-task")), json).unwrap();
+        let json = format!("{}\n", oyez_core::kept::to_json(&ranges));
+        std::fs::write(oyez_core::kept::path(&vault.0, &task("api-task")), json).unwrap();
         view.update(cx, |view, cx| view.read(cx));
         assert!(crate::test_support::until(|| {
             settle(cx);
@@ -3589,8 +3583,7 @@ mod tests {
         std::fs::write(worktree.join("tests/new_test.rs"), "#[test]\nfn t() {}\n").unwrap();
         std::fs::write(worktree.join("Cargo.lock"), "version = 4\n").unwrap();
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("api-task"))));
-        let boards =
-            atelier_core::settings::Boards { since_you_looked: false, fold_tests: false, ..Default::default() };
+        let boards = oyez_core::settings::Boards { since_you_looked: false, fold_tests: false, ..Default::default() };
         cx.update(|_, cx| crate::prefs::know(boards, None, cx));
         settle(cx);
         cx.simulate_keystrokes("cmd-shift-g");
@@ -3603,7 +3596,7 @@ mod tests {
 
     #[gpui::test]
     fn lines_selected_go_to_the_agent_with_a_note(cx: &mut TestAppContext) {
-        use atelier_core::agents::{Detail, Report};
+        use oyez_core::agents::{Detail, Report};
         let vault = TempDir::vault(&[(
             "boards/b/api-task.md",
             "---\nstatus: review\nrepos: [github.com/org/api]\n---\n# Api\n",
@@ -3657,12 +3650,12 @@ mod tests {
 
     #[gpui::test]
     fn a_message_sent_is_typed_into_the_task_s_agent_or_said_why_not(cx: &mut TestAppContext) {
-        use atelier_core::agents::{Detail, Report};
-        use atelier_core::protocol::{Reply, Request};
+        use oyez_core::agents::{Detail, Report};
+        use oyez_core::protocol::{Reply, Request};
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
         let send = || Request::Send { task: task("drag-cards"), text: "/quality-check and report".into() };
-        let refused = |answer: &std::rc::Rc<std::cell::RefCell<Option<atelier_core::protocol::Response>>>| {
+        let refused = |answer: &std::rc::Rc<std::cell::RefCell<Option<oyez_core::protocol::Response>>>| {
             answer.borrow().clone().unwrap().unwrap_err().message
         };
         let closed = refused(&ask_live(&workspace, send(), cx));
@@ -3736,9 +3729,8 @@ mod tests {
         let (workspace, cx) = workspace(cx, &vault, None);
         let machine = workspace.read_with(cx, |w, _| w.machine.clone());
         let copy = root_work(&vault).join("b/landed/api");
-        let make = || {
-            atelier_core::task_folder::make(&vault.0, &machine, "b", &task("landed"), &["github.com/org/api".into()])
-        };
+        let make =
+            || oyez_core::task_folder::make(&vault.0, &machine, "b", &task("landed"), &["github.com/org/api".into()]);
         let gone = |cx: &mut VisualTestContext| {
             for _ in 0..300 {
                 settle(cx);
@@ -3776,7 +3768,7 @@ mod tests {
         let machine = workspace.read_with(cx, |w, _| w.machine.clone());
         let repos = ["github.com/org/api".to_string()];
         // Both copies made, their branches no further than main: landed.
-        atelier_core::task_folder::make(&vault.0, &machine, "b", &task("landed"), &repos);
+        oyez_core::task_folder::make(&vault.0, &machine, "b", &task("landed"), &repos);
         workspace.update_in(cx, |w, window, cx| w.open_task(&task("looked-at"), window, cx));
         until_started(&workspace, cx, "looked-at");
         let pass = workspace.update(cx, |w, cx| w.lighten_copies(cx));
@@ -3822,9 +3814,9 @@ mod tests {
     /// Asks the workspace what an agent asked over the socket: where its answer lands.
     fn ask_live(
         workspace: &Entity<Workspace>,
-        request: atelier_core::protocol::Request,
+        request: oyez_core::protocol::Request,
         cx: &mut VisualTestContext,
-    ) -> std::rc::Rc<std::cell::RefCell<Option<atelier_core::protocol::Response>>> {
+    ) -> std::rc::Rc<std::cell::RefCell<Option<oyez_core::protocol::Response>>> {
         let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
         let landed = answer.clone();
         workspace.update_in(cx, |workspace, window, cx| {
@@ -3835,8 +3827,8 @@ mod tests {
 
     #[gpui::test]
     fn an_agent_s_live_requests_reach_its_task_s_space_without_moving_you(cx: &mut TestAppContext) {
-        use atelier_core::protocol::{Reply, Request};
-        use atelier_core::space::PaneId;
+        use oyez_core::protocol::{Reply, Request};
+        use oyez_core::space::PaneId;
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, None);
         let not_open = ask_live(
@@ -3868,7 +3860,7 @@ mod tests {
         let missing = ask_live(&workspace, Request::OpenSpace { task: task("nope") }, cx);
         assert!(missing.borrow().clone().unwrap().is_err());
         // Agents' panes turned off in Settings › Agents: an agent started before is told so.
-        cx.update(|_, cx| crate::prefs::know_agents(atelier_core::settings::Agents { open_panes: false }, cx));
+        cx.update(|_, cx| crate::prefs::know_agents(oyez_core::settings::Agents { open_panes: false }, cx));
         let run = Request::Run {
             task: task("drag-cards"),
             caller: Some(PaneId(0)),
@@ -3911,8 +3903,8 @@ mod tests {
 
     #[gpui::test]
     fn the_agent_s_next_turn_hears_where_its_task_went_and_how_its_hooks_ended(cx: &mut TestAppContext) {
-        use atelier_core::agents::{Detail, Report};
-        use atelier_core::protocol::Reply;
+        use oyez_core::agents::{Detail, Report};
+        use oyez_core::protocol::Reply;
         let (_vault, workspace, cx) = failing_move(cx);
         let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
         let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
@@ -3930,13 +3922,12 @@ mod tests {
         let (said, place) = text.split_once("failed (its output: pane ").unwrap_or_else(|| panic!("{text}"));
         assert_eq!(
             said,
-            "Since your last turn, in Atelier: your task moved from doing to done, by the person; its hooks: \
-             echo x >> $ATELIER_VAULT/first-ran ok, echo broke; test -f $ATELIER_VAULT/fixed "
+            "Since your last turn, in oyez: your task moved from doing to done, by the person; its hooks: \
+             echo x >> $OYEZ_VAULT/first-ran ok, echo broke; test -f $OYEZ_VAULT/fixed "
         );
         let (pane, rest) = place.split_once(' ').unwrap();
         assert_eq!(
-            rest,
-            "of your space, read_pane reads it), touch $ATELIER_VAULT/third-ran not run; so it went back to doing.",
+            rest, "of your space, read_pane reads it), touch $OYEZ_VAULT/third-ran not run; so it went back to doing.",
             "and that it went back"
         );
         // Never stored: read from the tab that shows it.
@@ -3955,7 +3946,7 @@ mod tests {
             ("boards/b/fix-auth.md", "---\nstatus: review\n---\n# Fix auth\n"),
         ]);
         // As the app left it in David's vault: the merge failed, the push not run.
-        let record = atelier_core::checks::path(&vault.0, &task("fix-auth"));
+        let record = oyez_core::checks::path(&vault.0, &task("fix-auth"));
         std::fs::create_dir_all(record.parent().unwrap()).unwrap();
         let failed = r#"{"schema":1,"column":"done","at":1796767070,"checks":[{"title":"merge into main","state":"failed"},{"title":"push","state":"not run"}],"stayed_in":null}"#;
         std::fs::write(&record, failed).unwrap();
@@ -3963,7 +3954,7 @@ mod tests {
         let failed_in_done = |cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| {
                 let card = w.model.read(cx).checks(&task("fix-auth")).and_then(|checks| checks.card("done"));
-                matches!(card, Some(atelier_core::checks::Card::Failed(_)))
+                matches!(card, Some(oyez_core::checks::Card::Failed(_)))
             })
         };
         assert!(until(cx, &|cx| failed_in_done(cx)), "read as the vault opens");
@@ -3974,11 +3965,11 @@ mod tests {
 
     #[gpui::test]
     fn a_hook_knows_which_app_s_socket_ran_it(cx: &mut TestAppContext) {
-        // So `atl send` in a hook reaches the app whose task moved, even with two apps open.
+        // So `oyez send` in a hook reaches the app whose task moved, even with two apps open.
         let dir = crate::test_support::SocketDir::new();
         let socket = crate::socket_server::AppSocket::start(&dir.socket()).unwrap();
         cx.update(|cx| cx.set_global(socket));
-        let cmd = "echo \"$ATELIER_SOCKET\" > $ATELIER_VAULT/socket";
+        let cmd = "echo \"$OYEZ_SOCKET\" > $OYEZ_VAULT/socket";
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
@@ -3986,8 +3977,8 @@ mod tests {
             ),
             ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
         ]);
-        let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
-        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let trusted = oyez_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
+        oyez_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (_workspace, cx) = workspace(cx, &vault, None);
         crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         assert!(until(cx, &|_| read(&vault, "socket").ends_with('\n')), "the hook ran");
@@ -3995,9 +3986,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_hook_finds_the_atl_beside_the_app(cx: &mut TestAppContext) {
-        // As a pane does: a hook's `atl send` is this app's, never `command not found`.
-        let cmd = "echo \"$PATH\" > $ATELIER_VAULT/path";
+    fn a_hook_finds_the_oyez_beside_the_app(cx: &mut TestAppContext) {
+        // As a pane does: a hook's `oyez send` is this app's, never `command not found`.
+        let cmd = "echo \"$PATH\" > $OYEZ_VAULT/path";
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
@@ -4005,12 +3996,12 @@ mod tests {
             ),
             ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
         ]);
-        let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
-        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let trusted = oyez_core::hook_trust::Trusted { board: "b".into(), column: "review".into(), cmd: cmd.into() };
+        oyez_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (_workspace, cx) = workspace(cx, &vault, None);
         crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         assert!(until(cx, &|_| read(&vault, "path").ends_with('\n')), "the hook ran");
-        let bin = crate::shell::atl().parent().unwrap().to_string_lossy().into_owned();
+        let bin = crate::shell::oyez().parent().unwrap().to_string_lossy().into_owned();
         let path = read(&vault, "path");
         assert!(path.trim_end().split(':').any(|dir| dir == bin), "{bin} not in {path}");
     }
@@ -4020,19 +4011,19 @@ mod tests {
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
-                "columns: [todo, doing, review, done]\nhooks:\n  on_status:\n    doing: [\"echo $TASK_ID > $ATELIER_VAULT/ran-doing\"]\n    review: [\"echo broke; exit 4\", \"touch $ATELIER_VAULT/never\"]\n    done: [\"echo $TASK_ID > $ATELIER_VAULT/ran-done\"]\n",
+                "columns: [todo, doing, review, done]\nhooks:\n  on_status:\n    doing: [\"echo $TASK_ID > $OYEZ_VAULT/ran-doing\"]\n    review: [\"echo broke; exit 4\", \"touch $OYEZ_VAULT/never\"]\n    done: [\"echo $TASK_ID > $OYEZ_VAULT/ran-done\"]\n",
             ),
             ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
         ]);
         // doing's hook trusted already: it runs unasked.
-        let trusted = atelier_core::hook_trust::Trusted {
+        let trusted = oyez_core::hook_trust::Trusted {
             board: "b".into(),
             column: "doing".into(),
-            cmd: "echo $TASK_ID > $ATELIER_VAULT/ran-doing".into(),
+            cmd: "echo $TASK_ID > $OYEZ_VAULT/ran-doing".into(),
         };
-        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        oyez_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (workspace, cx) = workspace(cx, &vault, None);
-        // Moved by someone else (atl, an agent, a pull, an editor): its hooks run all the same.
+        // Moved by someone else (oyez, an agent, a pull, an editor): its hooks run all the same.
         crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n");
         assert!(until(cx, &|_| read(&vault, "ran-doing").ends_with('\n')), "doing's ran unasked");
         assert_eq!(asked(&workspace, cx), None);
@@ -4043,8 +4034,8 @@ mod tests {
         click_on(cx, "hook-confirm-trust");
         click_on(cx, "hook-confirm-run");
         assert!(until(cx, &|_| read(&vault, "ran-done").ends_with('\n')), "done's ran");
-        let trust = atelier_core::hook_trust::load(&vault.0).unwrap();
-        assert!(trust.trusts("b", "done", "echo $TASK_ID > $ATELIER_VAULT/ran-done"), "not asked again");
+        let trust = oyez_core::hook_trust::load(&vault.0).unwrap();
+        assert!(trust.trusts("b", "done", "echo $TASK_ID > $OYEZ_VAULT/ran-done"), "not asked again");
         // review's first fails: the rest do not run, and it is said.
         crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
@@ -4081,12 +4072,12 @@ mod tests {
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
-                "columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"touch $ATELIER_VAULT/ran-done\"]\n",
+                "columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"touch $OYEZ_VAULT/ran-done\"]\n",
             ),
             ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
         ]);
         let (workspace, cx) = workspace(cx, &vault, None);
-        let boards = atelier_core::settings::Boards { confirm_hooks: false, ..Default::default() };
+        let boards = oyez_core::settings::Boards { confirm_hooks: false, ..Default::default() };
         cx.update(|_, cx| crate::prefs::know(boards, None, cx));
         crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: done\n---\n# Fix auth\n");
         assert!(until(cx, &|cx| vault.0.join("ran-done").exists() || asked(&workspace, cx).is_some()));
@@ -4099,7 +4090,7 @@ mod tests {
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
-                "columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"touch $ATELIER_VAULT/ran-done\"]\n",
+                "columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"touch $OYEZ_VAULT/ran-done\"]\n",
             ),
             ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
         ]);
@@ -4133,7 +4124,7 @@ mod tests {
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
-                "columns: [todo, doing, review]\nhooks:\n  on_status:\n    doing: [\"touch $ATELIER_VAULT/ran-doing\"]\n    review: [\"touch $ATELIER_VAULT/ran-review\"]\n",
+                "columns: [todo, doing, review]\nhooks:\n  on_status:\n    doing: [\"touch $OYEZ_VAULT/ran-doing\"]\n    review: [\"touch $OYEZ_VAULT/ran-review\"]\n",
             ),
             ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
         ]);
@@ -4141,7 +4132,7 @@ mod tests {
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
         // You move it on: written at once, doing's hook asks.
         you_move(&workspace, cx, "doing");
-        let doing = "1 of 1 \u{b7} touch $ATELIER_VAULT/ran-doing";
+        let doing = "1 of 1 \u{b7} touch $OYEZ_VAULT/ran-doing";
         assert!(until(cx, &|cx| asked(&workspace, cx).as_deref() == Some(doing)));
         assert!(read(&vault, "boards/b/fix-auth.md").contains("status: doing"), "moved before its hooks");
         // Meanwhile its agent moves it to review: a move like yours, its hooks after yours.
@@ -4151,7 +4142,7 @@ mod tests {
         }
         assert_eq!(asked(&workspace, cx).as_deref(), Some(doing), "yours is asked about still");
         click_on(cx, "hook-confirm-run");
-        let review = "1 of 1 \u{b7} touch $ATELIER_VAULT/ran-review";
+        let review = "1 of 1 \u{b7} touch $OYEZ_VAULT/ran-review";
         assert!(until(cx, &|cx| asked(&workspace, cx).as_deref() == Some(review)), "then the agent's");
         assert!(vault.0.join("ran-doing").exists());
         click_on(cx, "hook-confirm-run");
@@ -4163,8 +4154,8 @@ mod tests {
     #[gpui::test]
     fn a_hook_that_fails_while_the_next_move_waits_leaves_nothing_to_retry(cx: &mut TestAppContext) {
         // Ends with its vault too: a test that fails before saying go leaves nothing running.
-        let doing = "until test -f $ATELIER_VAULT/go || ! test -d $ATELIER_VAULT; do sleep 0.05; done; exit 1";
-        let review = "touch $ATELIER_VAULT/ran-review";
+        let doing = "until test -f $OYEZ_VAULT/go || ! test -d $OYEZ_VAULT; do sleep 0.05; done; exit 1";
+        let review = "touch $OYEZ_VAULT/ran-review";
         let config = format!(
             "columns: [todo, doing, review]\nhooks:\n  on_status:\n    doing: [\"{doing}\"]\n    review: [\"{review}\"]\n"
         );
@@ -4173,9 +4164,8 @@ mod tests {
             ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
         ]);
         for (column, cmd) in [("doing", doing), ("review", review)] {
-            let trusted =
-                atelier_core::hook_trust::Trusted { board: "b".into(), column: column.into(), cmd: cmd.into() };
-            atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+            let trusted = oyez_core::hook_trust::Trusted { board: "b".into(), column: column.into(), cmd: cmd.into() };
+            oyez_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         }
         let (workspace, cx) = workspace(cx, &vault, None);
         you_move(&workspace, cx, "doing");
@@ -4197,16 +4187,16 @@ mod tests {
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
-                "columns: [todo, doing, review]\nhooks:\n  on_status:\n    doing: [\"sleep 1; echo x >> $ATELIER_VAULT/ran-doing\"]\n    review: [\"touch $ATELIER_VAULT/ran-review\"]\n",
+                "columns: [todo, doing, review]\nhooks:\n  on_status:\n    doing: [\"sleep 1; echo x >> $OYEZ_VAULT/ran-doing\"]\n    review: [\"touch $OYEZ_VAULT/ran-review\"]\n",
             ),
             ("boards/b/fix-auth.md", "---\nstatus: todo\n---\n# Fix auth\n"),
         ]);
-        let trusted = atelier_core::hook_trust::Trusted {
+        let trusted = oyez_core::hook_trust::Trusted {
             board: "b".into(),
             column: "doing".into(),
-            cmd: "sleep 1; echo x >> $ATELIER_VAULT/ran-doing".into(),
+            cmd: "sleep 1; echo x >> $OYEZ_VAULT/ran-doing".into(),
         };
-        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        oyez_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
         let idle = |cx: &mut VisualTestContext| !workspace.read_with(cx, |w, _| w.is_moving(&task("fix-auth")));
@@ -4225,7 +4215,7 @@ mod tests {
         you_move(&workspace, cx, "doing");
         assert!(until(cx, &|cx| !idle(cx)));
         crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: review\n---\n# Fix auth\n");
-        let review = "1 of 1 \u{b7} touch $ATELIER_VAULT/ran-review";
+        let review = "1 of 1 \u{b7} touch $OYEZ_VAULT/ran-review";
         assert!(until(cx, &|cx| asked(&workspace, cx).as_deref() == Some(review)));
         // Doing's hook ends meanwhile: the agent's move asks, its hook never skipped.
         assert!(until(cx, &|_| read(&vault, "ran-doing") == "x\nx\n"));
@@ -4242,7 +4232,7 @@ mod tests {
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
-                "columns: [todo, doing, done]\nhooks:\n  on_status:\n    done:\n      - name: tests\n        cmd: touch $ATELIER_VAULT/ran-tests\n      - touch $ATELIER_VAULT/ran-push\n",
+                "columns: [todo, doing, done]\nhooks:\n  on_status:\n    done:\n      - name: tests\n        cmd: touch $OYEZ_VAULT/ran-tests\n      - touch $OYEZ_VAULT/ran-push\n",
             ),
             ("boards/b/fix-auth.md", "---\nstatus: doing\n---\n# Fix auth\n"),
         ]);
@@ -4255,15 +4245,13 @@ mod tests {
         assert!(status(&vault), "written before any hook runs");
         assert_eq!(asked(&workspace, cx).as_deref(), Some("1 of 2 \u{b7} tests"));
         cx.simulate_keystrokes("cmd-enter");
-        assert!(
-            until(cx, &|cx| asked(&workspace, cx).as_deref() == Some("2 of 2 \u{b7} touch $ATELIER_VAULT/ran-push"))
-        );
+        assert!(until(cx, &|cx| asked(&workspace, cx).as_deref() == Some("2 of 2 \u{b7} touch $OYEZ_VAULT/ran-push")));
         click_on(cx, "hook-confirm-cancel");
         settle(cx);
         assert!(vault.0.join("ran-tests").exists() && !vault.0.join("ran-push").exists());
         assert!(status(&vault), "cancelled: it stays where you put it");
         let card = workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).unwrap().card("done"));
-        assert_eq!(card, Some(atelier_core::checks::Card::Said("1 of 2 checks ran".into())));
+        assert_eq!(card, Some(oyez_core::checks::Card::Said("1 of 2 checks ran".into())));
         let back_in_doing = |cx: &mut VisualTestContext| {
             crate::test_support::write(vault.0.join("boards/b/fix-auth.md"), "---\nstatus: doing\n---\n# Fix auth\n");
             assert!(until(cx, &|cx| column(&workspace, cx) == "doing"));
@@ -4274,16 +4262,14 @@ mod tests {
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
         click_on(cx, "hook-confirm-trust");
         cx.simulate_keystrokes("cmd-enter");
-        assert!(
-            until(cx, &|cx| asked(&workspace, cx).as_deref() == Some("2 of 2 \u{b7} touch $ATELIER_VAULT/ran-push"))
-        );
+        assert!(until(cx, &|cx| asked(&workspace, cx).as_deref() == Some("2 of 2 \u{b7} touch $OYEZ_VAULT/ran-push")));
         cx.simulate_keystrokes("cmd-enter");
         assert!(until(cx, &|_| vault.0.join("ran-push").exists()));
         // Back to doing by hand, then on again: the first is trusted, only the second is asked.
         back_in_doing(cx);
         you_move(&workspace, cx, "done");
         assert!(until(cx, &|cx| asked(&workspace, cx).is_some()));
-        assert_eq!(asked(&workspace, cx).as_deref(), Some("2 of 2 \u{b7} touch $ATELIER_VAULT/ran-push"));
+        assert_eq!(asked(&workspace, cx).as_deref(), Some("2 of 2 \u{b7} touch $OYEZ_VAULT/ran-push"));
     }
 
     /// `fix-auth`'s card: its dot and what it says it is doing.
@@ -4299,7 +4285,7 @@ mod tests {
     #[gpui::test]
     fn while_its_hooks_run_a_task_breathes_violet_in_its_new_column_whoever_moved_it(cx: &mut TestAppContext) {
         // Runs until told to end, or its vault is gone: never past its test.
-        let hook = "until test -f $ATELIER_VAULT/go || ! test -d $ATELIER_VAULT; do sleep 0.05; done";
+        let hook = "until test -f $OYEZ_VAULT/go || ! test -d $OYEZ_VAULT; do sleep 0.05; done";
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
@@ -4309,8 +4295,8 @@ mod tests {
             ),
             ("boards/b/fix-auth.md", "---\nstatus: doing\n---\n# Fix auth\n"),
         ]);
-        let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: hook.into() };
-        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let trusted = oyez_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: hook.into() };
+        oyez_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (workspace, cx) = workspace(cx, &vault, None);
         let in_done = |cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| {
@@ -4332,7 +4318,7 @@ mod tests {
             assert_eq!(card(&workspace, cx).1.as_deref(), Some("push"), "{mover}: the hook running, as its word");
             // An agent at work says so first.
             let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
-            let (now, working) = (std::time::SystemTime::now(), atelier_core::agents::Report::Working);
+            let (now, working) = (std::time::SystemTime::now(), oyez_core::agents::Report::Working);
             agents.update(cx, |agents, cx| {
                 agents.opened(&task("fix-auth"), PaneId(3));
                 agents.report(&task("fix-auth"), PaneId(3), working, now, cx).unwrap()
@@ -4351,11 +4337,8 @@ mod tests {
     /// A vault whose `done` runs three trusted hooks, the second failing until `fixed` exists;
     /// `fix-auth` in doing, its space open.
     fn failing_move(cx: &mut TestAppContext) -> (TempDir, Entity<Workspace>, &mut VisualTestContext) {
-        let hooks = [
-            "echo x >> $ATELIER_VAULT/first-ran",
-            "echo broke; test -f $ATELIER_VAULT/fixed",
-            "touch $ATELIER_VAULT/third-ran",
-        ];
+        let hooks =
+            ["echo x >> $OYEZ_VAULT/first-ran", "echo broke; test -f $OYEZ_VAULT/fixed", "touch $OYEZ_VAULT/third-ran"];
         let listed: String = hooks.iter().map(|hook| format!("      - {hook}\n")).collect();
         let config = format!("columns: [todo, doing, done]\nhooks:\n  on_status:\n    done:\n{listed}");
         let vault = TempDir::vault(&[
@@ -4363,9 +4346,8 @@ mod tests {
             ("boards/b/fix-auth.md", "---\nstatus: doing\n---\n# Fix auth\n"),
         ]);
         for cmd in hooks {
-            let trusted =
-                atelier_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: cmd.into() };
-            atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+            let trusted = oyez_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: cmd.into() };
+            oyez_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         }
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).is_some())));
@@ -4426,7 +4408,7 @@ mod tests {
             let said = |cx: &mut VisualTestContext| {
                 workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).and_then(|c| c.card("done")))
             };
-            let passed = Some(atelier_core::checks::Card::Said("\u{2713} 3 checks".into()));
+            let passed = Some(oyez_core::checks::Card::Said("\u{2713} 3 checks".into()));
             assert!(until(cx, &|cx| said(cx) == passed), "{mover}: retried, all passed");
             assert_eq!(card(&workspace, cx).0, RowState::Done, "{mover}: quiet");
             assert_eq!(space.read_with(cx, |space, cx| space.check_output(cx)), None, "{mover}: its output let go");
@@ -4457,13 +4439,13 @@ mod tests {
         let card_in = |column: &'static str, cx: &mut VisualTestContext| {
             workspace.read_with(cx, |w, cx| w.model.read(cx).checks(&task("fix-auth")).unwrap().card(column))
         };
-        assert!(matches!(card_in("done", cx), Some(atelier_core::checks::Card::Failed(_))));
+        assert!(matches!(card_in("done", cx), Some(oyez_core::checks::Card::Failed(_))));
         assert_eq!(card_in("doing", cx), None);
     }
 
     #[gpui::test]
     fn a_failed_move_with_nowhere_to_go_back_to_stays_said_and_move_anyway_leaves_it(cx: &mut TestAppContext) {
-        let hook = "until test -f $ATELIER_VAULT/go; do sleep 0.05; done; exit 1";
+        let hook = "until test -f $OYEZ_VAULT/go; do sleep 0.05; done; exit 1";
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
@@ -4471,8 +4453,8 @@ mod tests {
             ),
             ("boards/b/fix-auth.md", "---\nstatus: doing\n---\n# Fix auth\n"),
         ]);
-        let trusted = atelier_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: hook.into() };
-        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let trusted = oyez_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: hook.into() };
+        oyez_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("fix-auth"))));
         you_move(&workspace, cx, "done");
         assert!(until(cx, &|cx| card(&workspace, cx).0 == RowState::Automating), "its hook runs");
@@ -4511,7 +4493,7 @@ mod tests {
 
     #[gpui::test]
     fn a_hook_s_output_goes_to_the_agent_with_what_failed(cx: &mut TestAppContext) {
-        use atelier_core::agents::{Detail, Report};
+        use oyez_core::agents::{Detail, Report};
         let (_vault, workspace, cx) = failing_move(cx);
         let space = workspace.read_with(cx, |w, _| w.space(&task("fix-auth")).cloned().unwrap());
         let terminal = space.read_with(cx, |space, _| space.terminal(PaneId(0)).cloned().unwrap());
@@ -4528,7 +4510,7 @@ mod tests {
         space.update_in(cx, |space, window, cx| space.focus_pane_at(PaneId(0), window, cx));
         let typed = until(cx, &|cx| {
             let screen: String = terminal.read_with(cx, |t, _| t.screen_text()).lines().map(str::trim_end).collect();
-            screen.contains("echo broke; test -f $ATELIER_VAULT/fixed") && screen.contains("broke")
+            screen.contains("echo broke; test -f $OYEZ_VAULT/fixed") && screen.contains("broke")
         });
         assert!(typed, "{}", terminal.read_with(cx, |t, _| t.screen_text()));
     }
@@ -4540,7 +4522,7 @@ mod tests {
         let vault = TempDir::vault(&[
             (
                 "boards/b/board.yml",
-                "columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"echo $TASK_ID >> $ATELIER_VAULT/ran\"]\n",
+                "columns: [todo, done]\nhooks:\n  on_status:\n    done: [\"echo $TASK_ID >> $OYEZ_VAULT/ran\"]\n",
             ),
             ("boards/b/one.md", "---\nstatus: todo\n---\n# One\n"),
             ("boards/b/two.md", "---\nstatus: todo\n---\n# Two\n"),
@@ -4590,7 +4572,7 @@ mod tests {
 
     #[gpui::test]
     fn a_task_landing_in_review_is_laid_out_for_review_now_or_when_it_next_opens(cx: &mut TestAppContext) {
-        use atelier_core::space::Preset;
+        use oyez_core::space::Preset;
         let vault = TempDir::vault(FILES);
         // Laid out only as board.yml says: none by default.
         vault.write("boards/b/board.yml", "columns: [todo, ongoing, review, done]\nlayouts:\n  review: review\n");
@@ -4613,14 +4595,14 @@ mod tests {
         model.update(cx, |model, cx| model.move_task(&task("export-md"), "review", cx));
         let asked = crate::test_support::until(|| {
             settle(cx);
-            atelier_core::space_file::load(&vault.0, &task("export-md"))
+            oyez_core::space_file::load(&vault.0, &task("export-md"))
                 .ok()
                 .flatten()
                 .is_some_and(|saved| saved.arrange.is_some())
         });
         assert!(asked, "asked of its space file");
         assert_eq!(
-            atelier_core::space_file::load(&vault.0, &task("export-md")).unwrap().unwrap().arrange,
+            oyez_core::space_file::load(&vault.0, &task("export-md")).unwrap().unwrap().arrange,
             Some(Preset::Review)
         );
         // A column chosen another layout in its menu: board.yml says it.
@@ -4639,7 +4621,7 @@ mod tests {
     fn with_layouts_off_in_settings_a_task_arriving_is_left_as_it_was(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
-        let boards = atelier_core::settings::Boards { open_layout: false, ..Default::default() };
+        let boards = oyez_core::settings::Boards { open_layout: false, ..Default::default() };
         cx.update(|_, cx| crate::prefs::know(boards, None, cx));
         let model = workspace.read_with(cx, |w, _| w.model.clone());
         assert!(until(cx, &|cx| workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).is_some())));
@@ -4651,7 +4633,7 @@ mod tests {
         }
         let space = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned().unwrap());
         assert!(space.read_with(cx, |space, _| space.diff_pane().is_none()), "its open space left as it was");
-        let saved = atelier_core::space_file::load(&vault.0, &task("export-md")).unwrap();
+        let saved = oyez_core::space_file::load(&vault.0, &task("export-md")).unwrap();
         assert!(saved.is_none_or(|saved| saved.arrange.is_none()), "nor asked of its space file");
     }
 
@@ -4777,11 +4759,11 @@ mod tests {
         assert_eq!(here(&workspace, cx), Location::Space(task("export-md")));
         assert!(!palette_open(&workspace, cx), "gone once it went");
         assert_eq!(workspace.read_with(cx, |w, _| w.recent.first().cloned()), Some(task("export-md")), "remembered");
-        let saved = atelier_core::goto::load_recent(&vault.0);
+        let saved = oyez_core::goto::load_recent(&vault.0);
         assert!(
             crate::test_support::until(|| {
                 settle(cx);
-                atelier_core::goto::load_recent(&vault.0).first() == Some(&task("export-md"))
+                oyez_core::goto::load_recent(&vault.0).first() == Some(&task("export-md"))
             }),
             "written to its file: {saved:?}"
         );
@@ -4984,7 +4966,7 @@ mod tests {
             settle(cx);
             text(cx).is_some_and(|text| text.starts_with("# How each repo") && file.exists())
         });
-        assert!(read, "made, saying how a setup is written, read into Atelier's editor");
+        assert!(read, "made, saying how a setup is written, read into oyez's editor");
         cx.simulate_input("github.com/me/b:\n");
         cx.simulate_keystrokes("cmd-s");
         let saved = crate::test_support::until(|| {
@@ -5155,7 +5137,7 @@ mod tests {
                 settle(cx);
                 board_file_text(&workspace, cx).as_deref() == Some(defaults)
             }),
-            "a board on the defaults gets its file, read into Atelier's editor"
+            "a board on the defaults gets its file, read into oyez's editor"
         );
         cx.simulate_input("# ours\n");
         cx.simulate_keystrokes("cmd-s");
@@ -5419,7 +5401,7 @@ mod tests {
 
     #[gpui::test]
     fn a_turn_over_is_seen_in_the_space_you_look_at_and_waits_while_you_are_away(cx: &mut TestAppContext) {
-        use atelier_core::agents::Report;
+        use oyez_core::agents::Report;
         let vault = TempDir::vault(FILES);
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
         let agents = workspace.read_with(cx, |w, cx| w.model.read(cx).agents().clone());
@@ -5455,9 +5437,8 @@ mod tests {
     #[gpui::test]
     fn a_board_renamed_moves_its_tasks_spaces_and_trust_and_you_with_it(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
-        let trusted =
-            atelier_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: "true".into() };
-        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let trusted = oyez_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: "true".into() };
+        oyez_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Space(task("drag-cards"))));
         let space = workspace.read_with(cx, |w, _| w.space(&task("drag-cards")).cloned()).expect("started");
         workspace.update_in(cx, |w, window, cx| w.open_board("b", window, cx));
@@ -5483,7 +5464,7 @@ mod tests {
             env["TASK_FILE"].ends_with("boards/engine/drag-cards.md")
                 && env["TASK_DIR"].ends_with("work/engine/drag-cards")
         );
-        let trust = atelier_core::hook_trust::load(&vault.0).unwrap();
+        let trust = oyez_core::hook_trust::load(&vault.0).unwrap();
         assert!(trust.trusts("engine", "done", "true"), "its hooks still trusted");
         let said = Note::Done { said: "board b renamed engine".into(), failed: None };
         assert_eq!(workspace.read_with(cx, |w, _| w.note().cloned()), Some(said));
@@ -5611,10 +5592,10 @@ mod tests {
     fn a_deleted_task_s_pane_histories_go_for_good(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let support = TempDir::new();
-        let dir = atelier_core::histories::dir(&support.0, &vault.0, &task("export-md"));
-        atelier_core::histories::keep(&dir, &[(0, b"secret output".to_vec())]).unwrap();
-        let kept_other = atelier_core::histories::dir(&support.0, &vault.0, &task("drag-cards"));
-        atelier_core::histories::keep(&kept_other, &[(0, b"other".to_vec())]).unwrap();
+        let dir = oyez_core::histories::dir(&support.0, &vault.0, &task("export-md"));
+        oyez_core::histories::keep(&dir, &[(0, b"secret output".to_vec())]).unwrap();
+        let kept_other = oyez_core::histories::dir(&support.0, &vault.0, &task("drag-cards"));
+        oyez_core::histories::keep(&kept_other, &[(0, b"other".to_vec())]).unwrap();
         let (workspace, cx) = workspace(cx, &vault, None);
         cx.update(|_, cx| cx.set_global(crate::space_view::Histories(support.0.clone())));
         let sent = fake_trash(cx, vault.0.join("../trash-of-the-histories-test"), Default::default());
@@ -5623,7 +5604,7 @@ mod tests {
             settle(cx);
             !dir.exists()
         });
-        assert!(forgot, "gone from Atelier's folder");
+        assert!(forgot, "gone from oyez's folder");
         assert!(sent.lock().unwrap().iter().all(|path| !path.starts_with(&support.0)), "not to the Trash");
         assert!(kept_other.exists(), "another task's kept");
     }
@@ -5634,7 +5615,7 @@ mod tests {
         let folder = vault.0.join("work/b/export-md/api");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join(".git"), "gitdir: /elsewhere\n").unwrap();
-        let layout = atelier_core::space_file::path(&vault.0, &task("export-md"));
+        let layout = oyez_core::space_file::path(&vault.0, &task("export-md"));
         std::fs::create_dir_all(layout.parent().unwrap()).unwrap();
         std::fs::write(&layout, "{}").unwrap();
         let (workspace, cx) = workspace(cx, &vault, None);
@@ -5690,10 +5671,9 @@ mod tests {
     #[gpui::test]
     fn a_board_deleted_takes_its_tasks_with_it_asked_first(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
-        let trusted =
-            atelier_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: "true".into() };
-        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
-        let layout = atelier_core::space_file::path(&vault.0, &task("drag-cards"));
+        let trusted = oyez_core::hook_trust::Trusted { board: "b".into(), column: "done".into(), cmd: "true".into() };
+        oyez_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+        let layout = oyez_core::space_file::path(&vault.0, &task("drag-cards"));
         std::fs::create_dir_all(layout.parent().unwrap()).unwrap();
         std::fs::write(&layout, "{}").unwrap();
         let (workspace, cx) = workspace(cx, &vault, Some(Location::Board("b".into())));
@@ -5731,7 +5711,7 @@ mod tests {
             Location::Board("other".into()),
             "another board"
         );
-        let trust = atelier_core::hook_trust::load(&vault.0).unwrap();
+        let trust = oyez_core::hook_trust::load(&vault.0).unwrap();
         assert!(!trust.trusts("b", "done", "true"), "its hooks' trust gone with it");
     }
 
@@ -5758,8 +5738,8 @@ mod tests {
         let sent = fake_trash(cx, vault.0.join(".test-trash"), Default::default());
         agents.update(cx, |agents, cx| {
             agents.opened(&task("export-md"), PaneId(0));
-            let claude = atelier_core::agents::Detail { harness: Some("claude".into()), ..Default::default() };
-            let working = atelier_core::agents::Report::Working;
+            let claude = oyez_core::agents::Detail { harness: Some("claude".into()), ..Default::default() };
+            let working = oyez_core::agents::Report::Working;
             agents
                 .report_with(&task("export-md"), PaneId(0), working, claude, std::time::SystemTime::now(), cx)
                 .unwrap();
@@ -5802,7 +5782,7 @@ mod tests {
     #[gpui::test]
     fn a_layout_that_will_not_follow_its_task_is_said_as_a_failure(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
-        let layout = atelier_core::space_file::path(&vault.0, &task("export-md"));
+        let layout = oyez_core::space_file::path(&vault.0, &task("export-md"));
         std::fs::create_dir_all(layout.parent().unwrap()).unwrap();
         std::fs::write(&layout, "{}").unwrap();
         let (workspace, cx) = workspace(cx, &vault, None);
@@ -5819,7 +5799,7 @@ mod tests {
         }));
         let expected = Note::Done {
             said: "export-md deleted".into(),
-            failed: Some("export-md.json stayed in .atelier: permission denied".into()),
+            failed: Some("export-md.json stayed in .oyez: permission denied".into()),
         };
         assert_eq!(note(&workspace, cx), Some(expected), "the task is gone; what stayed is said in coral");
     }

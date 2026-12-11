@@ -8,9 +8,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use atelier_core::sync::{Clash, ClashKind, Outcome, Phase, run, unpushed};
-use atelier_core::you::Finder;
 use common::TempDir;
+use oyez_core::sync::{Clash, ClashKind, Outcome, Phase, run, unpushed};
+use oyez_core::you::Finder;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -62,12 +62,12 @@ fn synced(pushed: usize, pulled: usize) -> Outcome {
     Outcome::Synced { pushed, pulled, assigned: vec![], clashed: vec![] }
 }
 
-/// Who Atelier knows you as in the clone at `dir`: its git name, your `username` set or none, ssh
+/// Who oyez knows you as in the clone at `dir`: its git name, your `username` set or none, ssh
 /// never asked.
 fn finder(dir: &Path, username: Option<&str>) -> Finder {
-    let machine = atelier_core::machine::Machine::here(dir);
+    let machine = oyez_core::machine::Machine::here(dir);
     let settings = username.map(|name| {
-        let path = dir.join(".atelier/settings.json");
+        let path = dir.join(".oyez/settings.json");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, format!(r#"{{"schema":2,"username":"{name}"}}"#)).unwrap();
         path
@@ -120,7 +120,7 @@ fn a_task_the_pull_assigns_to_you_is_named() {
 }
 
 #[test]
-fn a_task_the_pull_assigns_to_who_atelier_knows_you_as_is_named() {
+fn a_task_the_pull_assigns_to_who_oyez_knows_you_as_is_named() {
     let (_remote, david, sam) = team();
     commit(&david.0, "boards/b/old.md", "---\nstatus: todo\nassignee: sam-gh\n---\n# Old\n");
     commit(&david.0, "boards/b/other.md", "---\nstatus: todo\nassignee: xd4v\n---\n# Other\n");

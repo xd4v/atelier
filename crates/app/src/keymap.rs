@@ -1,4 +1,4 @@
-//! The one keymap (decisions.md §6 Shortcuts): every key Atelier binds, with the scope it works in.
+//! The one keymap (decisions.md §6 Shortcuts): every key oyez binds, with the scope it works in.
 //! GPUI's bindings are made from this table, and a pure resolver answers what a key does where the
 //! focus is, with GPUI's precedence: the innermost scope wins. Later milestones add their keys
 //! here; Settings › Shortcuts (M5.5) rebinds by editing this table.
@@ -84,7 +84,7 @@ pub enum Command {
     Paste,
     ClearPane,
     ClearScreen,
-    /// Find in a pane (`atelier-find`): opens its bar; then the next and the previous found.
+    /// Find in a pane (`oyez-find`): opens its bar; then the next and the previous found.
     Find,
     FindNext,
     FindPrevious,
@@ -116,7 +116,7 @@ pub enum Command {
     Vault8,
     Vault9,
     SyncNow,
-    /// The board's done timeline (`atelier-done-timeline`), from the command palette.
+    /// The board's done timeline (`oyez-done-timeline`), from the command palette.
     DoneTimeline,
     EditReposFile,
     EditBoardFile,
@@ -614,7 +614,7 @@ impl Command {
     pub fn title(self) -> Option<&'static str> {
         use Command::*;
         Some(match self {
-            Quit => "Quit Atelier",
+            Quit => "Quit oyez",
             FullScreen => "Toggle full screen",
             ToggleSidebar => "Toggle sidebar",
             GoBack => "Go back",
@@ -966,7 +966,7 @@ mod tests {
             (ResizeRight, "ctrl-shift-l", Scope::Space),
             (EvenOut, "ctrl-shift-cmd-=", Scope::Space),
             (RenameTab, "cmd-r", Scope::Space),
-            // tabs (`atelier-tabs`, §6): ⇧⌘] and ⌥⇧⌘] are `cmd-}` and `alt-cmd-}` as macOS reports them
+            // tabs (`oyez-tabs`, §6): ⇧⌘] and ⌥⇧⌘] are `cmd-}` and `alt-cmd-}` as macOS reports them
             (NewTab, "cmd-t", Scope::Space),
             (OpenFile, "cmd-o", Scope::Space),
             (ReopenTab, "cmd-shift-t", Scope::Space),

@@ -128,7 +128,7 @@ mod tests {
 
     fn packages() -> Vec<Package> {
         let package = |dir: &str, name: &str, lib: bool| Package { dir: dir.into(), name: name.into(), lib };
-        vec![package("app", "atelier-app", false), package("core", "atelier-core", true)]
+        vec![package("app", "oyez-app", false), package("core", "oyez-core", true)]
     }
 
     fn runs(changed: &[&str]) -> Vec<String> {
@@ -165,35 +165,35 @@ mod tests {
 
     #[test]
     fn a_module_changed_runs_its_tests_and_a_crate_s_modules_run_together() {
-        assert_eq!(runs(&["crates/app/src/space_view.rs"]), ["-p atelier-app --all-features --bins -- space_view::"]);
+        assert_eq!(runs(&["crates/app/src/space_view.rs"]), ["-p oyez-app --all-features --bins -- space_view::"]);
         assert_eq!(
             runs(&["crates/core/src/vault.rs", "crates/core/src/task/frontmatter.rs", "crates/core/src/task/mod.rs"]),
-            ["-p atelier-core --all-features --lib -- task:: task::frontmatter:: vault::"],
+            ["-p oyez-core --all-features --lib -- task:: task::frontmatter:: vault::"],
             "one run a crate, its filters in order, once each"
         );
         assert_eq!(
             runs(&["crates/core/src/goto.rs", "crates/app/src/palette.rs"]),
-            ["-p atelier-app --all-features --bins -- palette::", "-p atelier-core --all-features --lib -- goto::"]
+            ["-p oyez-app --all-features --bins -- palette::", "-p oyez-core --all-features --lib -- goto::"]
         );
     }
 
     #[test]
     fn a_test_file_runs_itself_and_a_crate_s_root_runs_the_crate() {
-        assert_eq!(runs(&["crates/core/tests/ops.rs"]), ["-p atelier-core --all-features --test ops"]);
+        assert_eq!(runs(&["crates/core/tests/ops.rs"]), ["-p oyez-core --all-features --test ops"]);
         assert_eq!(
             runs(&["crates/core/tests/common/mod.rs"]),
-            ["-p atelier-core --all-features --tests"],
+            ["-p oyez-core --all-features --tests"],
             "shared by every test file"
         );
         assert_eq!(
             runs(&["crates/app/src/main.rs", "crates/app/src/board.rs"]),
-            ["-p atelier-app --all-features"],
+            ["-p oyez-app --all-features"],
             "the whole crate"
         );
-        assert_eq!(runs(&["crates/app/Cargo.toml"]), ["-p atelier-app --all-features"]);
+        assert_eq!(runs(&["crates/app/Cargo.toml"]), ["-p oyez-app --all-features"]);
         assert_eq!(
             runs(&["crates/app/assets/icons/edit.svg"]),
-            ["-p atelier-app --all-features"],
+            ["-p oyez-app --all-features"],
             "what the crate compiles in"
         );
     }
@@ -203,9 +203,7 @@ mod tests {
         for root in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"] {
             assert_eq!(runs(&[root]), ["--workspace"], "{root}");
         }
-        assert!(
-            runs(&["decisions.md", "mockups/atelier-board.html", "screenshots/x.png", "docs/plans/a.md"]).is_empty()
-        );
+        assert!(runs(&["decisions.md", "mockups/oyez-board.html", "screenshots/x.png", "docs/plans/a.md"]).is_empty());
         assert!(runs(&["crates/unknown/src/a.rs"]).is_empty(), "no such crate: nothing to test");
     }
 }

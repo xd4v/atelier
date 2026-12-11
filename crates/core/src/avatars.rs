@@ -1,5 +1,5 @@
 //! An assignee's picture (decisions.md §6 Board): `assignee:` read as a GitHub username, its
-//! public avatar (`https://github.com/<user>.png`, no key, no API) kept per Mac in Atelier's
+//! public avatar (`https://github.com/<user>.png`, no key, no API) kept per Mac in oyez's
 //! folder and fetched again after a week. Without one (offline, no such user, a name that is not a
 //! username), the card shows the assignee's initial.
 
@@ -30,7 +30,7 @@ pub fn url(handle: &str) -> String {
     format!("https://github.com/{handle}.png?size={SIZE}")
 }
 
-/// Where this Mac keeps a user's picture, under Atelier's folder.
+/// Where this Mac keeps a user's picture, under oyez's folder.
 pub fn file(support: &Path, handle: &str) -> PathBuf {
     support.join("avatars").join(handle)
 }
@@ -98,7 +98,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_is_github_s_and_kept_under_atelier_s_folder() {
+    fn a_picture_is_github_s_and_kept_under_oyez_s_folder() {
         assert_eq!(url("xd4v"), "https://github.com/xd4v.png?size=64");
         assert_eq!(file(Path::new("/s"), "xd4v"), Path::new("/s/avatars/xd4v"));
         assert_eq!(initial("xd4v"), Some('x'));
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn a_kept_picture_is_used_while_fresh_then_fetched_again_and_kept_when_that_fails() {
-        let dir = std::env::temp_dir().join(format!("atelier-avatars-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-avatars-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let now = SystemTime::now();
         let fetched = std::cell::Cell::new(0);
@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn fetching_writes_the_whole_picture_or_nothing() {
-        let dir = std::env::temp_dir().join(format!("atelier-fetch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-fetch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("source.png");
         std::fs::write(&source, b"picture").unwrap();

@@ -1,5 +1,5 @@
-//! `atl`: boards and tasks from the command line (decisions.md §10). Thin: it reads the command
-//! line, runs one operation from `atelier-core`, and prints the result.
+//! `oyez`: boards and tasks from the command line (decisions.md §10). Thin: it reads the command
+//! line, runs one operation from `oyez-core`, and prints the result.
 
 mod args;
 
@@ -8,18 +8,18 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use args::{Cli, Command};
-use atelier_core::actions::{self, Action};
-use atelier_core::agents::{self, Detail, Report};
-use atelier_core::board::Hook;
-use atelier_core::date::today;
-use atelier_core::json::Json;
-use atelier_core::machine::Machine;
-use atelier_core::protocol::{Reply, Request, Sent};
-use atelier_core::settings;
-use atelier_core::setup::{self, Answer, Copy, Ended, Ink, Setup};
-use atelier_core::socket::{self, ClientError};
-use atelier_core::space::PaneId;
-use atelier_core::task::TaskId;
+use oyez_core::actions::{self, Action};
+use oyez_core::agents::{self, Detail, Report};
+use oyez_core::board::Hook;
+use oyez_core::date::today;
+use oyez_core::json::Json;
+use oyez_core::machine::Machine;
+use oyez_core::protocol::{Reply, Request, Sent};
+use oyez_core::settings;
+use oyez_core::setup::{self, Answer, Copy, Ended, Ink, Setup};
+use oyez_core::socket::{self, ClientError};
+use oyez_core::space::PaneId;
+use oyez_core::task::TaskId;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,7 +32,7 @@ fn main() -> ExitCode {
     let cli = match args::parse(&args) {
         Ok(cli) => cli,
         Err(usage) => {
-            eprintln!("atl: {usage}");
+            eprintln!("oyez: {usage}");
             return ExitCode::from(2);
         }
     };
@@ -54,7 +54,7 @@ fn main() -> ExitCode {
         return match done {
             Ok(code) => code,
             Err(message) => {
-                eprintln!("atl: {message}");
+                eprintln!("oyez: {message}");
                 ExitCode::from(1)
             }
         };
@@ -65,35 +65,35 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(message) => {
-            eprintln!("atl: {message}");
+            eprintln!("oyez: {message}");
             ExitCode::from(1)
         }
     }
 }
 
-/// `atl mcp`: answers an agent's MCP messages on stdin and stdout until it hangs up. In a task's
+/// `oyez mcp`: answers an agent's MCP messages on stdin and stdout until it hangs up. In a task's
 /// pane, that task is the one its tools act on when they name none.
 fn mcp(vault: Option<&str>) -> ExitCode {
     let root = match vault_root(vault) {
         Ok(root) => root,
         Err(message) => {
-            eprintln!("atl mcp: {message}");
+            eprintln!("oyez mcp: {message}");
             return ExitCode::from(1);
         }
     };
     let here = std::env::var("TASK_ID").ok().filter(|task| !task.is_empty());
     // The agent's pane, for the live tools: what it runs shows beside it.
     let pane = std::env::var(socket::PANE_ENV).ok().and_then(|pane| pane.parse().ok()).map(PaneId);
-    let mut server = atelier_mcp::Server::new(root, today, here).with_app(app_socket(), pane);
+    let mut server = oyez_mcp::Server::new(root, today, here).with_app(app_socket(), pane);
     // Settings › Agents, as the agent starts: off, no tool to open a pane; an unreadable file, on.
     let settings = home().and_then(|home| settings::load(&settings::file(&home)).ok());
     if settings.is_some_and(|settings| !settings.agents.open_panes) {
         server = server.without_panes();
     }
-    match atelier_mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &mut server) {
+    match oyez_mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), &mut server) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("atl mcp: {e}");
+            eprintln!("oyez mcp: {e}");
             ExitCode::from(1)
         }
     }
@@ -101,7 +101,7 @@ fn mcp(vault: Option<&str>) -> ExitCode {
 
 /// The task this pane is in: `TASK_ID`, else the branch checked out where it runs.
 fn here() -> Option<String> {
-    let branch = std::env::current_dir().ok().and_then(|dir| atelier_core::git::branch(&dir));
+    let branch = std::env::current_dir().ok().and_then(|dir| oyez_core::git::branch(&dir));
     actions::here(std::env::var("TASK_ID").ok().as_deref(), branch.as_deref())
 }
 
@@ -118,7 +118,7 @@ fn task_copies(root: &Path) -> Result<(Machine, Vec<Copy>, Vec<String>), String>
     Ok((machine, copies, trouble))
 }
 
-/// The colours `atl` writes its lines in: a terminal's where one shows them, none for an agent or
+/// The colours `oyez` writes its lines in: a terminal's where one shows them, none for an agent or
 /// a script reading the output.
 fn ink() -> Ink {
     use std::io::IsTerminal;
@@ -143,14 +143,14 @@ fn exec(machine: &Machine, copy: &Copy, hook: &Hook) -> Ended {
     Ended { exit, took: started.elapsed() }
 }
 
-/// `atl setup`: sets this pane's task's copies up as `repos.yml` says, before your eyes, and says
+/// `oyez setup`: sets this pane's task's copies up as `repos.yml` says, before your eyes, and says
 /// what they lack; a new task's first pane runs it before your shell. A command never trusted is
 /// asked about here, and skipped where nothing can be asked. Fails when a command did.
 fn setup(vault: Option<&str>) -> Result<ExitCode, String> {
     use std::io::{BufRead, IsTerminal, Write};
     let root = vault_root(vault)?;
     let (machine, copies, mut trouble) = task_copies(&root)?;
-    let trust = atelier_core::hook_trust::load(&root).unwrap_or_else(|e| {
+    let trust = oyez_core::hook_trust::load(&root).unwrap_or_else(|e| {
         trouble.push(format!("the commands you trusted cannot be read ({e}): each is asked about"));
         Default::default()
     });
@@ -169,8 +169,8 @@ fn setup(vault: Option<&str>) -> Result<ExitCode, String> {
         let _ = std::io::stdin().lock().read_line(&mut said);
         match said.trim() {
             "a" | "always" => {
-                let trusted = atelier_core::hook_trust::Trusted::setup(&copy.repo, &hook.cmd);
-                if let Err(e) = atelier_core::hook_trust::trust(&root, &trusted) {
+                let trusted = oyez_core::hook_trust::Trusted::setup(&copy.repo, &hook.cmd);
+                if let Err(e) = oyez_core::hook_trust::trust(&root, &trusted) {
                     let _ = writeln!(out, "{bar} {}\u{d7} not kept as trusted: {e}{}", ink.failed, ink.reset);
                 }
                 Answer::Always
@@ -181,20 +181,20 @@ fn setup(vault: Option<&str>) -> Result<ExitCode, String> {
     };
     let lacks = |copy: &Copy| {
         setup::missing_in(&copy.main_checkout, &copy.dir).unwrap_or_else(|why| {
-            eprintln!("atl setup: what {} lacks cannot be read: {why}", copy.name);
+            eprintln!("oyez setup: what {} lacks cannot be read: {why}", copy.name);
             Vec::new()
         })
     };
     let trusted = |copy: &Copy, hook: &Hook| trust.trusts_setup(&copy.repo, &hook.cmd);
     let mut out = std::io::stdout().lock();
-    let repos_file = atelier_core::paths::tilde(&root.join(atelier_core::repos_file::FILE), home().as_deref());
+    let repos_file = oyez_core::paths::tilde(&root.join(oyez_core::repos_file::FILE), home().as_deref());
     let task = Setup { copies: &copies, trouble: &trouble, repos_file: &repos_file };
     let done = setup::run(&task, &ink, trusted, ask, |copy, hook| exec(&machine, copy, hook), lacks, &mut out)
         .map_err(|e| format!("cannot write: {e}"))?;
     Ok(if done.failed > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS })
 }
 
-/// `atl link <file>`: links `file` of your checkout into the copy you are in (the task's only one,
+/// `oyez link <file>`: links `file` of your checkout into the copy you are in (the task's only one,
 /// elsewhere in its pane), and adds the line that does it to `repos.yml`, trusted, so every task's
 /// copy of that repo gets it. Said as setup says what it runs.
 fn link(vault: Option<&str>, file: &str) -> Result<ExitCode, String> {
@@ -225,9 +225,9 @@ fn link(vault: Option<&str>, file: &str) -> Result<ExitCode, String> {
         return Err(format!("no {file} in {}", copy.main_said));
     }
     let line = setup::link_line(&file);
-    atelier_core::repos_file::add_setup(&root, &copy.repo, &line)?;
-    let trusted = atelier_core::hook_trust::Trusted::setup(&copy.repo, &line);
-    atelier_core::hook_trust::trust(&root, &trusted).map_err(|e| format!("cannot keep it as trusted: {e}"))?;
+    oyez_core::repos_file::add_setup(&root, &copy.repo, &line)?;
+    let trusted = oyez_core::hook_trust::Trusted::setup(&copy.repo, &line);
+    oyez_core::hook_trust::trust(&root, &trusted).map_err(|e| format!("cannot keep it as trusted: {e}"))?;
     let hook = Hook { name: None, cmd: line };
     let ink = ink();
     let mut out = std::io::stdout().lock();
@@ -238,21 +238,21 @@ fn link(vault: Option<&str>, file: &str) -> Result<ExitCode, String> {
     out.flush().map_err(|e| format!("cannot write: {e}"))?;
     let (ended, ok) = setup::ended_line(&ink, &exec(&machine, copy, &hook));
     written(&mut out, &ended)?;
-    let repos_file = atelier_core::paths::tilde(&root.join(atelier_core::repos_file::FILE), home().as_deref());
+    let repos_file = oyez_core::paths::tilde(&root.join(oyez_core::repos_file::FILE), home().as_deref());
     let (bar, secondary, reset) = (setup::bar(&ink), &ink.secondary, &ink.reset);
     let said = format!("{bar} {secondary}every new copy of {} links it:{reset} {repos_file}\n\n", copy.name);
     written(&mut out, &said)?;
     Ok(if ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
-/// Opens `path` in a tab of this pane's space (`atl open`): read from where `atl` runs, refused if
+/// Opens `path` in a tab of this pane's space (`oyez open`): read from where `oyez` runs, refused if
 /// it is not there or outside a task's pane.
 fn open(path: &str, line: Option<u32>) -> Result<ExitCode, String> {
     let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    let outside = "atl open shows a file in a task's space: run it in a task's pane in Atelier";
+    let outside = "oyez open shows a file in a task's space: run it in a task's pane in oyez";
     let task = var("TASK_ID").and_then(|task| TaskId::parse(&task).ok()).ok_or(outside)?;
     let caller = var(socket::PANE_ENV).and_then(|pane| pane.parse::<u64>().ok()).map(PaneId);
-    let here = std::env::current_dir().map_err(|e| format!("where atl runs cannot be read: {e}"))?;
+    let here = std::env::current_dir().map_err(|e| format!("where oyez runs cannot be read: {e}"))?;
     let path = here.join(path);
     if !path.is_file() {
         return Err(format!("no file at {}", path.display()));
@@ -262,30 +262,30 @@ fn open(path: &str, line: Option<u32>) -> Result<ExitCode, String> {
     ask_app(request)
 }
 
-/// Types `text` into this task's agent's pane and sends it (`atl send`), from its pane or a
+/// Types `text` into this task's agent's pane and sends it (`oyez send`), from its pane or a
 /// column's hook: refused outside a task, and failing when it could not, so a hook says so.
 fn send(text: &str) -> Result<ExitCode, String> {
-    let outside = "atl send types into a task's agent: run it in a task's pane or hook in Atelier";
+    let outside = "oyez send types into a task's agent: run it in a task's pane or hook in oyez";
     let task = std::env::var("TASK_ID").ok().and_then(|task| TaskId::parse(&task).ok()).ok_or(outside)?;
     ask_app(Request::Send { task, text: text.to_string() })
 }
 
-/// Asks the app that owns this pane (`atl open`, `atl send`), from its task's vault: done, or why
+/// Asks the app that owns this pane (`oyez open`, `oyez send`), from its task's vault: done, or why
 /// not.
 fn ask_app(request: Request) -> Result<ExitCode, String> {
-    let vault = std::env::var("ATELIER_VAULT").ok().filter(|vault| !vault.is_empty()).map(PathBuf::from);
+    let vault = std::env::var("OYEZ_VAULT").ok().filter(|vault| !vault.is_empty()).map(PathBuf::from);
     match socket::call(&app_socket(), &Sent { vault, request }, APP_WAIT) {
         Ok(Ok(_)) => Ok(ExitCode::SUCCESS),
         Ok(Err(refused)) => Err(refused.message),
-        Err(ClientError::NotRunning) => Err("Atelier is not running: open it, then again".into()),
+        Err(ClientError::NotRunning) => Err("oyez is not running: open it, then again".into()),
         Err(failed) => Err(failed.to_string()),
     }
 }
 
-/// How long `atl open` and `atl send` wait for the app to answer: it answers at once.
+/// How long `oyez open` and `oyez send` wait for the app to answer: it answers at once.
 const APP_WAIT: Duration = Duration::from_secs(5);
 
-/// Where the app that owns this pane listens: `ATELIER_SOCKET`, else where an app listens by
+/// Where the app that owns this pane listens: `OYEZ_SOCKET`, else where an app listens by
 /// default.
 fn app_socket() -> PathBuf {
     std::env::var(socket::SOCKET_ENV).ok().filter(|path| !path.is_empty()).map(PathBuf::from).unwrap_or_else(|| {
@@ -295,7 +295,7 @@ fn app_socket() -> PathBuf {
     })
 }
 
-/// The most of a hook's payload `atl status` reads, and how long it waits for it: a hook that
+/// The most of a hook's payload `oyez status` reads, and how long it waits for it: a hook that
 /// sends nothing, or never closes stdin, does not hold it up.
 const MAX_PAYLOAD: u64 = 64 * 1024;
 const PAYLOAD_WAIT: Duration = Duration::from_millis(100);
@@ -316,22 +316,22 @@ fn hook_payload() -> Option<Json> {
     Json::parse(text.trim()).ok()
 }
 
-/// How long `atl status` waits for the app: a stuck app never stalls an agent's hook.
+/// How long `oyez status` waits for the app: a stuck app never stalls an agent's hook.
 const STATUS_TIMEOUT: Duration = Duration::from_millis(200);
 
-/// `atl status working | waiting | done` (decisions.md §7): tells the app that owns this pane
+/// `oyez status working | waiting | done` (decisions.md §7): tells the app that owns this pane
 /// what its agent is doing. Outside a task's pane, or with no app running, it does nothing, at
 /// once, silently: the hooks are global. What is wrong is said on stderr, never as a failure.
 /// At a turn's start, what the app answers (its task's news) is printed for the harness to read.
 fn status(args: &[String]) {
     let Some((word, flags)) = args.split_first() else {
-        eprintln!("atl status: say working, waiting or done");
+        eprintln!("oyez status: say working, waiting or done");
         return;
     };
     // `running`: a command the agent runs in its own shell; it is working, with that command.
     let running = word == "running";
     let Some(report) = (if running { Some(Report::Working) } else { Report::parse(word) }) else {
-        eprintln!("atl status: say working, waiting or done, not `{word}`");
+        eprintln!("oyez status: say working, waiting or done, not `{word}`");
         return;
     };
     let mut said = Detail::default();
@@ -346,14 +346,14 @@ fn status(args: &[String]) {
         let number = || {
             let read = value.as_deref().and_then(|value| value.parse::<i64>().ok());
             if read.is_none() {
-                eprintln!("atl status: {flag} takes a number, not {}", value.as_deref().unwrap_or("nothing"));
+                eprintln!("oyez status: {flag} takes a number, not {}", value.as_deref().unwrap_or("nothing"));
             }
             read
         };
         match flag.as_str() {
             "--harness" => said.harness = value,
             "--session" => said.session = value,
-            // How to bring the session back, `{session}` for it: what Atelier types after a relaunch.
+            // How to bring the session back, `{session}` for it: what oyez types after a relaunch.
             "--resume" => said.resume = value,
             "--message" => said.message = value,
             "--command" => said.command = value,
@@ -364,7 +364,7 @@ fn status(args: &[String]) {
             "--duration-ms" => said.duration_ms = number().and_then(|ms| u64::try_from(ms).ok()),
             other => {
                 eprintln!(
-                    "atl status: `{other}` is not one of --harness, --session, --resume, --message, --command, --cwd, --ended, --exit, --duration-ms, --turn"
+                    "oyez status: `{other}` is not one of --harness, --session, --resume, --message, --command, --cwd, --ended, --exit, --duration-ms, --turn"
                 );
                 return;
             }
@@ -373,7 +373,7 @@ fn status(args: &[String]) {
     let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     let (Some(task), Some(pane)) = (var("TASK_ID"), var(socket::PANE_ENV)) else { return };
     let (Ok(task), Ok(pane)) = (TaskId::parse(&task), pane.parse::<u64>()) else {
-        eprintln!("atl status: TASK_ID `{task}` and ATELIER_PANE `{pane}` do not name a pane");
+        eprintln!("oyez status: TASK_ID `{task}` and OYEZ_PANE `{pane}` do not name a pane");
         return;
     };
     let path = app_socket();
@@ -393,7 +393,7 @@ fn status(args: &[String]) {
     let detail = Detail {
         harness,
         session: said.session.or(payload.session),
-        // atl runs in its agent's environment: the profiles it was started in come back with it.
+        // oyez runs in its agent's environment: the profiles it was started in come back with it.
         resume: said.resume.map(|resume| agents::in_profiles(&resume, var)),
         message: said.message.or(payload.message),
         command,
@@ -404,22 +404,22 @@ fn status(args: &[String]) {
     };
     let request = Request::Status { task, pane: PaneId(pane), report, detail };
     // Its pane's vault: the app finds the agent there, then its task and pane (several vaults).
-    let sent = Sent { vault: var("ATELIER_VAULT").map(PathBuf::from), request };
+    let sent = Sent { vault: var("OYEZ_VAULT").map(PathBuf::from), request };
     match socket::call(&path, &sent, STATUS_TIMEOUT) {
         Ok(Ok(Reply::Said { text })) if turn => {
-            print!("{}", atelier_core::news::for_harness(printed_for.as_deref(), &text))
+            print!("{}", oyez_core::news::for_harness(printed_for.as_deref(), &text))
         }
         Ok(Ok(_)) | Err(ClientError::NotRunning) => {}
-        Ok(Err(refused)) => eprintln!("atl status: {refused}"),
-        Err(failed) => eprintln!("atl status: {failed}"),
+        Ok(Err(refused)) => eprintln!("oyez status: {refused}"),
+        Err(failed) => eprintln!("oyez status: {failed}"),
     }
 }
 
-/// `--vault`, else `ATELIER_VAULT`, else `~/Atelier`.
+/// `--vault`, else `OYEZ_VAULT`, else `~/oyez`.
 fn vault_root(flag: Option<&str>) -> Result<PathBuf, String> {
-    let env = std::env::var("ATELIER_VAULT").ok();
+    let env = std::env::var("OYEZ_VAULT").ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    // The vault chosen at the app's first run, so `atl` and the app agree.
+    // The vault chosen at the app's first run, so `oyez` and the app agree.
     let remembered = home
         .as_deref()
         .and_then(|home| settings::load(&settings::file(home)).ok())
@@ -433,7 +433,7 @@ fn run(root: &Path, cli: Cli) -> Result<String, String> {
     // A task command naming none: the task of the pane it runs in, else of the branch checked out
     // there.
     let here = || {
-        let branch = std::env::current_dir().ok().and_then(|dir| atelier_core::git::branch(&dir));
+        let branch = std::env::current_dir().ok().and_then(|dir| oyez_core::git::branch(&dir));
         actions::here(std::env::var("TASK_ID").ok().as_deref(), branch.as_deref())
     };
     let action = match action {

@@ -42,10 +42,10 @@ mod tests {
 
     #[test]
     fn a_quoted_first_word_reads_back_as_written() {
-        for word in ["/usr/bin/atl", "/Users/me/my apps/atl", "it's", "a'b'c"] {
+        for word in ["/usr/bin/oyez", "/Users/me/my apps/oyez", "it's", "a'b'c"] {
             let line = format!("{} status working", shell_word(word));
             assert_eq!(first_word(&line), (word.to_string(), "status working"), "{line}");
         }
-        assert_eq!(first_word("atl"), ("atl".to_string(), ""));
+        assert_eq!(first_word("oyez"), ("oyez".to_string(), ""));
     }
 }

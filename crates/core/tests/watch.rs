@@ -6,8 +6,8 @@ use std::fs;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use atelier_core::watch::{Event, Watcher};
 use common::TempDir;
+use oyez_core::watch::{Event, Watcher};
 
 /// Every path reported until `done` holds, for up to five seconds.
 fn until(events: &mpsc::Receiver<Vec<Event>>, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {

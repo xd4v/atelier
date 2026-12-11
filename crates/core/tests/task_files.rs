@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime};
 
 use common::TempDir;
 
-use atelier_core::fs::{remove_if_unchanged, write_atomic, write_if_unchanged};
-use atelier_core::task::{EditError, FileError, Task};
+use oyez_core::fs::{remove_if_unchanged, write_atomic, write_if_unchanged};
+use oyez_core::task::{EditError, FileError, Task};
 
 const TASK: &str = "---\nstatus: todo\n---\n\n# Undo for task moves\n";
 
@@ -40,7 +40,7 @@ fn write_if_unchanged_writes_only_over_what_was_read() {
 #[test]
 fn remove_if_unchanged_removes_only_what_was_read() {
     let dir = TempDir::new();
-    let path = dir.file("atelier.ts", "ours");
+    let path = dir.file("oyez.ts", "ours");
     fs::write(&path, "theirs").unwrap();
     assert!(!remove_if_unchanged(&path, "ours").unwrap());
     assert_eq!(fs::read_to_string(&path).unwrap(), "theirs", "kept");
@@ -88,7 +88,7 @@ fn edit_file_reads_fresh_so_an_outside_change_survives() {
     let dir = TempDir::new();
     let path = dir.file("t.md", TASK);
     let stale = Task::load(&path).unwrap();
-    // An agent edits the file after Atelier read it.
+    // An agent edits the file after oyez read it.
     fs::write(&path, TASK.replace("# Undo for task moves\n", "# Undo for task moves\n\n## Spec\nBy the agent.\n"))
         .unwrap();
 
@@ -125,7 +125,7 @@ fn concurrent_edits_of_one_file_never_lose_each_other() {
             scope.spawn(move || {
                 for round in 0..rounds {
                     Task::edit_file(path, |task| {
-                        task.set_field(&format!("{writer}{round}"), atelier_core::task::Value::Text("x".into()))
+                        task.set_field(&format!("{writer}{round}"), oyez_core::task::Value::Text("x".into()))
                     })
                     .unwrap();
                 }

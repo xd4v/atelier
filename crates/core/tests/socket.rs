@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use atelier_core::protocol::{Code, Refusal, Reply, Request};
-use atelier_core::socket::{self, ClientError, Listener};
+use oyez_core::protocol::{Code, Refusal, Reply, Request};
+use oyez_core::socket::{self, ClientError, Listener};
 
 /// A short folder for sockets: a socket's path must fit in 104 bytes, and the system temp folder
 /// is long.
@@ -18,7 +18,7 @@ struct Short(PathBuf);
 impl Short {
     fn new() -> Short {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = PathBuf::from(format!("/tmp/atl-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let dir = PathBuf::from(format!("/tmp/oyez-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Short(dir)
@@ -55,7 +55,7 @@ fn ping(path: &Path) -> Result<Reply, String> {
 #[test]
 fn a_ping_round_trips() {
     let dir = Short::new();
-    let path = dir.0.join("atelier.sock");
+    let path = dir.0.join("oyez.sock");
     let listener = socket::listen(&path).unwrap();
     assert_eq!(listener.path(), path);
     let server = serve_pings(listener, 1);
@@ -67,7 +67,7 @@ fn a_ping_round_trips() {
 #[test]
 fn a_thread_can_accept_while_the_listener_stays_with_the_app() {
     let dir = Short::new();
-    let path = dir.0.join("atelier.sock");
+    let path = dir.0.join("oyez.sock");
     let listener = socket::listen(&path).unwrap();
     let acceptor = listener.acceptor().unwrap();
     let server = thread::spawn(move || {
@@ -85,7 +85,7 @@ fn a_thread_can_accept_while_the_listener_stays_with_the_app() {
 fn with_no_app_a_call_fails_at_once_and_says_so() {
     let dir = Short::new();
     let start = Instant::now();
-    let failed = socket::call(&dir.0.join("atelier.sock"), &Request::Ping.into(), Duration::from_secs(5));
+    let failed = socket::call(&dir.0.join("oyez.sock"), &Request::Ping.into(), Duration::from_secs(5));
     assert!(matches!(failed, Err(ClientError::NotRunning)), "{failed:?}");
     assert!(start.elapsed() < Duration::from_millis(10), "{:?}", start.elapsed());
     assert!(ClientError::NotRunning.to_string().contains("not running"));
@@ -94,7 +94,7 @@ fn with_no_app_a_call_fails_at_once_and_says_so() {
 #[test]
 fn a_crashed_app_s_socket_file_is_recovered() {
     let dir = Short::new();
-    let path = dir.0.join("atelier.sock");
+    let path = dir.0.join("oyez.sock");
     // A socket file nobody listens on, as a crash leaves it.
     drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
     assert!(path.exists());
@@ -111,7 +111,7 @@ fn a_crashed_app_s_socket_file_is_recovered() {
 #[test]
 fn a_file_that_is_not_a_socket_is_never_removed() {
     let dir = Short::new();
-    let path = dir.0.join("atelier.sock");
+    let path = dir.0.join("oyez.sock");
     std::fs::write(&path, "someone's notes").unwrap();
     let listener = socket::listen(&path).unwrap();
     assert_ne!(listener.path(), path, "listening beside it");
@@ -121,11 +121,11 @@ fn a_file_that_is_not_a_socket_is_never_removed() {
 #[test]
 fn a_second_app_listens_beside_the_first_and_leaves_it_alone() {
     let dir = Short::new();
-    let path = dir.0.join("atelier.sock");
+    let path = dir.0.join("oyez.sock");
     // The first answers the second's look (is anyone there?), then two of ours.
     let first = serve_pings(socket::listen(&path).unwrap(), 3);
     let second = socket::listen(&path).unwrap();
-    let beside = dir.0.join(format!("atelier-{}.sock", std::process::id()));
+    let beside = dir.0.join(format!("oyez-{}.sock", std::process::id()));
     assert_eq!(second.path(), beside);
     let second = serve_pings(second, 1);
     assert!(ping(&path).is_ok(), "the first still answers at its path");
@@ -139,7 +139,7 @@ fn a_second_app_listens_beside_the_first_and_leaves_it_alone() {
 #[test]
 fn a_newer_app_s_socket_file_is_not_removed() {
     let dir = Short::new();
-    let path = dir.0.join("atelier.sock");
+    let path = dir.0.join("oyez.sock");
     let old = socket::listen(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     let newer = socket::listen(&path).unwrap();
@@ -152,7 +152,7 @@ fn a_newer_app_s_socket_file_is_not_removed() {
 #[test]
 fn an_app_that_does_not_answer_is_given_up_on_at_the_timeout() {
     let dir = Short::new();
-    let path = dir.0.join("atelier.sock");
+    let path = dir.0.join("oyez.sock");
     let listener = socket::listen(&path).unwrap();
     let hung = thread::spawn(move || {
         let stream = listener.accept().unwrap();
@@ -169,7 +169,7 @@ fn an_app_that_does_not_answer_is_given_up_on_at_the_timeout() {
 #[test]
 fn an_over_long_request_is_refused() {
     let dir = Short::new();
-    let path = dir.0.join("atelier.sock");
+    let path = dir.0.join("oyez.sock");
     let listener = socket::listen(&path).unwrap();
     let server = thread::spawn(move || {
         let mut stream = listener.accept().unwrap();
@@ -178,22 +178,21 @@ fn an_over_long_request_is_refused() {
         refused
     });
     let mut client = UnixStream::connect(&path).unwrap();
-    let long =
-        format!("{{\"v\":1,\"kind\":\"ping\",\"pad\":\"{}\"}}\n", "x".repeat(atelier_core::protocol::MAX_REQUEST));
+    let long = format!("{{\"v\":1,\"kind\":\"ping\",\"pad\":\"{}\"}}\n", "x".repeat(oyez_core::protocol::MAX_REQUEST));
     // The server may stop reading and answer before all of it is written.
     let _ = client.write_all(long.as_bytes());
     let mut line = String::new();
     BufReader::new(&client).read_line(&mut line).unwrap();
-    let refused: Result<atelier_core::protocol::Sent, Refusal> = server.join().unwrap();
+    let refused: Result<oyez_core::protocol::Sent, Refusal> = server.join().unwrap();
     assert_eq!(refused.unwrap_err().code, Code::TooLong);
     assert!(line.contains("too_long"), "{line}");
 }
 
 #[test]
-fn the_socket_lives_in_atelier_s_folder_unless_the_path_is_too_long() {
+fn the_socket_lives_in_oyez_s_folder_unless_the_path_is_too_long() {
     let home = Path::new("/Users/me");
-    let support = atelier_core::settings::support_dir(home);
-    assert_eq!(socket::default_path(&support, Path::new("/tmp/t")), support.join("atelier.sock"));
-    let long = PathBuf::from(format!("/Users/{}/Library/Application Support/Atelier", "m".repeat(60)));
-    assert_eq!(socket::default_path(&long, Path::new("/tmp/t")), Path::new("/tmp/t/atelier.sock"));
+    let support = oyez_core::settings::support_dir(home);
+    assert_eq!(socket::default_path(&support, Path::new("/tmp/t")), support.join("oyez.sock"));
+    let long = PathBuf::from(format!("/Users/{}/Library/Application Support/oyez", "m".repeat(60)));
+    assert_eq!(socket::default_path(&long, Path::new("/tmp/t")), Path::new("/tmp/t/oyez.sock"));
 }

@@ -1,4 +1,4 @@
-//! Away from the window (decisions.md §7, `mockups/atelier-notifications.html`,
+//! Away from the window (decisions.md §7, `mockups/oyez-notifications.html`,
 //! `docs/plans/notifications.md`): which macOS banners say what waits on you, and when each is
 //! posted, replaced or withdrawn. Pure: the app posts what this decides.
 

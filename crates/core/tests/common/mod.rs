@@ -15,7 +15,7 @@ impl TempDir {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "atelier-test-{}-{nanos}-{}",
+            "oyez-test-{}-{nanos}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

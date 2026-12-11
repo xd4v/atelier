@@ -1,6 +1,6 @@
-//! The file reader (decisions.md §6 Space, §18 item 12, `mockups/atelier-file-reader.html`): a file
+//! The file reader (decisions.md §6 Space, §18 item 12, `mockups/oyez-file-reader.html`): a file
 //! ⌘-clicked in a terminal, in a tab beside it, at the line asked for, following the file live as
-//! an agent changes it. Since tabs (`atelier-tabs`) it is editable: `*` until ⌘S saves it, and
+//! an agent changes it. Since tabs (`oyez-tabs`) it is editable: `*` until ⌘S saves it, and
 //! never written over an agent's change unless you say so.
 
 use std::cell::Cell;
@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use atelier_core::drafts;
-use atelier_terminal::wakeup::Wakeup;
 use gpui::Subscription;
 use gpui::{
     App, AppContext, Bounds, Context, Edges, Entity, FocusHandle, Focusable, ImageFormat, InteractiveElement,
@@ -17,6 +15,8 @@ use gpui::{
     Styled, Task, TextRun, TextStyle, Window, div, point, px, size,
 };
 use gpui_base::input::{Editor, EditorLineNumberRenderer, EditorState, InputEditorStyle, InputEvent};
+use oyez_core::drafts;
+use oyez_terminal::wakeup::Wakeup;
 
 use crate::keymap::{Command, shown};
 
@@ -127,11 +127,11 @@ pub fn scroll_for(line: u32, context: u32, row_height: f32) -> f32 {
 pub fn title(path: &Path, folder: Option<&Path>, home: Option<&Path>) -> String {
     match folder.and_then(|folder| path.strip_prefix(folder).ok()) {
         Some(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
-        _ => atelier_core::paths::tilde(path, home),
+        _ => oyez_core::paths::tilde(path, home),
     }
 }
 
-/// Where this Mac keeps the drafts of edits not saved when Atelier quit (`core::drafts`): set at
+/// Where this Mac keeps the drafts of edits not saved when oyez quit (`core::drafts`): set at
 /// launch; none (tests, unless they set it), none kept.
 pub struct DraftsDir(pub PathBuf);
 
@@ -165,7 +165,7 @@ pub struct ReaderView {
     clash: Option<String>,
     /// ⌘W was pressed on unsaved changes: the next closes without them.
     closing: bool,
-    /// Whether this file's draft (an edit not saved when Atelier last quit) has been looked for.
+    /// Whether this file's draft (an edit not saved when oyez last quit) has been looked for.
     drafted: bool,
     /// Why the last ⌘S did not save.
     trouble: Option<String>,
@@ -179,7 +179,7 @@ pub struct ReaderView {
     /// once the text changed. Its focus while its editor is not drawn: its preview, an image, or
     /// what it says of a file it cannot show.
     preview: bool,
-    blocks: Option<Rc<Vec<atelier_core::markdown::Block>>>,
+    blocks: Option<Rc<Vec<oyez_core::markdown::Block>>>,
     focus: FocusHandle,
     /// Its preview's selection copied: said for a moment.
     copied: crate::pane::Copied,
@@ -205,7 +205,7 @@ impl ReaderView {
         cx: &mut Context<Self>,
     ) -> ReaderView {
         let editor = cx.new(|cx| {
-            // ⌘F is Atelier's find bar, not the editor's own panel.
+            // ⌘F is oyez's find bar, not the editor's own panel.
             let mut editor = EditorState::new(window, cx).line_number(true).soft_wrap(false).searchable(false);
             editor.set_readonly(true, cx);
             // YAML and markdown in colour, by the name of the file shown (`show`).
@@ -378,15 +378,15 @@ impl ReaderView {
     }
 
     /// The blocks its preview draws: read from its text, again only once it changed.
-    fn preview_blocks_now(&mut self, cx: &App) -> Rc<Vec<atelier_core::markdown::Block>> {
+    fn preview_blocks_now(&mut self, cx: &App) -> Rc<Vec<oyez_core::markdown::Block>> {
         // Its title kept: only the task file's is in the breadcrumb.
-        let text = || atelier_core::markdown::preview_file(&self.editor.read(cx).value());
+        let text = || oyez_core::markdown::preview_file(&self.editor.read(cx).value());
         self.blocks.get_or_insert_with(|| Rc::new(text())).clone()
     }
 
     /// The blocks its preview draws, for tests.
     #[cfg(test)]
-    pub fn preview_blocks(&self) -> Vec<atelier_core::markdown::Block> {
+    pub fn preview_blocks(&self) -> Vec<oyez_core::markdown::Block> {
         self.blocks.as_deref().cloned().unwrap_or_default()
     }
 
@@ -459,8 +459,8 @@ impl ReaderView {
             let path = path.clone();
             async move {
                 let wrote = match over {
-                    true => atelier_core::fs::write_atomic(&path, text.as_bytes()).map(|()| true),
-                    false => atelier_core::fs::write_if_unchanged(&path, Some(&read), text.as_bytes()),
+                    true => oyez_core::fs::write_atomic(&path, text.as_bytes()).map(|()| true),
+                    false => oyez_core::fs::write_if_unchanged(&path, Some(&read), text.as_bytes()),
                 };
                 (wrote, text)
             }
@@ -547,7 +547,7 @@ impl ReaderView {
     }
 
     /// The blocks its preview draws, while it shows them; `None` while its text is shown.
-    fn shown_blocks(&mut self, cx: &App) -> Option<Rc<Vec<atelier_core::markdown::Block>>> {
+    fn shown_blocks(&mut self, cx: &App) -> Option<Rc<Vec<oyez_core::markdown::Block>>> {
         (self.preview && self.previews()).then(|| self.preview_blocks_now(cx))
     }
 
@@ -632,7 +632,7 @@ impl ReaderView {
 
     fn start_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.path.clone();
-        // The first read takes back the file's draft, if Atelier quit on an edit of it.
+        // The first read takes back the file's draft, if oyez quit on an edit of it.
         let drafts = (!std::mem::replace(&mut self.drafted, true))
             .then(|| cx.try_global::<DraftsDir>().map(|dir| dir.0.clone()))
             .flatten();
@@ -712,7 +712,7 @@ impl ReaderView {
         cx.notify();
     }
 
-    /// An edit not saved when Atelier quit, back as it was: unsaved, over what the file held then;
+    /// An edit not saved when oyez quit, back as it was: unsaved, over what the file held then;
     /// a file changed since is said, as a change under your edit is.
     fn restore(&mut self, draft: drafts::Draft, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Content::Text(now)) = &self.content else { return };
@@ -962,7 +962,7 @@ mod tests {
     use crate::test_support::TempDir;
 
     /// Opening a large file: what the UI thread spends from the text read to the first frame drawn,
-    /// with the real text system. `cargo test -p atelier-app -- --ignored a_large_file`.
+    /// with the real text system. `cargo test -p oyez-app -- --ignored a_large_file`.
     #[test]
     #[ignore = "a benchmark: run with --ignored"]
     fn a_large_file_opens_within_a_frame_or_two() {
@@ -993,8 +993,8 @@ mod tests {
         assert_eq!(at as usize, lines / 2 - 1, "at the line asked for");
         let shown = reader.read_with(cx, |reader, cx| reader.editor.read(cx).value().len());
         assert_eq!(shown, line.len() * lines, "the whole file");
-        // Two frames at most; CI's noisier runners set `ATELIER_BUDGET_FACTOR`.
-        let factor: f64 = std::env::var("ATELIER_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
+        // Two frames at most; CI's noisier runners set `OYEZ_BUDGET_FACTOR`.
+        let factor: f64 = std::env::var("OYEZ_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
         let budget = std::time::Duration::from_millis(33).mul_f64(factor);
         assert!(opened < budget, "{opened:?}");
     }
@@ -1035,7 +1035,7 @@ mod tests {
 
     #[gpui::test]
     fn command_e_previews_a_markdown_file_as_it_does_the_task_file(cx: &mut gpui::TestAppContext) {
-        use atelier_core::markdown::Block;
+        use oyez_core::markdown::Block;
         let dir = TempDir::new();
         dir.write("notes.md", "# Notes\n\nSome **text**.\n");
         let (reader, cx) = opened(&dir, "notes.md", cx);
@@ -1469,7 +1469,7 @@ mod tests {
         assert_eq!((origin.start.line, origin.start.character, origin.end.character), (0, 4, 16), "`docs/plan.md`");
         // Its ⌘-click: the file asked for beside, once.
         let shown = cx.update(|window, cx| {
-            let show = editor.read(cx).lsp().show_document.clone().expect("opened by Atelier");
+            let show = editor.read(cx).lsp().show_document.clone().expect("opened by oyez");
             let params = lsp_types::ShowDocumentParams {
                 uri: found[0].target_uri.clone(),
                 external: Some(false),
@@ -1538,10 +1538,10 @@ mod tests {
         dir: &TempDir,
         cx: &mut gpui::VisualTestContext,
     ) -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
-        let loaded = atelier_core::vault::Vault::load(&dir.0).unwrap();
+        let loaded = oyez_core::vault::Vault::load(&dir.0).unwrap();
         let root = dir.0.clone();
         let model = cx.update(|_, cx| cx.new(|cx| crate::vault_model::VaultModel::new(root, loaded, cx)));
-        let task = Some(atelier_core::task::TaskId::parse("fix-auth").unwrap());
+        let task = Some(oyez_core::task::TaskId::parse("fix-auth").unwrap());
         reader.update(cx, |reader, _| reader.set_tasks(crate::file_links::TaskScope { model, task }));
         let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let told = heard.clone();

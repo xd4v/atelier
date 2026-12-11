@@ -2,7 +2,7 @@
 //! (decisions.md §4).
 //!
 //! Loading and updating share one path: each file is parsed on its own (in parallel when loading
-//! from disk), then inserted. A file Atelier cannot read becomes a problem reported on that file;
+//! from disk), then inserted. A file oyez cannot read becomes a problem reported on that file;
 //! it never stops its board from loading.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -34,7 +34,7 @@ pub struct Board {
     tasks: BTreeMap<TaskId, TaskSummary>,
 }
 
-/// A file Atelier could not use, by its path relative to the vault root.
+/// A file oyez could not use, by its path relative to the vault root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
     pub path: PathBuf,
@@ -80,7 +80,7 @@ impl Change {
 /// What a change on disk means for the vault, from its path alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refresh {
-    /// Not the vault's: `.atelier/`, `.git/`, a file outside `boards/`.
+    /// Not the vault's: `.oyez/`, `.git/`, a file outside `boards/`.
     Ignore,
     /// One file in a board, relative to the vault root: read it again (or drop it if gone).
     File(PathBuf),
@@ -144,8 +144,8 @@ pub struct Vault {
     unread: BTreeMap<PathBuf, bool>,
 }
 
-/// Where the vault lives: `ATELIER_VAULT` if set (a leading `~/` is the home folder), otherwise
-/// `~/Atelier`.
+/// Where the vault lives: `OYEZ_VAULT` if set (a leading `~/` is the home folder), otherwise
+/// `~/oyez`.
 pub fn default_root(override_root: Option<&str>, home: Option<&Path>) -> Option<PathBuf> {
     match override_root.filter(|root| !root.is_empty()) {
         Some("~") => home.map(Path::to_path_buf),
@@ -153,12 +153,12 @@ pub fn default_root(override_root: Option<&str>, home: Option<&Path>) -> Option<
             Some(rest) => home.map(|home| home.join(rest)),
             None => Some(PathBuf::from(root)),
         },
-        None => home.map(|home| home.join("Atelier")),
+        None => home.map(|home| home.join("oyez")),
     }
 }
 
 /// Whether `root` holds a vault: a `boards` folder, not just any folder by that name (on a
-/// case-insensitive disk, `~/Atelier` is also a code repo called `~/atelier`).
+/// case-insensitive disk, `~/oyez` is also a code repo called `~/oyez`).
 pub fn is_vault(root: &Path) -> bool {
     root.join("boards").is_dir()
 }
@@ -695,8 +695,8 @@ impl Vault {
         TaskId::parse(id).is_ok_and(|id| self.ids.contains_key(&id))
     }
 
-    /// Every file Atelier could not use, and why, in path order. Walks every task: for the status
-    /// bar and `atl`, not for a frame.
+    /// Every file oyez could not use, and why, in path order. Walks every task: for the status
+    /// bar and `oyez`, not for a frame.
     pub fn problems(&self) -> Vec<Problem> {
         let mut problems = self.problems.clone();
         let mut add = |path: PathBuf, message: String| {
@@ -717,7 +717,7 @@ impl Vault {
             for (key, line) in &board.config.unknown_hooks {
                 add(
                     config_path(&board.name),
-                    format!("line {line}: `{key}` is not a hook Atelier runs (it knows `on_status`)"),
+                    format!("line {line}: `{key}` is not a hook oyez runs (it knows `on_status`)"),
                 );
             }
             for (status, _) in board.config.on_status.iter().filter(|(s, _)| !columns.contains(s)) {
@@ -972,7 +972,7 @@ mod tests {
         assert_eq!(refresh("/v/boards/b"), Refresh::Reload, "a board folder");
         assert_eq!(refresh("/v/boards"), Refresh::Reload);
         assert_eq!(refresh("/v/boards/b/notes/deep.md"), Refresh::Ignore, "boards hold files, not folders");
-        assert_eq!(refresh("/v/.atelier/spaces/x.json"), Refresh::Ignore, "our own state");
+        assert_eq!(refresh("/v/.oyez/spaces/x.json"), Refresh::Ignore, "our own state");
         assert_eq!(refresh("/v/.git/index"), Refresh::Ignore);
         assert_eq!(refresh("/v/README.md"), Refresh::Ignore);
         assert_eq!(refresh("/v/repos.yml"), Refresh::Repos, "how each repo's copy is set up");
@@ -1057,7 +1057,7 @@ mod tests {
         let vault = Vault::from_raw([
             ("README.md", t.as_str()),
             ("boards/stray.md", t.as_str()),
-            ("boards/b/.t.md.123-0.atelier-tmp", t.as_str()),
+            ("boards/b/.t.md.123-0.oyez-tmp", t.as_str()),
             ("boards/b/.hidden.md", t.as_str()),
             ("boards/b/notes.txt", "x"),
             ("boards/b/sub/deep.md", t.as_str()),
@@ -1173,12 +1173,12 @@ mod tests {
     }
 
     #[test]
-    fn a_hook_key_atelier_does_not_run_is_flagged_and_the_board_still_loads() {
+    fn a_hook_key_oyez_does_not_run_is_flagged_and_the_board_still_loads() {
         let vault = Vault::from_raw([("boards/b/board.yml", "columns: [todo, done]\nhooks:\n  on_open: [x]\n")]);
         let problems = vault.problems();
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(problems[0].path, PathBuf::from("boards/b/board.yml"));
-        assert_eq!(problems[0].message, "line 3: `on_open` is not a hook Atelier runs (it knows `on_status`)");
+        assert_eq!(problems[0].message, "line 3: `on_open` is not a hook oyez runs (it knows `on_status`)");
         assert_eq!(vault.board("b").unwrap().config().columns, ["todo", "done"], "its columns kept");
         let named = "columns: [todo, done]\nhooks:\n  on_status:\n    done:\n      - name: push\n";
         let vault = Vault::from_raw([("boards/b/board.yml", named)]);
@@ -1196,10 +1196,10 @@ mod tests {
     }
 
     #[test]
-    fn the_default_root_is_atelier_in_home_unless_overridden() {
+    fn the_default_root_is_oyez_in_home_unless_overridden() {
         let home = Path::new("/Users/d");
-        assert_eq!(default_root(None, Some(home)), Some(PathBuf::from("/Users/d/Atelier")));
-        assert_eq!(default_root(Some(""), Some(home)), Some(PathBuf::from("/Users/d/Atelier")));
+        assert_eq!(default_root(None, Some(home)), Some(PathBuf::from("/Users/d/oyez")));
+        assert_eq!(default_root(Some(""), Some(home)), Some(PathBuf::from("/Users/d/oyez")));
         assert_eq!(default_root(Some("~/vault"), Some(home)), Some(PathBuf::from("/Users/d/vault")));
         assert_eq!(default_root(Some("/data/v"), None), Some(PathBuf::from("/data/v")));
         assert_eq!(default_root(None, None), None);

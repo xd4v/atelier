@@ -1,4 +1,4 @@
-//! Forms, as the mockups draw them (`atelier-new-task`, `atelier-first-run`): a field is a quiet
+//! Forms, as the mockups draw them (`oyez-new-task`, `oyez-first-run`): a field is a quiet
 //! label over a box, blue while it has the keyboard; buttons are blue text, or the one solid blue
 //! of the screen's main action.
 
@@ -25,13 +25,13 @@ fn input_style() -> InputEditorStyle {
     }
 }
 
-/// A one-line field's state, in Atelier's colours.
+/// A one-line field's state, in oyez's colours.
 pub fn input(mut state: InputState) -> InputState {
     state.set_editor_style(input_style());
     state
 }
 
-/// A multi-line field's state, in Atelier's colours, padded inside its box so a click anywhere
+/// A multi-line field's state, in oyez's colours, padded inside its box so a click anywhere
 /// in the box lands in it.
 pub fn textarea(mut state: TextareaState) -> TextareaState {
     state.set_editor_style(input_style());
@@ -91,7 +91,7 @@ pub fn textarea_box(focused: bool) -> Div {
         .line_height(relative(layout::TEXTAREA_LINE_HEIGHT))
 }
 
-/// A sheet over the window (`atelier-new-task`, `atelier-task-delete`), its parts to add: the
+/// A sheet over the window (`oyez-new-task`, `oyez-task-delete`), its parts to add: the
 /// sheet's grey, a hairline border, its corners and its shadow, in the body's type.
 pub fn sheet() -> Div {
     let (shadow_y, shadow_blur, shadow_strength) = layout::SHEET_SHADOW;
@@ -118,7 +118,7 @@ pub fn backdrop(id: &'static str, viewport: gpui::Size<gpui::Pixels>) -> Statefu
     div().id(id).debug_selector(move || id.into()).w(viewport.width).h(viewport.height).bg(colour::BACKDROP).occlude()
 }
 
-/// A dialog that asks before something is done (`atelier-task-delete`, `atelier-vault-remove`):
+/// A dialog that asks before something is done (`oyez-task-delete`, `oyez-vault-remove`):
 /// the sheet, placed in `viewport` and padded, its parts to add in a column.
 pub fn dialog(viewport: gpui::Size<gpui::Pixels>) -> Div {
     let width = layout::DIALOG_WIDTH.min(f32::from(viewport.width) - 2.0 * layout::SHEET_MARGIN).max(0.0);

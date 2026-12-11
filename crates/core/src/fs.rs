@@ -1,5 +1,5 @@
 //! Writing files so a reader never sees half of one: the vault is read by editors, agents and git
-//! while Atelier writes.
+//! while oyez writes.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Replaces `path` with `contents` atomically: a temp file in the same folder, flushed to disk,
 /// renamed over the original. An existing file's permissions carry over. The temp file is named
-/// `.<name>.<pid>-<n>.atelier-tmp`, which no vault reader takes for a task.
+/// `.<name>.<pid>-<n>.oyez-tmp`, which no vault reader takes for a task.
 pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     let (dir, temp) = temp_beside(path)?;
     let written = (|| {
@@ -74,13 +74,13 @@ pub fn write_new(path: &Path, contents: &[u8]) -> io::Result<()> {
 }
 
 /// The folder of `path`, and a temp file name in it no vault reader takes for a task:
-/// `.<name>.<pid>-<n>.atelier-tmp`.
+/// `.<name>.<pid>-<n>.oyez-tmp`.
 fn temp_beside(path: &Path) -> io::Result<(PathBuf, PathBuf)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name to write"))?;
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let temp = dir.join(format!(".{}.{}-{n}.atelier-tmp", name.to_string_lossy(), std::process::id()));
+    let temp = dir.join(format!(".{}.{}-{n}.oyez-tmp", name.to_string_lossy(), std::process::id()));
     Ok((dir, temp))
 }
 
@@ -93,7 +93,7 @@ fn write_temp(temp: &Path, contents: &[u8]) -> io::Result<File> {
 }
 
 /// Takes an exclusive lock on the file at `path`, held until the returned `File` is dropped.
-/// Atelier's own writers (the app, `atl`, the MCP server) take it around a read and its write, so
+/// oyez's own writers (the app, `oyez`, the MCP server) take it around a read and its write, so
 /// two edits of one file never both start from the same version. A writer that replaced the file
 /// (a rename, as `write_atomic` does) while this one waited leaves it holding a lock on a file no
 /// longer at `path`; it then retries on the new one.

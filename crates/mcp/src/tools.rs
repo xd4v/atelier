@@ -1,11 +1,11 @@
-//! The tools an agent can call: each one an `Action` on the vault, its answer the JSON `atl --json`
+//! The tools an agent can call: each one an `Action` on the vault, its answer the JSON `oyez --json`
 //! gives.
 
 use std::path::Path;
 
-use atelier_core::actions::{self, Action, Change};
-use atelier_core::json::Json;
-use atelier_core::task::Value;
+use oyez_core::actions::{self, Action, Change};
+use oyez_core::json::Json;
+use oyez_core::task::Value;
 
 use crate::INVALID_PARAMS;
 use crate::live::{self, App};
@@ -17,9 +17,9 @@ pub(crate) struct Tool {
     pub(crate) takes: &'static [(&'static str, &'static str, &'static str, bool)],
 }
 
-/// The task a tool acts on: in an Atelier pane, the pane's own when none is named.
+/// The task a tool acts on: in an oyez pane, the pane's own when none is named.
 pub(crate) const TASK: (&str, &str, &str, bool) =
-    ("task", "string", "The task's id (`fix-auth`) or board/id; defaults to this Atelier pane's task.", false);
+    ("task", "string", "The task's id (`fix-auth`) or board/id; defaults to this oyez pane's task.", false);
 
 const TOOLS: [Tool; 6] = [
     Tool { name: "list_boards", description: "The boards, their columns and how many tasks each holds.", takes: &[] },
@@ -136,7 +136,7 @@ pub(crate) fn call(
 ) -> Result<Json, (i64, String)> {
     let name = params.and_then(|params| params.get("name")).and_then(Json::as_str).unwrap_or_default();
     if !panes && live::PANES.contains(&name) {
-        return Err((INVALID_PARAMS, format!("`{name}` is off: {}", atelier_core::settings::PANES_OFF)));
+        return Err((INVALID_PARAMS, format!("`{name}` is off: {}", oyez_core::settings::PANES_OFF)));
     }
     let Some(tool) = every().find(|tool| tool.name == name) else {
         return Err((INVALID_PARAMS, format!("no tool `{name}`")));
@@ -196,7 +196,7 @@ fn action(name: &str, arguments: &Json, here: Option<&str>) -> Result<Action, St
     let task = || {
         optional("task")?
             .or_else(|| here.map(String::from))
-            .ok_or_else(|| "name the `task`: outside an Atelier pane there is none of its own".to_string())
+            .ok_or_else(|| "name the `task`: outside an oyez pane there is none of its own".to_string())
     };
     match name {
         "list_boards" => Ok(Action::BoardList),
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn an_agent_is_told_how_long_a_title_reads_whole() {
-        let most = format!("{} characters at most", atelier_core::output::TITLE_MOST);
+        let most = format!("{} characters at most", oyez_core::output::TITLE_MOST);
         for name in ["create_task", "update_task"] {
             let tool = TOOLS.iter().find(|tool| tool.name == name).unwrap();
             let title = tool.takes.iter().find(|(key, ..)| *key == "title").unwrap();

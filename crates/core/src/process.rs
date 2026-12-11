@@ -6,7 +6,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
-/// Held while a child starts: Atelier starts its children one at a time. macOS has no `pipe2`, so
+/// Held while a child starts: oyez starts its children one at a time. macOS has no `pipe2`, so
 /// a pipe made for a child (its output, or the one `fork` reports a failed `exec` on) is open to
 /// every child for a moment before it is marked close-on-exec: one another thread starts in that
 /// moment holds it too, and whoever reads that pipe waits until that child ends (a pane's shell, a

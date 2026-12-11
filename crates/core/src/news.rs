@@ -1,7 +1,7 @@
 //! What happened to a task since its agent's last turn (`hook-news-next-turn`): its moves and how
 //! their hooks went, kept per task in the app's memory and said once to each of its agents as its
 //! next turn starts, without a word typed into its pane. Pure: the app tells it what happens, and
-//! `atl status` asks it at a turn's start.
+//! `oyez status` asks it at a turn's start.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -41,7 +41,7 @@ struct Move {
     changed: u64,
     from: Option<String>,
     to: String,
-    /// Made in Atelier's window; else by a file (an agent, `atl`, a pull, an editor): not said.
+    /// Made in oyez's window; else by a file (an agent, `oyez`, a pull, an editor): not said.
     by_person: bool,
     hooks: Vec<Check>,
     /// The column a failed hook took the task back to.
@@ -125,7 +125,7 @@ impl News {
 }
 
 /// What starts what is said.
-const HEADING: &str = "Since your last turn, in Atelier:";
+const HEADING: &str = "Since your last turn, in oyez:";
 
 impl Kept {
     fn take_seq(&mut self) -> u64 {
@@ -201,7 +201,7 @@ fn cut(line: String) -> String {
     format!("{} \u{2026}", kept.trim_end())
 }
 
-/// What `atl status` prints at a turn's start for its harness to read: Claude Code's and Codex's
+/// What `oyez status` prints at a turn's start for its harness to read: Claude Code's and Codex's
 /// `UserPromptSubmit` hook context (their JSON; a hook naming no harness is theirs), the text
 /// itself for pi's extension, which hands it on.
 pub fn for_harness(harness: Option<&str>, said: &str) -> String {
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(
             news.turn(&task(), PaneId(1)).as_deref(),
             Some(
-                "Since your last turn, in Atelier: your task moved from review to done, by the person; \
+                "Since your last turn, in oyez: your task moved from review to done, by the person; \
                  its hooks: check ok (41 passed), push ok."
             )
         );
@@ -255,7 +255,7 @@ mod tests {
         news.moved(&task(), None, "ongoing", false);
         assert_eq!(
             news.turn(&task(), PaneId(1)).as_deref(),
-            Some("Since your last turn, in Atelier: your task moved to ongoing.")
+            Some("Since your last turn, in oyez: your task moved to ongoing.")
         );
     }
 
@@ -298,7 +298,7 @@ mod tests {
         assert_eq!(
             news.turn(&task(), PaneId(1)).as_deref(),
             Some(
-                "Since your last turn, in Atelier: your task moved from review to done; its hooks: check failed \
+                "Since your last turn, in oyez: your task moved from review to done; its hooks: check failed \
                  (3 failed; its output: pane 7 of your space, read_pane reads it), push not run."
             )
         );
@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(
             news.turn(&task(), PaneId(1)).as_deref(),
             Some(
-                "Since your last turn, in Atelier: your task moved from review to done; its hooks: check failed, \
+                "Since your last turn, in oyez: your task moved from review to done; its hooks: check failed, \
                  push not run; so it went back to review."
             )
         );
@@ -338,7 +338,7 @@ mod tests {
         assert_eq!(
             news.turn(&task(), PaneId(1)).as_deref(),
             Some(
-                "Since your last turn, in Atelier:\nyour task moved from todo to ongoing, by the person.\n\
+                "Since your last turn, in oyez:\nyour task moved from todo to ongoing, by the person.\n\
                  your task moved from ongoing to review; its hooks: check ok."
             )
         );
@@ -415,13 +415,13 @@ mod tests {
         let long = "x".repeat(MAX_LINE * 2);
         news.checks(&task(), &checks("done", &[(long.as_str(), State::Passed, None)]));
         let said = news.turn(&task(), PaneId(1)).unwrap();
-        let line = said.strip_prefix("Since your last turn, in Atelier: ").unwrap();
+        let line = said.strip_prefix("Since your last turn, in oyez: ").unwrap();
         assert!(line.chars().count() <= MAX_LINE && line.ends_with('\u{2026}'), "{line}");
     }
 
     #[test]
     fn claude_code_and_codex_read_it_as_their_turn_s_context_and_pi_as_text() {
-        let said = "Since your last turn, in Atelier: your task moved to \"done\".";
+        let said = "Since your last turn, in oyez: your task moved to \"done\".";
         let json = Json::parse(&for_harness(Some("claude"), said)).unwrap();
         let output = json.get("hookSpecificOutput").unwrap();
         assert_eq!(output.get("hookEventName").and_then(Json::as_str), Some("UserPromptSubmit"));

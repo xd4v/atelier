@@ -60,7 +60,7 @@ pub fn greeted(said: &str) -> Option<String> {
 }
 
 /// Where git reaches a remote over SSH, as ssh is to be asked: `git@github.com-xd4v` for
-/// `git@github.com-xd4v:xd4v/atelier.git` (its host alias kept), `ssh://git@host:2222` for an
+/// `git@github.com-xd4v:xd4v/oyez.git` (its host alias kept), `ssh://git@host:2222` for an
 /// `ssh://` URL. `None` for a remote git does not reach over SSH (HTTPS, a folder).
 pub fn ssh_destination(remote: &str) -> Option<String> {
     let remote = remote.trim();
@@ -92,12 +92,12 @@ pub fn first(setting: Option<&str>, git_name: Option<&str>, ssh: impl FnOnce() -
 pub const SSH_CONNECT: Duration = Duration::from_secs(5);
 pub const SSH_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Where what each host greeted you by is kept, in the vault's `.atelier/`.
+/// Where what each host greeted you by is kept, in the vault's `.oyez/`.
 pub const KEPT: &str = "greeted.json";
 
 /// What `assign` says when you are not known, and where to say who you are.
-pub const UNKNOWN: &str = "no assignee set: Atelier does not know your GitHub username; \
-                           set it as \"username\" in ~/Library/Application Support/Atelier/settings.json";
+pub const UNKNOWN: &str = "no assignee set: oyez does not know your GitHub username; \
+                           set it as \"username\" in ~/Library/Application Support/oyez/settings.json";
 
 /// Runs ssh with these arguments: what it said (out, then err) whatever its exit, `None` when it
 /// could not run or took too long. A stand-in in tests: real ssh never runs there.
@@ -118,14 +118,14 @@ pub fn ask_ssh(args: &[String]) -> Option<String> {
 }
 
 /// Finds you for a vault's tasks, on this Mac: git and ssh run, so off the UI thread. Each host is
-/// asked once a launch; what it greeted you by is kept in the vault's `.atelier/`.
+/// asked once a launch; what it greeted you by is kept in the vault's `.oyez/`.
 pub struct Finder {
     root: PathBuf,
     machine: Machine,
-    /// Atelier's settings on this Mac, read each time: your `username` there, edited, is heard.
+    /// oyez's settings on this Mac, read each time: your `username` there, edited, is heard.
     settings: Option<PathBuf>,
     ssh: Box<Ssh>,
-    /// What a host greeted you by before is used before asking it (`atl`, the MCP server: a
+    /// What a host greeted you by before is used before asking it (`oyez`, the MCP server: a
     /// process a command long); else it is asked, and what was kept used only when it says nothing
     /// (the app, once a launch).
     trust_kept: bool,
@@ -138,7 +138,7 @@ impl Finder {
         Finder { root: root.to_path_buf(), machine, settings, ssh, trust_kept, asked: Mutex::new(HashMap::new()) }
     }
 
-    /// This Mac's, for the vault at `root`: Atelier's settings, the system's ssh.
+    /// This Mac's, for the vault at `root`: oyez's settings, the system's ssh.
     pub fn here(root: &Path, trust_kept: bool) -> Finder {
         let settings = std::env::home_dir().map(|home| crate::settings::file(&home));
         Finder::new(root, Machine::here(root), settings, Box::new(ask_ssh), trust_kept)
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn a_remote_is_asked_at_its_own_host_alias_as_git_reaches_it() {
         let destination = |remote: &str| ssh_destination(remote);
-        assert_eq!(destination("git@github.com-xd4v:xd4v/atelier.git").as_deref(), Some("git@github.com-xd4v"));
+        assert_eq!(destination("git@github.com-xd4v:xd4v/oyez.git").as_deref(), Some("git@github.com-xd4v"));
         assert_eq!(destination("github.com-work:org/api").as_deref(), Some("github.com-work"));
         assert_eq!(destination("ssh://git@github.com/org/api.git").as_deref(), Some("ssh://git@github.com"));
         assert_eq!(

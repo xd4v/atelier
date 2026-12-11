@@ -9,12 +9,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use atelier_core::code_state::{self, Affected, RepoCode};
-use atelier_core::kept;
-use atelier_core::task::TaskId;
-use atelier_core::task_folder;
-use atelier_terminal::wakeup::Wakeup;
 use gpui::{Context, SharedString, Task};
+use oyez_core::code_state::{self, Affected, RepoCode};
+use oyez_core::kept;
+use oyez_core::task::TaskId;
+use oyez_core::task_folder;
+use oyez_terminal::wakeup::Wakeup;
 
 use crate::watch::Watcher;
 
@@ -23,7 +23,7 @@ pub struct CodeModel {
     /// The work folder as given, and this Mac's clones list: what following starts from.
     wanted: PathBuf,
     clones: PathBuf,
-    /// The vault, whose `.atelier/kept/` holds what each task brought.
+    /// The vault, whose `.oyez/kept/` holds what each task brought.
     vault: PathBuf,
     /// Tasks done, each one's board and repos: those with nothing kept are looked for in git once
     /// what is kept is read (`kept::backfill`).
@@ -349,8 +349,8 @@ impl CodeModel {
 mod tests {
     use super::*;
     use crate::test_support::{Run, TempDir, write};
-    use atelier_core::code_state::status_words;
     use gpui::{AppContext, TestAppContext};
+    use oyez_core::code_state::status_words;
     use std::path::Path;
 
     fn git(dir: &Path, args: &[&str]) {
@@ -387,7 +387,7 @@ mod tests {
         git(&clone, &["worktree", "add", "-q", "-b", "task/drag-cards", tree.to_str().unwrap()]);
         let clones = dir.0.join("repos.json");
         let known = [("github.com/o/api".to_string(), clone.clone())].into();
-        atelier_core::task_folder::save_clones(&clones, &known).unwrap();
+        oyez_core::task_folder::save_clones(&clones, &known).unwrap();
         (dir, clone, work, tree)
     }
 
@@ -416,7 +416,7 @@ mod tests {
         commit(&tree, &clone, "task/drag-cards", &["commit", "-q", "-am", "two"]);
         settle(cx);
         assert_eq!(card(cx).as_deref(), Some("+1 \u{2212}1"), "ahead");
-        assert!(atelier_core::kept::path(&vault, &task).is_file(), "kept");
+        assert!(oyez_core::kept::path(&vault, &task).is_file(), "kept");
         // Landed: main fast-forwarded to it, nothing ahead any more.
         commit(&clone, &clone, "main", &["merge", "-q", "--ff-only", "task/drag-cards"]);
         settle(cx);
@@ -437,7 +437,7 @@ mod tests {
     fn a_kept_diff_not_read_at_launch_stays_said_while_others_are_kept(cx: &mut TestAppContext) {
         let (dir, clone, work, tree) = worktree();
         let vault = dir.0.join("vault");
-        let broken = atelier_core::kept::path(&vault, &TaskId::parse("other").unwrap());
+        let broken = oyez_core::kept::path(&vault, &TaskId::parse("other").unwrap());
         std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
         std::fs::write(&broken, "{").unwrap();
         let model = cx.new(|cx| CodeModel::new(work, dir.0.join("repos.json"), vault, vec![], cx));
@@ -505,7 +505,7 @@ mod tests {
         assert_eq!(words(cx), ["task/drag-cards"]);
         // Linked now, as a task's space links a clone it finds or makes.
         let known = [("github.com/o/api".to_string(), clone.clone())].into();
-        atelier_core::task_folder::save_clones(&clones, &known).unwrap();
+        oyez_core::task_folder::save_clones(&clones, &known).unwrap();
         model.update(cx, |model, cx| model.clones_changed(cx));
         cx.run_until_parked();
         std::fs::write(clone.join("c.rs"), "main's\n").unwrap();

@@ -1,5 +1,5 @@
 [package]
-name = "atelier-terminal"
+name = "oyez-terminal"
 description = "A terminal session: PTY, emulation, key encoding and the rows a view draws. No UI dependencies."
 version.workspace = true
 edition.workspace = true
@@ -16,4 +16,4 @@ polling = "3"
 
 [dev-dependencies]
 # What a pane's files cost beside the vault's reads and the git ones (tests/open_files.rs).
-atelier-core.workspace = true
+oyez-core.workspace = true

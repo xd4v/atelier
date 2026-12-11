@@ -1,4 +1,4 @@
-//! What `atl` and the MCP server do to a vault on disk: create boards and tasks, move and edit
+//! What `oyez` and the MCP server do to a vault on disk: create boards and tasks, move and edit
 //! tasks. Each operation checks its request against the vault, then writes through the surgical
 //! editor or creates a file atomically. One place, so the CLI and agents behave the same.
 
@@ -282,7 +282,7 @@ pub fn suggest_id(root: &Path, vault: &Vault, board: &str, title: &str) -> TaskI
 
 /// Makes a new vault at `root` (decisions.md §6 First run): its `boards/` with a first board of
 /// the default columns, and a git repository. Only in a folder that is missing or empty: any other
-/// folder is refused (on a case-insensitive disk `~/Atelier` can be a code repo), and a vault
+/// folder is refused (on a case-insensitive disk `~/oyez` can be a code repo), and a vault
 /// already there is left as it is.
 pub fn create_vault(root: &Path, first_board: &str) -> Result<(), OpError> {
     if crate::vault::is_vault(root) {
@@ -412,7 +412,7 @@ pub struct MovedToBoard {
     pub assigned: Assigned,
 }
 
-/// Moves a task to `board`, whoever asks (a drop, `atl`, an agent): its file as written, its
+/// Moves a task to `board`, whoever asks (a drop, `oyez`, an agent): its file as written, its
 /// `status:` line alone rewritten when it must be; then its folder under `work`, its copies told
 /// where they went, and its saved space with it. It keeps its column when `board` has it, else
 /// lands in its first, unless `status` names one of `board`'s. Never over another task's file.
@@ -553,7 +553,7 @@ pub fn follow_folder(root: &Path, work: &Path, from: &str, to: &str, id: &TaskId
     if !moved {
         return Ok(());
     }
-    // Its panes' folders as the system says them (`/private/var`), or as Atelier was given them.
+    // Its panes' folders as the system says them (`/private/var`), or as oyez was given them.
     let real = work.canonicalize().ok().filter(|real| real != work);
     for work in std::iter::once(work).chain(real.as_deref()) {
         let (old, new) = (crate::task_folder::dir(work, from, id), crate::task_folder::dir(work, to, id));

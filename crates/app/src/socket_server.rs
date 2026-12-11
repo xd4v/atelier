@@ -10,9 +10,9 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use atelier_core::protocol::{Code, Refusal, Reply, Request, Response, Sent};
-use atelier_core::socket::{self, Acceptor, Listener};
-use atelier_terminal::wakeup::Wakeup;
+use oyez_core::protocol::{Code, Refusal, Reply, Request, Response, Sent};
+use oyez_core::socket::{self, Acceptor, Listener};
+use oyez_terminal::wakeup::Wakeup;
 
 /// Connections answered at once: `wait_for_exit` holds one for up to a minute (M3.5). Past this,
 /// a connection is answered `busy`.
@@ -45,7 +45,7 @@ impl Inbox {
 
 impl gpui::Global for AppSocket {}
 
-/// `ATELIER_SOCKET` for what this app starts (a pane's programs, a column's hooks): `atl` there
+/// `OYEZ_SOCKET` for what this app starts (a pane's programs, a column's hooks): `oyez` there
 /// reaches this app, even with two open. None before the app listens.
 pub fn env(cx: &gpui::App) -> Option<(String, String)> {
     let socket = cx.try_global::<AppSocket>()?;
@@ -55,19 +55,19 @@ pub fn env(cx: &gpui::App) -> Option<(String, String)> {
 impl AppSocket {
     /// Listens at `preferred` (or beside it, if another app has it) and starts answering.
     pub fn start(preferred: &Path) -> Result<AppSocket, String> {
-        let cannot = |e: std::io::Error| format!("agents cannot report to Atelier: {e}");
+        let cannot = |e: std::io::Error| format!("agents cannot report to oyez: {e}");
         let listener = socket::listen(preferred).map_err(cannot)?;
         let acceptor = listener.acceptor().map_err(cannot)?;
         let inbox = Arc::new(Inbox::default());
         let serving = inbox.clone();
         std::thread::Builder::new()
-            .name("atelier-socket".into())
+            .name("oyez-socket".into())
             .spawn(move || serve(acceptor, serving))
             .map_err(cannot)?;
         Ok(AppSocket { path: listener.path().to_path_buf(), listener: Some(listener), inbox })
     }
 
-    /// Where programs in this app's panes reach it (`ATELIER_SOCKET`).
+    /// Where programs in this app's panes reach it (`OYEZ_SOCKET`).
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -138,7 +138,7 @@ fn serve(acceptor: Acceptor, inbox: Arc<Inbox>) {
             }
         };
         let busy = |mut stream: UnixStream| {
-            let refusal = Refusal::new(Code::Busy, "Atelier is busy with other requests: try again");
+            let refusal = Refusal::new(Code::Busy, "oyez is busy with other requests: try again");
             let _ = socket::answer(&mut stream, &Err(refusal));
         };
         let Some(counted) = Counted::admit(&open) else {
@@ -148,7 +148,7 @@ fn serve(acceptor: Acceptor, inbox: Arc<Inbox>) {
         // If the thread cannot start, the closure is dropped with its `Counted`: the count stays
         // right, and the client sees the connection close.
         let inbox = inbox.clone();
-        let _ = std::thread::Builder::new().name("atelier-request".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("oyez-request".into()).spawn(move || {
             let _counted = counted;
             let response = socket::read_request(&mut stream).and_then(|request| answer(request, &inbox));
             // The client may have gone; nothing to tell anyone.
@@ -178,7 +178,7 @@ impl Drop for Counted {
 /// How long a request asks the app to wait before it answers (`wait_for_exit`), at most a minute.
 fn waits(request: &Request) -> Duration {
     match request {
-        Request::WaitForExit { seconds, .. } => Duration::from_secs(*seconds).min(atelier_core::runs::MAX_WAIT),
+        Request::WaitForExit { seconds, .. } => Duration::from_secs(*seconds).min(oyez_core::runs::MAX_WAIT),
         _ => Duration::ZERO,
     }
 }
@@ -202,7 +202,7 @@ fn answer(sent: Sent, inbox: &Inbox) -> Response {
             inbox.wakeup.signal();
             answered
                 .recv_timeout(wait_for(&request_waits))
-                .unwrap_or_else(|_| Err(Refusal::failed("Atelier did not get to it: its window is busy or stuck")))
+                .unwrap_or_else(|_| Err(Refusal::failed("oyez did not get to it: its window is busy or stuck")))
         }
     }
 }
@@ -231,9 +231,9 @@ mod tests {
 
     fn status() -> Request {
         Request::Status {
-            task: atelier_core::task::TaskId::parse("fix-auth").unwrap(),
-            pane: atelier_core::space::PaneId(1),
-            report: atelier_core::agents::Report::Working,
+            task: oyez_core::task::TaskId::parse("fix-auth").unwrap(),
+            pane: oyez_core::space::PaneId(1),
+            report: oyez_core::agents::Report::Working,
             detail: Default::default(),
         }
     }

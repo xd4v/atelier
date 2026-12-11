@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-use atelier_terminal::wakeup::Wakeup;
+use oyez_terminal::wakeup::Wakeup;
 
 /// Runs `work` on a thread named `name`; resolves to what it returned, or `None` if it could not
 /// start or did not finish (it panicked).

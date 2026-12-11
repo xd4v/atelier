@@ -1,6 +1,6 @@
-//! A board on screen (decisions.md §6 Board, `mockups/atelier-board.html`): its columns side by
+//! A board on screen (decisions.md §6 Board, `mockups/oyez-board.html`): its columns side by
 //! side, each a list that only lays out the rows in view. The columns come from
-//! `atelier_core::board_view`, rebuilt when the board's files change, once a minute for the ages
+//! `oyez_core::board_view`, rebuilt when the board's files change, once a minute for the ages
 //! and once a second while a hook runs on a card; nothing is read from disk here.
 
 use std::cell::RefCell;
@@ -8,10 +8,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use atelier_core::board_view::{self, ColumnView, RowState, RowView, Side};
-use atelier_core::selection::{self, Arrow};
-use atelier_core::task::TaskId;
-use atelier_core::vault::NO_STATUS;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
     InteractiveElement, IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, SharedString,
@@ -19,6 +15,10 @@ use gpui::{
     prelude::FluentBuilder, px, relative,
 };
 use gpui_base::input::{Input, InputEvent, InputState};
+use oyez_core::board_view::{self, ColumnView, RowState, RowView, Side};
+use oyez_core::selection::{self, Arrow};
+use oyez_core::task::TaskId;
+use oyez_core::vault::NO_STATUS;
 
 use crate::avatars::Avatar;
 use crate::dot::{DotState, dot};
@@ -63,7 +63,7 @@ pub struct BoardView {
     selected: Option<TaskId>,
     /// The selected task's menu, open where it was right-clicked.
     menu: Option<TaskMenu>,
-    /// The column whose menu is open, by index (`atelier-board-column-menu`).
+    /// The column whose menu is open, by index (`oyez-board-column-menu`).
     column_menu: Option<usize>,
     /// The column menu's layouts shown beside it (Layout for tasks here ▸).
     column_layouts: bool,
@@ -237,7 +237,7 @@ impl BoardView {
         }
     }
 
-    /// The task menu (`atelier-task-menu`): Open, Move to and its columns (its own one grey, not
+    /// The task menu (`oyez-task-menu`): Open, Move to and its columns (its own one grey, not
     /// to be chosen), a hairline, Delete task. Kept in the window.
     fn menu_element(&self, menu: &TaskMenu, cx: &mut Context<Self>) -> AnyElement {
         let task = menu.task.clone();
@@ -315,7 +315,7 @@ impl BoardView {
         gpui::deferred(corner.child(both)).with_priority(2).into_any_element()
     }
 
-    /// A column's menu (`atelier-board-column-menu`) under its `···`, its right edge on the
+    /// A column's menu (`oyez-board-column-menu`) under its `···`, its right edge on the
     /// column's: Rename, Edit board.yml… (where the mockup has When a task lands here, with the
     /// column's hook count), Layout for tasks here ▸ (its layouts beside it, at its left, as the menu
     /// hangs from the column's right edge), and Delete column, which only an empty column can be (a
@@ -326,7 +326,7 @@ impl BoardView {
         let name = column.name.clone();
         let last = index + 1 == self.columns.len();
         let count = column.rows.len();
-        let tasks = if count == 0 { String::new() } else { atelier_core::words::count(count, "task") };
+        let tasks = if count == 0 { String::new() } else { oyez_core::words::count(count, "task") };
         let delete = (!last).then(|| {
             let item = menu::destructive("column-menu-Delete column".into(), "Delete column", tasks, count == 0);
             match count {
@@ -353,11 +353,11 @@ impl BoardView {
                     .on_hover(layouts_shown(false))
                     .on_click(cx.listener(move |view, _, window, cx| view.rename(index, window, cx))),
             )
-            // Its hooks are the board's file, edited by hand: Atelier runs them (§11), never lists them.
+            // Its hooks are the board's file, edited by hand: oyez runs them (§11), never lists them.
             .child(menu::rule())
             .child({
                 let hooks = self.hooks_of(index, cx);
-                let said = if hooks == 0 { String::new() } else { atelier_core::words::count(hooks, "hook") };
+                let said = if hooks == 0 { String::new() } else { oyez_core::words::count(hooks, "hook") };
                 let board = self.board.clone().unwrap_or_default();
                 menu::item("column-menu-Edit board.yml".into(), "Edit board.yml\u{2026}", said, true, false)
                     .on_hover(layouts_shown(false))
@@ -376,7 +376,7 @@ impl BoardView {
         let row = layout::MENU_ITEM_PAD.0 * 2.0 + text::BODY * text::LINE_HEIGHT;
         let level = row * 2.0 + layout::MENU_RULE_MARGIN * 2.0 + layout::HAIRLINE;
         let current = self.layout_words(index, cx);
-        let choices = atelier_core::space::Preset::ALL.into_iter().map(Some).chain([None]).map(|layout| {
+        let choices = oyez_core::space::Preset::ALL.into_iter().map(Some).chain([None]).map(|layout| {
             let (title, name) = layout.map_or(("none", "none"), |layout| (layout.title(), layout.name()));
             let column = column.name.clone();
             let right = if title == current { "current" } else { "" };
@@ -419,8 +419,7 @@ impl BoardView {
     fn hooks_of(&self, index: usize, cx: &App) -> usize {
         let (Some(board), Some(column)) = (self.board.as_deref(), self.columns.get(index)) else { return 0 };
         let vault = self.model.read(cx).vault();
-        let hooks =
-            |board: &atelier_core::vault::Board| atelier_core::hooks::hooks_for(board.config(), None, &column.name);
+        let hooks = |board: &oyez_core::vault::Board| oyez_core::hooks::hooks_for(board.config(), None, &column.name);
         vault.board(board).map_or(0, |board| hooks(board).len())
     }
 
@@ -601,8 +600,8 @@ fn automating<'a>(mut columns: impl Iterator<Item = &'a ColumnView>) -> bool {
     columns.any(|column| column.rows.iter().any(|row| row.state == RowState::Automating))
 }
 
-/// What an empty board says under its first column's header (`atelier-empty-first-run`,
-/// `atelier-empty-board`): a title, one sentence, and New task: the vault's first board's main
+/// What an empty board says under its first column's header (`oyez-empty-first-run`,
+/// `oyez-empty-board`): a title, one sentence, and New task: the vault's first board's main
 /// action, solid; another's, a link.
 fn empty_block(empty: &board_view::Empty) -> gpui::Div {
     let new_task = |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -646,13 +645,13 @@ fn empty_block(empty: &board_view::Empty) -> gpui::Div {
 }
 
 impl BoardView {
-    /// What a vault with no board says (`atelier-empty-vault`): its name, and where a board goes.
+    /// What a vault with no board says (`oyez-empty-vault`): its name, and where a board goes.
     pub fn vault_empty_words(&self, cx: &App) -> (String, String) {
         let root = self.model.read(cx).root();
         let name = crate::vaults::display_name(root, cx);
         let home = std::env::home_dir();
-        let folder = atelier_core::paths::tilde(&root.join("boards"), home.as_deref());
-        let text = format!("{folder}/ is empty. A board is a folder in it; Atelier writes the board.yml for you.");
+        let folder = oyez_core::paths::tilde(&root.join("boards"), home.as_deref());
+        let text = format!("{folder}/ is empty. A board is a folder in it; oyez writes the board.yml for you.");
         (format!("{name} has no boards"), text)
     }
 
@@ -704,7 +703,7 @@ impl BoardView {
 }
 
 /// How many of a column's `rows` show, and how many more it says there are: the last column
-/// (`quiet`) shows its newest `QUIET_COLUMN_SHOWN` (`atelier-board-calm`), unless shown `whole`.
+/// (`quiet`) shows its newest `QUIET_COLUMN_SHOWN` (`oyez-board-calm`), unless shown `whole`.
 fn quiet_shown(rows: usize, quiet: bool, whole: bool) -> (usize, Option<usize>) {
     match quiet && !whole && rows > layout::QUIET_COLUMN_SHOWN {
         true => (layout::QUIET_COLUMN_SHOWN, Some(rows - layout::QUIET_COLUMN_SHOWN)),
@@ -897,7 +896,7 @@ impl EventEmitter<EditBoardFile> for BoardView {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetLayout {
     pub column: String,
-    pub layout: Option<atelier_core::space::Preset>,
+    pub layout: Option<oyez_core::space::Preset>,
 }
 
 impl EventEmitter<SetLayout> for BoardView {}
@@ -1129,7 +1128,7 @@ fn row(
             copy
         })
         .when(selected, |row| {
-            // Behind the row (`atelier-task-menu`): the sheet's grey, ringed outside it, reaching
+            // Behind the row (`oyez-task-menu`): the sheet's grey, ringed outside it, reaching
             // past the column so the text does not move.
             let inset = px(layout::HAIRLINE);
             row.child(
@@ -1156,7 +1155,7 @@ fn row(
             )
         })
         .when(hovered && !selected, |row| {
-            // The selected grey under the pointer (`atelier-board-calm`), the selection ring's shape.
+            // The selected grey under the pointer (`oyez-board-calm`), the selection ring's shape.
             let inset = px(layout::HAIRLINE);
             row.child(
                 div()
@@ -1273,7 +1272,7 @@ fn row_body(row: &RowView, face: Face, avatar: Option<Avatar>, reduce_motion: bo
                 )
             }))
     });
-    // In review: what its agent did, its first sentence, at most two lines (`atelier-board`).
+    // In review: what its agent did, its first sentence, at most two lines (`oyez-board`).
     div()
         .py(px(layout::ROW_PAD))
         .border_b(px(layout::HAIRLINE))
@@ -1364,8 +1363,8 @@ mod tests {
         assert!(lines <= 2, "two lines at most: {lines}");
     }
     use crate::test_support::TempDir;
-    use atelier_core::vault::Vault;
     use gpui::{AppContext, Bounds, Pixels, TestAppContext, VisualTestContext, size};
+    use oyez_core::vault::Vault;
 
     const FILES: &[(&str, &str)] = &[
         ("boards/b/board.yml", "columns: [todo, in-progress, review, done]\n"),
@@ -1419,7 +1418,7 @@ mod tests {
         ]);
         let support = TempDir::new();
         // A 40 x 20 PNG, as GitHub would send one; no network in a test.
-        let png = atelier_terminal::graphics::base64(
+        let png = oyez_terminal::graphics::base64(
             b"iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAYAAAD/Rn+7AAAAM0lEQVR4nO3OMQ0AAAjAMOQgEYm4AhVkHDv6N7pyPgs6YNAgHTBokA4YNEgHDBqkAwavLRbbgkpofaoYAAAAAElFTkSuQmCC",
         )
         .unwrap();
@@ -1451,7 +1450,7 @@ mod tests {
 
     #[gpui::test]
     fn a_hook_running_says_its_seconds_as_they_go_and_the_board_rests_once_it_ends(cx: &mut TestAppContext) {
-        use atelier_core::checks::Checks;
+        use oyez_core::checks::Checks;
         let vault = TempDir::vault(FILES);
         let (view, cx) = board(cx, &vault, 1000.);
         let model = view.read_with(cx, |view, _| view.model.clone());
@@ -1538,9 +1537,9 @@ mod tests {
         let agents = cx.update(|_, cx| model.read(cx).agents().clone());
         let busy = TaskId::parse("busy").unwrap();
         agents.update(cx, |agents, cx| {
-            agents.opened(&busy, atelier_core::space::PaneId(0));
-            let working = atelier_core::agents::Report::Working;
-            agents.report(&busy, atelier_core::space::PaneId(0), working, SystemTime::now(), cx).unwrap();
+            agents.opened(&busy, oyez_core::space::PaneId(0));
+            let working = oyez_core::agents::Report::Working;
+            agents.report(&busy, oyez_core::space::PaneId(0), working, SystemTime::now(), cx).unwrap();
         });
         drawn(cx);
         assert!(cx.debug_bounds("row-doing-busy").is_some(), "thinking, in the primary tone");
@@ -1588,8 +1587,8 @@ mod tests {
 
     /// A frame of a 1,000-task board, drawn with the real macOS text system and the bundled font
     /// (the default test platform shapes no text): the first, then each step of a trackpad scroll
-    /// through the longest column. `cargo test -p atelier-app -- --ignored a_thousand`; CI sets
-    /// `ATELIER_BUDGET_FACTOR=2` for its noisier runners.
+    /// through the longest column. `cargo test -p oyez-app -- --ignored a_thousand`; CI sets
+    /// `OYEZ_BUDGET_FACTOR=2` for its noisier runners.
     #[test]
     #[ignore = "a benchmark: run with --ignored"]
     fn a_thousand_task_board_scrolls_within_a_frame() {
@@ -1642,7 +1641,7 @@ mod tests {
         // Every todo task once: 400 samples, so the p99 is a percentile and not one unlucky edit.
         let edited = (0..400).map(|i| {
             let contents = format!("---\nstatus: review\n---\n# Edited {i}\n");
-            let change = atelier_core::vault::Change::Written {
+            let change = oyez_core::vault::Change::Written {
                 path: format!("boards/big/todo-{i}.md").into(),
                 contents,
                 modified: Some(std::time::SystemTime::now()),
@@ -1661,7 +1660,7 @@ mod tests {
         println!(
             "1,000 tasks: first frame {first:?}; scrolling to row {top}: median {median:?}, p99 {p99:?} (budget 8 ms)"
         );
-        let factor: f64 = std::env::var("ATELIER_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
+        let factor: f64 = std::env::var("OYEZ_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
         assert!(p99 < Duration::from_millis(8).mul_f64(factor), "a scrolling frame takes {p99:?}");
         assert!(edit < Duration::from_millis(8).mul_f64(factor), "an edit takes {edit:?} to reach the screen");
     }
@@ -1669,7 +1668,7 @@ mod tests {
     fn status(view: &Entity<BoardView>, cx: &mut VisualTestContext, id: &str) -> Option<String> {
         view.read_with(cx, |view, cx| {
             let vault = view.model.read(cx).vault();
-            vault.find(&atelier_core::task::TaskId::parse(id).unwrap()).ok().and_then(|(_, task)| task.status.clone())
+            vault.find(&oyez_core::task::TaskId::parse(id).unwrap()).ok().and_then(|(_, task)| task.status.clone())
         })
     }
 
@@ -1732,7 +1731,7 @@ mod tests {
 
     #[gpui::test]
     fn a_card_draws_a_failed_check_in_coral_never_what_its_agent_wrote(cx: &mut TestAppContext) {
-        use atelier_core::checks::Checks;
+        use oyez_core::checks::Checks;
         let vault = TempDir::vault(FILES);
         std::fs::write(
             vault.0.join("boards/b/pane-layout.md"),
@@ -1744,7 +1743,7 @@ mod tests {
         let mut checks = Checks::started("review", std::time::SystemTime::now(), &["cargo test".into()]);
         checks.stopped();
         let failing = |checks: &mut Checks| {
-            checks.checks[0].state = atelier_core::checks::State::Failed;
+            checks.checks[0].state = oyez_core::checks::State::Failed;
         };
         failing(&mut checks);
         model.update(cx, |model, cx| model.set_checks(&TaskId::parse("pane-layout").unwrap(), checks, cx));
@@ -1763,7 +1762,7 @@ mod tests {
         cx.update(|_, cx| {
             cx.subscribe(&view, move |_, open: &OpenTask, _| opening.borrow_mut().push(open.0.to_string())).detach();
         });
-        // On the selected ground under the pointer (`atelier-board-calm`), with no link of its own.
+        // On the selected ground under the pointer (`oyez-board-calm`), with no link of its own.
         let card = bounds(cx, "row-pane-layout").center();
         cx.simulate_mouse_move(card, None, gpui::Modifiers::default());
         drawn(cx);
@@ -2127,7 +2126,7 @@ mod tests {
         ]);
         let (view, cx) = board(cx, &vault, 1400.);
         let first = view.read_with(cx, |view, _| view.columns[0].name.clone());
-        assert_eq!(first, atelier_core::vault::NO_STATUS);
+        assert_eq!(first, oyez_core::vault::NO_STATUS);
         assert!(cx.debug_bounds("column-more-0").is_none() && cx.debug_bounds("column-new-task-0").is_none());
         assert!(cx.debug_bounds("column-more-1").is_some(), "todo's, as before");
         drag(cx, "row-drag-cards", "column-0", false);
@@ -2180,7 +2179,7 @@ mod tests {
     fn our_own_write_coming_back_redraws_nothing(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let (view, cx) = board(cx, &vault, 1400.);
-        let id = atelier_core::task::TaskId::parse("drag-cards").unwrap();
+        let id = oyez_core::task::TaskId::parse("drag-cards").unwrap();
         let model = view.read_with(cx, |view, _| view.model.clone());
         model.update(cx, |model, cx| model.move_task(&id, "review", cx));
         let file = vault.0.join("boards/b/drag-cards.md");

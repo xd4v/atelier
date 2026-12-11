@@ -1,14 +1,14 @@
-//! Away from the window (decisions.md §7, `mockups/atelier-notifications.html`,
+//! Away from the window (decisions.md §7, `mockups/oyez-notifications.html`,
 //! `docs/plans/notifications.md`): the shown vault's banners and the Dock's badge, as
 //! `core::notify` decides them, posted through GPUI (which talks to macOS off the UI thread and
 //! stays silent outside a bundle); a click on one opens where it waits.
 
 use std::path::PathBuf;
 
-use atelier_core::notify::{Banner, Change, Notifier};
-use atelier_core::task::TaskId;
-use atelier_core::windows::Location;
 use gpui::{App, Global, Subscription, SystemNotification, SystemNotificationAction, SystemNotificationResponse, Task};
+use oyez_core::notify::{Banner, Change, Notifier};
+use oyez_core::task::TaskId;
+use oyez_core::windows::Location;
 
 use crate::vaults::Vaults;
 
@@ -60,8 +60,8 @@ pub fn refresh(cx: &mut App) {
     let agents = model.read(cx).agents().read(cx).agents();
     let code = crate::vaults::code(&root, cx);
     let card = |task: &TaskId| code.as_ref().and_then(|code| code.read(cx).words(task));
-    let wanted = atelier_core::notify::banners(model.read(cx).vault(), agents, card);
-    let badge = atelier_core::notify::badge(agents);
+    let wanted = oyez_core::notify::banners(model.read(cx).vault(), agents, card);
+    let badge = oyez_core::notify::badge(agents);
     // What you look at: the task on screen, the window in front.
     let looking = workspace.and_then(|(handle, workspace)| {
         let active = handle.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false);
@@ -159,7 +159,7 @@ fn ask_once(cx: &mut App) {
     let asked = std::mem::replace(&mut cx.default_global::<Notified>().asked, true);
     #[cfg(not(test))]
     {
-        let woken = atelier_terminal::wakeup::Wakeup::new();
+        let woken = oyez_terminal::wakeup::Wakeup::new();
         if !asked && permission::wait_for_yes(woken.clone()) {
             cx.spawn(async move |cx| {
                 if woken.wait().await {
@@ -201,13 +201,13 @@ mod permission {
     use std::ptr::NonNull;
     use std::sync::mpsc;
 
-    use atelier_terminal::wakeup::Wakeup;
     use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_foundation::{NSBundle, NSError};
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSettings, UNUserNotificationCenter,
     };
+    use oyez_terminal::wakeup::Wakeup;
 
     /// When macOS has never been answered, waits for its answer on a thread of its own and
     /// signals `yes` if it is yes. Whether it waits: not outside a bundle.

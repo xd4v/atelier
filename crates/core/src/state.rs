@@ -8,9 +8,9 @@ use std::{fmt, fs, io};
 use crate::json::JsonError;
 use crate::task::TaskId;
 
-pub const STATE_DIR: &str = ".atelier";
+pub const STATE_DIR: &str = ".oyez";
 
-/// `<vault>/.atelier/<relative>`, its folders created, and `.atelier/.gitignore` written once
+/// `<vault>/.oyez/<relative>`, its folders created, and `.oyez/.gitignore` written once
 /// (never rewritten, so a hand edit stays).
 pub fn prepare(vault: &Path, relative: &Path) -> io::Result<PathBuf> {
     let path = vault.join(STATE_DIR).join(relative);
@@ -21,7 +21,7 @@ pub fn prepare(vault: &Path, relative: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// The task files in `.atelier/<folder>/`, by task: `<task>.json`, a name on several boards in
+/// The task files in `.oyez/<folder>/`, by task: `<task>.json`, a name on several boards in
 /// its board's folder (`infra/README.json`). What names no task is left out.
 pub fn task_files(vault: &Path, folder: &str) -> Vec<(TaskId, PathBuf)> {
     let Ok(entries) = fs::read_dir(vault.join(STATE_DIR).join(folder)) else { return Vec::new() };
@@ -47,7 +47,7 @@ pub fn task_files(vault: &Path, folder: &str) -> Vec<(TaskId, PathBuf)> {
 pub enum StateFileError {
     Io(io::Error),
     Json(JsonError),
-    /// Written by a newer Atelier: left as it is.
+    /// Written by a newer oyez: left as it is.
     Newer(i64),
     Invalid(String),
 }
@@ -57,7 +57,7 @@ impl fmt::Display for StateFileError {
         match self {
             StateFileError::Io(e) => write!(f, "{e}"),
             StateFileError::Json(e) => write!(f, "{e}"),
-            StateFileError::Newer(version) => write!(f, "written by a newer Atelier (file version {version})"),
+            StateFileError::Newer(version) => write!(f, "written by a newer oyez (file version {version})"),
             StateFileError::Invalid(why) => f.write_str(why),
         }
     }

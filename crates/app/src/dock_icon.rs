@@ -15,7 +15,7 @@ pub fn set() {
     let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
         // Compiled in and checked by a test: only a macOS that no longer reads icns gets here, and
         // then the Dock shows the generic icon, as before.
-        eprintln!("atelier: macOS could not read the app icon");
+        eprintln!("oyez: macOS could not read the app icon");
         return;
     };
     // SAFETY: a valid image, set on the main thread as AppKit requires.

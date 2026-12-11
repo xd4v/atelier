@@ -1,5 +1,5 @@
 //! What ⌘V puts in a pane, from what the clipboard holds: copied files as their paths, text as it
-//! is, an image as the path of a file holding it (`atelier_core::pasted`), so an agent at the
+//! is, an image as the path of a file holding it (`oyez_core::pasted`), so an agent at the
 //! prompt can open it.
 
 use gpui::{ClipboardEntry, ClipboardItem, Image};
@@ -20,7 +20,7 @@ pub fn of(item: ClipboardItem) -> Option<Pasted> {
         _ => None,
     });
     if let Some(paths) = paths {
-        return Some(Pasted::Text(atelier_core::pasted::line(paths)));
+        return Some(Pasted::Text(oyez_core::pasted::line(paths)));
     }
     if let Some(text) = item.text() {
         return Some(Pasted::Text(text));

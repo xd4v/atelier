@@ -1,19 +1,19 @@
-//! The first run (decisions.md §6 First run, `mockups/atelier-first-run.html`): no vault yet.
+//! The first run (decisions.md §6 First run, `mockups/oyez-first-run.html`): no vault yet.
 //! Start fresh, where you choose (Create, ⌘↵), or join a team by cloning its vault (into the same
 //! folder). Then the window becomes the vault's, and this Mac remembers where it is.
 
 use std::path::{Path, PathBuf};
 
-use atelier_core::{ops, settings};
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_base::input::{Input, InputState};
+use oyez_core::{ops, settings};
 
 use crate::form::{self, Confirm, NextField, PreviousField};
 use crate::theme::{colour, layout, text};
-use atelier_core::paths::tilde;
+use oyez_core::paths::tilde;
 
 /// The board a fresh vault starts with, so the window has one to show (a New board screen is
 /// still to be designed, decisions.md §18).
@@ -60,8 +60,7 @@ impl FirstRun {
             input.set_value(shown, window, cx);
             input
         });
-        let remote =
-            cx.new(|cx| form::input(InputState::new(window, cx).placeholder("git@github.com:team/atelier.git")));
+        let remote = cx.new(|cx| form::input(InputState::new(window, cx).placeholder("git@github.com:team/oyez.git")));
         FirstRun { vault, remote, home, settings, busy: None, error: None, focus: cx.focus_handle() }
     }
 
@@ -116,8 +115,8 @@ impl FirstRun {
             let note = match settings_path {
                 Some(path) => settings::remember(&path, &root, None)
                     .err()
-                    .map(|e| format!("this Mac could not remember the vault ({e}): set ATELIER_VAULT")),
-                None => Some("no home folder: this Mac cannot remember the vault, set ATELIER_VAULT".into()),
+                    .map(|e| format!("this Mac could not remember the vault ({e}): set OYEZ_VAULT")),
+                None => Some("no home folder: this Mac cannot remember the vault, set OYEZ_VAULT".into()),
             };
             Ok::<_, String>(VaultReady { root, note })
         });
@@ -141,7 +140,7 @@ impl FirstRun {
         let parent = current.as_deref().and_then(Path::parent).map(Path::to_path_buf);
         let directory = parent.or_else(|| self.home.clone()).unwrap_or_else(|| PathBuf::from("/"));
         let name = current.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned());
-        let chosen = cx.prompt_for_new_path(&directory, Some(name.as_deref().unwrap_or("Atelier")));
+        let chosen = cx.prompt_for_new_path(&directory, Some(name.as_deref().unwrap_or("oyez")));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = chosen.await else { return };
             let _ = this.update_in(cx, |first_run, window, cx| {
@@ -212,7 +211,7 @@ impl Render for FirstRun {
             .flex()
             .flex_col()
             .gap(px(layout::FIELD_LABEL_GAP))
-            .child(div().debug_selector(|| "first-run-title".into()).child("Your atelier"))
+            .child(div().debug_selector(|| "first-run-title".into()).child("Your oyez"))
             .child(
                 div()
                     .max_w(px(layout::FIRST_RUN_INTRO_WIDTH))
@@ -314,7 +313,7 @@ impl Render for FirstRun {
 pub fn vault_path(text: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     let text = text.trim();
     let path = match text {
-        "" => return Err("say where the vault goes, like ~/Atelier".into()),
+        "" => return Err("say where the vault goes, like ~/oyez".into()),
         "~" => home.map(Path::to_path_buf),
         _ => match text.strip_prefix("~/") {
             Some(rest) => home.map(|home| home.join(rest)),
@@ -324,7 +323,7 @@ pub fn vault_path(text: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     match path {
         None => Err("there is no home folder for ~: write the full path".into()),
         Some(path) if path.is_absolute() => Ok(path),
-        Some(_) => Err(format!("{text} is not a full path: write it like ~/Atelier")),
+        Some(_) => Err(format!("{text} is not a full path: write it like ~/oyez")),
     }
 }
 
@@ -335,10 +334,10 @@ mod tests {
     #[test]
     fn the_vault_field_reads_a_tilde_and_wants_a_full_path() {
         let home = Some(Path::new("/Users/me"));
-        assert_eq!(vault_path(" ~/Atelier ", home), Ok(PathBuf::from("/Users/me/Atelier")));
+        assert_eq!(vault_path(" ~/oyez ", home), Ok(PathBuf::from("/Users/me/oyez")));
         assert_eq!(vault_path("/Volumes/team", home), Ok(PathBuf::from("/Volumes/team")));
-        assert!(vault_path("Atelier", home).unwrap_err().contains("full path"));
+        assert!(vault_path("oyez", home).unwrap_err().contains("full path"));
         assert!(vault_path("", home).unwrap_err().contains("where"));
-        assert!(vault_path("~/Atelier", None).unwrap_err().contains("home"));
+        assert!(vault_path("~/oyez", None).unwrap_err().contains("home"));
     }
 }

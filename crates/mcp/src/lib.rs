@@ -1,7 +1,7 @@
-//! The MCP server (decisions.md §10), a library served by `atl mcp` so there is one binary to
+//! The MCP server (decisions.md §10), a library served by `oyez mcp` so there is one binary to
 //! install. It speaks MCP's stdio transport, a JSON-RPC message per line, with core's own JSON
 //! (no SDK: a handful of methods), and turns each tool call into the same `core::actions::Action`
-//! `atl` runs: an agent and a person get the same vault and the same answers.
+//! `oyez` runs: an agent and a person get the same vault and the same answers.
 
 mod live;
 mod tools;
@@ -9,7 +9,7 @@ mod tools;
 use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 
-use atelier_core::json::Json;
+use oyez_core::json::Json;
 
 /// The MCP versions it speaks, newest first: what it answers with when an agent asks for one it
 /// does not know. Tools work alike in each.
@@ -21,8 +21,8 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 /// 2026: an agent should feel it can move its task). The part said whether agents open panes or not.
 macro_rules! about_tasks {
     () => {
-        "Atelier keeps tasks as markdown files on boards, one column each. Use these tools to read and \
-         change them (get_task gives a task's file, update_task its fields, column and board); in an Atelier \
+        "oyez keeps tasks as markdown files on boards, one column each. Use these tools to read and \
+         change them (get_task gives a task's file, update_task its fields, column and board); in an oyez \
          pane, `task` defaults to the pane's own task. A task's status is yours to keep true: move it as \
          its work moves, without asking. A move sets off its new column's hooks (a merge, a push), and \
          its answer names them: whether they run now or wait for the person to confirm them. One that \
@@ -61,7 +61,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write, server: &mut Serve
         let answer = if line.len() > MAX_LINE && !line.ends_with(b"\n") {
             // The rest of it is dropped, and the next line read as the next message.
             input.skip_until(b'\n')?;
-            Some(error(Json::Null, INVALID_REQUEST, "a message longer than Atelier reads (4 MiB)").to_string())
+            Some(error(Json::Null, INVALID_REQUEST, "a message longer than oyez reads (4 MiB)").to_string())
         } else {
             let text = String::from_utf8_lossy(&line);
             if text.trim().is_empty() {
@@ -102,7 +102,7 @@ impl Server {
     }
 
     /// Reaches the running app at `socket`, for the live tools, from the agent's `pane`.
-    pub fn with_app(self, socket: PathBuf, pane: Option<atelier_core::space::PaneId>) -> Server {
+    pub fn with_app(self, socket: PathBuf, pane: Option<oyez_core::space::PaneId>) -> Server {
         // Its requests name the vault it serves: the app finds the agent there (several vaults).
         let vault = self.root.clone();
         Server { app: Some(live::App { socket, pane, vault }), ..self }
@@ -135,7 +135,7 @@ impl Server {
             "ping" => ok(id, Json::Object(Vec::new())),
             "tools/list" => {
                 // Read when asked, so a repo added meanwhile is offered; unreadable, none are.
-                let known = atelier_core::repos_file::load(&self.root).map(|repos| repos.repos).unwrap_or_default();
+                let known = oyez_core::repos_file::load(&self.root).map(|repos| repos.repos).unwrap_or_default();
                 let known: Vec<String> = known.into_iter().map(|(repo, _)| repo).collect();
                 ok(id, tools::list(&known, self.panes))
             }
@@ -146,7 +146,7 @@ impl Server {
                     Err((code, why)) => error(id, code, &why),
                 }
             }
-            other => error(id, METHOD_NOT_FOUND, &format!("Atelier does not do `{other}`")),
+            other => error(id, METHOD_NOT_FOUND, &format!("oyez does not do `{other}`")),
         })
     }
 }
@@ -159,10 +159,7 @@ fn hello(params: Option<&Json>, panes: bool) -> Json {
     Json::object([
         ("protocolVersion", Json::str(version)),
         ("capabilities", Json::object([("tools", Json::Object(Vec::new()))])),
-        (
-            "serverInfo",
-            Json::object([("name", Json::str("atelier")), ("version", Json::str(env!("CARGO_PKG_VERSION")))]),
-        ),
+        ("serverInfo", Json::object([("name", Json::str("oyez")), ("version", Json::str(env!("CARGO_PKG_VERSION")))])),
         ("instructions", Json::str(if panes { INSTRUCTIONS } else { INSTRUCTIONS_WITHOUT_PANES })),
     ])
 }

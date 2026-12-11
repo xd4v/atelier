@@ -8,9 +8,9 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-atelier-core = { path = "crates/core" }
-atelier-mcp = { path = "crates/mcp" }
-atelier-terminal = { path = "crates/terminal" }
+oyez-core = { path = "crates/core" }
+oyez-mcp = { path = "crates/mcp" }
+oyez-terminal = { path = "crates/terminal" }
 
 # The GPUI pin (decisions.md §13). gpui-pre is a weekly crates.io snapshot of Zed; this one is
 # zed@a36d485. gpui-base is pinned against exactly this snapshot. Upgrade all three together,

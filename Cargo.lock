@@ -384,54 +384,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "atelier-app"
-version = "0.0.0"
-dependencies = [
- "atelier-core",
- "atelier-terminal",
- "block2 0.6.2",
- "gpui-base",
- "gpui-pre",
- "gpui-pre-apple",
- "gpui-pre-platform",
- "libc",
- "lsp-types",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "objc2-user-notifications",
-]
-
-[[package]]
-name = "atelier-cli"
-version = "0.0.0"
-dependencies = [
- "atelier-core",
- "atelier-mcp",
-]
-
-[[package]]
-name = "atelier-core"
-version = "0.0.0"
-
-[[package]]
-name = "atelier-mcp"
-version = "0.0.0"
-dependencies = [
- "atelier-core",
-]
-
-[[package]]
-name = "atelier-terminal"
-version = "0.0.0"
-dependencies = [
- "alacritty_terminal",
- "atelier-core",
- "libc",
- "polling",
-]
-
-[[package]]
 name = "atomic"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3981,6 +3933,54 @@ checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
 dependencies = [
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "oyez-app"
+version = "0.0.0"
+dependencies = [
+ "block2 0.6.2",
+ "gpui-base",
+ "gpui-pre",
+ "gpui-pre-apple",
+ "gpui-pre-platform",
+ "libc",
+ "lsp-types",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
+ "oyez-core",
+ "oyez-terminal",
+]
+
+[[package]]
+name = "oyez-cli"
+version = "0.0.0"
+dependencies = [
+ "oyez-core",
+ "oyez-mcp",
+]
+
+[[package]]
+name = "oyez-core"
+version = "0.0.0"
+
+[[package]]
+name = "oyez-mcp"
+version = "0.0.0"
+dependencies = [
+ "oyez-core",
+]
+
+[[package]]
+name = "oyez-terminal"
+version = "0.0.0"
+dependencies = [
+ "alacritty_terminal",
+ "libc",
+ "oyez-core",
+ "polling",
 ]
 
 [[package]]

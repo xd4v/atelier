@@ -8,11 +8,11 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-use atelier_terminal::integration::{self, FILES};
-use atelier_terminal::marks::Command;
-use atelier_terminal::screen::Palette;
-use atelier_terminal::session::{Options, Session};
-use atelier_terminal::size::GridSize;
+use oyez_terminal::integration::{self, FILES};
+use oyez_terminal::marks::Command;
+use oyez_terminal::screen::Palette;
+use oyez_terminal::session::{Options, Session};
+use oyez_terminal::size::GridSize;
 
 /// A home of its own, with the integration's scripts installed in it; removed when dropped.
 struct Home(PathBuf);
@@ -20,7 +20,7 @@ struct Home(PathBuf);
 impl Home {
     fn new(files: &[(&str, &str)]) -> Home {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let name = format!("atelier-shell-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let name = format!("oyez-shell-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let home = env::temp_dir().join(name);
         for (path, text) in files {
             write(&home.join(path), text);
@@ -136,8 +136,8 @@ fn reports_commands(shell: &str, rc: (&str, &str), failing: &str) -> Session {
     assert_eq!((failed.cwd.as_deref(), failed.exit), (Some(Path::new("/usr")), Some(3)));
     let slow = run(&session, "sleep 0.3");
     assert!(slow.duration >= Duration::from_millis(250), "{:?}", slow.duration);
-    let echo = run(&session, "echo \"rc=$ATELIER_TEST_RC zd=${ZDOTDIR-unset} env=${ENV-unset} \u{e9}\"");
-    assert_eq!(echo.line.as_deref(), Some("echo \"rc=$ATELIER_TEST_RC zd=${ZDOTDIR-unset} env=${ENV-unset} \u{e9}\""));
+    let echo = run(&session, "echo \"rc=$OYEZ_TEST_RC zd=${ZDOTDIR-unset} env=${ENV-unset} \u{e9}\"");
+    assert_eq!(echo.line.as_deref(), Some("echo \"rc=$OYEZ_TEST_RC zd=${ZDOTDIR-unset} env=${ENV-unset} \u{e9}\""));
     assert_eq!(echo.exit, Some(0));
     if let Err(screen) = shows(&session, "rc=yes zd=unset env=unset \u{e9}") {
         panic!("the user's rc file ran, and nothing of ours is left:\n{screen}");
@@ -167,7 +167,7 @@ fn clears_to_the_prompt(session: &Session) {
 fn zsh_reports_its_commands() {
     let session = reports_commands(
         "/bin/zsh",
-        (".zshrc", "export ATELIER_TEST_RC=yes\nPS1='$ '\n_mine() { MINE=1 }\nprecmd_functions+=(_mine)\n"),
+        (".zshrc", "export OYEZ_TEST_RC=yes\nPS1='$ '\n_mine() { MINE=1 }\nprecmd_functions+=(_mine)\n"),
         "(exit 3)",
     );
     // In vi mode the key starts like Escape; zsh still reads it whole.
@@ -179,10 +179,10 @@ fn zsh_reports_its_commands() {
 /// sees is what they set, and it is gone from the environment by then (a subshell never runs it).
 fn runs_a_line_after_the_startup_files(shell: &str, rc: (&str, &str)) {
     let home = Home::new(&[rc]);
-    let line = "echo \"first:$ATELIER_TEST_RC:${ATELIER_FIRST_PROMPT-gone}\"";
+    let line = "echo \"first:$OYEZ_TEST_RC:${OYEZ_FIRST_PROMPT-gone}\"";
     let session = start_with(shell, &home, &[(integration::FIRST_PROMPT, line)]);
     shows(&session, "first:yes:gone").unwrap_or_else(|screen| panic!("{shell}: {screen}"));
-    let again = run(&session, "echo \"again:${ATELIER_FIRST_PROMPT-gone}\"");
+    let again = run(&session, "echo \"again:${OYEZ_FIRST_PROMPT-gone}\"");
     assert_eq!(again.exit, Some(0));
     shows(&session, "again:gone").unwrap_or_else(|screen| panic!("{shell}: {screen}"));
     let text = session.reader().lines().join("\n");
@@ -191,22 +191,22 @@ fn runs_a_line_after_the_startup_files(shell: &str, rc: (&str, &str)) {
 
 #[test]
 fn zsh_runs_a_line_after_zshrc() {
-    runs_a_line_after_the_startup_files("/bin/zsh", (".zshrc", "export ATELIER_TEST_RC=yes\nPS1='$ '\n"));
+    runs_a_line_after_the_startup_files("/bin/zsh", (".zshrc", "export OYEZ_TEST_RC=yes\nPS1='$ '\n"));
 }
 
 #[test]
 fn zsh_runs_the_line_on_the_terminal_whatever_a_prompt_did_with_its_output() {
     // As Powerlevel10k's instant prompt does: the output of .zshrc to a file, input from nowhere,
-    // given back by a precmd of its own, which runs after Atelier's (registered before .zshrc).
+    // given back by a precmd of its own, which runs after oyez's (registered before .zshrc).
     let zshrc = concat!(
         "exec {saved}>&1\n",
         "exec >$HOME/captured 2>&1 </dev/null\n",
         "_give_back() { exec >&$saved 2>&1 </dev/tty; precmd_functions=(${precmd_functions:#_give_back}) }\n",
         "precmd_functions+=(_give_back)\n",
-        "export ATELIER_TEST_RC=yes\nPS1='$ '\n",
+        "export OYEZ_TEST_RC=yes\nPS1='$ '\n",
     );
     let home = Home::new(&[(".zshrc", zshrc)]);
-    let line = "read -t 1 answer; echo \"first:$ATELIER_TEST_RC:${answer:-none}\"";
+    let line = "read -t 1 answer; echo \"first:$OYEZ_TEST_RC:${answer:-none}\"";
     let session = start_with("/bin/zsh", &home, &[(integration::FIRST_PROMPT, line)]);
     sleep(Duration::from_millis(300));
     assert!(session.write(b"typed\r".as_slice()));
@@ -217,7 +217,7 @@ fn zsh_runs_the_line_on_the_terminal_whatever_a_prompt_did_with_its_output() {
 
 #[test]
 fn bash_3_runs_a_line_after_its_profile() {
-    runs_a_line_after_the_startup_files("/bin/bash", (".bash_profile", "export ATELIER_TEST_RC=yes\nPS1='$ '\n"));
+    runs_a_line_after_the_startup_files("/bin/bash", (".bash_profile", "export OYEZ_TEST_RC=yes\nPS1='$ '\n"));
 }
 
 #[test]
@@ -228,13 +228,13 @@ fn bash_5_runs_a_line_after_its_profile() {
         eprintln!("skipped: no {bash} (brew install bash)");
         return;
     }
-    runs_a_line_after_the_startup_files(bash, (".bash_profile", "export ATELIER_TEST_RC=yes\nPS1='$ '\n"));
+    runs_a_line_after_the_startup_files(bash, (".bash_profile", "export OYEZ_TEST_RC=yes\nPS1='$ '\n"));
 }
 
 #[test]
 fn bash_3_reports_its_commands() {
     assert_eq!(integration::bash_major("/bin/bash"), Some(3));
-    let profile = "export ATELIER_TEST_RC=yes\nPS1='$ '\n_mine() { MINE=$((MINE+1)); }\nPROMPT_COMMAND=_mine\n";
+    let profile = "export OYEZ_TEST_RC=yes\nPS1='$ '\n_mine() { MINE=$((MINE+1)); }\nPROMPT_COMMAND=_mine\n";
     let session = reports_commands("/bin/bash", (".bash_profile", profile), "sh -c 'exit 3'");
     // Its DEBUG trap never sees a line that is only a subshell: that line is not reported, and
     // the next one is reported right.
@@ -256,6 +256,6 @@ fn bash_5_reports_its_commands() {
         return;
     }
     assert!(integration::bash_major(bash).is_some_and(|major| major >= 5));
-    let profile = "export ATELIER_TEST_RC=yes\nPS1='$ '\n_mine() { MINE=$((MINE+1)); }\nPROMPT_COMMAND=_mine\n";
+    let profile = "export OYEZ_TEST_RC=yes\nPS1='$ '\n_mine() { MINE=$((MINE+1)); }\nPROMPT_COMMAND=_mine\n";
     reports_commands(bash, (".bash_profile", profile), "(exit 3)");
 }

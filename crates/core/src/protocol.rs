@@ -1,8 +1,8 @@
-//! What `atl` and the MCP server say to the running app over its socket (decisions.md §10,
+//! What `oyez` and the MCP server say to the running app over its socket (decisions.md §10,
 //! `docs/plans/socket-and-protocol.md`): one request per connection, a line of JSON each way.
 //!
 //! `v` is the protocol's version. A new kind of request does not change it: an app that does not
-//! know a kind answers `unknown`, and the client says to update Atelier. Unknown fields are
+//! know a kind answers `unknown`, and the client says to update oyez. Unknown fields are
 //! ignored both ways. Only changing what an existing field means bumps it.
 
 use std::fmt;
@@ -13,7 +13,7 @@ use crate::json::Json;
 use crate::space::PaneId;
 use crate::task::TaskId;
 
-/// The version this Atelier speaks.
+/// The version this oyez speaks.
 pub const VERSION: i64 = 1;
 
 /// The longest request line read, and the longest answer: past them, refused.
@@ -25,7 +25,7 @@ pub const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 pub enum Request {
     /// Is the app there? Answered `Pong`.
     Ping,
-    /// An agent's state (`atl status`), from the pane it runs in, and what its hook said of it.
+    /// An agent's state (`oyez status`), from the pane it runs in, and what its hook said of it.
     /// Answered `Noted`.
     Status { task: TaskId, pane: PaneId, report: Report, detail: Detail },
     /// Runs `command` (MCP `run`): in `pane` if given, else in a new pane beside the agent's own
@@ -46,10 +46,10 @@ pub enum Request {
     /// Starts a task's space if it is not running (MCP `open_space`). Answered `Said`: its panes.
     OpenSpace { task: TaskId },
     /// Opens the file at `path` (absolute) in a tab beside `caller`, at `line` if given, the
-    /// keyboard left where it was (`atl open`, MCP `open_file`). Answered `Said`.
+    /// keyboard left where it was (`oyez open`, MCP `open_file`). Answered `Said`.
     OpenFile { task: TaskId, caller: Option<PaneId>, path: String, line: Option<u64> },
     /// Types `text` into the pane of the task's agent that last said something, and sends it, as
-    /// ⌘L does (`atl send`, from you or a column's hook). Answered `Said`: who got it.
+    /// ⌘L does (`oyez send`, from you or a column's hook). Answered `Said`: who got it.
     Send { task: TaskId, text: String },
     /// An agent wrote `path` of the vault (relative to it) through its MCP tools, from `pane` of
     /// `task`: its edit, to be committed under its name (decisions.md §12). Answered `Noted`.
@@ -74,7 +74,7 @@ pub enum Reply {
     },
 }
 
-/// Why a request was not done, for a person to read (`atl` and the MCP server pass it on).
+/// Why a request was not done, for a person to read (`oyez` and the MCP server pass it on).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
     pub code: Code,
@@ -100,9 +100,9 @@ pub enum Code {
 /// The answer: done, or refused and why.
 pub type Response = Result<Reply, Refusal>;
 
-/// A request, and the vault it comes from: its pane's `ATELIER_VAULT` (decisions.md §4 Several
+/// A request, and the vault it comes from: its pane's `OYEZ_VAULT` (decisions.md §4 Several
 /// vaults). An agent is that vault's, its task and pane that vault's; a request naming none (from
-/// an `atl` before several vaults) is the one vault's when only one is open.
+/// an `oyez` before several vaults) is the one vault's when only one is open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sent {
     pub vault: Option<PathBuf>,
@@ -110,7 +110,7 @@ pub struct Sent {
 }
 
 impl From<Request> for Sent {
-    /// A request naming no vault: a ping, a request from an `atl` before several vaults.
+    /// A request naming no vault: a ping, a request from an `oyez` before several vaults.
     fn from(request: Request) -> Sent {
         Sent { vault: None, request }
     }
@@ -224,16 +224,16 @@ impl Request {
     /// A line as JSON, or why it is not.
     fn parse(line: &str) -> Result<Json, Refusal> {
         Json::parse(line.trim_end())
-            .map_err(|e| Refusal::new(Code::Malformed, format!("not a request Atelier understands: {e}")))
+            .map_err(|e| Refusal::new(Code::Malformed, format!("not a request oyez understands: {e}")))
     }
 
     fn from_json(json: &Json) -> Result<Request, Refusal> {
-        let malformed = |why: &str| Refusal::new(Code::Malformed, format!("not a request Atelier understands: {why}"));
+        let malformed = |why: &str| Refusal::new(Code::Malformed, format!("not a request oyez understands: {why}"));
         let version = json.get("v").and_then(Json::as_i64).ok_or_else(|| malformed("no version"))?;
         if version > VERSION {
             return Err(Refusal::new(
                 Code::Version,
-                format!("this Atelier speaks version {VERSION} of its protocol, not {version}: update Atelier"),
+                format!("this oyez speaks version {VERSION} of its protocol, not {version}: update oyez"),
             ));
         }
         let text = |key: &str| json.get(key).and_then(Json::as_str).ok_or_else(|| malformed(&format!("no {key}")));
@@ -302,7 +302,7 @@ impl Request {
                 };
                 Ok(Request::Status { task, pane, report, detail })
             }
-            kind => Err(Refusal::new(Code::Unknown, format!("this Atelier does not know `{kind}`: update Atelier"))),
+            kind => Err(Refusal::new(Code::Unknown, format!("this oyez does not know `{kind}`: update oyez"))),
         }
     }
 }
@@ -347,7 +347,7 @@ pub fn response_line(response: &Response) -> String {
 
 /// An answer as read from a line.
 pub fn response_from_line(line: &str) -> Result<Response, String> {
-    let garbled = |why: &str| format!("Atelier's answer could not be read ({why}): update atl or Atelier");
+    let garbled = |why: &str| format!("oyez's answer could not be read ({why}): update oyez or oyez");
     let json = Json::parse(line.trim_end()).map_err(|e| garbled(&e.to_string()))?;
     if let Some(error) = json.get("error") {
         let code = error.get("code").and_then(Json::as_str).and_then(Code::parse).ok_or_else(|| garbled("its code"))?;
@@ -500,7 +500,7 @@ mod tests {
         assert!(line.ends_with('\n') && line.matches('\n').count() == 1, "{line:?}");
         assert_eq!(response_from_line(&line), Ok(pong));
 
-        let refused: Response = Err(Refusal::new(Code::Busy, "Atelier is busy:\ntry again"));
+        let refused: Response = Err(Refusal::new(Code::Busy, "oyez is busy:\ntry again"));
         let line = response_line(&refused);
         assert_eq!(line.matches('\n').count(), 1, "a message's newline is escaped: {line:?}");
         assert_eq!(response_from_line(&line), Ok(refused));
@@ -568,7 +568,7 @@ mod tests {
         assert_eq!(code("{\"v\":2,\"kind\":\"ping\"}"), Code::Version);
         let unknown = Request::from_line("{\"v\":1,\"kind\":\"teleport\"}").unwrap_err();
         assert_eq!(unknown.code, Code::Unknown);
-        assert!(unknown.message.contains("update Atelier"), "{}", unknown.message);
+        assert!(unknown.message.contains("update oyez"), "{}", unknown.message);
         assert_eq!(Request::from_line("{\"v\":1,\"kind\":\"ping\",\"later\":true}"), Ok(Request::Ping), "extra fields");
     }
 

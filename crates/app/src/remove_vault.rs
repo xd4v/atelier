@@ -1,5 +1,5 @@
-//! Removing a vault from Atelier (decisions.md §4 Several vaults, `mockups/atelier-vault-remove.html`):
-//! Atelier forgets it, its folder stays. The sheet says what stays on disk, the agents it would
+//! Removing a vault from oyez (decisions.md §4 Several vaults, `mockups/oyez-vault-remove.html`):
+//! oyez forgets it, its folder stays. The sheet says what stays on disk, the agents it would
 //! stop and what it has not pushed, each line only when it has something to say.
 
 use std::path::Path;
@@ -16,7 +16,7 @@ use crate::theme::{colour, layout, text};
 
 /// `~/Work/whimsical-vault, with git`: what stays on disk.
 pub fn stays_words(folder: &Path, home: Option<&Path>, git: bool) -> String {
-    let folder = atelier_core::paths::tilde(folder, home);
+    let folder = oyez_core::paths::tilde(folder, home);
     if git { format!("{folder}, with git") } else { folder }
 }
 
@@ -35,7 +35,7 @@ pub fn agents_words(working: usize, waiting: usize) -> Option<String> {
 
 /// `2 changes`; nothing when all is pushed.
 pub fn unpushed_words(count: usize) -> Option<String> {
-    (count > 0).then(|| atelier_core::words::count(count, "change"))
+    (count > 0).then(|| oyez_core::words::count(count, "change"))
 }
 
 /// What the sheet asks of its window.
@@ -144,10 +144,12 @@ impl Render for RemoveVaultSheet {
             .key_context(Scope::Dialog.context().unwrap_or_default())
             .track_focus(&self.focus)
             .on_action(cx.listener(|_, _: &ConfirmDelete, _, cx| cx.emit(RemoveChoice::Remove)))
-            .child(div().font_weight(text::SEMIBOLD).child(format!("Remove {} from Atelier?", self.name)))
-            .child(div().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child(
-                "Atelier forgets it. Nothing is deleted: you can add it back with Add vault \u{203A} Open folder.",
-            ))
+            .child(div().font_weight(text::SEMIBOLD).child(format!("Remove {} from oyez?", self.name)))
+            .child(
+                div().text_size(px(text::META)).text_color(colour::TEXT_SECONDARY).child(
+                    "oyez forgets it. Nothing is deleted: you can add it back with Add vault \u{203A} Open folder.",
+                ),
+            )
             .child(lines)
             .child(div().flex().justify_end().items_center().gap(px(layout::SHEET_GAP)).child(cancel).child(remove));
         form::backdrop("remove-vault-backdrop", viewport)

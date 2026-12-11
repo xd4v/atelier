@@ -1,4 +1,4 @@
-//! Shortcut hints (`mockups/atelier-tip-rules.html`): a quiet reminder of a control's keys for
+//! Shortcut hints (`mockups/oyez-tip-rules.html`): a quiet reminder of a control's keys for
 //! people who linger. The rules, kept apart from drawing: a hint shows once the pointer has rested
 //! `DELAY` on a control with a shortcut; after one, the next control shows its at once, until the
 //! pointer has been off controls for `WARM`; a click, a key or a scroll hides it.

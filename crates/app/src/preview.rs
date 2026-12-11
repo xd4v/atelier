@@ -1,17 +1,17 @@
 //! A markdown file's preview, the task file's and any other's (decisions.md §6 Markdown pane,
-//! `atelier-review`'s `.md`): the blocks `core::markdown` reads, drawn in the theme's tones.
+//! `oyez-review`'s `.md`): the blocks `core::markdown` reads, drawn in the theme's tones.
 //! Headings as a document's, fields 12 px and quiet, tables lined up, the rest 14; strong text is
 //! the second weight. ⌘E goes between it and the text.
 
 use std::ops::Range;
 use std::rc::Rc;
 
-use atelier_core::markdown::{Block, Item, Span, Style};
-use atelier_terminal::links::Opens;
 use gpui::{
     AnyElement, App, FocusHandle, HighlightStyle, InteractiveElement, IntoElement, ParentElement, SharedString,
     Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
 };
+use oyez_core::markdown::{Block, Item, Span, Style};
+use oyez_terminal::links::Opens;
 
 use crate::theme::{colour, layout, text};
 
@@ -22,7 +22,7 @@ pub struct Previewed;
 
 /// Whether `path` names a markdown file, the files ⌘E previews.
 pub fn is_markdown(path: &std::path::Path) -> bool {
-    atelier_core::highlight::Language::of(path) == Some(atelier_core::highlight::Language::Markdown)
+    oyez_core::highlight::Language::of(path) == Some(oyez_core::highlight::Language::Markdown)
 }
 
 /// The preview filling its pane, scrolling, its focus `focus` while the text's editor is not drawn.
@@ -869,7 +869,7 @@ fn item(item: &Item, runs: &mut Runs) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atelier_core::markdown::Item;
+    use oyez_core::markdown::Item;
 
     #[test]
     fn code_bold_and_italic_each_stand_out() {

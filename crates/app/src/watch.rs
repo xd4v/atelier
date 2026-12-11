@@ -1,13 +1,13 @@
-//! The app's file watcher: the system's (`atelier_core::watch`), and in tests one handed its events
+//! The app's file watcher: the system's (`oyez_core::watch`), and in tests one handed its events
 //! by the test (`changed`), on the test's own thread. A test of the app's wiring never waits on
 //! FSEvents, whose thread the test scheduler refuses and whose timing no test controls; the real
 //! watcher is tested in `core`'s own `tests/`.
 
-pub use atelier_core::watch::Event;
-#[cfg(not(test))]
-pub use atelier_core::watch::Watcher;
 #[cfg(test)]
 pub use fake::{Watcher, changed};
+pub use oyez_core::watch::Event;
+#[cfg(not(test))]
+pub use oyez_core::watch::Watcher;
 
 #[cfg(test)]
 mod fake {

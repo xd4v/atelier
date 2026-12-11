@@ -1,4 +1,4 @@
-//! Spaces saved under a vault's `.atelier/` and read back.
+//! Spaces saved under a vault's `.oyez/` and read back.
 
 mod common;
 
@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use atelier_core::space::{Axis, Layout, PaneId};
-use atelier_core::space_file::{self, SavedPane, SavedSpace};
-use atelier_core::state::StateFileError;
-use atelier_core::task::TaskId;
 use common::TempDir;
+use oyez_core::space::{Axis, Layout, PaneId};
+use oyez_core::space_file::{self, SavedPane, SavedSpace};
+use oyez_core::state::StateFileError;
+use oyez_core::task::TaskId;
 
 fn task() -> TaskId {
     TaskId::parse("fix-auth").unwrap()
@@ -41,7 +41,7 @@ fn a_saved_space_loads_back_from_its_task_file() {
     let task = TaskId::parse("fix-auth").unwrap();
     assert!(space_file::load(&vault.0, &task).unwrap().is_none(), "nothing saved yet");
     space_file::save(&vault.0, &task, &sample()).unwrap();
-    assert!(vault.0.join(".atelier/spaces/fix-auth.json").is_file());
+    assert!(vault.0.join(".oyez/spaces/fix-auth.json").is_file());
     assert_eq!(space_file::load(&vault.0, &task).unwrap(), Some(sample()));
     let other = TaskId::parse("other").unwrap();
     assert!(space_file::load(&vault.0, &other).unwrap().is_none(), "each task has its own file");
@@ -51,11 +51,11 @@ fn a_saved_space_loads_back_from_its_task_file() {
 fn the_state_folder_ignores_itself_in_git() {
     let vault = TempDir::new();
     space_file::save(&vault.0, &task(), &sample()).unwrap();
-    assert_eq!(space_file::path(&vault.0, &task()), vault.0.join(".atelier/spaces/fix-auth.json"));
-    assert_eq!(fs::read_to_string(vault.0.join(".atelier/.gitignore")).unwrap(), "*\n");
-    fs::write(vault.0.join(".atelier/.gitignore"), "# mine\n*\n").unwrap();
+    assert_eq!(space_file::path(&vault.0, &task()), vault.0.join(".oyez/spaces/fix-auth.json"));
+    assert_eq!(fs::read_to_string(vault.0.join(".oyez/.gitignore")).unwrap(), "*\n");
+    fs::write(vault.0.join(".oyez/.gitignore"), "# mine\n*\n").unwrap();
     space_file::save(&vault.0, &task(), &sample()).unwrap();
-    assert_eq!(fs::read_to_string(vault.0.join(".atelier/.gitignore")).unwrap(), "# mine\n*\n", "never rewritten");
+    assert_eq!(fs::read_to_string(vault.0.join(".oyez/.gitignore")).unwrap(), "# mine\n*\n", "never rewritten");
 }
 
 #[test]
@@ -95,13 +95,13 @@ fn every_pane_reopens_in_a_folder_that_is_there() {
 #[test]
 fn a_damaged_file_is_an_error_not_an_empty_space() {
     let vault = TempDir::new();
-    vault.file(".atelier/spaces/fix-auth.json", "{\"schema\":1,");
+    vault.file(".oyez/spaces/fix-auth.json", "{\"schema\":1,");
     assert!(matches!(space_file::load(&vault.0, &task()), Err(StateFileError::Json(_))));
 }
 
 #[test]
 fn a_task_landing_in_a_column_with_a_layout_arranges_its_space_when_it_next_opens() {
-    use atelier_core::space::Preset;
+    use oyez_core::space::Preset;
     let vault = TempDir::new();
     // Never opened: a fresh space, to be arranged.
     space_file::arrange_on_open(&vault.0, &task(), Preset::Review).unwrap();

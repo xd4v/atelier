@@ -5,7 +5,7 @@
 //! pane's shell, a hook, `cargo test`) inherits it. `cargo xtask check` raises its own too, for
 //! the tests, wherever it is run: it builds this file as its own (`#[path]`), with no dependency.
 
-/// What Atelier asks for: macOS's `OPEN_MAX`, the most a process may ask for.
+/// What oyez asks for: macOS's `OPEN_MAX`, the most a process may ask for.
 pub const WANTED: u64 = 10_240;
 
 /// The open files limit to set, from the current one and the hard one: `WANTED` within the hard

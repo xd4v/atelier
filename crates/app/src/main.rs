@@ -1,4 +1,4 @@
-//! The Atelier desktop app. Thin GPUI wiring: all logic lives in `atelier-core`.
+//! The oyez desktop app. Thin GPUI wiring: all logic lives in `oyez-core`.
 
 mod add_vault;
 mod agents_model;
@@ -63,10 +63,10 @@ use gpui::{
 };
 
 use assets::{Assets, FONTS};
-use atelier_core::{settings, socket, vault};
 use chrome::Chrome;
+use oyez_core::{settings, socket, vault};
 
-actions!(atelier, [Quit, FullScreen]);
+actions!(oyez, [Quit, FullScreen]);
 
 /// The action each command of the keymap dispatches.
 fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
@@ -189,23 +189,28 @@ fn command_action(command: keymap::Command) -> Box<dyn gpui::Action> {
 /// The app's menu. macOS writes each item's keys as the keymap has them when it is set: set again
 /// when your keys change, or ⌘Q would still quit from a menu that says so.
 pub fn set_menus(cx: &mut App) {
-    cx.set_menus([Menu::new("atelier")
+    cx.set_menus([Menu::new("oyez")
         .items([MenuItem::action("Settings\u{2026}", settings_view::OpenSettings), MenuItem::action("Quit", Quit)])]);
 }
 
 fn main() {
-    // Launched from another terminal, Atelier is not it: its variables go before a pane, a hook
+    // Launched from another terminal, oyez is not it: its variables go before a pane, a hook
     // or an agent inherits them (pi drew Ghostty's images into nothing).
     for (key, _) in std::env::vars_os() {
-        if key.to_str().is_some_and(atelier_terminal::session::another_terminal_s) {
+        if key.to_str().is_some_and(oyez_terminal::session::another_terminal_s) {
             // SAFETY: first thing in main, before any thread exists to read the environment.
             unsafe { std::env::remove_var(&key) };
         }
     }
     // Before the first file, pane or thread: launchd's 256 runs out at a few dozen panes. What the
     // app starts inherits it, so `cargo test` in a pane or a hook runs as in any terminal.
-    let limit_note = atelier_core::limits::note(&atelier_core::limits::raise_open_files());
-    // A panic leaves a report in Atelier's folder, said at the next launch.
+    let limit_note = oyez_core::limits::note(&oyez_core::limits::raise_open_files());
+    // Atelier's folder, brought over once, before anything reads oyez's (decisions.md §2).
+    let carried_note = std::env::home_dir().and_then(|home| {
+        let carried = oyez_core::renamed::carry_support(&home);
+        carried.err().map(|e| format!("Atelier's settings were not brought over: {e}"))
+    });
+    // A panic leaves a report in oyez's folder, said at the next launch.
     let crashes = std::env::home_dir().map(|home| settings::support_dir(&home).join("crashes"));
     if let Some(crashes) = crashes.clone() {
         crashes::record_panics(crashes);
@@ -216,7 +221,7 @@ fn main() {
         dock_icon::set();
         if let Err(e) = cx.text_system().add_fonts(FONTS.map(Cow::Borrowed).to_vec()) {
             // No window exists yet to show it in; the app still runs on the system's fallback font.
-            eprintln!("atelier: could not load the bundled JetBrains Mono: {e}");
+            eprintln!("oyez: could not load the bundled JetBrains Mono: {e}");
         }
 
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -238,21 +243,21 @@ fn main() {
         if let Some(start) = shell_start {
             cx.set_global(start);
         }
-        // A new task's first pane sets its copies up before your shell: the `atl` beside this app.
+        // A new task's first pane sets its copies up before your shell: the `oyez` beside this app.
         cx.set_global(shell::SetupLine(format!(
             "{} setup",
-            atelier_core::quote::shell_word(&shell::atl().to_string_lossy())
+            oyez_core::quote::shell_word(&shell::oyez().to_string_lossy())
         )));
         // Before the first pane too: each pane is told where its app listens. Binding takes well
         // under a millisecond; only another app at the same path that does not answer makes it
         // wait, half a second at most.
         let support = std::env::home_dir().map_or_else(std::env::temp_dir, |home| settings::support_dir(&home));
-        // Where shell panes' histories are kept when Atelier quits, to come back with their space.
+        // Where shell panes' histories are kept when oyez quits, to come back with their space.
         cx.set_global(space_view::Histories(support.clone()));
         if let Some(crashes) = &crashes {
             crashes::look(crashes, cx);
         }
-        // An edit not saved when Atelier quits is kept here, and comes back with its file.
+        // An edit not saved when oyez quits is kept here, and comes back with its file.
         cx.set_global(reader::DraftsDir(support.join("drafts")));
         let socket_note = match socket_server::AppSocket::start(&socket::default_path(&support, &std::env::temp_dir()))
         {
@@ -270,14 +275,14 @@ fn main() {
             Err(why) => Some(why),
         };
 
-        let show_gallery = std::env::var_os("ATELIER_GALLERY").is_some();
+        let show_gallery = std::env::var_os("OYEZ_GALLERY").is_some();
         let (width, height) = theme::layout::WINDOW_SIZE;
         let (min_width, min_height) = theme::layout::WINDOW_MIN_SIZE;
         let (light_x, light_y) = chrome::traffic_light_position();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))),
             titlebar: Some(TitlebarOptions {
-                title: Some("atelier".into()),
+                title: Some("oyez".into()),
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(light_x), px(light_y))),
             }),
@@ -288,9 +293,10 @@ fn main() {
             if show_gallery {
                 return cx.new(|_| Chrome { main: Some(gallery::slot()), ..Chrome::default() });
             }
-            // The vault: ATELIER_VAULT, else the one this Mac remembers, else ~/Atelier. Atelier
+            // The vault: OYEZ_VAULT, else the one this Mac remembers, else ~/oyez. oyez
             // never makes one behind your back: with none there, the first run asks.
-            let mut notes: Vec<String> = limit_note.into_iter().chain(shell_note).chain(socket_note).collect();
+            let mut notes: Vec<String> =
+                limit_note.into_iter().chain(carried_note).chain(shell_note).chain(socket_note).collect();
             let (remembered, known, boards, agents) = match loaded {
                 Some(Ok(settings)) => (
                     settings.current().map(std::path::PathBuf::from),
@@ -299,16 +305,22 @@ fn main() {
                     settings.agents,
                 ),
                 Some(Err(e)) => {
-                    notes.push(format!("this Mac's Atelier settings are unreadable: {e}"));
+                    notes.push(format!("this Mac's oyez settings are unreadable: {e}"));
                     (None, Vec::new(), Default::default(), Default::default())
                 }
                 None => (None, Vec::new(), Default::default(), Default::default()),
             };
             prefs::know(boards, settings_file.clone(), cx);
             prefs::know_agents(agents, cx);
-            let overridden = std::env::var("ATELIER_VAULT").ok().filter(|vault| !vault.is_empty());
+            let overridden = std::env::var("OYEZ_VAULT").ok().filter(|vault| !vault.is_empty());
             let vault = settings::locate_vault(overridden.as_deref(), remembered.as_deref(), home.as_deref());
-            // This Mac's vaults (§4 Several vaults); ATELIER_VAULT is that vault alone, for this
+            // Each vault's `.atelier/`, brought over before its spaces and windows are read.
+            for path in known.iter().map(|known| known.path.as_path()).chain(vault.as_deref()) {
+                if let Err(e) = oyez_core::renamed::carry_state(path) {
+                    notes.push(format!("{}'s spaces were not brought over from Atelier: {e}", path.display()));
+                }
+            }
+            // This Mac's vaults (§4 Several vaults); OYEZ_VAULT is that vault alone, for this
             // launch, and switching is not remembered.
             match overridden {
                 Some(_) => vaults::know(Vec::new(), None, cx),
@@ -320,8 +332,9 @@ fn main() {
                     let chrome = cx.new(|cx| window::board_window(vault, note, window, cx));
                     // The others behind it, read off the UI thread.
                     vaults::open_others(cx);
-                    // Whether any agent is connected: the status bar says so while none is.
-                    settings_view::check_connected(cx);
+                    // Agents Atelier connected, moved over to oyez; then whether any agent is
+                    // connected: the status bar says so while none is.
+                    settings_view::move_atelier_s_agents(cx);
                     chrome
                 }
                 None => cx.new(|cx| {

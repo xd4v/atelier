@@ -11,13 +11,13 @@ use std::time::Duration;
 use crate::protocol::{self, Code, MAX_REQUEST, MAX_RESPONSE, Refusal, Request, Response, Sent};
 
 /// The variable that tells a program in a pane which app owns its pane.
-pub const SOCKET_ENV: &str = "ATELIER_SOCKET";
+pub const SOCKET_ENV: &str = "OYEZ_SOCKET";
 
-/// The variable that tells a program which pane it runs in (`atl status`, the live tools).
-pub const PANE_ENV: &str = "ATELIER_PANE";
+/// The variable that tells a program which pane it runs in (`oyez status`, the live tools).
+pub const PANE_ENV: &str = "OYEZ_PANE";
 
 /// The socket's file name.
-const NAME: &str = "atelier.sock";
+const NAME: &str = "oyez.sock";
 
 /// The longest path a Unix socket can have on macOS (`sun_path` is 104 bytes, its NUL included).
 const MAX_PATH: usize = 103;
@@ -29,7 +29,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a new app waits for one already at the socket to answer before treating it as live.
 const LOOK_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Where the app listens: Atelier's own folder, or the user's private temp folder when that path
+/// Where the app listens: oyez's own folder, or the user's private temp folder when that path
 /// is too long for a socket.
 pub fn default_path(support: &Path, temp: &Path) -> PathBuf {
     let path = support.join(NAME);
@@ -49,8 +49,8 @@ pub enum ClientError {
 impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ClientError::NotRunning => f.write_str("Atelier is not running"),
-            ClientError::NoAnswer => f.write_str("Atelier did not answer in time"),
+            ClientError::NotRunning => f.write_str("oyez is not running"),
+            ClientError::NoAnswer => f.write_str("oyez did not answer in time"),
             ClientError::Failed(why) => f.write_str(why),
         }
     }
@@ -64,12 +64,12 @@ pub fn call(path: &Path, request: &Sent, timeout: Duration) -> Result<Response, 
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => {
             return Err(ClientError::NotRunning);
         }
-        Err(e) => return Err(ClientError::Failed(format!("cannot reach Atelier: {e}"))),
+        Err(e) => return Err(ClientError::Failed(format!("cannot reach oyez: {e}"))),
     };
     let timed_out = |e: &io::Error| matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut);
     let failed = |e: io::Error| match timed_out(&e) {
         true => ClientError::NoAnswer,
-        false => ClientError::Failed(format!("talking to Atelier: {e}")),
+        false => ClientError::Failed(format!("talking to oyez: {e}")),
     };
     stream.set_read_timeout(Some(timeout)).and_then(|()| stream.set_write_timeout(Some(timeout))).map_err(failed)?;
     exchange(&mut stream, request).map_err(failed)?
@@ -85,8 +85,8 @@ fn exchange(stream: &mut UnixStream, request: &Sent) -> io::Result<Result<Respon
     let line = read_line(stream, MAX_RESPONSE)?;
     Ok(match line {
         Line::Read(line) => protocol::response_from_line(&line).map_err(ClientError::Failed),
-        Line::Nothing => Err(ClientError::Failed("Atelier closed the connection without answering".into())),
-        Line::TooLong => Err(ClientError::Failed("Atelier's answer was too long to read".into())),
+        Line::Nothing => Err(ClientError::Failed("oyez closed the connection without answering".into())),
+        Line::TooLong => Err(ClientError::Failed("oyez's answer was too long to read".into())),
     })
 }
 
@@ -100,7 +100,7 @@ pub struct Listener {
 
 /// Listens at `preferred`: a stale file there (a crashed app) is taken over; an app there that
 /// answers, or is too busy to, is left alone, and this one listens beside it at
-/// `atelier-<pid>.sock`. Its folder is made private if it has to be made.
+/// `oyez-<pid>.sock`. Its folder is made private if it has to be made.
 pub fn listen(preferred: &Path) -> io::Result<Listener> {
     if let Some(folder) = preferred.parent()
         && !folder.exists()
@@ -120,7 +120,7 @@ pub fn listen(preferred: &Path) -> io::Result<Listener> {
                 }
                 // Someone is there: never take its place.
                 _ => {
-                    let beside = preferred.with_file_name(format!("atelier-{}.sock", std::process::id()));
+                    let beside = preferred.with_file_name(format!("oyez-{}.sock", std::process::id()));
                     // Named after this process: a file there is a stale one from a reused pid.
                     let _ = std::fs::remove_file(&beside);
                     Ok(Listener::made(UnixListener::bind(&beside)?, &beside))

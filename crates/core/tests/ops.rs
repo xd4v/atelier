@@ -1,19 +1,19 @@
-//! The operations `atl` and the MCP server share, against a vault on a real disk.
+//! The operations `oyez` and the MCP server share, against a vault on a real disk.
 
 mod common;
 
 use std::fs;
 
-use atelier_core::ops::{self, Edit, NewTask, OpError};
-use atelier_core::space::PaneId;
-use atelier_core::space_file::{self, SavedPane, SavedSpace};
-use atelier_core::task::{Task, TaskId, Value};
-use atelier_core::vault::Vault;
-use atelier_core::you::{Assigned, Finder};
 use common::TempDir;
+use oyez_core::ops::{self, Edit, NewTask, OpError};
+use oyez_core::space::PaneId;
+use oyez_core::space_file::{self, SavedPane, SavedSpace};
+use oyez_core::task::{Task, TaskId, Value};
+use oyez_core::vault::Vault;
+use oyez_core::you::{Assigned, Finder};
 
 fn new_task<'a>(board: &'a str, title: &'a str) -> NewTask<'a> {
-    NewTask { board, title, created: "2026-12-02", template: atelier_core::template::DEFAULT, ..NewTask::default() }
+    NewTask { board, title, created: "2026-12-02", template: oyez_core::template::DEFAULT, ..NewTask::default() }
 }
 
 fn invalid(result: Result<impl std::fmt::Debug, OpError>) -> String {
@@ -26,7 +26,7 @@ fn invalid(result: Result<impl std::fmt::Debug, OpError>) -> String {
 /// Who you are, for `dir`'s vault: `username` set, ssh never asked.
 fn you(dir: &TempDir, username: &str) -> Finder {
     let settings = dir.file("support/settings.json", &format!(r#"{{"schema":2,"username":"{username}"}}"#));
-    let machine = atelier_core::machine::Machine::here(&dir.0);
+    let machine = oyez_core::machine::Machine::here(&dir.0);
     Finder::new(&dir.0, machine, Some(settings), Box::new(|_: &[String]| None), true)
 }
 
@@ -85,10 +85,11 @@ fn create_task_suggests_a_unique_id_and_starts_in_the_first_column() {
 fn create_task_takes_an_id_status_and_spec_and_refuses_what_does_not_fit() {
     let dir = vault_with_a_task();
     let vault = Vault::load(&dir.0).unwrap();
-    let spec = NewTask { id: Some("m0-4"), status: Some("doing"), spec: "Ship `atl`.", ..new_task("core", "M0.4 atl") };
+    let spec =
+        NewTask { id: Some("m0-4"), status: Some("doing"), spec: "Ship `oyez`.", ..new_task("core", "M0.4 oyez") };
     let (_, path) = ops::create_task(&dir.0, &vault, &spec).unwrap();
     let task = Task::load(&path).unwrap();
-    assert_eq!((task.status(), task.section_named("Spec").map(str::trim_end)), (Some("doing"), Some("Ship `atl`.")));
+    assert_eq!((task.status(), task.section_named("Spec").map(str::trim_end)), (Some("doing"), Some("Ship `oyez`.")));
 
     assert!(invalid(ops::create_task(&dir.0, &vault, &new_task("nope", "T"))).contains("nope"));
     let taken = NewTask { id: Some("undo-task-moves"), ..new_task("core", "T") };
@@ -204,7 +205,7 @@ fn the_id_a_title_will_get_is_known_before_the_task_is_made() {
 #[test]
 fn a_vault_is_made_only_where_nothing_else_is() {
     let dir = TempDir::new();
-    let root = dir.0.join("Atelier");
+    let root = dir.0.join("oyez");
     ops::create_vault(&root, "tasks").unwrap();
     let vault = Vault::load(&root).unwrap();
     assert_eq!(vault.board("tasks").unwrap().config().columns, ["todo", "ongoing", "review", "done"]);
@@ -373,7 +374,7 @@ fn only_an_empty_column_is_deleted() {
 
 #[test]
 fn a_column_s_layout_is_written_in_its_board_s_file() {
-    use atelier_core::space::Preset;
+    use oyez_core::space::Preset;
     let dir = vault_with_a_task();
     let vault = Vault::load(&dir.0).unwrap();
     ops::set_layout(&dir.0, vault.board("core").unwrap(), "doing", Some(Preset::AgentTask)).unwrap();
@@ -385,7 +386,7 @@ fn a_column_s_layout_is_written_in_its_board_s_file() {
 
 #[test]
 fn a_board_is_renamed_with_its_tasks_and_said_as_the_vault_takes_it() {
-    use atelier_core::vault::Change;
+    use oyez_core::vault::Change;
     let dir = vault_with_a_task();
     let vault = Vault::load(&dir.0).unwrap();
     let changes = ops::rename_board(&dir.0, &vault, "core", "engine").unwrap();
@@ -424,7 +425,7 @@ fn a_board_is_renamed_only_to_a_name_a_new_board_could_take() {
 
 #[test]
 fn a_board_name_is_read_kindly_from_what_was_typed() {
-    use atelier_core::ops::board_name_from;
+    use oyez_core::ops::board_name_from;
     assert_eq!(board_name_from("engine"), "engine");
     assert_eq!(board_name_from("  Engine Room "), "engine-room");
     assert_eq!(board_name_from("web_app 2"), "web-app-2");
@@ -617,12 +618,12 @@ fn a_task_started_by_its_move_to_another_board_is_yours_as_any_start() {
     let moved =
         ops::move_to_board(&dir.0, &vault, &work, "undo-task-moves", "live", Some("ongoing"), &[], &you(&dir, "xd4v"))
             .unwrap();
-    assert_eq!(moved.assigned, atelier_core::you::Assigned::You("xd4v".into()));
+    assert_eq!(moved.assigned, oyez_core::you::Assigned::You("xd4v".into()));
     let file = fs::read_to_string(dir.0.join("boards/live/undo-task-moves.md")).unwrap();
     assert!(file.contains("status: ongoing") && file.contains("assignee: xd4v"), "one write: {file}");
     // Moved on in a column it was already in: not started, nobody assigned.
     let vault = Vault::load(&dir.0).unwrap();
     let back =
         ops::move_to_board(&dir.0, &vault, &work, "undo-task-moves", "core", Some("todo"), &[], &you(&dir, "me"));
-    assert_eq!(back.unwrap().assigned, atelier_core::you::Assigned::Kept);
+    assert_eq!(back.unwrap().assigned, oyez_core::you::Assigned::Kept);
 }

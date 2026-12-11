@@ -1,4 +1,4 @@
-//! A task's changes, line by line (`mockups/atelier-review.html`, revamp item 5): `git diff` text
+//! A task's changes, line by line (`mockups/oyez-review.html`, revamp item 5): `git diff` text
 //! read into files, hunks and lines with both line numbers, and the rows the diff pane draws.
 //! Pure: `read` runs git, off the UI thread.
 
@@ -244,7 +244,7 @@ fn large(path: &str, added: u64, removed: u64, status: Status) -> FileDiff {
     }
 }
 
-/// A row of the diff pane (`atelier-review`): a file's header, what it says in place of its lines,
+/// A row of the diff pane (`oyez-review`): a file's header, what it says in place of its lines,
 /// a hunk's `@@` line, a line of it, and the files' count at the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {

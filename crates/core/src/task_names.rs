@@ -1,5 +1,5 @@
 //! A task named in text (decisions.md §6: ⌘-click a task's id): the three ways a task is written,
-//! `board/id` (as MCP and `atl` say it), `task/<id>` (its branch) and a bare `id`, read against
+//! `board/id` (as MCP and `oyez` say it), `task/<id>` (its branch) and a bare `id`, read against
 //! the vault in memory. A snapshot, so text read off the UI thread (a preview, a pane's row) asks
 //! it without the vault.
 
@@ -48,8 +48,8 @@ mod tests {
 
     fn vault() -> Vault {
         Vault::from_raw([
-            ("boards/atelier/fix-auth.md", "# Fix auth\n"),
-            ("boards/atelier/README.md", "# Atelier's\n"),
+            ("boards/oyez/fix-auth.md", "# Fix auth\n"),
+            ("boards/oyez/README.md", "# oyez's\n"),
             ("boards/web/README.md", "# Web's\n"),
             ("boards/web/m5-4.md", "# M5.4\n"),
         ])
@@ -61,10 +61,10 @@ mod tests {
 
     #[test]
     fn a_task_is_found_by_its_board_and_id_its_branch_or_its_id() {
-        assert_eq!(found("atelier/fix-auth", None).as_deref(), Some("fix-auth"));
+        assert_eq!(found("oyez/fix-auth", None).as_deref(), Some("fix-auth"));
         assert_eq!(found("task/fix-auth", None).as_deref(), Some("fix-auth"));
         assert_eq!(found("fix-auth", None).as_deref(), Some("fix-auth"));
-        assert_eq!(found("m5-4", Some("atelier")).as_deref(), Some("m5-4"), "from any board, the one there is");
+        assert_eq!(found("m5-4", Some("oyez")).as_deref(), Some("m5-4"), "from any board, the one there is");
     }
 
     #[test]
@@ -78,7 +78,7 @@ mod tests {
     #[test]
     fn an_id_on_several_boards_is_the_current_board_s_else_nothing() {
         assert_eq!(found("README", Some("web")).as_deref(), Some("web/README"));
-        assert_eq!(found("README", Some("atelier")).as_deref(), Some("atelier/README"));
+        assert_eq!(found("README", Some("oyez")).as_deref(), Some("oyez/README"));
         assert_eq!(found("README", None), None, "no board to say which");
         assert_eq!(found("README", Some("infra")), None);
         assert_eq!(found("web/README", None).as_deref(), Some("web/README"), "its board says which");

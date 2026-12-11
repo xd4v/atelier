@@ -6,8 +6,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use atelier_core::hooks::{Outcome, Place, Runner, Step, run_all, steps};
 use common::TempDir;
+use oyez_core::hooks::{Outcome, Place, Runner, Step, run_all, steps};
 
 fn runner(timeout: Duration) -> Runner {
     Runner {
@@ -22,8 +22,8 @@ fn here(dir: &TempDir) -> Vec<Place> {
     vec![Place { dir: dir.0.clone(), repo: None }]
 }
 
-fn hooks(commands: &[&str]) -> Vec<atelier_core::board::Hook> {
-    commands.iter().map(|c| atelier_core::board::Hook { name: None, cmd: c.to_string() }).collect()
+fn hooks(commands: &[&str]) -> Vec<oyez_core::board::Hook> {
+    commands.iter().map(|c| oyez_core::board::Hook { name: None, cmd: c.to_string() }).collect()
 }
 
 #[test]
@@ -58,8 +58,8 @@ fn the_first_failure_stops_the_rest() {
 fn a_command_of_several_lines_runs_as_one_script() {
     let dir = TempDir::new();
     let board = "hooks:\n  on_status:\n    done:\n      - |\n        n=0\n        for i in 1 2 3; do\n          n=$((n + i))\n        done\n        echo \"$n\"\n        exit 4\n      - touch never\n";
-    let config = atelier_core::board::BoardConfig::from_raw(board).unwrap();
-    let done = atelier_core::hooks::hooks_for(&config, None, "done");
+    let config = oyez_core::board::BoardConfig::from_raw(board).unwrap();
+    let done = oyez_core::hooks::hooks_for(&config, None, "done");
     let ran = run_all(steps(&done, &here(&dir)), &runner(Duration::from_secs(10)), |_| {});
     assert_eq!((ran[0].outcome.clone(), ran[0].tail.as_str()), (Outcome::Failed(Some(4)), "6"), "its variables shared");
     assert_eq!(ran[1].outcome, Outcome::NotRun);
@@ -119,8 +119,8 @@ fn a_hook_whose_place_is_gone_says_it_could_not_start() {
 
 /// This Mac, all of it in `dir`: its task folders, its clones (none), `/bin/sh` for hooks, and its
 /// default hooks.
-fn machine(dir: &TempDir) -> atelier_core::machine::Machine {
-    atelier_core::machine::Machine {
+fn machine(dir: &TempDir) -> oyez_core::machine::Machine {
+    oyez_core::machine::Machine {
         work: dir.0.join("work"),
         clones: dir.0.join("repos.json"),
         hooks_shell: vec!["/bin/sh".into(), "-c".into()],
@@ -129,23 +129,23 @@ fn machine(dir: &TempDir) -> atelier_core::machine::Machine {
     }
 }
 
-fn run(column: &str, config: &str) -> atelier_core::hooks::Run {
-    atelier_core::hooks::Run {
+fn run(column: &str, config: &str) -> oyez_core::hooks::Run {
+    oyez_core::hooks::Run {
         board: "b".into(),
-        task: atelier_core::task::TaskId::parse("fix-auth").unwrap(),
+        task: oyez_core::task::TaskId::parse("fix-auth").unwrap(),
         status: column.into(),
-        config: atelier_core::board::BoardConfig::from_raw(config).unwrap(),
+        config: oyez_core::board::BoardConfig::from_raw(config).unwrap(),
         repos: Vec::new(),
     }
 }
 
 #[test]
 fn a_column_s_hooks_are_prepared_in_the_task_s_folder_then_run_one_by_one() {
-    use atelier_core::hooks::prepare;
+    use oyez_core::hooks::prepare;
     let dir = TempDir::new();
     let vault = dir.0.join("vault");
     fs::create_dir_all(&vault).unwrap();
-    let config = "columns: [todo, doing, done]\nhooks:\n  on_status:\n    doing: [\"pwd > $ATELIER_VAULT/ran-in; echo $TASK_ID $BOARD >> $ATELIER_VAULT/ran-in\"]\n    done:\n      - name: tests\n        cmd: touch $ATELIER_VAULT/first\n      - touch $ATELIER_VAULT/second\n      - exit 4\n";
+    let config = "columns: [todo, doing, done]\nhooks:\n  on_status:\n    doing: [\"pwd > $OYEZ_VAULT/ran-in; echo $TASK_ID $BOARD >> $OYEZ_VAULT/ran-in\"]\n    done:\n      - name: tests\n        cmd: touch $OYEZ_VAULT/first\n      - touch $OYEZ_VAULT/second\n      - exit 4\n";
     let doing = prepare(&vault, &machine(&dir), &run("doing", config));
     assert_eq!((doing.hooks.len(), doing.trouble.as_deref()), (1, None));
     let ran = doing.run_hook(0);
@@ -155,12 +155,12 @@ fn a_column_s_hooks_are_prepared_in_the_task_s_folder_then_run_one_by_one() {
     assert_eq!(written, format!("{}\nfix-auth b\n", folder.display()), "in its folder, made, with its environment");
     let done = prepare(&vault, &machine(&dir), &run("done", config));
     let titles: Vec<String> = done.hooks.iter().map(|hook| hook.title()).collect();
-    assert_eq!(titles, ["tests", "touch $ATELIER_VAULT/second", "exit 4"]);
+    assert_eq!(titles, ["tests", "touch $OYEZ_VAULT/second", "exit 4"]);
     assert_eq!(done.run_hook(0).len(), 1);
     assert!(vault.join("first").exists() && !vault.join("second").exists(), "only the hook asked for runs");
     assert_eq!(done.run_hook(2)[0].outcome, Outcome::Failed(Some(4)));
     // This Mac's defaults, for a column the board says nothing of.
-    fs::write(dir.0.join("hooks.yml"), "hooks:\n  on_status:\n    todo: [\"touch $ATELIER_VAULT/default-ran\"]\n")
+    fs::write(dir.0.join("hooks.yml"), "hooks:\n  on_status:\n    todo: [\"touch $OYEZ_VAULT/default-ran\"]\n")
         .unwrap();
     let todo = prepare(&vault, &machine(&dir), &run("todo", config));
     assert!(todo.run_hook(0).iter().all(|ran| ran.outcome == Outcome::Ok));
@@ -173,7 +173,7 @@ fn a_column_s_hooks_are_prepared_in_the_task_s_folder_then_run_one_by_one() {
 
 #[test]
 fn a_hook_with_no_shell_to_run_in_never_passes() {
-    use atelier_core::hooks::prepare;
+    use oyez_core::hooks::prepare;
     let dir = TempDir::new();
     let vault = dir.0.join("vault");
     fs::create_dir_all(&vault).unwrap();

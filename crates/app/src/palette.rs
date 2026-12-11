@@ -1,22 +1,22 @@
 //! Go to (⌘P), commands (⇧⌘P) and search (⇧⌘F), one palette over the window (decisions.md §6,
-//! `mockups/atelier-go-to.html`, `mockups/atelier-commands.html`, `mockups/atelier-search.html`,
+//! `mockups/oyez-go-to.html`, `mockups/oyez-commands.html`, `mockups/oyez-search.html`,
 //! `docs/plans/go-to-and-commands.md`): a field, then sections of rows, the selected one in the
 //! hover grey (no `↵` beside it: David). What a row does is the workspace's to run; the palette
 //! only says which was chosen.
 
 use std::sync::Arc;
 
-use atelier_core::board_view;
-use atelier_core::fuzzy;
-use atelier_core::goto::{self, Place};
-use atelier_core::search::{self, Doc, Results};
-use atelier_core::task::TaskId;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, Focusable, HighlightStyle, MouseButton, SharedString, StyledText,
     Subscription, Task, Window, div, px,
 };
 use gpui_base::input::{Input, InputEvent, InputState};
+use oyez_core::board_view;
+use oyez_core::fuzzy;
+use oyez_core::goto::{self, Place};
+use oyez_core::search::{self, Doc, Results};
+use oyez_core::task::TaskId;
 
 use crate::dot::{DotState, dot};
 use crate::form;
@@ -27,7 +27,7 @@ use crate::vault_model::VaultModel;
 gpui::actions!(palette, [Up, Down, Run, Close]);
 
 /// What a task's card in `column` says of its checks: its dot is violet or coral here as there.
-fn card_checks(model: &VaultModel, task: &TaskId, column: &str) -> Option<atelier_core::checks::Card> {
+fn card_checks(model: &VaultModel, task: &TaskId, column: &str) -> Option<oyez_core::checks::Card> {
     model.checks(task).and_then(|checks| checks.card(column))
 }
 
@@ -47,7 +47,7 @@ pub enum Choice {
     /// A task found in a terminal: its space, that pane focused, the place shown there.
     Find {
         task: TaskId,
-        pane: atelier_core::space::PaneId,
+        pane: oyez_core::space::PaneId,
         phrase: String,
         nth: usize,
     },
@@ -57,7 +57,7 @@ pub enum Choice {
 /// read off the UI thread), and closed ones' as kept on this Mac (`core::histories`).
 #[derive(Default)]
 pub struct Terminals {
-    pub live: std::collections::HashMap<TaskId, Vec<(u64, Arc<str>, atelier_terminal::session::Reader)>>,
+    pub live: std::collections::HashMap<TaskId, Vec<(u64, Arc<str>, oyez_terminal::session::Reader)>>,
     pub kept: Option<std::path::PathBuf>,
 }
 
@@ -195,7 +195,7 @@ impl Palette {
                 }) {
                     Some((pane, nth)) => Choice::Find {
                         task: found.card.id,
-                        pane: atelier_core::space::PaneId(pane),
+                        pane: oyez_core::space::PaneId(pane),
                         phrase: self.field.read(cx).value().trim().to_string(),
                         nth,
                     },

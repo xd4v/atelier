@@ -5,12 +5,12 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use atelier_core::json::Json;
-use atelier_core::protocol::{Reply, Request, Sent};
-use atelier_core::runs::{MAX_READ_LINES, MAX_WAIT};
-use atelier_core::socket::{self, ClientError};
-use atelier_core::space::PaneId;
-use atelier_core::task::TaskId;
+use oyez_core::json::Json;
+use oyez_core::protocol::{Reply, Request, Sent};
+use oyez_core::runs::{MAX_READ_LINES, MAX_WAIT};
+use oyez_core::socket::{self, ClientError};
+use oyez_core::space::PaneId;
+use oyez_core::task::TaskId;
 
 use crate::tools::{TASK, Tool, arg};
 
@@ -24,7 +24,7 @@ pub struct App {
 
 impl App {
     /// Asks the app, naming the vault.
-    fn call(&self, request: Request, wait: Duration) -> Result<atelier_core::protocol::Response, ClientError> {
+    fn call(&self, request: Request, wait: Duration) -> Result<oyez_core::protocol::Response, ClientError> {
         socket::call(&self.socket, &Sent { vault: Some(self.vault.clone()), request }, wait)
     }
 }
@@ -106,7 +106,7 @@ pub(crate) const TOOLS: [Tool; 7] = [
     },
     Tool {
         name: "open_space",
-        description: "Starts a task's space in Atelier if it is not running, without changing what the person \
+        description: "Starts a task's space in oyez if it is not running, without changing what the person \
                       looks at, and lists its panes and what runs in each.",
         takes: &[TASK],
     },
@@ -127,7 +127,7 @@ pub(crate) fn call(name: &str, arguments: &Json, here: Option<&str>, app: Option
     let task = |named: Option<String>| -> Result<TaskId, String> {
         let task = named
             .or_else(|| here.map(String::from))
-            .ok_or_else(|| "the live tools work from an Atelier pane: run the agent in a task's pane".to_string())?;
+            .ok_or_else(|| "the live tools work from an oyez pane: run the agent in a task's pane".to_string())?;
         TaskId::parse(&task).map_err(|e| format!("`{task}`: {e}"))
     };
     let request = match name {
@@ -181,7 +181,7 @@ pub(crate) fn call(name: &str, arguments: &Json, here: Option<&str>, app: Option
             }
         }
     };
-    let app = app.ok_or("Atelier is not running: the live tools need it open")?;
+    let app = app.ok_or("oyez is not running: the live tools need it open")?;
     let wait = match &request {
         Request::WaitForExit { seconds, .. } => Duration::from_secs(*seconds) + ANSWER_WAIT,
         _ => ANSWER_WAIT,
@@ -195,10 +195,10 @@ pub(crate) fn call(name: &str, arguments: &Json, here: Option<&str>, app: Option
             _ => format!("opened pane {}", pane.0),
         }),
         Ok(Ok(Reply::Said { text })) => Ok(text),
-        Ok(Ok(_)) => Err("Atelier answered something this atl does not expect: update atl".into()),
+        Ok(Ok(_)) => Err("oyez answered something this oyez does not expect: update oyez".into()),
         Ok(Err(refusal)) => Err(refusal.message),
-        Err(ClientError::NotRunning) => Err("Atelier is not running: the live tools need it open".into()),
-        Err(ClientError::NoAnswer) => Err("Atelier did not answer in time: try again".into()),
+        Err(ClientError::NotRunning) => Err("oyez is not running: the live tools need it open".into()),
+        Err(ClientError::NoAnswer) => Err("oyez did not answer in time: try again".into()),
         Err(ClientError::Failed(why)) => Err(why),
     }
 }

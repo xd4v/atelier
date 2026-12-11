@@ -1,8 +1,8 @@
-//! Since you looked (`mockups/atelier-review.html`, revamp item 5; David: purely git, simple): a
+//! Since you looked (`mockups/oyez-review.html`, revamp item 5; David: purely git, simple): a
 //! file you mark viewed keeps the commit you looked at it in (`git stash create`, the worktree as
 //! it is, uncommitted work included, else `HEAD`) and its contents' hash then (`git hash-object`).
 //! The same hash now: no change since you looked. Another: `git diff <commit> -- <file>`, only
-//! what changed since. Kept per task in the vault's own state (`.atelier/looked/<task>.json`),
+//! what changed since. Kept per task in the vault's own state (`.oyez/looked/<task>.json`),
 //! this Mac's: never in your repos, never synced.
 
 use std::collections::BTreeMap;
@@ -14,7 +14,7 @@ use crate::json::Json;
 use crate::state::{self, STATE_DIR, StateFileError};
 use crate::task::TaskId;
 
-/// The version this Atelier writes, and the newest it reads.
+/// The version this oyez writes, and the newest it reads.
 pub const SCHEMA: i64 = 1;
 
 /// A file as you looked at it: the commit, and its contents' hash (empty: it was not there).
@@ -96,7 +96,7 @@ pub fn set(vault: &Path, task: &TaskId, shown: &str, mark: Option<Mark>) -> Resu
 /// (`git stash create`, which changes nothing; `HEAD` when nothing is uncommitted) and its hash.
 pub fn mark(dir: &Path, file: &str) -> Result<Mark, String> {
     // Its own committer, so a Mac with no git name set can snapshot too: the commit stays local.
-    let stash = git::run(dir, &["-c", "user.name=Atelier", "-c", "user.email=atelier@localhost", "stash", "create"])?;
+    let stash = git::run(dir, &["-c", "user.name=oyez", "-c", "user.email=oyez@localhost", "stash", "create"])?;
     let at = match stash.is_empty() {
         true => git::run(dir, &["rev-parse", "HEAD"])?,
         false => stash,
@@ -190,7 +190,7 @@ mod tests {
         );
         assert_eq!(from_json(&Json::parse(&text).unwrap()).unwrap(), marks);
         let newer = Json::parse(r#"{"schema":2,"files":{}}"#).unwrap();
-        assert!(matches!(from_json(&newer), Err(StateFileError::Newer(2))), "left for a newer Atelier");
+        assert!(matches!(from_json(&newer), Err(StateFileError::Newer(2))), "left for a newer oyez");
     }
 
     #[test]

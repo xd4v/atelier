@@ -1,11 +1,11 @@
-//! This Mac's preferences (Settings › Boards, `atelier-settings-boards`), read where they apply:
+//! This Mac's preferences (Settings › Boards, `oyez-settings-boards`), read where they apply:
 //! a move asking before its hooks, a task arriving in a column with a layout, an agent started.
 //! Kept in `settings.json` with this Mac's vaults; saved off the UI thread, one write at a time.
 
 use std::path::PathBuf;
 
-use atelier_core::settings::{Agents, Boards};
 use gpui::App;
+use oyez_core::settings::{Agents, Boards};
 
 #[derive(Default)]
 struct Prefs {
@@ -55,7 +55,7 @@ pub fn know_agents(agents: Agents, cx: &mut App) {
 }
 
 /// Sets Settings › Agents: here at once (the app refuses what is off), then written, for the next
-/// agent's `atl mcp` to read.
+/// agent's `oyez mcp` to read.
 pub fn set_agents(agents: Agents, cx: &mut App) {
     cx.default_global::<Prefs>().agents = agents;
     write(cx);
@@ -93,9 +93,9 @@ fn write(cx: &mut App) {
             let written = cx
                 .background_executor()
                 .spawn(async move {
-                    atelier_core::settings::set_boards(&file, boards)?;
-                    atelier_core::settings::set_agents(&file, agents)?;
-                    atelier_core::settings::set_keys(&file, &keys)
+                    oyez_core::settings::set_boards(&file, boards)?;
+                    oyez_core::settings::set_agents(&file, agents)?;
+                    oyez_core::settings::set_keys(&file, &keys)
                 })
                 .await;
             let next = cx.update(|cx| {
@@ -135,7 +135,7 @@ mod tests {
             set_boards(confirming(true), cx);
         });
         cx.run_until_parked();
-        let kept = atelier_core::settings::load(&file).unwrap().boards;
+        let kept = oyez_core::settings::load(&file).unwrap().boards;
         assert_eq!(kept, confirming(true), "written while the first was under way");
         std::fs::write(dir.0.join("blocked"), "a file, not a folder").unwrap();
         cx.update(|cx| {

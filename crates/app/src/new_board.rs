@@ -1,11 +1,11 @@
-//! New board (⇧⌘B, the title bar's `+`; `mockups/atelier-new-board.html`): its name, the folder it
+//! New board (⇧⌘B, the title bar's `+`; `mockups/oyez-new-board.html`): its name, the folder it
 //! makes under `boards/`, and its columns in order. Checked against the vault in memory, written
 //! off the UI thread, then shown in the same frame as its file.
 
-use atelier_core::ops;
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Window, div, px};
 use gpui_base::input::{Input, InputState};
+use oyez_core::ops;
 
 use crate::form::{self, Cancel, Confirm, NextField, PreviousField};
 use crate::keymap::{self, Command, Scope};
@@ -34,7 +34,7 @@ pub struct NewBoardSheet {
 impl NewBoardSheet {
     pub fn new(model: Entity<VaultModel>, vault: String, window: &mut Window, cx: &mut Context<Self>) -> NewBoardSheet {
         let name = cx.new(|cx| form::input(InputState::new(window, cx)));
-        let default = atelier_core::board::BoardConfig::default().columns.join(", ");
+        let default = oyez_core::board::BoardConfig::default().columns.join(", ");
         let columns = cx.new(|cx| {
             let mut input = form::input(InputState::new(window, cx));
             input.set_value(default, window, cx);

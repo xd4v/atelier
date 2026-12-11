@@ -20,6 +20,6 @@ Summary written by an agent at sign-off (§9).
 - 2026-12-02: chose X over Y because …
 
 ## Commands
-Written by Atelier at sign-off (§8). Fixed structure.
+Written by oyez at sign-off (§8). Fixed structure.
 - `cargo test` · ok · 41 passed
 - `sqlx migrate run` · ok

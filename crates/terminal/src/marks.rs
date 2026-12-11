@@ -11,7 +11,7 @@ pub const MAX_MARK: usize = 16 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mark {
-    /// A prompt starts; `ours` when Atelier's own integration drew it, so the shell answers
+    /// A prompt starts; `ours` when oyez's own integration drew it, so the shell answers
     /// `CLEAR_KEY`.
     PromptStart {
         ours: bool,
@@ -153,7 +153,7 @@ fn parse(payload: &[u8], cut: bool) -> Option<Mark> {
     let mut fields = payload.strip_prefix(b"133;")?.split(|b| *b == b';');
     let kind = fields.next()?;
     match kind {
-        b"A" if !cut => Some(Mark::PromptStart { ours: fields.any(|field| field == b"atelier") }),
+        b"A" if !cut => Some(Mark::PromptStart { ours: fields.any(|field| field == b"oyez") }),
         b"B" if !cut => Some(Mark::PromptEnd),
         b"C" => {
             let line = fields
@@ -198,7 +198,7 @@ fn percent_decode(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// What Atelier sends a shell at one of its prompts to have it clear its screen and redraw the
+/// What oyez sends a shell at one of its prompts to have it clear its screen and redraw the
 /// prompt whole (⌘K): a key no keyboard sends, bound to clear-screen by the integration scripts in
 /// every keymap, vi modes included (where Ctrl-L is not always bound).
 pub const CLEAR_KEY: &[u8] = b"\x1b[9999~";
@@ -274,7 +274,7 @@ impl Tracker {
         }
     }
 
-    /// Whether the shell is at a prompt Atelier's integration drew: one began, and no command
+    /// Whether the shell is at a prompt oyez's integration drew: one began, and no command
     /// since. Only there does the shell answer `CLEAR_KEY`.
     pub fn at_our_prompt(&self) -> bool {
         self.prompt == Some(true)
@@ -384,7 +384,7 @@ mod tests {
     #[test]
     fn our_prompt_says_it_is_ours() {
         assert_eq!(
-            marks(&[b"\x1b]133;A;atelier\x07\x1b]133;A;aid=1\x07"]),
+            marks(&[b"\x1b]133;A;oyez\x07\x1b]133;A;aid=1\x07"]),
             [Mark::PromptStart { ours: true }, Mark::PromptStart { ours: false }]
         );
     }

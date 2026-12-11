@@ -1,4 +1,4 @@
-//! The task's markdown in a pane (decisions.md §6 Space, `mockups/atelier-space.html`):
+//! The task's markdown in a pane (decisions.md §6 Space, `mockups/oyez-space.html`):
 //! gpui-base's editor with our tones, saved on its own, and an agent's edits to the same file
 //! merged in as you type; a clash on the same lines is yours to settle, and the side not kept is
 //! saved, never lost (`docs/plans/opening-a-task.md`).
@@ -8,16 +8,16 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
-use atelier_core::markdown::{self, Block};
-use atelier_core::merge::{Edit, merge_edits};
-use atelier_core::state;
-use atelier_core::task::TaskId;
-use atelier_core::vault::task_path;
 use gpui::{
     App, AppContext, Context, Edges, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
     Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
 use gpui_base::input::{Editor, EditorState, InputEvent};
+use oyez_core::markdown::{self, Block};
+use oyez_core::merge::{Edit, merge_edits};
+use oyez_core::state;
+use oyez_core::task::TaskId;
+use oyez_core::vault::task_path;
 
 use crate::keymap::Scope;
 use crate::theme::{colour, layout, motion, space, terminal, text};
@@ -94,28 +94,28 @@ enum Saved {
     Changed,
 }
 
-/// Writes `text` over the file if it is still `base`, under the lock Atelier's writers share, so
+/// Writes `text` over the file if it is still `base`, under the lock oyez's writers share, so
 /// an agent's edit made since is never written over. Disk work, off the UI thread.
 fn save_file(path: &Path, base: &str, text: &str) -> std::io::Result<Saved> {
-    let _lock = atelier_core::fs::lock(path)?;
+    let _lock = oyez_core::fs::lock(path)?;
     let disk = std::fs::read_to_string(path)?;
     if disk != base {
         return Ok(Saved::Changed);
     }
-    atelier_core::fs::write_atomic(path, text.as_bytes())?;
+    oyez_core::fs::write_atomic(path, text.as_bytes())?;
     Ok(Saved::Written)
 }
 
-/// Saves `text` under `.atelier/drafts/<task>-<seconds>.md`. Disk work, off the UI thread.
+/// Saves `text` under `.oyez/drafts/<task>-<seconds>.md`. Disk work, off the UI thread.
 fn write_draft(root: &Path, task: &TaskId, text: &str) -> std::io::Result<()> {
     let seconds = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let draft = PathBuf::from("drafts").join(format!("{task}-{seconds}.md"));
-    atelier_core::fs::write_atomic(&state::prepare(root, &draft)?, text.as_bytes())
+    oyez_core::fs::write_atomic(&state::prepare(root, &draft)?, text.as_bytes())
 }
 
 /// Where a task's copies of its repos are on this Mac: its paths are theirs.
 fn copies_of(root: &Path, board: &str, task: &TaskId) -> PathBuf {
-    atelier_core::task_folder::dir(&atelier_core::machine::Machine::here(root).work, board, task)
+    oyez_core::task_folder::dir(&oyez_core::machine::Machine::here(root).work, board, task)
 }
 
 /// The task file in a pane.
@@ -164,7 +164,7 @@ impl TaskFileView {
         let board = model.read(cx).vault().board_of(&task).map(String::from);
         let path = root.join(task_path(board.as_deref().unwrap_or_default(), &task));
         let editor = cx.new(|cx| {
-            // ⌘F is Atelier's find bar, not the editor's own panel.
+            // ⌘F is oyez's find bar, not the editor's own panel.
             let mut editor =
                 EditorState::new(window, cx).line_number(false).soft_wrap(true).language("markdown").searchable(false);
             editor.set_highlighter_factory(crate::syntax::factory(), cx);
@@ -538,7 +538,7 @@ impl TaskFileView {
         cx.notify();
     }
 
-    /// Saves `text` under `.atelier/drafts/`, so the side not kept is never lost.
+    /// Saves `text` under `.oyez/drafts/`, so the side not kept is never lost.
     fn keep_draft(&mut self, text: String, cx: &mut Context<Self>) {
         let (root, task) = (self.root.clone(), self.task.clone());
         let written = cx.background_executor().spawn(async move { write_draft(&root, &task, &text) });
@@ -675,15 +675,15 @@ impl Render for TaskFileView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atelier_core::merge::apply_edits;
+    use oyez_core::merge::apply_edits;
 
     const FILE: &str = "---\nstatus: todo\n---\n\n# Fix auth\n\n## Spec\nRefresh tokens.\n\n## Implementation\n<!-- the agent rewrites this when it stops -->\nnot <!-- here -->\n\n## Decisions\n- 12-01: on drop\n";
 
     mod in_a_window {
         use super::super::*;
         use crate::test_support::TempDir;
-        use atelier_core::vault::Vault;
         use gpui::{TestAppContext, VisualTestContext};
+        use oyez_core::vault::Vault;
 
         const TASK: &str = "---\nstatus: todo\n---\n\n# Fix auth\n\n## Spec\nRefresh tokens.\n";
 
@@ -891,7 +891,7 @@ mod tests {
         }
 
         fn drafts(vault: &TempDir) -> Vec<String> {
-            let dir = vault.0.join(".atelier/drafts");
+            let dir = vault.0.join(".oyez/drafts");
             std::fs::read_dir(dir).map_or(Vec::new(), |entries| {
                 entries.map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect()
             })
@@ -904,7 +904,7 @@ mod tests {
 
         #[gpui::test]
         fn the_preview_draws_the_file_follows_it_and_the_icons_switch_back(cx: &mut TestAppContext) {
-            use atelier_core::markdown::Block;
+            use oyez_core::markdown::Block;
             let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
             let (view, cx) = pane(cx, &vault);
             redraw(cx);
@@ -1023,9 +1023,9 @@ mod tests {
             let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
             let (view, cx) = pane(cx, &vault);
             let path = vault.0.join("boards/b/fix-auth.md");
-            // The agent's move, as `atl` writes it, its watcher told.
+            // The agent's move, as `oyez` writes it, its watcher told.
             let agent_moves = |status: &str| {
-                atelier_core::task::Task::edit_file(&path, |task| task.set_status(status)).unwrap();
+                oyez_core::task::Task::edit_file(&path, |task| task.set_status(status)).unwrap();
                 crate::watch::changed(&path);
             };
             for line in 0..20 {

@@ -1,6 +1,6 @@
 //! ⌘-click in a file's text and in a markdown preview, as in a terminal (David, 9 December 2026):
 //! the URL, path or task under the pointer, found as a terminal finds it
-//! (`atelier_terminal::links`, the disk asked off the UI thread), opened as a terminal opens it: a
+//! (`oyez_terminal::links`, the disk asked off the UI thread), opened as a terminal opens it: a
 //! URL in the browser, a folder in Finder, a file in a tab beside (the space opens it, `OpenFile`),
 //! a task's space in the window (`OpenTask`).
 
@@ -11,11 +11,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use atelier_core::task::TaskId;
-use atelier_core::task_names::TaskNames;
-use atelier_terminal::links::{self, Opens};
 use gpui::{App, Context, Entity, EventEmitter, Task, WeakEntity, Window};
 use gpui_base::input::{DefinitionProvider, EditorState, Rope, RopeExt};
+use oyez_core::task::TaskId;
+use oyez_core::task_names::TaskNames;
+use oyez_terminal::links::{self, Opens};
 
 use crate::board::OpenTask;
 use crate::terminal_view::OpenFile;
@@ -361,13 +361,13 @@ impl DefinitionProvider for Linked {
 }
 
 /// A link on `line` at `chars`, as the editor's definition: where it is is what it underlines;
-/// where it goes is Atelier's to say, kept beside it.
+/// where it goes is oyez's to say, kept beside it.
 fn location(line: u32, chars: &Range<usize>) -> lsp_types::LocationLink {
     let at = |character: usize| lsp_types::Position { line, character: character as u32 };
     let origin = lsp_types::Range { start: at(chars.start), end: at(chars.end) };
     lsp_types::LocationLink {
         origin_selection_range: Some(origin),
-        target_uri: "atelier:link".parse().expect("a URI"),
+        target_uri: "oyez:link".parse().expect("a URI"),
         target_range: origin,
         target_selection_range: origin,
     }

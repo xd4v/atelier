@@ -1,5 +1,5 @@
-//! What `atl` and the MCP server say of a vault: aligned text for people, JSON for scripts and
-//! agents (`atl --json`, every MCP tool).
+//! What `oyez` and the MCP server say of a vault: aligned text for people, JSON for scripts and
+//! agents (`oyez --json`, every MCP tool).
 
 use std::path::Path;
 
@@ -22,7 +22,7 @@ pub fn boards(vault: &Vault, json: bool) -> String {
         return format!("{}\n", Json::Array(boards.collect()));
     }
     if vault.boards().next().is_none() {
-        return "no boards yet: atl board new <name>\n".to_string();
+        return "no boards yet: oyez board new <name>\n".to_string();
     }
     let rows: Vec<(String, String, String)> = vault
         .boards()
@@ -110,7 +110,7 @@ pub fn task(board: &str, id: &TaskId, path: &Path, task: &Task, json: bool) -> S
     format!("{}\n", task_json(board, id, path, task))
 }
 
-/// A task file's path, alone on its line: `claude "$(atl task path)"`.
+/// A task file's path, alone on its line: `claude "$(oyez task path)"`.
 pub fn task_path(path: &Path, json: bool) -> String {
     if json {
         return format!("{}\n", Json::object([("path", Json::str(path.to_string_lossy()))]));
@@ -119,7 +119,7 @@ pub fn task_path(path: &Path, json: bool) -> String {
 }
 
 /// One section's text as written, its blank lines at the end dropped: a hook's
-/// `--body "$(atl task section Implementation)"`.
+/// `--body "$(oyez task section Implementation)"`.
 pub fn section(name: &str, text: &str, json: bool) -> String {
     let text = text.trim_end();
     if json {
@@ -161,7 +161,7 @@ pub fn in_no_repo(id: &TaskId, repos: &[&str], code: bool) -> Option<String> {
     (repos.is_empty() && code).then(|| {
         format!(
             "it works in no repo, so opening it makes no copy: set its repos with update_task (fields: repos) or \
-             atl task edit {id} --set repos=[github.com/owner/name]"
+             oyez task edit {id} --set repos=[github.com/owner/name]"
         )
     })
 }
@@ -230,7 +230,7 @@ pub fn problems(vault: &Vault) -> Option<String> {
         return None;
     }
     let verb = if problems.len() == 1 { "needs" } else { "need" };
-    let mut out = format!("atl: {} {verb} attention:\n", crate::words::count(problems.len(), "file"));
+    let mut out = format!("oyez: {} {verb} attention:\n", crate::words::count(problems.len(), "file"));
     for problem in problems {
         out.push_str(&format!("  {}: {}\n", problem.path.display(), problem.message));
     }
@@ -300,7 +300,7 @@ mod tests {
             boards(&vault(), false),
             "monom-core  2 tasks  todo 1 · in-progress 1 · done 0\nweb         1 task   no status 1 · todo 0 · ongoing 0 · review 0 · done 0\n"
         );
-        assert_eq!(boards(&Vault::default(), false), "no boards yet: atl board new <name>\n");
+        assert_eq!(boards(&Vault::default(), false), "no boards yet: oyez board new <name>\n");
     }
 
     #[test]
@@ -353,7 +353,7 @@ mod tests {
     fn problems_go_to_stderr_with_their_file() {
         let vault = Vault::from_raw([("boards/b/board.yml", "columns: [a, a]\n")]);
         let text = problems(&vault).unwrap();
-        assert!(text.starts_with("atl: 1 file needs attention:\n  boards/b/board.yml: "), "{text}");
+        assert!(text.starts_with("oyez: 1 file needs attention:\n  boards/b/board.yml: "), "{text}");
         assert_eq!(problems(&Vault::default()), None);
     }
 }

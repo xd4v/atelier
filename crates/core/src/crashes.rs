@@ -1,4 +1,4 @@
-//! When Atelier panics, a report of it on this Mac (`crashes/` in Atelier's folder), so the next
+//! When oyez panics, a report of it on this Mac (`crashes/` in oyez's folder), so the next
 //! launch can say so and nothing is lost to a log no one reads. The newest `KEPT` are kept.
 
 use std::io;
@@ -11,7 +11,7 @@ pub const KEPT: usize = 10;
 /// A report, as written: what panicked, where, on which version, then its backtrace.
 pub fn report(message: &str, location: Option<&str>, version: &str, backtrace: &str) -> String {
     let at = location.map(|location| format!(" at {location}")).unwrap_or_default();
-    format!("Atelier {version} panicked{at}:\n{message}\n\n{backtrace}")
+    format!("oyez {version} panicked{at}:\n{message}\n\n{backtrace}")
 }
 
 /// The file that names the last report said.
@@ -65,7 +65,7 @@ mod tests {
     use std::time::Duration;
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("atelier-crashes-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-crashes-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -77,11 +77,8 @@ mod tests {
     #[test]
     fn a_report_says_what_panicked_where_and_on_which_version() {
         let said = report("index out of bounds", Some("crates/app/src/board.rs:120:9"), "0.0.0", "  0: main\n");
-        assert_eq!(
-            said,
-            "Atelier 0.0.0 panicked at crates/app/src/board.rs:120:9:\nindex out of bounds\n\n  0: main\n"
-        );
-        assert!(report("boom", None, "0.0.0", "").starts_with("Atelier 0.0.0 panicked:\nboom"));
+        assert_eq!(said, "oyez 0.0.0 panicked at crates/app/src/board.rs:120:9:\nindex out of bounds\n\n  0: main\n");
+        assert!(report("boom", None, "0.0.0", "").starts_with("oyez 0.0.0 panicked:\nboom"));
     }
 
     #[test]

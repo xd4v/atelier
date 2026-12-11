@@ -1,4 +1,4 @@
-//! Your shell in a pane, with Atelier's shell integration (decisions.md §8,
+//! Your shell in a pane, with oyez's shell integration (decisions.md §8,
 //! `docs/plans/shell-integration.md`): the scripts installed at launch, and how each pane starts
 //! the shell.
 
@@ -6,44 +6,44 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
-use atelier_terminal::integration::{self, FILES};
 use gpui::Global;
+use oyez_terminal::integration::{self, FILES};
 
 /// How a pane starts your shell: the program and what it adds to the environment.
 pub struct ShellStart {
     pub program: (String, Vec<String>),
     pub env: HashMap<String, String>,
-    /// Whether the shell reads Atelier's integration: then a first line waits for its first
+    /// Whether the shell reads oyez's integration: then a first line waits for its first
     /// prompt, after your startup files (`integration::first`).
     pub integrated: bool,
 }
 
 impl Global for ShellStart {}
 
-/// The line a new task's first pane runs before your shell (`atl setup`, the `atl` beside this
+/// The line a new task's first pane runs before your shell (`oyez setup`, the `oyez` beside this
 /// app): set at launch. None, nothing runs first.
 pub struct SetupLine(pub String);
 
 impl Global for SetupLine {}
 
-/// The `atl` beside this app: what panes find first on their `PATH`, connected hooks run, and a
+/// The `oyez` beside this app: what panes find first on their `PATH`, connected hooks run, and a
 /// new task's first pane runs.
-pub fn atl() -> std::path::PathBuf {
+pub fn oyez() -> std::path::PathBuf {
     let here = std::env::current_exe().ok().and_then(|app| app.parent().map(Path::to_path_buf));
-    here.unwrap_or_default().join("atl")
+    here.unwrap_or_default().join("oyez")
 }
 
-/// `PATH` with the `atl` beside this app first, for what the app starts (panes, hooks): `inherited`,
+/// `PATH` with the `oyez` beside this app first, for what the app starts (panes, hooks): `inherited`,
 /// else the app's own.
-fn path_with_atl(inherited: Option<&str>) -> Option<String> {
-    let bin = atl().parent().filter(|bin| !bin.as_os_str().is_empty())?.to_path_buf();
+fn path_with_oyez(inherited: Option<&str>) -> Option<String> {
+    let bin = oyez().parent().filter(|bin| !bin.as_os_str().is_empty())?.to_path_buf();
     Some(integration::path_with(&bin, inherited))
 }
 
-/// What a column's hook is handed beyond its task's environment, as a pane is: the `atl` beside
+/// What a column's hook is handed beyond its task's environment, as a pane is: the `oyez` beside
 /// this app on its `PATH` (a login shell keeps an entry it is handed), and this app's socket.
 pub fn hook_env(cx: &gpui::App) -> Vec<(String, String)> {
-    let path = path_with_atl(std::env::var("PATH").ok().as_deref()).map(|path| ("PATH".to_string(), path));
+    let path = path_with_oyez(std::env::var("PATH").ok().as_deref()).map(|path| ("PATH".to_string(), path));
     path.into_iter().chain(crate::socket_server::env(cx)).collect()
 }
 
@@ -56,7 +56,7 @@ pub fn install(folder: &Path) -> io::Result<()> {
             continue;
         }
         std::fs::create_dir_all(path.parent().expect("a script is in a folder"))?;
-        atelier_core::fs::write_atomic(&path, text.as_bytes())?;
+        oyez_core::fs::write_atomic(&path, text.as_bytes())?;
     }
     Ok(())
 }
@@ -71,23 +71,23 @@ pub fn prepare() -> (Option<ShellStart>, Option<String>) {
         return (None, Some("shell integration off: USER, HOME or SHELL is not set".into()));
     };
     let home = Path::new(&home);
-    let folder = atelier_core::settings::support_dir(home).join("shell");
+    let folder = oyez_core::settings::support_dir(home).join("shell");
     let (folder, note) = match install(&folder) {
         Ok(()) => (Some(folder), None),
         Err(e) => (None, Some(format!("shell integration off: its scripts could not be written ({e})"))),
     };
-    // Asked of the bash itself: a child of Atelier, started as every one is (`process::spawning`).
+    // Asked of the bash itself: a child of oyez, started as every one is (`process::spawning`).
     let bash_major = shell.ends_with("/bash").then(|| {
-        let _spawning = atelier_core::process::spawning();
+        let _spawning = oyez_core::process::spawning();
         integration::bash_major(&shell)
     });
     let bash_major = bash_major.flatten();
     let launch = integration::plan(&shell, bash_major, folder.as_deref(), var);
     let program = integration::login_command(&launch, &user, home.join(".hushlogin").exists());
     let mut env = launch.env;
-    // `atl` within reach in every pane: the one beside this app (`login -p` keeps the environment,
+    // `oyez` within reach in every pane: the one beside this app (`login -p` keeps the environment,
     // and macOS's login setup keeps an entry it is handed).
-    if let Some(path) = path_with_atl(var("PATH").as_deref()) {
+    if let Some(path) = path_with_oyez(var("PATH").as_deref()) {
         env.insert("PATH".into(), path);
     }
     let integrated = launch.integrated;

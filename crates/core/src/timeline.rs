@@ -1,4 +1,4 @@
-//! The done timeline (`mockups/atelier-done-timeline.html`): a board's tasks in its last column, by
+//! The done timeline (`mockups/oyez-done-timeline.html`): a board's tasks in its last column, by
 //! when each got there, newest first, a day at a time, within a range. When a task got there is
 //! the vault's history's (each move is a commit, `autocommit`), else its file's time.
 
@@ -211,7 +211,7 @@ mod tests {
                    \u{1e}1796570000\n3 tasks: m4-4, m5-1, x\n\nm4-4: review → done · implementation\nm5-1: in-progress → review\nx: created in done\n\nTask-Id: m4-4\n\
                    \u{1e}1796500000\nm4-2: done → review\n\
                    \u{1e}1796400000\nm4-2: review → done\n\
-                   \u{1e}1796300000\nboard atelier: board.yml\n";
+                   \u{1e}1796300000\nboard oyez: board.yml\n";
         let done = done_times(log, "done");
         assert_eq!(done.get(&id("m4-2")), Some(&1_796_576_000), "the newest move into it");
         assert_eq!(done.get(&id("m4-4")), Some(&1_796_570_000), "a line among several");
@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn done_times_are_read_from_the_vault_s_history_and_none_without_one() {
-        let dir = std::env::temp_dir().join(format!("atelier-timeline-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-timeline-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("boards/b")).unwrap();
         assert!(read_done_times(&dir, "b", "done", None).is_empty(), "no history: none");

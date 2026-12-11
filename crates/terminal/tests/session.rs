@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use atelier_terminal::screen::{CellPoint, Palette, Run, SelectionKind};
-use atelier_terminal::session::{Options, Session, hang_up_sessions, working_directory};
-use atelier_terminal::size::GridSize;
+use oyez_terminal::screen::{CellPoint, Palette, Run, SelectionKind};
+use oyez_terminal::session::{Options, Session, hang_up_sessions, working_directory};
+use oyez_terminal::size::GridSize;
 
 const PALETTE: Palette = Palette {
     ansi: [
@@ -156,7 +156,7 @@ fn prompt(mark: &str) -> String {
 
 #[test]
 fn clearing_at_a_prompt_keeps_the_whole_prompt() {
-    let session = Session::spawn(options("/bin/sh", &["-c", &prompt("A;atelier")])).unwrap();
+    let session = Session::spawn(options("/bin/sh", &["-c", &prompt("A;oyez")])).unwrap();
     let mut screen = Screen::default();
     assert!(wait_for(&session, &mut screen, |s| s.text().contains("prompt$")), "{}", screen.text());
     // The same screen throughout: a row that is not cleared stays in it.
@@ -238,8 +238,8 @@ fn a_resize_reaches_the_program() {
 
 #[test]
 fn the_environment_and_working_directory_are_passed() {
-    let mut opts = options("/bin/sh", &["-c", "printf '%s %s' \"$ATELIER_CHECK\" \"$(pwd -P)\"; sleep 5"]);
-    opts.env.insert("ATELIER_CHECK".into(), "passed".into());
+    let mut opts = options("/bin/sh", &["-c", "printf '%s %s' \"$OYEZ_CHECK\" \"$(pwd -P)\"; sleep 5"]);
+    opts.env.insert("OYEZ_CHECK".into(), "passed".into());
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
     opts.working_directory = Some(PathBuf::from(&dir));
     // Wide enough that the temp path does not wrap.
@@ -251,13 +251,13 @@ fn the_environment_and_working_directory_are_passed() {
 }
 
 #[test]
-fn a_pane_says_it_is_atelier_and_adds_no_other_terminal_s_variables() {
+fn a_pane_says_it_is_oyez_and_adds_no_other_terminal_s_variables() {
     let script = "printf '[%s|%s|%s]' \"$TERM_PROGRAM\" \"${ALACRITTY_WINDOW_ID-none}\" \"${WINDOWID-none}\"; sleep 5";
     let session = Session::spawn(options("/bin/sh", &["-c", script])).unwrap();
     let mut screen = Screen::default();
     // What this test inherited passes on (the app drops it at launch); nothing is added.
     let inherited = |key: &str| std::env::var(key).unwrap_or_else(|_| "none".into());
-    let expected = format!("[Atelier|{}|{}]", inherited("ALACRITTY_WINDOW_ID"), inherited("WINDOWID"));
+    let expected = format!("[oyez|{}|{}]", inherited("ALACRITTY_WINDOW_ID"), inherited("WINDOWID"));
     assert!(wait_for(&session, &mut screen, |s| s.text().contains(&expected)), "{}", screen.text());
 }
 

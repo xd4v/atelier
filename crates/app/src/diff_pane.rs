@@ -1,26 +1,26 @@
-//! The diff pane (`mockups/atelier-review.html`; decisions.md §9, revamp item 5): what a task
+//! The diff pane (`mockups/oyez-review.html`; decisions.md §9, revamp item 5): what a task
 //! changed on its branch, a section per file, its header then its hunks line by line while it is
 //! open. Since you looked by default: a file marked viewed shows only what changed since
 //! (`core::looked`), and stays closed while nothing has; or the whole branch. Read off the UI
 //! thread, read again as the task's code moves; only the rows in view laid out (`core::diff::rows`).
 //! Lines selected (a click, a shift-click) and ⌘L: a note under them, sent to the space's agent
-//! with the file and lines in front (`atelier-review-comment`).
+//! with the file and lines in front (`oyez-review-comment`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use atelier_core::diff::{self, FileDiff, Kind, Line, Row};
-use atelier_core::looked::{self, Since};
-use atelier_core::settings::Boards;
-use atelier_core::task::TaskId;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListState, SharedString,
     Subscription, Task, WeakEntity, Window, div, list, px,
 };
 use gpui_base::input::{Input, InputEvent, InputState};
+use oyez_core::diff::{self, FileDiff, Kind, Line, Row};
+use oyez_core::looked::{self, Since};
+use oyez_core::settings::Boards;
+use oyez_core::task::TaskId;
 
 use crate::code_model::CodeModel;
 use crate::pane;
@@ -368,7 +368,7 @@ impl DiffPane {
             .filter(|(at, _)| selection.holds(selection.file, *at))
             .filter_map(|(_, line)| line.new.or(line.old))
             .collect();
-        Some(atelier_core::review::reference(&file.shown, &numbers))
+        Some(oyez_core::review::reference(&file.shown, &numbers))
     }
 
     /// The agent a note goes to, by its tab's name, as the space says.
@@ -535,8 +535,8 @@ impl Render for DiffPane {
             self.files().iter().map(|file| file.diff.counts()).fold((0, 0), |(a, r), (fa, fr)| (a + fa, r + fr));
         let footer = format!(
             "{} \u{b7} {} on the branch",
-            atelier_core::words::count(files.len(), "file"),
-            atelier_core::changes::counts_words(Some(added), Some(removed))
+            oyez_core::words::count(files.len(), "file"),
+            oyez_core::changes::counts_words(Some(added), Some(removed))
         );
         let body = match &self.loaded {
             None => said("diff-reading", "reading the branch\u{2026}".into(), false),
@@ -596,9 +596,9 @@ impl Render for DiffPane {
     }
 }
 
-/// Its task's checks as they last ran, under its header (`atelier-review`, `atelier-check-failed`):
+/// Its task's checks as they last ran, under its header (`oyez-review`, `oyez-check-failed`):
 /// each hook's line, a failure in coral, and when at the right.
-fn checks_line(checks: &atelier_core::checks::Checks) -> AnyElement {
+fn checks_line(checks: &oyez_core::checks::Checks) -> AnyElement {
     let lines = checks.lines().into_iter().enumerate().map(|(at, (words, failed))| {
         let selector = if failed { format!("diff-check-{at}-failed") } else { format!("diff-check-{at}") };
         div().debug_selector(move || selector).when(failed, |line| line.text_color(colour::FAILED)).child(words)
@@ -636,7 +636,7 @@ fn said(selector: &'static str, words: String, failed: bool) -> AnyElement {
 /// A file's counts as its header says them: `+7 −1`.
 fn counts(file: &FileDiff) -> String {
     let (added, removed) = file.counts();
-    atelier_core::changes::counts_words(Some(added), Some(removed))
+    oyez_core::changes::counts_words(Some(added), Some(removed))
 }
 
 /// The row at `ix`.
@@ -773,7 +773,7 @@ fn line_row(line: &Line, selector: String) -> AnyElement {
         .into_any_element()
 }
 
-/// The note under the lines selected (`atelier-review-comment`): `›` and its field, then what it
+/// The note under the lines selected (`oyez-review-comment`): `›` and its field, then what it
 /// pastes into and with what, `↵ send`, and `cancel`.
 fn composer(drawn: &Drawn) -> AnyElement {
     let Some(composer) = &drawn.composer else { return div().into_any_element() };

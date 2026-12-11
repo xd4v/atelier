@@ -1,4 +1,4 @@
-//! One terminal pane: a `Session` from `atelier-terminal`, drawn as a grid by our own element
+//! One terminal pane: a `Session` from `oyez-terminal`, drawn as a grid by our own element
 //! (decisions.md §13; Zed's terminal view is GPL and only a reference).
 //!
 //! Output wakes the view through the session's coalescing `Wakeup`, so a flood of output asks for at
@@ -11,11 +11,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
-use atelier_terminal::keys::{self, Key, Modes, Mods, MouseAction, MouseButton as TermButton, MouseEvent, MouseMode};
-use atelier_terminal::links::{self, Opens};
-use atelier_terminal::screen::{self, CellPoint, Cursor, CursorShape, Found, Frame, Run, SelectionKind, Spans, Tile};
-use atelier_terminal::session::{Options, Session};
-use atelier_terminal::size::{self, GridSize};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, ContentMask, Context, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, GlobalElementId, Hsla,
@@ -25,6 +20,11 @@ use gpui::{
     UTF16Selection, UnderlineStyle, Window, actions, div, fill, font, outline, point, prelude::FluentBuilder, px,
     relative, size as gpui_size,
 };
+use oyez_terminal::keys::{self, Key, Modes, Mods, MouseAction, MouseButton as TermButton, MouseEvent, MouseMode};
+use oyez_terminal::links::{self, Opens};
+use oyez_terminal::screen::{self, CellPoint, Cursor, CursorShape, Found, Frame, Run, SelectionKind, Spans, Tile};
+use oyez_terminal::session::{Options, Session};
+use oyez_terminal::size::{self, GridSize};
 
 use gpui_base::input::{Input, InputEvent, InputState};
 
@@ -34,8 +34,8 @@ use crate::paste::Pasted;
 use crate::shell::ShellStart;
 use crate::theme::motion::RESIZE_SETTLE;
 use crate::theme::{colour, hex, layout, terminal, text};
-use atelier_core::agents::{self, Agent, Running};
-use atelier_terminal::drawn;
+use oyez_core::agents::{self, Agent, Running};
+use oyez_terminal::drawn;
 
 actions!(terminal, [Copy, Paste, ClearPane, ClearScreen, Find, FindNext, FindPrevious]);
 
@@ -50,7 +50,7 @@ impl EventEmitter<RunningChanged> for TerminalView {}
 /// A command the shell ran in the pane ended (shell integration): its line, folder, exit code when
 /// the shell said one, and how long it took. Told whether or not the pane is drawn: a run kept out
 /// of view ends all the same.
-pub struct CommandEnded(pub atelier_terminal::marks::Command);
+pub struct CommandEnded(pub oyez_terminal::marks::Command);
 
 impl EventEmitter<CommandEnded> for TerminalView {}
 
@@ -91,8 +91,8 @@ pub struct Bell;
 pub struct TerminalView {
     session: Result<Session, String>,
     /// The shapes of the characters it draws itself, worked out once (`drawn::Cache`).
-    drawn_shapes: atelier_terminal::drawn::Cache,
-    /// Where an image ⌘V pastes is saved (`atelier_core::pasted::folder`).
+    drawn_shapes: oyez_terminal::drawn::Cache,
+    /// Where an image ⌘V pastes is saved (`oyez_core::pasted::folder`).
     pasted_folder: PathBuf,
     focus: FocusHandle,
     /// One entry per line on screen: its runs, and their shaped text once shaped.
@@ -130,7 +130,7 @@ pub struct TerminalView {
     /// Draws the header again when the agent's own command's label next reads differently.
     _agent_tick: Option<Task<()>>,
     /// The command an agent runs in this pane (MCP `run`), shown in its header.
-    run: Option<atelier_core::runs::Run>,
+    run: Option<oyez_core::runs::Run>,
     /// Draws a running run's time again each second, while it runs.
     _run_tick: Option<Task<()>>,
     /// The command running, as shown and told: its start and last output as the session clocks
@@ -160,7 +160,7 @@ pub struct TerminalView {
     /// How many sizes reached the program: for tests, and the frame log.
     resizes: usize,
     log_frames: bool,
-    /// Find in the pane, while its bar is open (⌘F, `atelier-find`); and its next look after
+    /// Find in the pane, while its bar is open (⌘F, `oyez-find`); and its next look after
     /// output, while one waits.
     find: Option<FindBar>,
     refinding: Option<Task<()>>,
@@ -198,7 +198,7 @@ impl LinkHover {
     }
 }
 
-/// Find in a pane (`atelier-find`): its field, the places found, the one shown.
+/// Find in a pane (`oyez-find`): its field, the places found, the one shown.
 struct FindBar {
     field: crate::find_bar::Field,
     found: Vec<Found>,
@@ -265,7 +265,7 @@ impl TerminalView {
     ) -> TerminalView {
         let title = header_title(program.as_ref().map(|(name, _)| name.as_str()));
         // Your shell starts with the integration when the app prepared it (`shell::prepare`).
-        // Whether it is your shell, reading Atelier's integration: a first line then waits for its
+        // Whether it is your shell, reading oyez's integration: a first line then waits for its
         // first prompt, after your startup files.
         let integrated = program.is_none() && cx.try_global::<ShellStart>().is_some_and(|start| start.integrated);
         let (program, mut env) = match (program, cx.try_global::<ShellStart>()) {
@@ -277,7 +277,7 @@ impl TerminalView {
         };
         let program = match (program, first) {
             (Some(program), Some(line)) => {
-                let (program, handed) = atelier_terminal::integration::first(&program, integrated, &line);
+                let (program, handed) = oyez_terminal::integration::first(&program, integrated, &line);
                 env.extend(handed);
                 Some(program)
             }
@@ -285,10 +285,10 @@ impl TerminalView {
         };
         // The task's own (`TASK_ID`, `TASK_DIR`, ...), for every program in its panes.
         env.extend(extra_env);
-        // Which app owns the pane: `atl` in it reports there, even with two apps open.
+        // Which app owns the pane: `oyez` in it reports there, even with two apps open.
         env.extend(crate::socket_server::env(cx));
-        // Its program starts as every child of Atelier does, one at a time (`process::spawning`).
-        let spawning = atelier_core::process::spawning();
+        // Its program starts as every child of oyez does, one at a time (`process::spawning`).
+        let spawning = oyez_core::process::spawning();
         let session = Session::spawn(Options {
             program,
             working_directory: cwd,
@@ -371,7 +371,7 @@ impl TerminalView {
         TerminalView {
             session,
             drawn_shapes: Default::default(),
-            pasted_folder: atelier_core::pasted::folder(),
+            pasted_folder: oyez_core::pasted::folder(),
             focus,
             rows: Vec::new(),
             cursor: None,
@@ -409,7 +409,7 @@ impl TerminalView {
             settle: Settle::default(),
             settle_timer: None,
             resizes: 0,
-            log_frames: std::env::var_os("ATELIER_FRAME_LOG").is_some(),
+            log_frames: std::env::var_os("OYEZ_FRAME_LOG").is_some(),
             find: None,
             refinding: None,
             found_lit: Vec::new(),
@@ -622,7 +622,7 @@ impl TerminalView {
     /// What its header says at the right: what its agent is doing, else the command running at
     /// the prompt; a run that failed in coral.
     pub fn header_right_element(&self) -> Option<gpui::AnyElement> {
-        let failed = self.run_words().is_some_and(|(_, tone)| tone == atelier_core::runs::Tone::Failed);
+        let failed = self.run_words().is_some_and(|(_, tone)| tone == oyez_core::runs::Tone::Failed);
         self.header_right().map(|(words, running)| {
             let right = div().ml_auto().when(failed, |right| right.text_color(colour::FAILED)).child(words);
             let right = match (running, self.copied.is_said()) {
@@ -655,7 +655,7 @@ impl TerminalView {
 
     /// What the pane's agent last said, shown in its header.
     #[cfg(test)]
-    pub fn agent(&self) -> Option<atelier_core::agents::Report> {
+    pub fn agent(&self) -> Option<oyez_core::agents::Report> {
         self.agent.as_ref().map(|agent| agent.report)
     }
 
@@ -689,7 +689,7 @@ impl TerminalView {
 
     /// Shows the run in this pane (`None`: none): its header names the command and says how it
     /// goes.
-    pub fn set_run(&mut self, run: Option<atelier_core::runs::Run>, cx: &mut Context<Self>) {
+    pub fn set_run(&mut self, run: Option<oyez_core::runs::Run>, cx: &mut Context<Self>) {
         if run == self.run {
             return;
         }
@@ -713,7 +713,7 @@ impl TerminalView {
     }
 
     /// What the run in this pane says at the right of its header, and how.
-    fn run_words(&self) -> Option<(String, atelier_core::runs::Tone)> {
+    fn run_words(&self) -> Option<(String, oyez_core::runs::Tone)> {
         let run = self.run.as_ref()?;
         // Quiet since its last output, once a minute has gone by without any.
         let quiet =
@@ -724,7 +724,7 @@ impl TerminalView {
     /// Whether the header says something failed, in coral.
     #[cfg(test)]
     pub fn header_failed(&self) -> bool {
-        self.run_words().is_some_and(|(_, tone)| tone == atelier_core::runs::Tone::Failed)
+        self.run_words().is_some_and(|(_, tone)| tone == oyez_core::runs::Tone::Failed)
     }
 
     /// Sends `text` to the program as a message: pasted (one paste, its lines kept together where
@@ -756,12 +756,12 @@ impl TerminalView {
     }
 
     /// What reads its text off the UI thread, while it runs.
-    pub fn reader(&self) -> Option<atelier_terminal::session::Reader> {
+    pub fn reader(&self) -> Option<oyez_terminal::session::Reader> {
         self.session.as_ref().ok().map(Session::reader)
     }
 
     /// What it shows and its history, as bytes it can start with again (`screen::history`).
-    /// Reads the whole history: done as Atelier quits.
+    /// Reads the whole history: done as oyez quits.
     pub fn history(&self) -> Vec<u8> {
         self.session.as_ref().map(|session| session.reader().history()).unwrap_or_default()
     }
@@ -785,7 +785,7 @@ impl TerminalView {
         let harness = self.agent.as_ref().and_then(|agent| agent.harness.as_deref());
         let run = self.run.as_ref().map(|run| SharedString::from(run.command.clone()));
         self.name.clone().or(run).unwrap_or_else(|| {
-            // An agent Atelier does not know by name is called what it calls itself.
+            // An agent oyez does not know by name is called what it calls itself.
             harness.map_or_else(
                 || self.title.clone(),
                 |harness| match agents::Harness::parse(harness) {
@@ -1103,12 +1103,12 @@ impl TerminalView {
             Some(Pasted::Image(image)) => {
                 let folder = self.pasted_folder.clone();
                 let saving = cx.background_executor().spawn(async move {
-                    atelier_core::pasted::save(&image.bytes, image.format.extension(), image.id, &folder)
+                    oyez_core::pasted::save(&image.bytes, image.format.extension(), image.id, &folder)
                 });
                 cx.spawn(async move |this, cx| {
                     let saved = saving.await;
                     this.update(cx, |view, cx| match saved {
-                        Ok(path) => view.paste_text(&atelier_core::pasted::line(&[path])),
+                        Ok(path) => view.paste_text(&oyez_core::pasted::line(&[path])),
                         Err(why) => cx.emit(NotPasted(format!("could not save it: {why}"))),
                     })
                 })
@@ -1255,7 +1255,7 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Find's bar, over the pane's top right (`atelier-find`).
+    /// Find's bar, over the pane's top right (`oyez-find`).
     fn find_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let bar = self.find.as_ref()?;
         let said = find_words(&bar.phrase, bar.found.len(), bar.current);
@@ -1489,7 +1489,7 @@ impl Element for Grid {
                     // What fills its cell is drawn, not shaped: out of the text, kept with its colour.
                     let mut drawn = Vec::new();
                     let shaped = row.runs.iter().map(|run| {
-                        let (text, taken) = atelier_terminal::drawn::take_out(&run.text, run.column, run.wide);
+                        let (text, taken) = oyez_terminal::drawn::take_out(&run.text, run.column, run.wide);
                         drawn.extend(taken.into_iter().map(|(column, c)| (column, c, run.foreground)));
                         shape(run, text, cell_width, text_size, window)
                     });
@@ -1667,7 +1667,7 @@ impl Grid {
         if let Some(started) = prepaint_started {
             let prepare = painting.duration_since(*started);
             let resizes = self.view.read(cx).resizes();
-            eprintln!("atelier: frame prepare {prepare:?}, paint {:?}, {resizes} resizes so far", painting.elapsed());
+            eprintln!("oyez: frame prepare {prepare:?}, paint {:?}, {resizes} resizes so far", painting.elapsed());
         }
         self.view.update(cx, |view, _| {
             view.rows = rows;
@@ -1678,9 +1678,9 @@ impl Grid {
     }
 }
 
-/// A character that fills its cell, drawn as its shapes (`atelier_terminal::drawn`) in `cell`.
+/// A character that fills its cell, drawn as its shapes (`oyez_terminal::drawn`) in `cell`.
 fn paint_drawn(c: char, cell: Bounds<Pixels>, colour: Hsla, kept: &mut drawn::Cache, window: &mut Window) {
-    use atelier_terminal::drawn::Shape;
+    use oyez_terminal::drawn::Shape;
     let sized = drawn::Cell {
         origin: (f32::from(cell.origin.x), f32::from(cell.origin.y)),
         width: f32::from(cell.size.width),
@@ -1779,7 +1779,7 @@ fn decode(key: u64, png: Arc<[u8]>, cx: &mut Context<TerminalView>) {
     let renderer = cx.svg_renderer();
     let decoding = cx.background_executor().spawn(async move {
         // One that would decode past the pane's bound is not decoded: its cells say so.
-        let size = atelier_terminal::graphics::png_size(&png)?;
+        let size = oyez_terminal::graphics::png_size(&png)?;
         images::decodes_within_bound(size).then(|| images::decode(&png, gpui::ImageFormat::Png, renderer))?
     });
     cx.spawn(async move |view, cx| {
@@ -2106,16 +2106,14 @@ mod tests {
     fn an_integrated_shell_is_handed_the_first_line_to_run_after_its_startup_files(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         // A shell that reads the integration: here one that says what it was handed.
-        let program = (
-            "/bin/sh".to_string(),
-            vec!["-c".to_string(), "echo \"handed $ATELIER_FIRST_PROMPT\"; sleep 5".to_string()],
-        );
+        let program =
+            ("/bin/sh".to_string(), vec!["-c".to_string(), "echo \"handed $OYEZ_FIRST_PROMPT\"; sleep 5".to_string()]);
         cx.update(|cx| cx.set_global(ShellStart { program, env: HashMap::new(), integrated: true }));
         let (view, cx) = cx.add_window_view(|window, cx| {
-            TerminalView::restored(None, None, HashMap::new(), Vec::new(), Some("atl setup".into()), window, cx)
+            TerminalView::restored(None, None, HashMap::new(), Vec::new(), Some("oyez setup".into()), window, cx)
         });
         let handed = |view: &Entity<TerminalView>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |view, _| view.screen_text().contains("handed atl setup"))
+            view.read_with(cx, |view, _| view.screen_text().contains("handed oyez setup"))
         };
         assert!(wait_for(&view, cx, handed), "{}", view.read_with(cx, |view, _| view.screen_text()));
     }
@@ -2150,8 +2148,7 @@ mod tests {
         let dir = crate::test_support::SocketDir::new();
         let socket = crate::socket_server::AppSocket::start(&dir.socket()).unwrap();
         cx.update(|cx| cx.set_global(socket));
-        let program =
-            Some(("/bin/sh".to_string(), vec!["-c".to_string(), "echo \"at=$ATELIER_SOCKET\"; sleep 5".into()]));
+        let program = Some(("/bin/sh".to_string(), vec!["-c".to_string(), "echo \"at=$OYEZ_SOCKET\"; sleep 5".into()]));
         let (view, cx) = cx.add_window_view(|window, cx| TerminalView::new(program, None, HashMap::new(), window, cx));
         let expected = format!("at={}", dir.socket().display());
         assert!(wait_for(&view, cx, |view, cx| screen(view, cx).contains(&expected)), "{}", screen(&view, cx));
@@ -2236,7 +2233,7 @@ mod tests {
     fn a_run_s_pane_is_named_for_its_command_and_says_how_it_went(cx: &mut TestAppContext) {
         let (view, cx) = pane("printf ready; sleep 5", "ready", cx);
         let start = std::time::Instant::now();
-        let mut run = atelier_core::runs::Run::new("cargo test --workspace", None, start);
+        let mut run = oyez_core::runs::Run::new("cargo test --workspace", None, start);
         view.update(cx, |view, cx| view.set_run(Some(run.clone()), cx));
         let (name, right) = view.read_with(cx, |view, _| view.header_words());
         assert_eq!(name, "cargo test --workspace");
@@ -2431,7 +2428,7 @@ mod tests {
     fn command_v_pastes_an_image_as_the_path_of_its_file(cx: &mut TestAppContext) {
         // The program reads the line it is given as a shell would, and shows the file it names.
         let (view, cx) = pane("printf 'ready'; read -r line; eval \"set -- $line\"; cat \"$1\"", "ready", cx);
-        let folder = std::env::temp_dir().join(format!("atelier-paste-test-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("oyez-paste-test-{}", std::process::id()));
         view.update(cx, |view, _| view.pasted_folder = folder.join("pasted images"));
         let image = gpui::Image { format: gpui::ImageFormat::Png, bytes: b"the image itself".to_vec(), id: 1 };
         cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
@@ -2446,7 +2443,7 @@ mod tests {
     #[gpui::test]
     fn an_image_that_cannot_be_saved_is_said(cx: &mut TestAppContext) {
         let (view, cx) = pane("printf 'ready'; exec cat", "ready", cx);
-        let taken = std::env::temp_dir().join(format!("atelier-paste-taken-{}", std::process::id()));
+        let taken = std::env::temp_dir().join(format!("oyez-paste-taken-{}", std::process::id()));
         std::fs::write(&taken, "a file").unwrap();
         view.update(cx, |view, _| view.pasted_folder = taken.join("pasted"));
         let said = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -2830,7 +2827,7 @@ mod tests {
     fn the_cursor_blinks_only_where_you_would_see_it() {
         assert!(blinks(true, true, false, true));
         assert!(!blinks(false, true, false, true), "another pane has focus");
-        assert!(!blinks(true, false, false, true), "Atelier is in the background");
+        assert!(!blinks(true, false, false, true), "oyez is in the background");
         assert!(!blinks(true, true, true, true), "motion is reduced");
         assert!(!blinks(true, true, false, false), "the program exited");
     }

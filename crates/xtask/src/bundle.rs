@@ -1,4 +1,4 @@
-//! A development `Atelier.app` (`docs/plans/dev-bundle.md`): the app and `atl` side by side, its
+//! A development `oyez.app` (`docs/plans/dev-bundle.md`): the app and `oyez` side by side, its
 //! icon and `Info.plist`, signed ad hoc so macOS gives it what it gives an app (notifications).
 //! Not for anyone else's Mac: that is M6.1's signing and notarization.
 
@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Its identifier: development only. The release's comes with the domain (M6.3), in M6.1.
-pub const IDENTIFIER: &str = "local.atelier.dev";
-pub const NAME: &str = "Atelier";
-/// The app's binary, which macOS launches; `atl` sits beside it.
-pub const EXECUTABLE: &str = "atelier";
+pub const IDENTIFIER: &str = "local.oyez.dev";
+pub const NAME: &str = "oyez";
+/// The app's binary, which macOS launches; the command, `oyez`, sits beside it.
+pub const EXECUTABLE: &str = "oyez-app";
 /// GPUI's floor.
 pub const MINIMUM_MACOS: &str = "10.15.7";
 
@@ -100,7 +100,7 @@ fn assemble(part: &Path, binaries: &[&Path], icon: &Path, plist: &str) -> Result
     std::fs::write(contents.join("Info.plist"), plist).map_err(failed(&contents))
 }
 
-/// Signs ad hoc: the helpers (`atl`) first, then the app, which seals them; then verifies it.
+/// Signs ad hoc: the helpers (`oyez`) first, then the app, which seals them; then verifies it.
 fn sign(part: &Path, binaries: &[&Path]) -> Result<(), String> {
     let codesign = |args: &[&str], path: &Path| {
         let out = Command::new("codesign").args(args).arg(path).output().map_err(|e| format!("codesign: {e}"))?;

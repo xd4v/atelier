@@ -163,11 +163,11 @@ pub fn encode(key: Key, mods: Mods, modes: Modes) -> Option<Vec<u8>> {
     }
 }
 
-/// The kitty keyboard protocol's flags Atelier honours: disambiguate (1). Not release events (2),
+/// The kitty keyboard protocol's flags oyez honours: disambiguate (1). Not release events (2),
 /// alternate keys (4), every key as an escape (8) or associated text (16).
 pub const KITTY_FLAGS: u16 = 1;
 
-/// A reply the emulator writes back to a program, told only what Atelier honours: asked which
+/// A reply the emulator writes back to a program, told only what oyez honours: asked which
 /// keyboard flags are on (`CSI ? u`), the emulator answers with those pushed, so `CSI ? 7 u` says
 /// `CSI ? 1 u`. Any other reply as it is.
 pub fn honest_reply(text: String) -> String {

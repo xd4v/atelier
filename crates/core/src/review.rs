@@ -1,4 +1,4 @@
-//! What the diff pane does for review (`mockups/atelier-review.html`, revamp item 5): the files
+//! What the diff pane does for review (`mockups/oyez-review.html`, revamp item 5): the files
 //! it folds (tests, lockfiles, generated files), and what a note sent from it says first. Pure.
 
 /// Lockfiles: written by tools, folded as generated.

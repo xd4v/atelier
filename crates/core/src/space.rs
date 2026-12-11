@@ -1,7 +1,7 @@
-//! A space's panes and their tabs (decisions.md §6 Space, `mockups/atelier-tabs.html`): a tree of
+//! A space's panes and their tabs (decisions.md §6 Space, `mockups/oyez-tabs.html`): a tree of
 //! splits, each dividing its area between two children at a ratio, and at each leaf a pane: a strip
 //! of tabs, one of them shown. A tab is what the agent protocol calls a pane (its `PaneId`, its
-//! `ATELIER_PANE`), so ids name tabs throughout; the focused tab is the shown tab of the focused
+//! `OYEZ_PANE`), so ids name tabs throughout; the focused tab is the shown tab of the focused
 //! pane. Pure: the app draws it, the space file saves it, the MCP server drives it.
 
 use std::collections::BTreeMap;
@@ -154,7 +154,7 @@ pub enum Back {
     Beside { split: SplitId, axis: Axis, ratio: f32, first: bool, sibling: Vec<PaneId> },
 }
 
-/// How a column lays out the space of a task that lands in it (revamp item 4, `atelier-review`):
+/// How a column lays out the space of a task that lands in it (revamp item 4, `oyez-review`):
 /// what `layouts:` in `board.yml` names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
@@ -212,7 +212,7 @@ pub struct Made {
 }
 
 /// A preset's splits: halves, and the review's task file over its agent, the larger
-/// (`atelier-review`).
+/// (`oyez-review`).
 const HALF: f32 = 0.5;
 const REVIEW_TASK_FILE: f32 = 0.65;
 
@@ -938,7 +938,7 @@ mod tests {
 
     #[test]
     fn a_review_shows_the_task_file_as_its_preview() {
-        assert!(Preset::Review.previews_task_file(), "`atelier-review`: read, not edited");
+        assert!(Preset::Review.previews_task_file(), "`oyez-review`: read, not edited");
         assert!(!Preset::AgentTask.previews_task_file(), "the spec, being written");
     }
 

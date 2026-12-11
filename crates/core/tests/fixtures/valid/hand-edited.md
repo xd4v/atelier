@@ -21,7 +21,7 @@ Cards move with the mouse.
 - Escape cancels.
 
 ## Notes
-My own section, Atelier leaves it alone.
+My own section, oyez leaves it alone.
 
 ## Decisions
 - 2026-11-29: spring physics, not linear

@@ -12,13 +12,13 @@ use crate::task::TaskId;
 /// What is on disk for a task, beyond its file: read off the UI thread.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
-    /// Its saved layout (`.atelier/spaces/<task>.json`), if there is one.
+    /// Its saved layout (`.oyez/spaces/<task>.json`), if there is one.
     pub layout: Option<PathBuf>,
-    /// The files you marked viewed in its diff (`.atelier/looked/<task>.json`), if any.
+    /// The files you marked viewed in its diff (`.oyez/looked/<task>.json`), if any.
     pub looked: Option<PathBuf>,
-    /// Its checks as they last ran (`.atelier/checks/<task>.json`), if any.
+    /// Its checks as they last ran (`.oyez/checks/<task>.json`), if any.
     pub checks: Option<PathBuf>,
-    /// What its branch brought to its repos (`.atelier/kept/<task>.json`), if kept.
+    /// What its branch brought to its repos (`.oyez/kept/<task>.json`), if kept.
     pub kept: Option<PathBuf>,
     /// Its task folder, if there is one.
     pub folder: Option<PathBuf>,
@@ -106,7 +106,7 @@ impl Plan {
             }
             (Some((path, why)), _) => {
                 let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-                Some(format!("{name} stayed in .atelier: {why}"))
+                Some(format!("{name} stayed in .oyez: {why}"))
             }
             (None, Some(why)) => Some(format!("its branch stayed: {why}")),
             (None, None) => None,
@@ -280,7 +280,7 @@ mod tests {
         let task = |id: &str| TaskId::parse(id).unwrap();
         let with = |id: &str, folder: bool, branches: usize| {
             let facts = Facts {
-                layout: Some(PathBuf::from(format!("/v/.atelier/spaces/{id}.json"))),
+                layout: Some(PathBuf::from(format!("/v/.oyez/spaces/{id}.json"))),
                 folder: folder.then(|| PathBuf::from(format!("/w/core/{id}"))),
                 branches: vec![PathBuf::from("/c/.git"); branches],
                 ..Facts::default()
@@ -299,9 +299,7 @@ mod tests {
             !rest.iter().any(|path| path.extension().is_some_and(|ext| ext == "md")),
             "the files went with the folder"
         );
-        assert!(
-            rest.contains(&PathBuf::from("/w/core/a")) && rest.contains(&PathBuf::from("/v/.atelier/spaces/c.json"))
-        );
+        assert!(rest.contains(&PathBuf::from("/w/core/a")) && rest.contains(&PathBuf::from("/v/.oyez/spaces/c.json")));
         let empty = BoardPlan { board: "web".into(), folder: "/v/boards/web".into(), tasks: Vec::new() };
         assert_eq!(empty.goes(), "the web folder");
     }
@@ -323,10 +321,10 @@ mod tests {
         assert_eq!(none.trash, [file()]);
         assert_eq!(none.goes(), "drag-cards.md");
         let all = Facts {
-            layout: Some("/v/.atelier/spaces/drag-cards.json".into()),
-            looked: Some("/v/.atelier/looked/drag-cards.json".into()),
-            checks: Some("/v/.atelier/checks/drag-cards.json".into()),
-            kept: Some("/v/.atelier/kept/drag-cards.json".into()),
+            layout: Some("/v/.oyez/spaces/drag-cards.json".into()),
+            looked: Some("/v/.oyez/looked/drag-cards.json".into()),
+            checks: Some("/v/.oyez/checks/drag-cards.json".into()),
+            kept: Some("/v/.oyez/kept/drag-cards.json".into()),
             folder: Some("/v/work/b/drag-cards".into()),
             branches: vec!["/code/api/.git".into()],
         };
@@ -361,7 +359,7 @@ mod tests {
     fn what_would_not_go_is_said_where_it_stayed() {
         let home = Path::new("/Users/me");
         let folder = PathBuf::from("/Users/me/vault/work/b/drag-cards");
-        let layout = PathBuf::from("/Users/me/vault/.atelier/spaces/drag-cards.json");
+        let layout = PathBuf::from("/Users/me/vault/.oyez/spaces/drag-cards.json");
         let facts = Facts {
             folder: Some(folder.clone()),
             layout: Some(layout.clone()),
@@ -376,7 +374,7 @@ mod tests {
         );
         assert_eq!(
             plan.said(Some((&layout, "permission denied".into())), None, Some(home)),
-            ("drag-cards deleted".into(), Some("drag-cards.json stayed in .atelier: permission denied".into()))
+            ("drag-cards deleted".into(), Some("drag-cards.json stayed in .oyez: permission denied".into()))
         );
         assert_eq!(
             plan.said(None, Some("api: not a git repository".into()), Some(home)),
@@ -407,7 +405,7 @@ mod tests {
 
     #[test]
     fn the_trash_is_called_in_order_and_stops_at_the_first_refusal() {
-        let all = Facts { layout: Some("/v/.atelier/spaces/drag-cards.json".into()), ..Facts::default() };
+        let all = Facts { layout: Some("/v/.oyez/spaces/drag-cards.json".into()), ..Facts::default() };
         let plan = plan(file(), all);
         let called = RefCell::new(Vec::new());
         let fine = |path: &Path| {
@@ -431,7 +429,7 @@ mod tests {
 
     #[test]
     fn facts_are_what_the_disk_holds() {
-        let root = std::env::temp_dir().join(format!("atl-delete-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("oyez-delete-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (vault, work) = (root.join("vault"), root.join("work"));
         std::fs::create_dir_all(&vault).unwrap();

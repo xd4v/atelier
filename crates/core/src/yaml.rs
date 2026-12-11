@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use crate::text::Line;
 
-/// A file Atelier cannot read, and why. `line` is 1-based.
+/// A file oyez cannot read, and why. `line` is 1-based.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseError {
     pub line: usize,

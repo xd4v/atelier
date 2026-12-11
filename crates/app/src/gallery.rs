@@ -1,7 +1,7 @@
-//! A development gallery, shown in the main area with `ATELIER_GALLERY=1`: the type and colour sheet
+//! A development gallery, shown in the main area with `OYEZ_GALLERY=1`: the type and colour sheet
 //! and the five task states, drawn with the real tokens, font and dot. Not part of the product; it
-//! lets the visual system be judged against `screenshots/atelier-type-and-colour.png` and
-//! `screenshots/atelier-task-states.png` before any screen uses all of it.
+//! lets the visual system be judged against `screenshots/oyez-type-and-colour.png` and
+//! `screenshots/oyez-task-states.png` before any screen uses all of it.
 
 use gpui::{AnyElement, App, IntoElement, ParentElement, Rgba, Styled, Window, div, px};
 
@@ -9,7 +9,7 @@ use crate::chrome::Slot;
 use crate::dot::{DotState, dot};
 use crate::theme::{colour, hex_string, layout, space, text};
 
-/// The sheet's own layout, from `mockups/atelier-type-and-colour.html` (a 12-column grid at 1440):
+/// The sheet's own layout, from `mockups/oyez-type-and-colour.html` (a 12-column grid at 1440):
 /// the widths of the label, primary and secondary columns, a swatch, and the 12 px gaps the sheet
 /// uses between a swatch and its label and between a dot and its name.
 const LABEL_WIDTH: f32 = 140.0;

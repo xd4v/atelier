@@ -19,7 +19,7 @@ const CONVERTING: Duration = Duration::from_secs(10);
 /// The folder pasted images are saved in: the system's temporary one, which macOS clears of what
 /// has gone unread for three days.
 pub fn folder() -> PathBuf {
-    std::env::temp_dir().join("atelier-pasted")
+    std::env::temp_dir().join("oyez-pasted")
 }
 
 /// `paths` as one line a shell reads back, each quoted if it must be, and a space after it to go

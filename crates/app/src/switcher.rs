@@ -1,5 +1,5 @@
 //! The vault switcher at the top of the sidebar, and its menu (decisions.md §4 Several vaults,
-//! `mockups/atelier-vault-menu.html`, `mockups/atelier-board.html`): the vault shown, a blue dot
+//! `mockups/oyez-vault-menu.html`, `mockups/oyez-board.html`): the vault shown, a blue dot
 //! when another waits on you; open, this Mac's vaults with their agents, the keys that switch.
 //! A vault row drags among the others to reorder them, its key following its place.
 
@@ -19,7 +19,7 @@ use crate::menu;
 use crate::theme::{colour, layout, text};
 use crate::vaults::{self, Live, Vaults};
 
-/// What the switcher asks of its window: Add vault… and Remove from Atelier… open their sheets
+/// What the switcher asks of its window: Add vault… and Remove from oyez… open their sheets
 /// over the window.
 pub enum SwitcherEvent {
     AddVault,
@@ -193,7 +193,7 @@ impl Render for VaultPreview {
     }
 }
 
-/// A vault row's end (`atelier-vault-menu`): a dot an agent, its key, the current one checked;
+/// A vault row's end (`oyez-vault-menu`): a dot an agent, its key, the current one checked;
 /// found by its place `at` when it is the menu's, not a copy's.
 fn row_end(row: &vaults::MenuRow, id: &str, at: Option<usize>, reduce_motion: bool) -> gpui::Div {
     div()
@@ -249,7 +249,7 @@ fn start_drag(
 /// the last; `None` where letting go would leave it where it is.
 fn landing(from: usize, y: f32, middles: &[f32]) -> Option<usize> {
     let slot = middles.iter().position(|middle| y < *middle).unwrap_or(middles.len());
-    atelier_core::settings::moved_to(from, slot, middles.len()).map(|_| slot)
+    oyez_core::settings::moved_to(from, slot, middles.len()).map(|_| slot)
 }
 
 /// What each open vault's agents and sync say, by its folder; and which vault is shown.
@@ -278,7 +278,7 @@ impl Render for Switcher {
         let current =
             shown.as_ref().and_then(|shown| known.iter().find(|vault| real(&vault.path).as_ref() == Some(shown)));
         let name = current.map_or_else(
-            || shown.as_deref().map(atelier_core::settings::name_of).unwrap_or_default(),
+            || shown.as_deref().map(oyez_core::settings::name_of).unwrap_or_default(),
             |vault| vault.name.clone(),
         );
         // Another vault waits on you: what tells you to switch.
@@ -495,7 +495,7 @@ impl Render for Switcher {
 }
 
 impl Switcher {
-    /// A vault's own menu, where its row was right-clicked (`atelier-vault-remove-menu`).
+    /// A vault's own menu, where its row was right-clicked (`oyez-vault-remove-menu`).
     fn row_menu_element(
         &self,
         at: usize,
@@ -533,7 +533,7 @@ impl Switcher {
         // The last vault stays: there is always one to show.
         let removable = count > 1;
         let remove =
-            dimmed(menu::destructive("vault-remove".into(), "Remove from Atelier\u{2026}", "", removable), removable)
+            dimmed(menu::destructive("vault-remove".into(), "Remove from oyez\u{2026}", "", removable), removable)
                 .when(removable, |item| {
                     item.on_click(cx.listener(move |switcher, _, _, cx| {
                         switcher.close(cx);
@@ -563,7 +563,7 @@ fn reveal_in_finder(folder: PathBuf, cx: &mut Context<Switcher>) {
     let mut open = std::process::Command::new("open");
     open.arg(&folder);
     let opening =
-        cx.background_executor().spawn(async move { atelier_core::process::output(&mut open).map(|out| out.status) });
+        cx.background_executor().spawn(async move { oyez_core::process::output(&mut open).map(|out| out.status) });
     cx.spawn(async move |_, cx| {
         let failed = match opening.await {
             Ok(status) if status.success() => None,

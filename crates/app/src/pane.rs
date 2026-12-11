@@ -6,7 +6,7 @@ use gpui::{Div, InteractiveElement, ParentElement, SharedString, Styled, div, px
 use crate::dot::DotState;
 use crate::theme::{colour, layout, space, text};
 
-/// What a tab shows of itself in its pane's strip (`atelier-tabs`): its label, its agent's dot,
+/// What a tab shows of itself in its pane's strip (`oyez-tabs`): its label, its agent's dot,
 /// and whether a file in it has changes not saved (`drag.rs*`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Face {

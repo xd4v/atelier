@@ -1,5 +1,5 @@
-//! Moving a task on (revamp item 6, `mockups/atelier-move-confirm.html`,
-//! `atelier-check-failed.html`): what is said of its column's hooks, which run once it has moved,
+//! Moving a task on (revamp item 6, `mockups/oyez-move-confirm.html`,
+//! `oyez-check-failed.html`): what is said of its column's hooks, which run once it has moved,
 //! when one fails; and a task crossing from one board to another. Pure: the app runs the hooks.
 
 use std::collections::HashMap;
@@ -73,7 +73,7 @@ pub fn stopped_by(hook: &Hook, ran: Option<Vec<Ran>>) -> Option<Ran> {
             ran.into_iter().find(|ran| !matches!(ran.outcome, Outcome::Ok | Outcome::NotRun))
         }
         Some(_) => Some(crate::hooks::not_started(hook, "it ran nowhere")),
-        None => Some(crate::hooks::not_started(hook, "its run stopped short: Atelier has a bug")),
+        None => Some(crate::hooks::not_started(hook, "its run stopped short: oyez has a bug")),
     }
 }
 
@@ -131,7 +131,7 @@ pub fn ended_words(ran: &Ran) -> String {
     format!("{how} \u{b7} {}", crate::date::clock(ran.duration))
 }
 
-/// What a move an agent or `atl` made sets off, said in its answer (decisions.md §10): the hooks
+/// What a move an agent or `oyez` made sets off, said in its answer (decisions.md §10): the hooks
 /// of `column` on `board`, in order, whether they run now or wait for the person
 /// (`Trust::asks`, as the app decides it), that one failing takes the task back `from` where it
 /// came, and that how they end reaches the agent's next turn.
@@ -153,11 +153,11 @@ pub fn hooks_said(
     let when = match asked.as_slice() {
         [] => format!("{column}'s hooks run now, in order: {all}"),
         _ if asked.len() == hooks.len() => {
-            format!("{column}'s hooks run once the person confirms them in Atelier, in order: {all}")
+            format!("{column}'s hooks run once the person confirms them in oyez, in order: {all}")
         }
-        [one] => format!("{column}'s hooks run in order: {all}; {one} waits for the person to confirm it in Atelier"),
+        [one] => format!("{column}'s hooks run in order: {all}; {one} waits for the person to confirm it in oyez"),
         [several @ .., last] => format!(
-            "{column}'s hooks run in order: {all}; {} and {last} wait for the person to confirm them in Atelier",
+            "{column}'s hooks run in order: {all}; {} and {last} wait for the person to confirm them in oyez",
             several.join(", ")
         ),
     };
@@ -280,18 +280,18 @@ mod tests {
     fn hooks_not_yet_trusted_wait_for_the_person() {
         assert_eq!(
             said(BOARD, "done", &[], true),
-            "done's hooks run once the person confirms them in Atelier, in order: bring main in, cargo xtask check, \
+            "done's hooks run once the person confirms them in oyez, in order: bring main in, cargo xtask check, \
              push. How they end reaches your next turn."
         );
         assert_eq!(
             said(BOARD, "done", &["git merge main"], true),
             "done's hooks run in order: bring main in, cargo xtask check, push; cargo xtask check and push wait for \
-             the person to confirm them in Atelier. How they end reaches your next turn."
+             the person to confirm them in oyez. How they end reaches your next turn."
         );
         assert_eq!(
             said(BOARD, "done", &["git merge main", "cargo xtask check"], true),
             "done's hooks run in order: bring main in, cargo xtask check, push; push waits for the person to \
-             confirm it in Atelier. How they end reaches your next turn."
+             confirm it in oyez. How they end reaches your next turn."
         );
     }
 

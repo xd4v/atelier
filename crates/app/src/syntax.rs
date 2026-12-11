@@ -1,4 +1,4 @@
-//! Syntax colour in a file's text (decisions.md §16, `atelier-file-reader-syntax`): YAML and
+//! Syntax colour in a file's text (decisions.md §16, `oyez-file-reader-syntax`): YAML and
 //! markdown, read by `core::highlight`, drawn by gpui-base's editor, which asks this highlighter
 //! for the styles of what it shows. An edit reads again only the lines it touched.
 
@@ -6,11 +6,11 @@ use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
-use atelier_core::highlight::{Highlights, Kind, Language, MAX_LINES};
 use gpui::{Context, FontStyle, HighlightStyle, SharedString, Window};
 use gpui_base::input::{
     EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, InputHighlighterFactory, Rope, RopeExt,
 };
+use oyez_core::highlight::{Highlights, Kind, Language, MAX_LINES};
 
 use crate::theme::{colour, text};
 

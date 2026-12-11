@@ -1,14 +1,14 @@
 //! The hooks you said to stop asking about (revamp item 6, David, 5 December 2026): each hook,
 //! where it runs (its board, its column) and its command exactly. A hook whose command changes is
 //! asked about again, so is one a pull brings that you never saw. Kept in the vault's own state
-//! (`.atelier/hooks-trusted.json`): this Mac's, never synced.
+//! (`.oyez/hooks-trusted.json`): this Mac's, never synced.
 
 use std::path::{Path, PathBuf};
 
 use crate::json::Json;
 use crate::state::{self, STATE_DIR, StateFileError};
 
-/// The version this Atelier writes, and the newest it reads.
+/// The version this oyez writes, and the newest it reads.
 pub const SCHEMA: i64 = 1;
 
 /// A hook you trust: its board, its column, its command as written.
@@ -198,12 +198,12 @@ mod tests {
     #[test]
     fn a_hook_is_trusted_where_it_runs_as_it_is_written() {
         let mut trust = Trust::default();
-        assert!(!trust.trusts("atelier", "done", "git push"));
-        trust.add("atelier", "done", "git push");
-        trust.add("atelier", "done", "git push");
-        assert!(trust.trusts("atelier", "done", "git push"));
-        assert!(!trust.trusts("atelier", "done", "git push --force"), "changed: asked again");
-        assert!(!trust.trusts("atelier", "review", "git push"), "another column");
+        assert!(!trust.trusts("oyez", "done", "git push"));
+        trust.add("oyez", "done", "git push");
+        trust.add("oyez", "done", "git push");
+        assert!(trust.trusts("oyez", "done", "git push"));
+        assert!(!trust.trusts("oyez", "done", "git push --force"), "changed: asked again");
+        assert!(!trust.trusts("oyez", "review", "git push"), "another column");
         assert!(!trust.trusts("web", "done", "git push"), "another board");
         let back = Trust::from_json(&Json::parse(&trust.to_json().to_string()).unwrap()).unwrap();
         assert_eq!(back, trust, "once, and read back");
@@ -215,15 +215,15 @@ mod tests {
     fn a_command_of_several_lines_is_trusted_whole() {
         let script = "for i in 1 2 3; do\n  git merge --ff-only \"$TASK_BRANCH\" && exit 0\ndone\nexit 1\n";
         let mut trust = Trust::default();
-        trust.add("atelier", "done", script);
+        trust.add("oyez", "done", script);
         let back = Trust::from_json(&Json::parse(&trust.to_json().to_string()).unwrap()).unwrap();
-        assert!(back.trusts("atelier", "done", script), "its line breaks kept");
-        assert!(back.asks(true, "atelier", "done", &script.replace("1 2 3", "1 2 3 4")), "any line changed");
+        assert!(back.trusts("oyez", "done", script), "its line breaks kept");
+        assert!(back.asks(true, "oyez", "done", &script.replace("1 2 3", "1 2 3 4")), "any line changed");
     }
 
     #[test]
     fn trust_is_kept_in_the_vault_s_own_state() {
-        let dir = std::env::temp_dir().join(format!("atl-trust-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-trust-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(load(&dir).unwrap(), Trust::default(), "none yet");
@@ -233,11 +233,7 @@ mod tests {
         let read = load(&dir).unwrap();
         assert!(read.trusts("b", "done", "git push") && read.trusts("b", "done", "cargo test"));
         assert!(path(&dir).is_file());
-        assert_eq!(
-            std::fs::read_to_string(dir.join(".atelier/.gitignore")).unwrap(),
-            "*\n",
-            "never in the vault's git"
-        );
+        assert_eq!(std::fs::read_to_string(dir.join(".oyez/.gitignore")).unwrap(), "*\n", "never in the vault's git");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

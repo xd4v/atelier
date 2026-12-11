@@ -1,4 +1,4 @@
-//! A board as its screen shows it (decisions.md §6 Board, `mockups/atelier-board.html`): columns
+//! A board as its screen shows it (decisions.md §6 Board, `mockups/oyez-board.html`): columns
 //! in `board.yml`'s order, each with its task rows, newest change first. Pure: built from a board
 //! and the time now, so the app only draws it.
 
@@ -17,7 +17,7 @@ pub struct ColumnView {
     pub rows: Vec<RowView>,
 }
 
-/// How a task's dot reads (`atelier-task-states`): its agents' state while any shows (working,
+/// How a task's dot reads (`oyez-task-states`): its agents' state while any shows (working,
 /// waiting on you), else its column's hooks running (violet), else a check that failed (coral),
 /// else quiet: idle, or done in the last column. One rule for every column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub struct RowView {
     /// nothing is doing (`small-task · +2 −2 · 13m ago`).
     pub meta: String,
     /// What is doing in it now, and for how long, said after `meta` (`testing 16s`): the word in
-    /// the primary tone (`atelier-board-calm`).
+    /// the primary tone (`oyez-board-calm`).
     pub doing: Option<Doing>,
     /// A check that failed in its column, said after its meta in coral (`× cargo test failed`).
     pub failed_check: Option<String>,
@@ -157,7 +157,7 @@ pub fn columns(
 /// What a task's card says of its checks in a column (`Checks::card`).
 pub type CheckWords<'a> = dyn Fn(&TaskId, &str) -> Option<Card> + 'a;
 
-/// What a board with no task says, in its first column: the vault's first (`atelier-empty-first-run`)
+/// What a board with no task says, in its first column: the vault's first (`oyez-empty-first-run`)
 /// says what a task is, with New task as its main action; another empty board, how to fill it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Empty {
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(untitled.state, RowState::Idle, "in review, its dot is its agents', as any task's");
         assert_eq!(untitled.meta, "untitled \u{b7} 2d ago");
         assert_eq!(row(3).state, RowState::Done, "the last column");
-        assert_eq!(row(3).meta, "shipped \u{b7} done 3d ago", "done, and when (`atelier-board`)");
+        assert_eq!(row(3).meta, "shipped \u{b7} done 3d ago", "done, and when (`oyez-board`)");
     }
 
     #[test]

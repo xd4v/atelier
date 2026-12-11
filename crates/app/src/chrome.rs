@@ -1,5 +1,5 @@
 //! The window chrome: title bar, sidebar, main area and status bar, at the measures of
-//! `mockups/atelier-board.html`. Their contents are slots filled by later milestones.
+//! `mockups/oyez-board.html`. Their contents are slots filled by later milestones.
 
 use gpui::{
     AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton, NavigationDirection,
@@ -30,7 +30,7 @@ pub struct Chrome {
     pub bare: bool,
     /// What a bare window is, said after its traffic lights (`Settings`).
     pub title: Option<SharedString>,
-    /// The `+` menu (`atelier-new-menu`): open while the pointer is on it or its button.
+    /// The `+` menu (`oyez-new-menu`): open while the pointer is on it or its button.
     pub new_menu: NewMenu,
 }
 
@@ -78,7 +78,7 @@ impl Render for Chrome {
         let hint = crate::hints::overlay(window, cx);
         div()
             .debug_selector(|| "chrome".into())
-            // A click or a key anywhere hides a shortcut hint (`atelier-tip-rules`); first, before
+            // A click or a key anywhere hides a shortcut hint (`oyez-tip-rules`); first, before
             // what it reaches.
             .capture_any_mouse_down(|_, _, cx| crate::hints::dismiss(cx))
             .capture_key_down(|_, _, cx| crate::hints::dismiss(cx))
@@ -129,7 +129,7 @@ impl Render for Chrome {
     }
 }
 
-/// A key in a chip, beside what it does (`↵ send`, `atelier-review-comment`).
+/// A key in a chip, beside what it does (`↵ send`, `oyez-review-comment`).
 pub fn key_hint(key: impl Into<SharedString>) -> Div {
     key_chip(key, KEY_HINT_HEIGHT, KEY_HINT_PAD_X)
 }

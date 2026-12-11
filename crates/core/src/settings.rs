@@ -1,4 +1,4 @@
-//! What this machine remembers for Atelier, outside the vault (`settings.json` in Atelier's
+//! What this machine remembers for oyez, outside the vault (`settings.json` in oyez's
 //! Application Support folder): its vaults (decisions.md §4 Several vaults), in the switcher's
 //! order, and the one a window shows.
 
@@ -7,15 +7,15 @@ use std::path::{Path, PathBuf};
 use crate::json::Json;
 use crate::state::StateFileError;
 
-/// The version this Atelier writes, and the newest it reads.
+/// The version this oyez writes, and the newest it reads.
 pub const SCHEMA: i64 = 2;
 
-/// Atelier's folder of per-machine files: its shell scripts, the clones it knows, its settings.
+/// oyez's folder of per-machine files: its shell scripts, the clones it knows, its settings.
 pub fn support_dir(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/Atelier")
+    home.join("Library/Application Support/oyez")
 }
 
-/// This Mac's settings file, in Atelier's folder.
+/// This Mac's settings file, in oyez's folder.
 pub fn file(home: &Path) -> PathBuf {
     support_dir(home).join("settings.json")
 }
@@ -55,8 +55,7 @@ pub struct Agents {
 }
 
 /// What an agent is told when it asks for a pane with them off, and why.
-pub const PANES_OFF: &str =
-    "the person turned off agents opening panes in Atelier's Settings: run it in your own shell";
+pub const PANES_OFF: &str = "the person turned off agents opening panes in oyez's Settings: run it in your own shell";
 
 impl Default for Agents {
     fn default() -> Agents {
@@ -64,7 +63,7 @@ impl Default for Agents {
     }
 }
 
-/// Settings › Boards (`atelier-settings-boards`): how a move and a task's agent go, on this Mac.
+/// Settings › Boards (`oyez-settings-boards`): how a move and a task's agent go, on this Mac.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Boards {
     /// A move lists the hooks it will run and asks first, each until trusted; off, they just run.
@@ -319,8 +318,8 @@ fn to_json(settings: &Settings) -> Json {
     }
 }
 
-/// Where the vault is: `ATELIER_VAULT` if set (a leading `~/` is the home folder), else the one
-/// remembered at first run, else `~/Atelier`.
+/// Where the vault is: `OYEZ_VAULT` if set (a leading `~/` is the home folder), else the one
+/// remembered at first run, else `~/oyez`.
 pub fn locate_vault(override_root: Option<&str>, remembered: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
     match (override_root.filter(|root| !root.is_empty()), remembered) {
         (None, Some(remembered)) => Some(remembered.to_path_buf()),
@@ -333,27 +332,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn this_mac_s_settings_are_in_atelier_s_folder() {
+    fn this_mac_s_settings_are_in_oyez_s_folder() {
         let file = file(Path::new("/Users/me"));
-        assert_eq!(file, PathBuf::from("/Users/me/Library/Application Support/Atelier/settings.json"));
+        assert_eq!(file, PathBuf::from("/Users/me/Library/Application Support/oyez/settings.json"));
     }
 
     #[test]
     fn the_vault_is_found_in_the_order_set_remembered_default() {
         let home = Some(Path::new("/Users/me"));
-        let remembered = Some(Path::new("/Users/me/notes/atelier"));
+        let remembered = Some(Path::new("/Users/me/notes/oyez"));
         assert_eq!(locate_vault(Some("~/v"), remembered, home), Some(PathBuf::from("/Users/me/v")));
-        assert_eq!(locate_vault(None, remembered, home), Some(PathBuf::from("/Users/me/notes/atelier")));
-        assert_eq!(locate_vault(Some(""), remembered, home), Some(PathBuf::from("/Users/me/notes/atelier")));
-        assert_eq!(locate_vault(None, None, home), Some(PathBuf::from("/Users/me/Atelier")));
+        assert_eq!(locate_vault(None, remembered, home), Some(PathBuf::from("/Users/me/notes/oyez")));
+        assert_eq!(locate_vault(Some(""), remembered, home), Some(PathBuf::from("/Users/me/notes/oyez")));
+        assert_eq!(locate_vault(None, None, home), Some(PathBuf::from("/Users/me/oyez")));
     }
 
     #[test]
     fn settings_are_kept_several_vaults_and_the_current_one() {
-        let dir = std::env::temp_dir().join(format!("atelier-settings-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-settings-{}", std::process::id()));
         let path = dir.join("settings.json");
         assert_eq!(load(&path).unwrap(), Settings::default());
-        let mut settings = Settings::with(Path::new("/Users/me/Atelier"));
+        let mut settings = Settings::with(Path::new("/Users/me/oyez"));
         settings.add(Path::new("/Users/me/Work/whimsical-vault"), Some("whimsical"));
         settings.current = Some("/Users/me/Work/whimsical-vault".into());
         save(&path, &settings).unwrap();
@@ -363,7 +362,7 @@ mod tests {
 
     #[test]
     fn remembering_a_vault_keeps_the_others_and_never_writes_over_what_it_cannot_read() {
-        let dir = std::env::temp_dir().join(format!("atelier-remember-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-remember-{}", std::process::id()));
         let path = dir.join("settings.json");
         remember(&path, Path::new("/a/personal"), None).unwrap();
         remember(&path, Path::new("/b/whimsical-vault"), Some("whimsical")).unwrap();
@@ -383,7 +382,7 @@ mod tests {
 
     #[test]
     fn a_vault_forgotten_or_renamed_changes_that_and_nothing_else() {
-        let dir = std::env::temp_dir().join(format!("atelier-forget-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-forget-{}", std::process::id()));
         let path = dir.join("settings.json");
         for vault in ["/a/personal", "/b/whimsical", "/c/oss"] {
             remember(&path, Path::new(vault), None).unwrap();
@@ -422,7 +421,7 @@ mod tests {
 
     #[test]
     fn the_vaults_order_is_written_and_nothing_else_changes() {
-        let dir = std::env::temp_dir().join(format!("atelier-order-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-order-{}", std::process::id()));
         let path = dir.join("settings.json");
         let (personal, whimsical) = (PathBuf::from("/a/personal"), PathBuf::from("/b/whimsical-vault"));
         remember(&path, &whimsical, Some("whimsical")).unwrap();
@@ -443,7 +442,7 @@ mod tests {
 
     #[test]
     fn a_vault_the_order_does_not_name_keeps_its_place_after_it() {
-        let dir = std::env::temp_dir().join(format!("atelier-order-unnamed-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-order-unnamed-{}", std::process::id()));
         let path = dir.join("settings.json");
         for vault in ["/a/personal", "/b/whimsical", "/c/oss"] {
             remember(&path, Path::new(vault), None).unwrap();
@@ -460,7 +459,7 @@ mod tests {
 
     #[test]
     fn boards_are_kept_with_the_vaults_and_read_key_by_key() {
-        let dir = std::env::temp_dir().join(format!("atelier-boards-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-boards-{}", std::process::id()));
         let path = dir.join("settings.json");
         assert!(Boards::default().confirm_hooks, "asks, until you say not to");
         remember(&path, Path::new("/a/personal"), None).unwrap();
@@ -489,7 +488,7 @@ mod tests {
 
     #[test]
     fn agents_opening_panes_is_kept_and_on_unless_said_off() {
-        let dir = std::env::temp_dir().join(format!("atelier-agents-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-agents-{}", std::process::id()));
         let path = dir.join("settings.json");
         assert!(Agents::default().open_panes, "on, as before");
         remember(&path, Path::new("/a/personal"), None).unwrap();
@@ -507,7 +506,7 @@ mod tests {
 
     #[test]
     fn your_username_is_a_line_of_its_own_kept_through_the_app_s_writes() {
-        let dir = std::env::temp_dir().join(format!("atelier-username-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-username-{}", std::process::id()));
         let path = dir.join("settings.json");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&path, r#"{"schema":2,"username":"xd4v"}"#).unwrap();
@@ -522,7 +521,7 @@ mod tests {
 
     #[test]
     fn writers_at_once_each_keep_what_they_changed() {
-        let dir = std::env::temp_dir().join(format!("atelier-settings-race-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-settings-race-{}", std::process::id()));
         let path = dir.join("settings.json");
         let writers: Vec<_> = (0..20)
             .map(|n| {
@@ -542,7 +541,7 @@ mod tests {
 
     #[test]
     fn the_keys_you_chose_are_kept_and_read_one_by_one() {
-        let dir = std::env::temp_dir().join(format!("atelier-keys-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-keys-{}", std::process::id()));
         let path = dir.join("settings.json");
         let keys = vec![("SplitRight".to_string(), "cmd-shift-s".to_string()), ("Quit".into(), "cmd-q".into())];
         remember(&path, Path::new("/a/personal"), None).unwrap();
@@ -587,6 +586,6 @@ mod tests {
         settings.current = Some("/gone".into());
         assert_eq!(settings.current(), Some(Path::new("/a/personal")), "not known: the first");
         assert_eq!(Settings::default().current(), None);
-        assert_eq!(name_of(Path::new("/Users/me/Atelier")), "Atelier");
+        assert_eq!(name_of(Path::new("/Users/me/oyez")), "oyez");
     }
 }

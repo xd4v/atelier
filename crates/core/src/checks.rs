@@ -1,7 +1,7 @@
 //! Check results (revamp item 7): a task's column's hooks as they last ran, each a line
 //! (`✓ cargo test · 41 passed`, `× cargo test · 1 failed`, `git push · not run`), on its card and
-//! at the top of its diff (`atelier-review`, `atelier-check-failed`). Never in the task's file:
-//! they change on every run. Kept in the vault's own state (`.atelier/checks/<task>.json`),
+//! at the top of its diff (`oyez-review`, `oyez-check-failed`). Never in the task's file:
+//! they change on every run. Kept in the vault's own state (`.oyez/checks/<task>.json`),
 //! this Mac's.
 
 use std::collections::BTreeMap;
@@ -13,7 +13,7 @@ use crate::json::Json;
 use crate::state::{self, STATE_DIR, StateFileError};
 use crate::task::TaskId;
 
-/// The version this Atelier writes, and the newest it reads.
+/// The version this oyez writes, and the newest it reads.
 pub const SCHEMA: i64 = 1;
 
 /// How a hook stands in its run.
@@ -44,7 +44,7 @@ impl Check {
     }
 }
 
-/// What a card says of its checks (`atelier-task-states`, `atelier-board`).
+/// What a card says of its checks (`oyez-task-states`, `oyez-board`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Card {
     /// After its code, quiet: `✓ 2 checks`, `1 of 2 checks ran`.
@@ -426,7 +426,7 @@ mod tests {
 
     #[test]
     fn every_task_s_checks_are_kept_in_the_vault_s_own_state() {
-        let dir = std::env::temp_dir().join(format!("atl-checks-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-checks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         assert!(load_all(&dir).0.is_empty(), "none yet");
@@ -436,7 +436,7 @@ mod tests {
         // A name on two boards: its board's folder.
         let readme = TaskId::parse("infra/README").unwrap();
         save(&dir, &readme, &checks).unwrap();
-        std::fs::write(dir.join(".atelier/checks/broken.json"), "{").unwrap();
+        std::fs::write(dir.join(".oyez/checks/broken.json"), "{").unwrap();
         let (all, said) = load_all(&dir);
         // Read back by an app that is not running them: a run left half way ran no further.
         let mut interrupted = checks.clone();

@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use atelier_core::checks::Checks;
-use atelier_core::moving::Crossings;
-use atelier_core::task::{Task as TaskFile, TaskId};
-use atelier_core::task_names::TaskNames;
-use atelier_core::vault::{Change, Problem, Refresh, Vault, refresh_for, task_file_at, task_path};
-use atelier_core::you::{Assigned, UNKNOWN};
-use atelier_terminal::wakeup::Wakeup;
 use gpui::{AppContext, Context, Entity, EventEmitter, SharedString, Task};
+use oyez_core::checks::Checks;
+use oyez_core::moving::Crossings;
+use oyez_core::task::{Task as TaskFile, TaskId};
+use oyez_core::task_names::TaskNames;
+use oyez_core::vault::{Change, Problem, Refresh, Vault, refresh_for, task_file_at, task_path};
+use oyez_core::you::{Assigned, UNKNOWN};
+use oyez_terminal::wakeup::Wakeup;
 
 use crate::agents_model::AgentsModel;
 use crate::watch::{Event, Watcher};
@@ -61,7 +61,7 @@ pub struct VaultModel {
     crossings: Crossings,
     /// Who you are, for the tasks you start here and the ones a pull assigns you: found once a
     /// launch, off the UI thread.
-    you: Arc<atelier_core::you::Finder>,
+    you: Arc<oyez_core::you::Finder>,
     /// The agents in this vault's panes (decisions.md §7): a vault's own, as its tasks are, so an
     /// agent is found by vault, then task, then pane (§4 Several vaults).
     agents: Entity<AgentsModel>,
@@ -92,7 +92,7 @@ pub(crate) enum Update {
 
 impl EventEmitter<VaultChanged> for VaultModel {}
 
-/// A task landed in a column, its file saying so, whoever moved it (you, `atl`, an agent, an
+/// A task landed in a column, its file saying so, whoever moved it (you, `oyez`, an agent, an
 /// editor, a pull): that column's hooks run (decisions.md §11).
 #[derive(Clone, Debug)]
 pub struct Entered {
@@ -117,7 +117,7 @@ struct Pending {
     quiet: bool,
 }
 
-/// A task went to another board, its file moved there (a drop, `atl`, an agent, Finder, a pull):
+/// A task went to another board, its file moved there (a drop, `oyez`, an agent, Finder, a pull):
 /// its folder and its open space follow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardMoved {
@@ -128,7 +128,7 @@ pub struct BoardMoved {
 
 impl EventEmitter<BoardMoved> for VaultModel {}
 
-/// A task's file is gone (deleted, by Atelier or anyone): not a file that cannot be read, which
+/// A task's file is gone (deleted, by oyez or anyone): not a file that cannot be read, which
 /// keeps its task's space, nor one moved to another board, which keeps its id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskRemoved(pub TaskId);
@@ -176,7 +176,7 @@ impl VaultModel {
             })
         });
         let problems = problems_note(&vault.problems()).map(SharedString::from);
-        let you = Arc::new(atelier_core::you::Finder::here(&root, false));
+        let you = Arc::new(oyez_core::you::Finder::here(&root, false));
         let mut model = VaultModel {
             you,
             root,
@@ -211,7 +211,7 @@ impl VaultModel {
     /// Reads every task's checks off the UI thread; those that cannot be read are said.
     fn reading_checks(self, cx: &mut Context<Self>) -> VaultModel {
         let root = self.root.clone();
-        let reading = cx.background_executor().spawn(async move { atelier_core::checks::load_all(&root) });
+        let reading = cx.background_executor().spawn(async move { oyez_core::checks::load_all(&root) });
         cx.spawn(async move |this, cx| {
             let (read, said) = reading.await;
             let _ = this.update(cx, |model, cx| {
@@ -243,7 +243,7 @@ impl VaultModel {
         let board = self.vault.board_of(&task).map(String::from);
         cx.emit(ChecksChanged(board));
         cx.notify();
-        let keeping = cx.background_executor().spawn(async move { atelier_core::checks::save(&root, &task, &kept) });
+        let keeping = cx.background_executor().spawn(async move { oyez_core::checks::save(&root, &task, &kept) });
         cx.spawn(async move |this, cx| {
             let kept = keeping.await;
             let _ = this.update(cx, |model, cx| {
@@ -477,14 +477,14 @@ impl VaultModel {
         }
     }
 
-    /// Files Atelier just changed itself (a board renamed): on screen at once, before the watcher
+    /// Files oyez just changed itself (a board renamed): on screen at once, before the watcher
     /// says so. `changes` are relative to the vault.
-    pub fn changed(&mut self, changes: Vec<atelier_core::vault::Change>, cx: &mut Context<Self>) {
+    pub fn changed(&mut self, changes: Vec<oyez_core::vault::Change>, cx: &mut Context<Self>) {
         let changes = changes.into_iter().map(Read::now).collect();
         self.apply(Update::Files { changes }, cx);
     }
 
-    /// A task's file Atelier just sent to the Trash: off the board, and said gone, at once.
+    /// A task's file oyez just sent to the Trash: off the board, and said gone, at once.
     /// `path` is relative to the vault.
     pub fn removed(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(id) = task_of(&path) else { return };
@@ -516,7 +516,7 @@ impl VaultModel {
         .detach();
     }
 
-    /// A task just written by Atelier (the new task sheet): on the board at once, before the
+    /// A task just written by oyez (the new task sheet): on the board at once, before the
     /// watcher says so. `path` is relative to the vault.
     pub fn created(&mut self, path: PathBuf, contents: String, cx: &mut Context<Self>) {
         let change = Change::Written { path, contents, modified: Some(SystemTime::now()) };
@@ -544,7 +544,7 @@ impl VaultModel {
                 // `boards/<board>/<id>.md`: started with no assignee, yours in the same write.
                 let board = path.parent().and_then(Path::file_name).map(|board| board.to_string_lossy().into_owned());
                 let me = |task: &TaskFile| you.of(board.as_deref().unwrap_or_default(), &id, task);
-                let written = atelier_core::you::edit_file(&root.join(&path), |task| task.set_status(&status), &me);
+                let written = oyez_core::you::edit_file(&root.join(&path), |task| task.set_status(&status), &me);
                 let (failed, unknown) = match written {
                     Ok((_, assigned)) => (None, assigned == Assigned::Unknown),
                     Err(e) => (Some(e.to_string()), false),
@@ -618,12 +618,12 @@ impl VaultModel {
 
     /// Who you are, found otherwise: a stand-in in tests.
     #[cfg(test)]
-    pub fn set_you(&mut self, you: atelier_core::you::Finder) {
+    pub fn set_you(&mut self, you: oyez_core::you::Finder) {
         self.you = Arc::new(you);
     }
 
     /// Who you are, for this vault.
-    pub fn you(&self) -> &Arc<atelier_core::you::Finder> {
+    pub fn you(&self) -> &Arc<oyez_core::you::Finder> {
         &self.you
     }
 
@@ -677,7 +677,7 @@ fn gather(pending: &mut Vec<Event>, events: Vec<Event>, root: &Path) {
     }
 }
 
-/// The status bar's word on files Atelier cannot read (decisions.md §4: reported on the file, never
+/// The status bar's word on files oyez cannot read (decisions.md §4: reported on the file, never
 /// stopping its board): the first one, and how many there are.
 fn problems_note(problems: &[Problem]) -> Option<String> {
     let first = problems.first()?;
@@ -757,8 +757,8 @@ fn read_file(root: &Path, path: PathBuf) -> Read {
 pub mod tests {
     use super::*;
     use crate::test_support::{Run, TempDir};
-    use atelier_core::vault::NO_STATUS;
     use gpui::{AppContext, Entity, TestAppContext};
+    use oyez_core::vault::NO_STATUS;
 
     /// Runs what the files told set off, and a removal's wait for the file to come back.
     fn settle(cx: &mut TestAppContext) {
@@ -863,7 +863,7 @@ pub mod tests {
 
     #[gpui::test]
     fn a_vault_s_checks_are_read_as_it_opens_and_kept_as_they_change(cx: &mut TestAppContext) {
-        use atelier_core::checks::{self, Checks};
+        use oyez_core::checks::{self, Checks};
         let vault = TempDir::vault(&[("boards/b/one.md", "---\nstatus: review\n---\n# One\n")]);
         let one = TaskId::parse("one").unwrap();
         let earlier = Checks::started("review", std::time::SystemTime::UNIX_EPOCH, &["cargo test".into()]);
@@ -884,15 +884,15 @@ pub mod tests {
         });
         assert!(kept, "and on disk");
         // One that cannot be kept is said, until one is kept again.
-        std::fs::remove_dir_all(vault.0.join(".atelier/checks")).unwrap();
-        std::fs::write(vault.0.join(".atelier/checks"), "a file where the folder goes").unwrap();
+        std::fs::remove_dir_all(vault.0.join(".oyez/checks")).unwrap();
+        std::fs::write(vault.0.join(".oyez/checks"), "a file where the folder goes").unwrap();
         model.update(cx, |model, cx| model.set_checks(&one, now.clone(), cx));
         let said = crate::test_support::until(|| {
             cx.run_until_parked();
             model.read_with(cx, |model, _| model.trouble().is_some_and(|said| said.contains("checks not kept")))
         });
         assert!(said, "said");
-        std::fs::remove_file(vault.0.join(".atelier/checks")).unwrap();
+        std::fs::remove_file(vault.0.join(".oyez/checks")).unwrap();
         model.update(cx, |model, cx| model.set_checks(&one, now.clone(), cx));
         let cleared = crate::test_support::until(|| {
             cx.run_until_parked();
@@ -928,7 +928,7 @@ pub mod tests {
         assert!(gone.borrow().is_empty(), "not before it has had its while to come back");
         settle(cx);
         assert_eq!(*gone.borrow(), ["one"]);
-        // Atelier's own delete: off the board and said at once, before the watcher.
+        // oyez's own delete: off the board and said at once, before the watcher.
         model.update(cx, |model, cx| model.removed("boards/c/three.md".into(), cx));
         assert_eq!(*gone.borrow(), ["one", "three"]);
         assert!(model.read_with(cx, |model, _| model.vault().find(&TaskId::parse("three").unwrap()).is_err()));
@@ -953,7 +953,7 @@ pub mod tests {
         vault.rename("boards/b/one.md", "boards/c/one.md");
         settle(cx);
         assert_eq!(*heard.borrow(), [("one".to_string(), "b".to_string(), "c".to_string())]);
-        // Atelier's own (a drop): the files it changed, at once, heard the same.
+        // oyez's own (a drop): the files it changed, at once, heard the same.
         let changes = vec![
             Change::Removed { path: "boards/b/two.md".into() },
             Change::Written { path: "boards/c/two.md".into(), contents: TASK.into(), modified: None },
@@ -991,7 +991,7 @@ pub mod tests {
 
     #[gpui::test]
     fn a_task_started_here_with_no_assignee_becomes_yours_and_you_unknown_is_said_once(cx: &mut TestAppContext) {
-        use atelier_core::you::{Finder, UNKNOWN};
+        use oyez_core::you::{Finder, UNKNOWN};
         let task = "---\nstatus: todo\n---\n\n# One\n";
         let vault = TempDir::vault(&[("boards/b/one.md", task), ("boards/b/two.md", task)]);
         // Its git name is no username, whatever this Mac's is.
@@ -1000,7 +1000,7 @@ pub mod tests {
         }
         let model = model(cx, &vault);
         let finder = |settings: Option<std::path::PathBuf>| {
-            let machine = atelier_core::machine::Machine::here(&vault.0);
+            let machine = oyez_core::machine::Machine::here(&vault.0);
             Finder::new(&vault.0, machine, settings, Box::new(|_: &[String]| None), false)
         };
         model.update(cx, |model, _| model.set_you(finder(None)));

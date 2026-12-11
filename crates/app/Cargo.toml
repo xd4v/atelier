@@ -1,20 +1,20 @@
 [package]
-name = "atelier-app"
-description = "The Atelier desktop app: thin GPUI wiring over atelier-core."
+name = "oyez-app"
+description = "The oyez desktop app: thin GPUI wiring over oyez-core."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "atelier"
+name = "oyez-app"
 path = "src/main.rs"
 
 [dependencies]
 # The local time's offset (localtime_r), for the done timeline's days. Already built for
 # alacritty_terminal: no new code comes in.
 libc = "0.2"
-atelier-core = { workspace = true, features = ["watch"] }
-atelier-terminal.workspace = true
+oyez-core = { workspace = true, features = ["watch"] }
+oyez-terminal.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui-base.workspace = true

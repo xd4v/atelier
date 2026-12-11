@@ -6,10 +6,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use atelier_core::diff::Kind;
-use atelier_core::looked::{self, Since};
-use atelier_core::task::TaskId;
 use common::TempDir;
+use oyez_core::diff::Kind;
+use oyez_core::looked::{self, Since};
+use oyez_core::task::TaskId;
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -79,6 +79,6 @@ fn marks_are_kept_per_task_in_the_vault_s_own_state() {
     looked::set(&dir.0, &task, "src/b.rs", Some(mark.clone())).unwrap();
     looked::set(&dir.0, &task, "src/b.rs", None).unwrap();
     assert_eq!(looked::load(&dir.0, &task).unwrap().into_iter().collect::<Vec<_>>(), [("src/a.rs".into(), mark)]);
-    assert!(dir.0.join(".atelier/looked/pane-layout.json").is_file());
-    assert_eq!(fs::read_to_string(dir.0.join(".atelier/.gitignore")).unwrap(), "*\n", "never in the vault's git");
+    assert!(dir.0.join(".oyez/looked/pane-layout.json").is_file());
+    assert_eq!(fs::read_to_string(dir.0.join(".oyez/.gitignore")).unwrap(), "*\n", "never in the vault's git");
 }

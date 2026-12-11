@@ -1,4 +1,4 @@
-//! Find's bar (`atelier-find`), the same over a terminal, a file's editor and a markdown preview:
+//! Find's bar (`oyez-find`), the same over a terminal, a file's editor and a markdown preview:
 //! its field, what it says beside it (`2 of 3`), the previous, next and close buttons. Each pane
 //! finds in its own way; the bar only asks and says.
 
@@ -165,7 +165,7 @@ pub struct Finder {
 }
 
 /// What a file's pane shows to find in: its editor, or its preview's blocks.
-pub type Shown<'a> = Option<&'a [atelier_core::markdown::Block]>;
+pub type Shown<'a> = Option<&'a [oyez_core::markdown::Block]>;
 
 impl Finder {
     pub fn new<V: 'static>(

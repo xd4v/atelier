@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use atelier_core::task::{Task, Value};
+use oyez_core::task::{Task, Value};
 
 fn fixtures(kind: &str) -> Vec<(String, String)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(kind);
@@ -101,7 +101,7 @@ fn a_title_edit_succeeds_and_leaves_the_frontmatter_alone() {
 }
 
 #[test]
-fn every_file_atelier_once_refused_reads_as_a_task_with_what_it_can_read() {
+fn every_file_oyez_once_refused_reads_as_a_task_with_what_it_can_read() {
     // (file, its status, its title): a key that does not read is ignored, the rest kept; no
     // closed block at the top is no frontmatter.
     let expected = [

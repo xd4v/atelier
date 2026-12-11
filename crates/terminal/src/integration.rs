@@ -7,14 +7,14 @@ use std::path::Path;
 
 /// The scripts, by path inside the integration folder.
 pub const FILES: [(&str, &str); 3] = [
-    ("atelier.bash", include_str!("../shell/atelier.bash")),
-    ("atelier.zsh", include_str!("../shell/atelier.zsh")),
+    ("oyez.bash", include_str!("../shell/oyez.bash")),
+    ("oyez.zsh", include_str!("../shell/oyez.zsh")),
     ("zsh/.zshenv", include_str!("../shell/zsh/.zshenv")),
 ];
 
 /// The variable a pane's shell is handed a line in, to run once at its first prompt, after your
-/// startup files (a new task's setup, `atl setup`): the integration's scripts run it.
-pub const FIRST_PROMPT: &str = "ATELIER_FIRST_PROMPT";
+/// startup files (a new task's setup, `oyez setup`): the integration's scripts run it.
+pub const FIRST_PROMPT: &str = "OYEZ_FIRST_PROMPT";
 
 /// How to start a shell: a line for `zsh -fc` (which can set the shell's `argv[0]`, `-zsh` making a
 /// login shell, as Terminal does), and what to add to its environment.
@@ -22,7 +22,7 @@ pub const FIRST_PROMPT: &str = "ATELIER_FIRST_PROMPT";
 pub struct Launch {
     pub exec: String,
     pub env: HashMap<String, String>,
-    /// Whether the shell reads Atelier's integration script: then it runs `FIRST_PROMPT`.
+    /// Whether the shell reads oyez's integration script: then it runs `FIRST_PROMPT`.
     pub integrated: bool,
 }
 
@@ -37,7 +37,7 @@ pub fn plan(
 ) -> Launch {
     let name = shell.rsplit('/').next().unwrap_or(shell);
     let plain = Launch { exec: format!("exec -a -{name} {}", quote(shell)), env: HashMap::new(), integrated: false };
-    let Some(folder) = folder.filter(|_| env("ATELIER_SHELL_INTEGRATION").as_deref() != Some("0")) else {
+    let Some(folder) = folder.filter(|_| env("OYEZ_SHELL_INTEGRATION").as_deref() != Some("0")) else {
         return plain;
     };
     let path = |file: &str| folder.join(file).to_string_lossy().into_owned();
@@ -51,17 +51,17 @@ pub fn plan(
     };
     match (name, bash_major) {
         ("zsh", _) => {
-            keep("ZDOTDIR", "ATELIER_ZSH_ZDOTDIR", path("zsh"));
+            keep("ZDOTDIR", "OYEZ_ZSH_ZDOTDIR", path("zsh"));
             Launch { exec: plain.exec, env: vars, integrated: true }
         }
         ("bash", Some(major)) if major >= 4 => {
-            keep("ENV", "ATELIER_BASH_ENV", path("atelier.bash"));
-            vars.insert("ATELIER_BASH_POSIX".into(), "1".into());
+            keep("ENV", "OYEZ_BASH_ENV", path("oyez.bash"));
+            vars.insert("OYEZ_BASH_POSIX".into(), "1".into());
             Launch { exec: format!("{} --posix", plain.exec), env: vars, integrated: true }
         }
         // Bash 3.2 reads `ENV` only when it is not a login shell (tested), so it is not one.
         ("bash", Some(_)) => Launch {
-            exec: format!("exec -a bash {} --rcfile {}", quote(shell), quote(&path("atelier.bash"))),
+            exec: format!("exec -a bash {} --rcfile {}", quote(shell), quote(&path("oyez.bash"))),
             env: vars,
             integrated: true,
         },
@@ -87,7 +87,7 @@ pub fn bash_major(path: &str) -> Option<u32> {
     std::str::from_utf8(&output.stdout).ok()?.trim().parse().ok()
 }
 
-/// `PATH` for a pane: the folder holding Atelier's own `atl` first, so you can type `atl` in any of
+/// `PATH` for a pane: the folder holding oyez's own `oyez` first, so you can type `oyez` in any of
 /// its terminals, then what it was handed; once, however often it is asked.
 pub fn path_with(bin: &Path, inherited: Option<&str>) -> String {
     let bin = bin.to_string_lossy();
@@ -147,36 +147,36 @@ mod tests {
     #[test]
     fn a_line_runs_before_the_shell_in_the_same_session() {
         let login = login_command(&plan("/bin/zsh", None, None, |_| None), "me", false);
-        let (program, args) = before(&login, "'/A/atl' setup");
+        let (program, args) = before(&login, "'/A/oyez' setup");
         assert_eq!(program, "/usr/bin/login");
         assert_eq!(args[..4], login.1[..4], "the same login");
-        assert_eq!(args[4], "'/A/atl' setup; exec -a -zsh '/bin/zsh'", "then your shell takes over");
+        assert_eq!(args[4], "'/A/oyez' setup; exec -a -zsh '/bin/zsh'", "then your shell takes over");
         let plain = ("/bin/sh".to_string(), Vec::new());
         assert_eq!(
-            before(&plain, "atl setup"),
-            ("/bin/sh".to_string(), vec!["-c".into(), "atl setup; exec '/bin/sh'".into()])
+            before(&plain, "oyez setup"),
+            ("/bin/sh".to_string(), vec!["-c".into(), "oyez setup; exec '/bin/sh'".into()])
         );
     }
 
     #[test]
     fn an_integrated_shell_runs_the_line_at_its_first_prompt_else_before_it() {
         let login = login_command(&plan("/bin/zsh", None, Some(Path::new(DIR)), |_| None), "me", false);
-        let (program, var) = first(&login, true, "'/A/atl' setup");
+        let (program, var) = first(&login, true, "'/A/oyez' setup");
         assert_eq!(program, login, "your shell starts as always");
-        assert_eq!(var, Some((FIRST_PROMPT.to_string(), "'/A/atl' setup".to_string())), "after your .zshrc");
-        assert_eq!(first(&login, false, "atl setup"), (before(&login, "atl setup"), None));
+        assert_eq!(var, Some((FIRST_PROMPT.to_string(), "'/A/oyez' setup".to_string())), "after your .zshrc");
+        assert_eq!(first(&login, false, "oyez setup"), (before(&login, "oyez setup"), None));
     }
 
     #[test]
-    fn a_pane_s_path_has_atelier_s_atl_first() {
-        let bin = Path::new("/Applications/Atelier.app/Contents/MacOS");
-        assert_eq!(path_with(bin, Some("/usr/bin:/bin")), "/Applications/Atelier.app/Contents/MacOS:/usr/bin:/bin");
+    fn a_pane_s_path_has_oyez_s_oyez_first() {
+        let bin = Path::new("/Applications/oyez.app/Contents/MacOS");
+        assert_eq!(path_with(bin, Some("/usr/bin:/bin")), "/Applications/oyez.app/Contents/MacOS:/usr/bin:/bin");
         assert_eq!(
             path_with(bin, None),
-            "/Applications/Atelier.app/Contents/MacOS:/usr/bin:/bin:/usr/sbin:/sbin",
+            "/Applications/oyez.app/Contents/MacOS:/usr/bin:/bin:/usr/sbin:/sbin",
             "a Mac's own when none"
         );
-        let already = "/Applications/Atelier.app/Contents/MacOS:/usr/bin";
+        let already = "/Applications/oyez.app/Contents/MacOS:/usr/bin";
         assert_eq!(path_with(bin, Some(already)), already, "once");
     }
 
@@ -188,7 +188,7 @@ mod tests {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
 
-    const DIR: &str = "/Users/me/Library/Application Support/Atelier/shell";
+    const DIR: &str = "/Users/me/Library/Application Support/oyez/shell";
 
     #[test]
     fn zsh_reads_our_zshenv_first_and_gets_its_zdotdir_back() {
@@ -198,7 +198,7 @@ mod tests {
         assert_eq!(launch.env, vars(&[("ZDOTDIR", &format!("{DIR}/zsh"))]));
         assert!(launch.integrated);
         let theirs = plan("/bin/zsh", None, folder, env(&[("ZDOTDIR", "/Users/me/.config/zsh")]));
-        assert_eq!(theirs.env["ATELIER_ZSH_ZDOTDIR"], "/Users/me/.config/zsh");
+        assert_eq!(theirs.env["OYEZ_ZSH_ZDOTDIR"], "/Users/me/.config/zsh");
     }
 
     #[test]
@@ -210,9 +210,9 @@ mod tests {
         assert_eq!(
             launch.env,
             vars(&[
-                ("ENV", &format!("{DIR}/atelier.bash")),
-                ("ATELIER_BASH_POSIX", "1"),
-                ("ATELIER_BASH_ENV", "/Users/me/.shinit"),
+                ("ENV", &format!("{DIR}/oyez.bash")),
+                ("OYEZ_BASH_POSIX", "1"),
+                ("OYEZ_BASH_ENV", "/Users/me/.shinit"),
             ])
         );
     }
@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn bash_3_reads_our_rcfile_as_a_shell_that_is_not_a_login_one() {
         let launch = plan("/bin/bash", Some(3), Some(Path::new(DIR)), env(&[]));
-        assert_eq!(launch.exec, format!("exec -a bash '/bin/bash' --rcfile '{DIR}/atelier.bash'"));
+        assert_eq!(launch.exec, format!("exec -a bash '/bin/bash' --rcfile '{DIR}/oyez.bash'"));
         assert!(launch.env.is_empty());
         assert!(launch.integrated);
     }
@@ -240,7 +240,7 @@ mod tests {
             plain("/bin/bash"),
             "a bash that did not say its version"
         );
-        let off = env(&[("ATELIER_SHELL_INTEGRATION", "0")]);
+        let off = env(&[("OYEZ_SHELL_INTEGRATION", "0")]);
         assert_eq!(plan("/bin/zsh", None, folder, off), plain("/bin/zsh"));
     }
 

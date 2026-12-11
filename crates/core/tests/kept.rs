@@ -8,10 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use atelier_core::code_state::read_task;
-use atelier_core::kept::{self, Range};
-use atelier_core::task::TaskId;
 use common::TempDir;
+use oyez_core::code_state::read_task;
+use oyez_core::kept::{self, Range};
+use oyez_core::task::TaskId;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -82,7 +82,7 @@ fn id(task: &str) -> TaskId {
     TaskId::parse(task).unwrap()
 }
 
-fn paths(files: &[atelier_core::diff::FileDiff]) -> Vec<&str> {
+fn paths(files: &[oyez_core::diff::FileDiff]) -> Vec<&str> {
     files.iter().map(|file| file.path.as_str()).collect()
 }
 
@@ -117,7 +117,7 @@ fn a_branch_keeps_its_range_through_main_brought_in_its_landing_and_its_worktree
     assert_eq!(kept::record(&repo.vault, &id("x"), &code, &ranges).unwrap(), None, "frozen");
     assert_eq!(kept::words(&code, &ranges).as_deref(), Some("+3 \u{2212}1"));
     let range = &ranges[0];
-    let diff = atelier_core::diff::read_range(&range.git, &range.fork, &range.tip, 20_000).unwrap();
+    let diff = oyez_core::diff::read_range(&range.git, &range.fork, &range.tip, 20_000).unwrap();
     assert_eq!(paths(&diff), ["a.rs", "b.rs"], "the task's diff, whole");
 
     // Its worktree gone: the same.
@@ -125,7 +125,7 @@ fn a_branch_keeps_its_range_through_main_brought_in_its_landing_and_its_worktree
     let all = kept::load_all(&repo.vault).0;
     assert_eq!(all.get(&id("x")), Some(&ranges), "read back with every task's");
     assert_eq!(kept::words(&[], &ranges).as_deref(), Some("+3 \u{2212}1"));
-    let diff = atelier_core::diff::read_range(&range.git, &range.fork, &range.tip, 20_000).unwrap();
+    let diff = oyez_core::diff::read_range(&range.git, &range.fork, &range.tip, 20_000).unwrap();
     assert_eq!(paths(&diff), ["a.rs", "b.rs"]);
     assert!(!kept::gone(range), "its commits are on main");
 }

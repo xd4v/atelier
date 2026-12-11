@@ -1,11 +1,11 @@
 //! The terminal's budgets (docs/plans/execution-plan.md), measured through a real PTY. Run in an
 //! optimized build:
 //!
-//! `cargo test --release -p atelier-terminal --test budget -- --ignored --nocapture --test-threads 1`
+//! `cargo test --release -p oyez-terminal --test budget -- --ignored --nocapture --test-threads 1`
 //!
 //! These measure the session (PTY, parsing, frames). Drawing comes on top of the keystroke number;
-//! `ATELIER_FRAME_LOG=1` in the app prints what each frame costs. CI's runners are noisier than a
-//! developer's Mac, so CI sets `ATELIER_BUDGET_FACTOR=2` for the keystroke budget; throughput is
+//! `OYEZ_FRAME_LOG=1` in the app prints what each frame costs. CI's runners are noisier than a
+//! developer's Mac, so CI sets `OYEZ_BUDGET_FACTOR=2` for the keystroke budget; throughput is
 //! measured against the same machine's own PTY ceiling and needs no allowance.
 
 use std::collections::HashMap;
@@ -15,10 +15,10 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{Thread, sleep};
 use std::time::{Duration, Instant};
 
-use atelier_terminal::screen::Palette;
-use atelier_terminal::session::{Options, Session};
-use atelier_terminal::size::GridSize;
-use atelier_terminal::wakeup::Wakeup;
+use oyez_terminal::screen::Palette;
+use oyez_terminal::session::{Options, Session};
+use oyez_terminal::size::GridSize;
+use oyez_terminal::wakeup::Wakeup;
 
 const PALETTE: Palette = Palette { ansi: [0; 16], foreground: 0xffffff, background: 0, dim_foreground: 0x888888 };
 
@@ -96,7 +96,7 @@ fn a_keystroke_reaches_the_grid_within_a_frame() {
         .collect();
     let (median, p99) = (percentile(&mut samples, 0.5), percentile(&mut samples, 0.99));
     println!("keystroke to grid: median {median:?}, p99 {p99:?} (budget 8 ms with drawing)");
-    let factor: f64 = std::env::var("ATELIER_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
+    let factor: f64 = std::env::var("OYEZ_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
     let limit = Duration::from_millis(8).mul_f64(factor);
     assert!(p99 < limit, "p99 {p99:?} is over {limit:?}");
 }
@@ -143,7 +143,7 @@ fn typing_gets_through_a_flood_of_output() {
     // Output floods the screen in the background while `cat` writes every line it receives to a
     // file. A typed key scrolls off screen in microseconds under a flood, so delivery is checked
     // where it lands: every key, in order, and how long each took.
-    let received = std::env::temp_dir().join(format!("atelier-budget-keys-{}", std::process::id()));
+    let received = std::env::temp_dir().join(format!("oyez-budget-keys-{}", std::process::id()));
     let program = format!("stty -echo; {} & exec cat > '{}'", build_output_command(200_000_000), received.display());
     let session = session("/bin/sh", &["-c", &program]);
     sleep(Duration::from_millis(300));

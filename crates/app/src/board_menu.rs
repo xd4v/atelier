@@ -1,4 +1,4 @@
-//! A board's menu (`docs/plans/board-menu.md`), drawn as a vault's (`atelier-vault-remove-menu`):
+//! A board's menu (`docs/plans/board-menu.md`), drawn as a vault's (`oyez-vault-remove-menu`):
 //! a right-click on its name in the title bar, or on its row in the sidebar, opens it at the
 //! pointer. Rename… makes its name a field where the title bar says it; Show in Finder; a
 //! hairline; Delete board….

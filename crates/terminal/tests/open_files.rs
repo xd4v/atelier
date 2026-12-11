@@ -10,10 +10,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use atelier_core::vault::Vault;
-use atelier_terminal::screen::Palette;
-use atelier_terminal::session::{Options, Session};
-use atelier_terminal::size::GridSize;
+use oyez_core::vault::Vault;
+use oyez_terminal::screen::Palette;
+use oyez_terminal::session::{Options, Session};
+use oyez_terminal::size::GridSize;
 
 /// What one pane holds open in the app, at most: its terminal, and the queue its reader thread
 /// waits on.
@@ -60,7 +60,7 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(name: &str) -> TempDir {
-        let dir = std::env::temp_dir().join(format!("atelier-open-files-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-open-files-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         TempDir(dir.canonicalize().unwrap())
@@ -115,7 +115,7 @@ fn a_pane_holds_a_few_files_open_and_gives_them_back_when_it_closes() {
 fn a_hundred_spaces_and_a_vault_of_five_hundred_tasks_never_run_out_of_files() {
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     // As the app does first thing (a test run from a pane would inherit it anyway).
-    atelier_core::limits::raise_open_files().expect("the limit raised");
+    oyez_core::limits::raise_open_files().expect("the limit raised");
     let before = open_now();
     let panes: Vec<Session> = (0..PANES).map(|_| pane()).collect();
     // Agents waiting on an answer (`wait_for_exit` holds its connection): both ends here, the
@@ -155,7 +155,7 @@ fn a_hundred_spaces_and_a_vault_of_five_hundred_tasks_never_run_out_of_files() {
         });
         let code: Vec<_> = (0..threads)
             .map(|_| {
-                scope.spawn(|| (0..100 / threads + 1).map(|_| atelier_core::changes::read(&repo)).collect::<Vec<_>>())
+                scope.spawn(|| (0..100 / threads + 1).map(|_| oyez_core::changes::read(&repo)).collect::<Vec<_>>())
             })
             .collect();
         for read in reading.join().unwrap() {
@@ -174,6 +174,6 @@ fn a_hundred_spaces_and_a_vault_of_five_hundred_tasks_never_run_out_of_files() {
     // per git a thread runs, a file per thread reading the vault.
     let budget = PANES * PER_PANE + AGENTS * 2 + threads * 8;
     assert!(peak <= budget, "{PANES} panes and {AGENTS} agents: {at_rest} at rest, {peak} at most, over {budget}");
-    assert!(budget < atelier_core::limits::WANTED as usize / 4, "room to spare under the raised limit");
+    assert!(budget < oyez_core::limits::WANTED as usize / 4, "room to spare under the raised limit");
     drop((panes, agents));
 }

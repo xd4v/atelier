@@ -4,8 +4,8 @@ mod common;
 
 use std::fs;
 
-use atelier_core::vault::{Change, Vault, is_vault};
 use common::TempDir;
+use oyez_core::vault::{Change, Vault, is_vault};
 
 const TASK: &str = "---\nstatus: todo\n---\n\n# A task\n";
 

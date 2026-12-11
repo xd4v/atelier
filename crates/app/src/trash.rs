@@ -59,7 +59,7 @@ mod tests {
     #[test]
     fn a_file_goes_to_the_real_trash_and_one_not_there_is_said_so() {
         let dir = TempDir::new();
-        let path = dir.0.join("atelier-trash-test.md");
+        let path = dir.0.join("oyez-trash-test.md");
         std::fs::write(&path, "deleted by a test\n").unwrap();
         let landed = to_trash(&path).unwrap();
         // Taken out of the Trash again at once: a test leaves nothing in yours.

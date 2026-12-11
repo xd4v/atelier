@@ -1,25 +1,25 @@
-//! Settings (decisions.md §6 Settings, `mockups/atelier-settings-agents.html`,
-//! `atelier-settings-boards`), with the tabs that work: Agents and Boards. Each agent's profile
+//! Settings (decisions.md §6 Settings, `mockups/oyez-settings-agents.html`,
+//! `oyez-settings-boards`), with the tabs that work: Agents and Boards. Each agent's profile
 //! connects with a click: its hooks merged into its own config, backed up first, taken out exactly
 //! on disconnect (`docs/plans/connecting-agents.md`). Boards' switches apply at once (`prefs`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use atelier_core::connect::{self, Found, Harness, Hooked, Profile};
-use atelier_core::settings::Boards;
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, Div, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Task, TitlebarOptions, Window, WindowBounds,
     WindowOptions, div, point, prelude::FluentBuilder, px, size,
 };
+use oyez_core::connect::{self, Found, Harness, Hooked, Profile};
+use oyez_core::settings::Boards;
 
 use crate::chrome::Chrome;
 use crate::keymap::{Command, Group, ROWS, Refused};
 use crate::theme::{colour, layout, space, text};
-use atelier_core::paths::tilde;
 use gpui::{Entity, FocusHandle, Focusable, KeyDownEvent};
 use gpui_base::input::{Input, InputEvent, InputState};
+use oyez_core::paths::tilde;
 
 gpui::actions!(settings, [OpenSettings, LookAgain]);
 
@@ -28,7 +28,7 @@ struct Open(gpui::WindowHandle<Chrome>);
 
 impl gpui::Global for Open {}
 
-/// Opens Settings (⌘,), or brings it forward. Connecting writes hooks that run the `atl` beside
+/// Opens Settings (⌘,), or brings it forward. Connecting writes hooks that run the `oyez` beside
 /// this app.
 pub fn open(cx: &mut App) {
     if let Some(handle) = cx.try_global::<Open>().map(|open| open.0)
@@ -39,8 +39,8 @@ pub fn open(cx: &mut App) {
     let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
     let shell = std::env::var_os("SHELL").map_or_else(|| PathBuf::from("/bin/zsh"), PathBuf::from);
     let setup = Setup {
-        atl: crate::shell::atl(),
-        backups: atelier_core::settings::support_dir(&home).join("backups"),
+        oyez: crate::shell::oyez(),
+        backups: oyez_core::settings::support_dir(&home).join("backups"),
         find: Arc::new(move || connect::find_agents(&shell)),
         home,
     };
@@ -89,25 +89,50 @@ pub fn know_connected(connected: bool, cx: &mut App) {
     }
 }
 
-/// Finds out whether any agent is connected, off the UI thread: at launch, with your home folder
-/// and the `atl` beside this app.
-pub fn check_connected(cx: &mut App) {
+/// At launch, off the UI thread: moves the agents Atelier connected over to the `oyez` beside this
+/// app (decisions.md §2), then finds out whether any agent is connected. A move that fails is said
+/// in the status bar: an agent left on Atelier's hooks reports to nothing.
+pub fn move_atelier_s_agents(cx: &mut App) {
     let Some(home) = std::env::home_dir() else { return };
-    let atl = crate::shell::atl();
-    let checking = cx.background_executor().spawn(async move { connect::any_connected(&home, &atl) });
+    let oyez = crate::shell::oyez();
+    let backups = oyez_core::settings::support_dir(&home).join("backups");
+    let shell = std::env::var_os("SHELL").map_or_else(|| PathBuf::from("/bin/zsh"), PathBuf::from);
+    let moving = cx.background_executor().spawn(async move {
+        let left = connect::profiles(&home).iter().any(Profile::atelier_left);
+        let moved = match (left, oyez.is_file()) {
+            (false, _) => Ok(0),
+            // Hooks never point at nothing.
+            (true, false) => Err(format!("{} is not there to run", oyez.display())),
+            (true, true) => {
+                // Claude Code's server goes through its own `claude`, found where your shell finds it.
+                let path = connect::login_path(&shell);
+                let claude = connect::find_in_path(&path, Harness::Claude.name(), |program| program.is_file());
+                connect::migrate(&home, &oyez, &backups, claude.as_deref())
+            }
+        };
+        (moved, connect::any_connected(&home, &oyez))
+    });
     cx.spawn(async move |cx| {
-        let connected = checking.await;
-        cx.update(|cx| know_connected(connected, cx));
+        let (moved, connected) = moving.await;
+        cx.update(|cx| {
+            if let Err(why) = moved {
+                crate::vaults::say(
+                    format!("agents not moved over from Atelier: {why} \u{b7} Settings \u{203a} Agents"),
+                    cx,
+                );
+            }
+            know_connected(connected, cx);
+        });
     })
     .detach();
 }
 
-/// Where connecting reads and writes: your home folder (its agents' config folders), Atelier's
-/// `atl` (what the hooks run), and where backups are kept.
+/// Where connecting reads and writes: your home folder (its agents' config folders), oyez's
+/// `oyez` (what the hooks run), and where backups are kept.
 #[derive(Clone)]
 pub struct Setup {
     pub home: PathBuf,
-    pub atl: PathBuf,
+    pub oyez: PathBuf,
     pub backups: PathBuf,
     /// Finds the agents on this Mac (`connect::find_agents` with your shell); off the UI thread.
     pub find: Arc<dyn Fn() -> Vec<Found> + Send + Sync>,
@@ -130,8 +155,8 @@ pub struct SettingsView {
     /// The agents found, once looked for.
     found: Option<Vec<Found>>,
     rows: Vec<Row>,
-    /// Whether Atelier's `atl` is there: hooks that would run nothing are never written.
-    atl_found: bool,
+    /// Whether oyez's `oyez` is there: hooks that would run nothing are never written.
+    oyez_found: bool,
     _loading: Option<Task<()>>,
     page: Page,
     _prefs: gpui::Subscription,
@@ -178,7 +203,7 @@ impl SettingsView {
             setup,
             found: None,
             rows: Vec::new(),
-            atl_found: true,
+            oyez_found: true,
             _loading: None,
             page: Page::Agents,
             _prefs: crate::prefs::observe(cx),
@@ -217,21 +242,21 @@ impl SettingsView {
             let rows = profiles
                 .into_iter()
                 .map(|profile| Row {
-                    state: profile.linked(&setup.atl),
+                    state: profile.linked(&setup.oyez),
                     profile,
                     error: None,
                     busy: false,
                     hooks_shown: false,
                 })
                 .collect();
-            (found, rows, setup.atl.is_file())
+            (found, rows, setup.oyez.is_file())
         });
         self._loading = Some(cx.spawn(async move |this, cx| {
-            let (found, rows, atl_found) = loading.await;
+            let (found, rows, oyez_found) = loading.await;
             let _ = this.update(cx, |view, cx| {
                 view.found = Some(found);
                 view.rows = rows;
-                view.atl_found = atl_found;
+                view.oyez_found = oyez_found;
                 cx.notify();
             });
         }));
@@ -251,17 +276,17 @@ impl SettingsView {
         let Some(row) = self.rows.get_mut(index).filter(|row| !row.busy) else { return };
         row.busy = true;
         cx.notify();
-        let (profile, atl, backups) = (row.profile.clone(), self.setup.atl.clone(), self.setup.backups.clone());
+        let (profile, oyez, backups) = (row.profile.clone(), self.setup.oyez.clone(), self.setup.backups.clone());
         // The agent's own program, for what it adds itself (Claude Code's `claude mcp`).
         let program = self.found.iter().flatten().find(|agent| agent.harness == profile.harness);
         let program = program.and_then(|agent| agent.program.clone());
         let changing = cx.background_executor().spawn(async move {
             let done = match connect {
-                true => profile.link(&atl, &backups, program.as_deref()),
+                true => profile.link(&oyez, &backups, program.as_deref()),
                 false => profile.unlink(&backups, program.as_deref()),
             };
             // How it stands now, read again: part of it may be done even when the rest failed.
-            (profile.linked(&atl), done.err())
+            (profile.linked(&oyez), done.err())
         });
         cx.spawn(async move |this, cx| {
             let (state, error) = changing.await;
@@ -319,8 +344,8 @@ impl SettingsView {
             .children(row.profile.label().map(|label| div().text_color(colour::TEXT_SECONDARY).child(label)));
         let version = self.version(harness);
         let version_selector = format!("agent-version-{}-{index}", harness.name());
-        // Connecting needs Atelier's `atl` for the hooks to run; disconnecting does not.
-        let offered = !row.busy && (self.atl_found || !connect);
+        // Connecting needs oyez's `oyez` for the hooks to run; disconnecting does not.
+        let offered = !row.busy && (self.oyez_found || !connect);
         let line = columns([
             name.into_any_element(),
             meta(version, colour::TEXT_SECONDARY).debug_selector(move || version_selector).into_any_element(),
@@ -394,12 +419,12 @@ impl SettingsView {
 
     /// The "Other" row: the three commands any agent's own hooks can call, to copy.
     fn other(&self, cx: &mut Context<Self>) -> Div {
-        let atl = self.setup.atl.to_string_lossy().into_owned();
+        let oyez = self.setup.oyez.to_string_lossy().into_owned();
         let commands: Vec<(String, String)> = ["working", "waiting", "done"]
             .iter()
-            .map(|word| (word.to_string(), format!("atl status {word}")))
+            .map(|word| (word.to_string(), format!("oyez status {word}")))
             .collect();
-        let copied = ["working", "waiting", "done"].map(|word| format!("{atl} status {word}")).join("\n");
+        let copied = ["working", "waiting", "done"].map(|word| format!("{oyez} status {word}")).join("\n");
         let copy = div()
             .id("agent-copy")
             .debug_selector(|| "agent-copy".into())
@@ -423,7 +448,7 @@ fn meta(words: String, colour: gpui::Rgba) -> Div {
 }
 
 impl SettingsView {
-    /// Whether looking found no agent on this Mac and no profile of one (`atelier-agents-none`).
+    /// Whether looking found no agent on this Mac and no profile of one (`oyez-agents-none`).
     fn none_found(&self) -> bool {
         let none = |found: &Vec<Found>| found.iter().all(|agent| agent.program.is_none());
         self.found.as_ref().is_some_and(none) && self.rows.is_empty()
@@ -462,7 +487,7 @@ impl SettingsView {
                 )
                 .on_click(cx.listener(|view, _, _, cx| view.load(cx))),
             )
-            .child(meta("Atelier also looks each time this window comes back.".into(), colour::TEXT_SECONDARY));
+            .child(meta("oyez also looks each time this window comes back.".into(), colour::TEXT_SECONDARY));
         let found = div()
             .debug_selector(|| "agents-none-found".into())
             .flex()
@@ -475,13 +500,13 @@ impl SettingsView {
                     .mb(px(layout::AGENTS_NONE_TEXT_GAP.1))
                     .text_size(px(text::META))
                     .text_color(colour::TEXT_SECONDARY)
-                    .child("Atelier looked for claude, pi and codex on your PATH. Install one as its docs say, then look again."),
+                    .child("oyez looked for claude, pi and codex on your PATH. Install one as its docs say, then look again."),
             )
             .children(docs)
             .child(look);
         let other = div().flex().flex_col().child(heading("another agent")).child(
             meta(
-                "Any CLI agent works. Call atl status working, waiting or done from its hooks.".into(),
+                "Any CLI agent works. Call oyez status working, waiting or done from its hooks.".into(),
                 colour::TEXT_SECONDARY,
             )
             .mt(px(layout::AGENTS_NONE_OTHER_TOP)),
@@ -565,7 +590,7 @@ struct Switch {
     flip: fn(&mut Boards),
 }
 
-/// Settings › Boards, section by section (`atelier-settings-boards`).
+/// Settings › Boards, section by section (`oyez-settings-boards`).
 const BOARDS: [(&str, &[Switch]); 2] = [
     (
         "status changes",
@@ -630,7 +655,7 @@ fn heading(words: &'static str) -> Div {
         .child(words)
 }
 
-/// A switch, on or off (`atelier-settings-boards`).
+/// A switch, on or off (`oyez-settings-boards`).
 fn switch(on: bool) -> Div {
     let (width, height) = layout::SWITCH;
     let knob = div()
@@ -680,7 +705,7 @@ fn setting(id: &'static str, title: &'static str, note: Option<&'static str>, co
 }
 
 impl SettingsView {
-    /// Settings › Shortcuts (`atelier-settings-shortcuts`): every command run by name with its keys,
+    /// Settings › Shortcuts (`oyez-settings-shortcuts`): every command run by name with its keys,
     /// as §6 groups them, found by name; a click takes the next keys pressed.
     fn shortcuts_page(&self, cx: &mut Context<Self>) -> Div {
         let query = self.search.read(cx).value().trim().to_lowercase();
@@ -947,17 +972,17 @@ impl SettingsView {
             .collect();
         let looking =
             self.found.is_none().then(|| agent_row().child(meta("looking\u{2026}".into(), colour::TEXT_SECONDARY)));
-        let atl = self.setup.atl.display();
-        let missing_atl = (!self.atl_found).then(|| {
-            let why = format!("atl is not beside Atelier ({atl}): hooks would run nothing. Build it, then connect.");
-            agent_row().child(meta(why, colour::FAILED).debug_selector(|| "atl-missing".into()))
+        let oyez = self.setup.oyez.display();
+        let missing_oyez = (!self.oyez_found).then(|| {
+            let why = format!("oyez is not beside oyez ({oyez}): hooks would run nothing. Build it, then connect.");
+            agent_row().child(meta(why, colour::FAILED).debug_selector(|| "oyez-missing".into()))
         });
         div()
             .flex()
             .flex_col()
             .child(heading("agents"))
             .children(looking)
-            .children(missing_atl)
+            .children(missing_oyez)
             .children(rows)
             .children(missing)
             .when(self.found.is_some(), |section| section.child(self.other(cx)))
@@ -1056,7 +1081,7 @@ mod tests {
             r#"#!/bin/sh
 [ -n "$CLAUDE_CONFIG_DIR" ] || exit 0
 case "$2" in
-  add-json) printf '{"mcpServers": {"atelier": %s}}' "$6" > "$CLAUDE_CONFIG_DIR/.claude.json" ;;
+  add-json) printf '{"mcpServers": {"oyez": %s}}' "$6" > "$CLAUDE_CONFIG_DIR/.claude.json" ;;
   remove) printf '{"mcpServers": {}}' > "$CLAUDE_CONFIG_DIR/.claude.json" ;;
 esac
 "#,
@@ -1066,9 +1091,9 @@ esac
     }
 
     fn setup(home: &TempDir) -> Setup {
-        let atl = home.0.join("Atelier.app/Contents/MacOS/atl");
-        std::fs::create_dir_all(atl.parent().unwrap()).unwrap();
-        std::fs::write(&atl, "").unwrap();
+        let oyez = home.0.join("oyez.app/Contents/MacOS/oyez");
+        std::fs::create_dir_all(oyez.parent().unwrap()).unwrap();
+        std::fs::write(&oyez, "").unwrap();
         let claude = fake_claude(home);
         let found = |harness, version: Option<&str>| Found {
             harness,
@@ -1082,7 +1107,7 @@ esac
         ];
         Setup {
             home: home.0.clone(),
-            atl,
+            oyez,
             backups: home.0.join("support/backups"),
             find: Arc::new(move || agents.clone()),
         }
@@ -1107,7 +1132,7 @@ esac
     fn kept(file: &std::path::Path, confirm_hooks: bool, cx: &mut VisualTestContext) -> bool {
         crate::test_support::until(|| {
             cx.run_until_parked();
-            let read = atelier_core::settings::load(file).map(|settings| settings.boards.confirm_hooks);
+            let read = oyez_core::settings::load(file).map(|settings| settings.boards.confirm_hooks);
             read.is_ok_and(|read| read == confirm_hooks)
         })
     }
@@ -1116,7 +1141,7 @@ esac
     fn a_switch_on_the_boards_page_changes_its_setting_at_once_and_keeps_it(cx: &mut TestAppContext) {
         let home = TempDir::new();
         let file = home.0.join("support/settings.json");
-        atelier_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
+        oyez_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
         cx.update(|cx| crate::prefs::know(Default::default(), Some(file.clone()), cx));
         let setup = setup(&home);
         let (_view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
@@ -1126,14 +1151,14 @@ esac
         assert!(kept(&file, false, cx), "kept");
         click(cx, "setting-confirm-hooks");
         assert!(kept(&file, true, cx), "and back");
-        assert_eq!(atelier_core::settings::load(&file).unwrap().vaults.len(), 1, "the vaults kept too");
+        assert_eq!(oyez_core::settings::load(&file).unwrap().vaults.len(), 1, "the vaults kept too");
     }
 
     #[gpui::test]
     fn agents_opening_panes_is_switched_on_the_agents_page_and_kept(cx: &mut TestAppContext) {
         let home = TempDir::new();
         let file = home.0.join("support/settings.json");
-        atelier_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
+        oyez_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
         cx.update(|cx| crate::prefs::know(Default::default(), Some(file.clone()), cx));
         let setup = setup(&home);
         let (_view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
@@ -1143,10 +1168,10 @@ esac
         assert!(!cx.update(|_, cx| crate::prefs::agents(cx).open_panes), "at once");
         let kept = crate::test_support::until(|| {
             cx.run_until_parked();
-            atelier_core::settings::load(&file).is_ok_and(|settings| !settings.agents.open_panes)
+            oyez_core::settings::load(&file).is_ok_and(|settings| !settings.agents.open_panes)
         });
-        assert!(kept, "kept for the next agent's atl mcp");
-        assert_eq!(atelier_core::settings::load(&file).unwrap().vaults.len(), 1, "the vaults kept too");
+        assert!(kept, "kept for the next agent's oyez mcp");
+        assert_eq!(oyez_core::settings::load(&file).unwrap().vaults.len(), 1, "the vaults kept too");
     }
 
     #[gpui::test]
@@ -1154,7 +1179,7 @@ esac
         use crate::keymap::{self, Command};
         let home = TempDir::new();
         let file = home.0.join("support/settings.json");
-        atelier_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
+        oyez_core::settings::remember(&file, std::path::Path::new("/a/vault"), None).unwrap();
         cx.update(|cx| {
             gpui_base::init(cx);
             keymap::choose(Vec::new());
@@ -1167,7 +1192,7 @@ esac
         let kept = |cx: &mut VisualTestContext, wanted: &[(&str, &str)]| {
             crate::test_support::until(|| {
                 cx.run_until_parked();
-                let keys = atelier_core::settings::load(&file).map(|settings| settings.keys).unwrap_or_default();
+                let keys = oyez_core::settings::load(&file).map(|settings| settings.keys).unwrap_or_default();
                 let wanted: Vec<(String, String)> =
                     wanted.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
                 keys == wanted
@@ -1320,16 +1345,16 @@ esac
     }
 
     #[gpui::test]
-    fn without_atl_beside_atelier_nothing_connects_and_it_says_why(cx: &mut TestAppContext) {
+    fn without_oyez_beside_oyez_nothing_connects_and_it_says_why(cx: &mut TestAppContext) {
         let home = TempDir::new();
         home.write(".claude/settings.json", YOURS);
         let mut setup = setup(&home);
-        std::fs::remove_file(&setup.atl).unwrap();
-        setup.atl = home.0.join("nowhere/atl");
+        std::fs::remove_file(&setup.oyez).unwrap();
+        setup.oyez = home.0.join("nowhere/oyez");
         let (view, cx) = cx.add_window_view(|window, cx| SettingsView::new(setup, window, cx));
         assert!(settle(&view, cx, |view| !view.rows().is_empty()));
         assert!(cx.debug_bounds("agent-action-0").is_none(), "no connect to hooks that would run nothing");
-        assert!(cx.debug_bounds("atl-missing").is_some());
+        assert!(cx.debug_bounds("oyez-missing").is_some());
     }
 
     #[gpui::test]

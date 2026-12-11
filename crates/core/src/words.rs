@@ -1,4 +1,4 @@
-//! Words the app and `atl` say, made one way everywhere.
+//! Words the app and `oyez` say, made one way everywhere.
 
 /// A count and its noun, the noun plural but for one: `1 task`, `3 tasks`, `0 changes`. Every
 /// noun counted so far takes an `s`.

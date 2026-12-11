@@ -6,8 +6,8 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use atelier_core::lighten;
 use common::TempDir;
+use oyez_core::lighten;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -129,7 +129,7 @@ fn the_default_branch_is_origin_s_too_and_never_the_copy_s_own_head() {
     git(&api, &["fetch", "-q", "origin"]);
     assert_eq!(lighten::landed(&copy, BRANCH), Ok(true));
 
-    // A repo whose default branch is none Atelier knows: nothing has landed, a branch with no
+    // A repo whose default branch is none oyez knows: nothing has landed, a branch with no
     // work of its own neither.
     let other = TempDir::new();
     let trunk = clone(&other.0);
@@ -185,15 +185,15 @@ fn a_copy_with_work_not_committed_or_off_its_branch_or_not_landed_stays() {
 
 #[test]
 fn a_task_folder_made_while_its_copy_is_taken_away_waits_and_gets_it_whole() {
-    use atelier_core::task::TaskId;
-    use atelier_core::task_folder;
+    use oyez_core::task::TaskId;
+    use oyez_core::task_folder;
     let dir = TempDir::new();
     let (api, copy) = landed_copy(&dir.0, 10);
     let clones = dir.0.join("repos.json");
     task_folder::save_clones(&clones, &task_folder::Clones::from([("github.com/org/api".to_string(), api)])).unwrap();
     let vault = dir.0.join("vault");
     std::fs::create_dir_all(&vault).unwrap();
-    let machine = atelier_core::machine::Machine {
+    let machine = oyez_core::machine::Machine {
         work: dir.0.join("work"),
         clones,
         hooks_shell: vec!["/bin/sh".into(), "-c".into()],
@@ -221,14 +221,14 @@ fn a_task_folder_made_while_its_copy_is_taken_away_waits_and_gets_it_whole() {
 
 #[test]
 fn a_task_folder_moved_while_its_copy_is_taken_away_waits() {
-    use atelier_core::task::TaskId;
+    use oyez_core::task::TaskId;
     let dir = TempDir::new();
     let work = dir.0.join("work");
     let task = TaskId::parse("moving").unwrap();
     let claim = lighten::claim(&work, &task).unwrap();
     let moving = std::thread::spawn({
         let (work, task) = (work.clone(), task.clone());
-        move || atelier_core::task_folder::move_task(&work, "core", "web", &task)
+        move || oyez_core::task_folder::move_task(&work, "core", "web", &task)
     });
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(!moving.is_finished(), "it waits for the claim");
@@ -238,7 +238,7 @@ fn a_task_folder_moved_while_its_copy_is_taken_away_waits() {
 
 #[test]
 fn a_task_s_copies_are_those_in_its_folder_on_its_board() {
-    use atelier_core::task::TaskId;
+    use oyez_core::task::TaskId;
     let dir = TempDir::new();
     let (_, copy) = landed_copy(&dir.0, 10);
     let work = dir.0.join("work");

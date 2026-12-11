@@ -1,15 +1,15 @@
-//! Task folders and worktrees against throwaway repos: Atelier only ever adds to a clone.
+//! Task folders and worktrees against throwaway repos: oyez only ever adds to a clone.
 
 mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use atelier_core::task::TaskId;
-use atelier_core::task_folder::{
+use common::TempDir;
+use oyez_core::task::TaskId;
+use oyez_core::task_folder::{
     self, Clones, check_work_root, clone_into, clone_url, link, load_clones, plan, prepare, save_clones, work_root,
 };
-use common::TempDir;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -151,7 +151,7 @@ fn a_task_s_repo_not_linked_is_found_in_the_home_folder() {
     let api = clone(&dir.0, "api", "git@github.com:org/api.git");
     let vault = dir.0.join("vault");
     std::fs::create_dir_all(&vault).unwrap();
-    let machine = atelier_core::machine::Machine {
+    let machine = oyez_core::machine::Machine {
         work: dir.0.join("work"),
         clones: dir.0.join("repos.json"),
         hooks_shell: vec!["/bin/sh".into(), "-c".into()],
@@ -171,7 +171,7 @@ fn making_a_task_s_folder_says_the_copies_it_just_made_and_only_then() {
     let api = clone(&dir.0, "api", "git@github.com:org/api.git");
     let vault = dir.0.join("vault");
     std::fs::create_dir_all(&vault).unwrap();
-    let machine = atelier_core::machine::Machine {
+    let machine = oyez_core::machine::Machine {
         work: dir.0.join("work"),
         clones: dir.0.join("repos.json"),
         hooks_shell: vec!["/bin/sh".into(), "-c".into()],
@@ -196,16 +196,16 @@ fn deleting_a_task_deletes_its_branch_once_its_folder_has_gone() {
     let plan = plan(&work, "core", &task(), &["github.com/org/api"], &clones);
     assert_eq!(prepare(&work, &plan).errors, Vec::<String>::new());
     let vault = dir.0.join("vault");
-    let facts = atelier_core::delete::facts(&vault, &work, "core", &task());
+    let facts = oyez_core::delete::facts(&vault, &work, "core", &task());
     let common = std::fs::canonicalize(api.join(".git")).unwrap();
     assert_eq!(facts.branches, [common], "where its branch lives");
     // Its folder to the Trash, then its branch.
     std::fs::rename(&plan.dir, dir.0.join("trashed")).unwrap();
-    atelier_core::delete::drop_branches(&facts.branches, &task().branch()).unwrap();
+    oyez_core::delete::drop_branches(&facts.branches, &task().branch()).unwrap();
     let branches = git(&api, &["branch", "--list", "task/*"]);
     assert_eq!(branches, "", "task/fix-auth gone");
     assert_eq!(state(&api), before, "the clone's own branch and files as they were");
-    atelier_core::delete::drop_branches(&facts.branches, &task().branch()).unwrap();
+    oyez_core::delete::drop_branches(&facts.branches, &task().branch()).unwrap();
 }
 
 #[test]
@@ -278,7 +278,7 @@ fn something_else_in_a_worktree_s_place_is_said_and_left_alone() {
 #[test]
 fn a_work_folder_inside_another_repository_is_refused() {
     let dir = TempDir::new();
-    let code = clone(&dir.0, "atelier", "github.com/me/atelier");
+    let code = clone(&dir.0, "oyez", "github.com/me/oyez");
     let error = check_work_root(&code.join("work"), &dir.0.join("vault")).unwrap_err();
     assert!(error.contains(&code.canonicalize().unwrap().display().to_string()), "{error}");
     let vault = dir.0.join("vault");
@@ -293,7 +293,7 @@ fn the_work_folder_is_the_vault_s_unless_set() {
     let (vault, home) = (Path::new("/v"), Some(Path::new("/Users/me")));
     assert_eq!(work_root(vault, None, home), PathBuf::from("/v/work"));
     assert_eq!(work_root(vault, Some(""), home), PathBuf::from("/v/work"));
-    assert_eq!(work_root(vault, Some("~/atelier-work"), home), PathBuf::from("/Users/me/atelier-work"));
+    assert_eq!(work_root(vault, Some("~/oyez-work"), home), PathBuf::from("/Users/me/oyez-work"));
     assert_eq!(work_root(vault, Some("/w"), home), PathBuf::from("/w"));
 }
 
@@ -400,15 +400,15 @@ fn a_folder_on_this_mac_is_linked_as_the_repo_its_origin_names() {
     let dir = TempDir::new();
     let clones = dir.0.join("repos.json");
     let api = clone(&dir.0, "api", "git@github.com:org/api.git");
-    assert_eq!(atelier_core::task_folder::link_folder(&clones, &api).as_deref(), Ok("github.com/org/api"));
+    assert_eq!(oyez_core::task_folder::link_folder(&clones, &api).as_deref(), Ok("github.com/org/api"));
     assert_eq!(load_clones(&clones).unwrap().get("github.com/org/api"), Some(&api), "known to this Mac from now");
     let plain = dir.0.join("notes");
     std::fs::create_dir_all(&plain).unwrap();
     git(&plain, &["init", "-q"]);
-    let said = atelier_core::task_folder::link_folder(&clones, &plain).unwrap_err();
+    let said = oyez_core::task_folder::link_folder(&clones, &plain).unwrap_err();
     assert!(said.contains("no remote"), "{said}");
     let odd = clone(&dir.0, "odd", "/somewhere/on/disk");
-    let said = atelier_core::task_folder::link_folder(&clones, &odd).unwrap_err();
+    let said = oyez_core::task_folder::link_folder(&clones, &odd).unwrap_err();
     assert!(said.contains("/somewhere/on/disk"), "an origin that is no address, said: {said}");
 }
 
@@ -480,7 +480,7 @@ fn a_task_whose_file_moved_by_hand_finds_its_copies_on_its_new_board() {
     let api = clone(&dir.0, "api", "git@github.com:org/api.git");
     let vault = dir.0.join("vault");
     std::fs::create_dir_all(&vault).unwrap();
-    let machine = atelier_core::machine::Machine {
+    let machine = oyez_core::machine::Machine {
         work: dir.0.join("work"),
         clones: dir.0.join("repos.json"),
         hooks_shell: vec!["/bin/sh".into(), "-c".into()],
@@ -495,7 +495,7 @@ fn a_task_whose_file_moved_by_hand_finds_its_copies_on_its_new_board() {
     let other = machine.work.join("ideas/fix-auth");
     std::fs::create_dir_all(&other).unwrap();
 
-    // Its file moved to `web` (Finder, an editor) while Atelier was not there to follow it.
+    // Its file moved to `web` (Finder, an editor) while oyez was not there to follow it.
     let (plan, folder, open_in) = task_folder::make(&vault, &machine, "web", &task(), &repos);
     assert_eq!(folder.errors, Vec::<String>::new(), "its branch is checked out in its own copy, moved");
     assert!(folder.added.is_empty(), "nothing made: its copy came with it");
@@ -520,6 +520,6 @@ fn the_links_moves_left_go_once_nothing_can_be_running_there() {
     // The code read finds each task's folder once: never through a link.
     task_folder::move_task(&work, "ideas", "web", &task()).unwrap();
     std::fs::write(work.join("web/fix-auth/api/.git"), "gitdir: /nowhere\n").unwrap();
-    let found = atelier_core::code_state::task_folders(&work);
+    let found = oyez_core::code_state::task_folders(&work);
     assert_eq!(found, [(task(), work.join("web/fix-auth"))]);
 }

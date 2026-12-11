@@ -1,13 +1,13 @@
-//! The dialog that asks before a task with live agents is deleted (`atelier-task-delete`), or a
+//! The dialog that asks before a task with live agents is deleted (`oyez-task-delete`), or a
 //! board with its tasks (`docs/plans/board-menu.md`): which agents it stops, and what it deletes.
 //! Like a sheet, it holds the window.
 
-use atelier_core::delete::{BoardPlan, Plan};
-use atelier_core::task::TaskId;
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
+use oyez_core::delete::{BoardPlan, Plan};
+use oyez_core::task::TaskId;
 
 use crate::dot::{DotState, dot};
 use crate::form::{self, Cancel};
@@ -120,8 +120,8 @@ impl Render for DeleteSheet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atelier_core::delete::{Facts, plan};
     use gpui::{AppContext as _, TestAppContext, size};
+    use oyez_core::delete::{Facts, plan};
 
     #[gpui::test]
     fn a_board_s_deletion_says_its_tasks_go_with_it_and_the_agents_it_stops(cx: &mut TestAppContext) {

@@ -4,7 +4,7 @@
 //! read while its branch is ahead, so a `bring main in` merge moves the fork and the range stays
 //! its own; frozen once it is not (landed, or its worktree gone). Its counts kept beside them, for
 //! when git has let the commits go (a squash merge, the branch deleted). This Mac's
-//! (`.atelier/kept/<task>.json`), trashed with the task. Pure, but for the functions that say
+//! (`.oyez/kept/<task>.json`), trashed with the task. Pure, but for the functions that say
 //! they run git or touch the disk.
 
 use std::collections::{BTreeMap, HashMap};
@@ -17,7 +17,7 @@ use crate::state::{self, STATE_DIR, StateFileError};
 use crate::task::TaskId;
 use crate::task_folder::Clones;
 
-/// The version this Atelier writes, and the newest it reads.
+/// The version this oyez writes, and the newest it reads.
 pub const SCHEMA: i64 = 1;
 
 /// One repo's range: what the task's branch brought there.

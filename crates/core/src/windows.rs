@@ -1,6 +1,6 @@
 //! Where each window was: a board, or a task's space (decisions.md §6 Space, restore on
 //! relaunch). Relaunching reopens them; agents resume only when a space opens. Saved in
-//! `.atelier/windows.json`.
+//! `.oyez/windows.json`.
 
 use crate::json::Json;
 use std::io;
@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::state::{self, STATE_DIR, StateFileError};
 use crate::task::{TaskId, is_slug};
 
-/// The version this Atelier writes, and the newest it reads.
+/// The version this oyez writes, and the newest it reads.
 pub const SCHEMA: i64 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,11 +18,11 @@ pub enum Location {
     Board(String),
     /// A task's space.
     Space(TaskId),
-    /// A board's `board.yml`, edited in Atelier's own editor (§6 Board, Edit board.yml…).
+    /// A board's `board.yml`, edited in oyez's own editor (§6 Board, Edit board.yml…).
     BoardFile(String),
-    /// A board's done timeline (`atelier-done-timeline`).
+    /// A board's done timeline (`oyez-done-timeline`).
     Done(String),
-    /// The vault's `repos.yml`, edited in Atelier's own editor (Edit repos.yml), opened from the
+    /// The vault's `repos.yml`, edited in oyez's own editor (Edit repos.yml), opened from the
     /// board named, which stays behind it.
     ReposFile(String),
 }
@@ -112,10 +112,10 @@ mod tests {
         let task = TaskId::parse("fix-auth").unwrap();
         vec![
             Location::Space(task),
-            Location::Board("atelier".into()),
-            Location::BoardFile("atelier".into()),
-            Location::Done("atelier".into()),
-            Location::ReposFile("atelier".into()),
+            Location::Board("oyez".into()),
+            Location::BoardFile("oyez".into()),
+            Location::Done("oyez".into()),
+            Location::ReposFile("oyez".into()),
         ]
     }
 
@@ -134,7 +134,7 @@ mod tests {
         let text = to_json(&sample()).to_string();
         assert_eq!(
             text,
-            r#"{"schema":1,"windows":[{"space":"fix-auth"},{"board":"atelier"},{"board_file":"atelier"},{"done":"atelier"},{"repos_file":"atelier"}]}"#
+            r#"{"schema":1,"windows":[{"space":"fix-auth"},{"board":"oyez"},{"board_file":"oyez"},{"done":"oyez"},{"repos_file":"oyez"}]}"#
         );
         assert_eq!(from_json(&Json::parse(&text).unwrap()).unwrap(), sample());
     }
@@ -142,8 +142,8 @@ mod tests {
     #[test]
     fn unreadable_entries_are_skipped_and_newer_files_refused() {
         let read = |text: &str| from_json(&Json::parse(text).unwrap());
-        let mixed = r#"{"schema":1,"windows":[{"space":".hidden"},{"view":"x"},7,{"board":"atelier"}]}"#;
-        assert_eq!(read(mixed).unwrap(), vec![Location::Board("atelier".into())]);
+        let mixed = r#"{"schema":1,"windows":[{"space":".hidden"},{"view":"x"},7,{"board":"oyez"}]}"#;
+        assert_eq!(read(mixed).unwrap(), vec![Location::Board("oyez".into())]);
         assert!(matches!(read(r#"{"schema":2,"windows":[]}"#), Err(StateFileError::Newer(2))));
         assert!(matches!(read(r#"{"windows":[]}"#), Err(StateFileError::Invalid(_))));
     }

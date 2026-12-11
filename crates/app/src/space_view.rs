@@ -1,5 +1,5 @@
 //! A space: its panes, split and resized (decisions.md §6 Space). The tree lives in
-//! `atelier_core::space`; this draws it, with hairline dividers you can drag.
+//! `oyez_core::space`; this draws it, with hairline dividers you can drag.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -8,18 +8,18 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use atelier_core::runs::{self, Run};
-use atelier_core::space::{self as layout_tree, Axis, Closed, Direction, Layout, Node, PaneId, SplitId, Tabs};
-use atelier_core::space_file::{self, AgentSession, SavedPane, SavedSpace};
-use atelier_core::state::StateFileError;
-use atelier_core::task::TaskId;
-use atelier_terminal::session::working_directory;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement,
     IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
     Styled, Subscription, WeakEntity, Window, actions, canvas, deferred, div, prelude::FluentBuilder, px, relative,
     svg,
 };
+use oyez_core::runs::{self, Run};
+use oyez_core::space::{self as layout_tree, Axis, Closed, Direction, Layout, Node, PaneId, SplitId, Tabs};
+use oyez_core::space_file::{self, AgentSession, SavedPane, SavedSpace};
+use oyez_core::state::StateFileError;
+use oyez_core::task::TaskId;
+use oyez_terminal::session::working_directory;
 
 use crate::agents_model::AgentsModel;
 use crate::board::OpenTask;
@@ -35,8 +35,8 @@ use crate::terminal_view::{
 };
 use crate::theme::{colour, layout, motion, text};
 use crate::vault_model::VaultModel;
-use atelier_core::agents::{Detail, Report};
-use atelier_core::protocol::{Refusal, Reply, Response};
+use oyez_core::agents::{Detail, Report};
+use oyez_core::protocol::{Refusal, Reply, Response};
 
 actions!(
     space,
@@ -139,7 +139,7 @@ pub struct SpaceView {
     focus: FocusHandle,
     /// Each pane's folder when it opened, for when its program has exited.
     opened_in: HashMap<PaneId, PathBuf>,
-    /// What shell panes showed when Atelier last quit, each taken as its pane opens.
+    /// What shell panes showed when oyez last quit, each taken as its pane opens.
     restoring: HashMap<PaneId, Vec<u8>>,
     /// Agent sessions carried from the saved space until agents run in panes (M3.3).
     agents: BTreeMap<PaneId, AgentSession>,
@@ -147,7 +147,7 @@ pub struct SpaceView {
     saving: Option<Saving>,
     /// What went wrong saving or restoring, for the status bar.
     trouble: Option<SharedString>,
-    /// The task's environment (`TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`, `ATELIER_VAULT`), for every
+    /// The task's environment (`TASK_ID`, `TASK_FILE`, `TASK_DIR`, `BOARD`, `OYEZ_VAULT`), for every
     /// program.
     env: HashMap<String, String>,
     /// Where its task's folder was and is now, each time its task went to another board: what it
@@ -222,14 +222,14 @@ pub struct Opened {
     pub loaded: Result<SavedSpace, StateFileError>,
     pub env: HashMap<String, String>,
     pub diff: Option<DiffSource>,
-    /// What its shell panes showed when Atelier last quit, each with its `restored` line.
+    /// What its shell panes showed when oyez last quit, each with its `restored` line.
     pub histories: HashMap<PaneId, Vec<u8>>,
     /// Its folder just made copies of its repos: its first shell pane sets them up before your
     /// shell (`shell::SetupLine`).
     pub setup: bool,
 }
 
-/// Where this Mac keeps panes' histories (`core::histories`): Atelier's folder, set at launch. None
+/// Where this Mac keeps panes' histories (`core::histories`): oyez's folder, set at launch. None
 /// in a test that does not set it, so tests never touch it.
 pub struct Histories(pub PathBuf);
 
@@ -238,11 +238,11 @@ impl gpui::Global for Histories {}
 /// A task's kept histories as its panes start with them, read off the UI thread: each with the
 /// line saying it was restored and how long ago.
 pub fn load_histories(root: &Path, vault: &Path, task: &TaskId, now: SystemTime) -> HashMap<PaneId, Vec<u8>> {
-    let kept = atelier_core::histories::load(&atelier_core::histories::dir(root, vault, task));
+    let kept = oyez_core::histories::load(&oyez_core::histories::dir(root, vault, task));
     kept.into_iter()
         .map(|(pane, (history, at))| {
             let age = now.duration_since(at).unwrap_or_default();
-            (PaneId(pane), atelier_core::histories::restored(&history, age))
+            (PaneId(pane), oyez_core::histories::restored(&history, age))
         })
         .collect()
 }
@@ -329,7 +329,7 @@ struct Saving {
     last_write: Arc<Mutex<u64>>,
 }
 
-pub use atelier_core::socket::PANE_ENV;
+pub use oyez_core::socket::PANE_ENV;
 
 fn no_pane(pane: PaneId) -> Refusal {
     Refusal::failed(format!("there is no pane {} in this space", pane.0))
@@ -465,7 +465,7 @@ impl SpaceView {
                     let _ = histories();
                 }
                 // Once saved: each shell's folder is read from it.
-                atelier_terminal::session::hang_up_sessions(&programs);
+                oyez_terminal::session::hang_up_sessions(&programs);
             })
         })
     }
@@ -539,9 +539,9 @@ impl SpaceView {
     /// Arranges the space as `preset` (its task landed in a column with that layout): every tab
     /// kept, the task file, the diff and the agent each in its place (`Layout::arranged`), what it
     /// needs and has not opened; saved as any change to its layout is.
-    pub fn arrange(&mut self, preset: atelier_core::space::Preset, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn arrange(&mut self, preset: oyez_core::space::Preset, window: &mut Window, cx: &mut Context<Self>) {
         let agent = self.agent_pane(cx).or_else(|| self.agents.keys().next().copied());
-        let roles = atelier_core::space::Roles { task_file: self.file_pane(false), diff: self.diff_pane(), agent };
+        let roles = oyez_core::space::Roles { task_file: self.file_pane(false), diff: self.diff_pane(), agent };
         let (layout, made) = self.layout.arranged(preset, roles);
         self.layout = layout;
         if let Some(tab) = made.task_file {
@@ -636,7 +636,7 @@ impl SpaceView {
         })
     }
 
-    /// A note (from the diff, a hook's output, `atl send`) typed into the agent's pane and sent, as
+    /// A note (from the diff, a hook's output, `oyez send`) typed into the agent's pane and sent, as
     /// you would type it: the name of the agent's tab, or `None` with no agent in the space.
     fn send_to_agent(&mut self, note: &str, cx: &mut Context<Self>) -> Option<SharedString> {
         let pane = self.agent_pane(cx)?;
@@ -645,7 +645,7 @@ impl SpaceView {
         Some(self.face(pane, cx).map_or_else(|| format!("pane {}", pane.0).into(), |face| face.label))
     }
 
-    /// A message for the space's agent, from `atl send`: who got it, or why nobody did.
+    /// A message for the space's agent, from `oyez send`: who got it, or why nobody did.
     pub fn send_for(&mut self, text: &str, cx: &mut Context<Self>) -> Response {
         match self.send_to_agent(text, cx) {
             Some(agent) => Ok(Reply::Said { text: format!("sent to {agent}") }),
@@ -762,7 +762,7 @@ impl SpaceView {
         cx.notify();
     }
 
-    /// Opens `path` beside pane `caller` (`atl open`, MCP `open_file`), at `line` if given; the
+    /// Opens `path` beside pane `caller` (`oyez open`, MCP `open_file`), at `line` if given; the
     /// keyboard stays where it was, as for every agent's request. A file not there is refused.
     pub fn open_for(
         &mut self,
@@ -824,7 +824,7 @@ impl SpaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let title = title.unwrap_or_else(|| atelier_core::paths::tilde(&path, std::env::home_dir().as_deref()));
+        let title = title.unwrap_or_else(|| oyez_core::paths::tilde(&path, std::env::home_dir().as_deref()));
         let tasks = self.task_scope();
         let view = cx.new(|cx| {
             let mut reader = ReaderView::new(path, title, line, column, window, cx);
@@ -854,15 +854,15 @@ impl SpaceView {
     /// (`task_folder::env`'s names). Programs running keep what they were told.
     pub fn set_board(&mut self, root: &Path, work: &Path, from: &str, board: &str) {
         let Some(task) = self.task.clone() else { return };
-        let file = root.join(atelier_core::vault::task_path(board, &task));
+        let file = root.join(oyez_core::vault::task_path(board, &task));
         self.env.insert("TASK_FILE".into(), file.to_string_lossy().into_owned());
-        let dir = atelier_core::task_folder::dir(work, board, &task);
+        let dir = oyez_core::task_folder::dir(work, board, &task);
         self.env.insert("TASK_DIR".into(), dir.to_string_lossy().into_owned());
         self.env.insert("BOARD".into(), board.to_string());
-        // As Atelier was given it, and as the system says it (`/private/var`).
+        // As oyez was given it, and as the system says it (`/private/var`).
         let real = work.canonicalize().ok().filter(|real| real != work);
         for work in std::iter::once(work).chain(real.as_deref()) {
-            let dir = |board: &str| atelier_core::task_folder::dir(work, board, &task);
+            let dir = |board: &str| oyez_core::task_folder::dir(work, board, &task);
             self.folder_moves.push((dir(from), dir(board)));
         }
     }
@@ -1046,14 +1046,14 @@ impl SpaceView {
     fn histories_job(&self, cx: &App) -> Option<impl FnOnce() -> std::io::Result<()> + Send + 'static> {
         let root = cx.try_global::<Histories>()?.0.clone();
         let store = &self.saving.as_ref()?.store;
-        let dir = atelier_core::histories::dir(&root, &store.vault, &store.task);
+        let dir = oyez_core::histories::dir(&root, &store.vault, &store.task);
         let panes: Vec<(u64, Vec<u8>)> = self
             .layout
             .tabs()
             .into_iter()
             .filter_map(|pane| Some((pane.0, self.panes.get(&pane)?.read(cx).history())))
             .collect();
-        Some(move || atelier_core::histories::keep(&dir, &panes))
+        Some(move || oyez_core::histories::keep(&dir, &panes))
     }
 
     /// Keeps its shell panes' histories now, on this thread: what quitting does, in tests.
@@ -1474,7 +1474,7 @@ impl SpaceView {
     ) {
         let program = self.program.clone();
         let mut env = self.env.clone();
-        // Which pane it is: `atl status` from its agent's hooks names it.
+        // Which pane it is: `oyez status` from its agent's hooks names it.
         env.insert(PANE_ENV.to_string(), pane.0.to_string());
         if let (Some(task), Some(agents)) = (&self.task, self.agents_model(cx)) {
             agents.update(cx, |agents, _| agents.opened(task, pane));
@@ -1637,14 +1637,14 @@ impl SpaceView {
 
     /// Its terminal panes as search reads them: each pane's number, its name (a renamed tab's,
     /// else its agent's, else `shell`), and what reads its text off the UI thread.
-    pub fn terminal_readers(&self, cx: &App) -> Vec<(u64, Arc<str>, atelier_terminal::session::Reader)> {
+    pub fn terminal_readers(&self, cx: &App) -> Vec<(u64, Arc<str>, oyez_terminal::session::Reader)> {
         self.layout
             .tabs()
             .into_iter()
             .filter_map(|pane| {
                 let reader = self.panes.get(&pane)?.read(cx).reader()?;
                 let agent = self.agents.get(&pane).and_then(|agent| agent.harness.as_deref());
-                Some((pane.0, atelier_core::search::pane_name(self.layout.name(pane), agent), reader))
+                Some((pane.0, oyez_core::search::pane_name(self.layout.name(pane), agent), reader))
             })
             .collect()
     }
@@ -2074,7 +2074,7 @@ impl SpaceView {
         }
     }
 
-    /// A pane's strip of tabs (`atelier-tabs`): each its dot, its label and, under the pointer, its
+    /// A pane's strip of tabs (`oyez-tabs`): each its dot, its label and, under the pointer, its
     /// close; the one shown on the ground, joined to its pane; a `+`; and at the right what the
     /// shown tab's header would say there.
     fn strip(&self, tabs: &Tabs, cx: &mut Context<Self>) -> AnyElement {
@@ -2492,7 +2492,7 @@ fn pane_strength(focused: bool, panes: usize, dragged: bool) -> f32 {
     }
 }
 
-/// Where a dragged tab would land if let go now (`atelier-tabs`, the board's drag language).
+/// Where a dragged tab would land if let go now (`oyez-tabs`, the board's drag language).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drop {
     /// In a strip, before or after the tab under the pointer.
@@ -2639,9 +2639,9 @@ mod tests {
         });
         assert!(shown);
         space.update(cx, |space, cx| space.keep_histories_now(cx));
-        let dir = atelier_core::histories::dir(&support.0, &vault.0, &task());
-        assert!(dir.join(pane.0.to_string()).is_file(), "kept under Atelier's folder, not the vault");
-        assert!(!vault.0.join(".atelier").join("histories").exists());
+        let dir = oyez_core::histories::dir(&support.0, &vault.0, &task());
+        assert!(dir.join(pane.0.to_string()).is_file(), "kept under oyez's folder, not the vault");
+        assert!(!vault.0.join(".oyez").join("histories").exists());
         // It comes back with the space: above the pane's new output, said restored.
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
         let histories = load_histories(&support.0, &vault.0, &task(), SystemTime::now());
@@ -2786,7 +2786,7 @@ mod tests {
     #[gpui::test]
     fn a_split_opens_in_the_focused_terminal_s_folder(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
-        let dir = std::env::temp_dir().join(format!("atelier-split-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-split-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         let script = format!("cd '{}' && exec sleep 5", dir.display());
@@ -2819,7 +2819,7 @@ mod tests {
     #[gpui::test]
     fn a_folder_that_is_gone_is_not_followed(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
-        let dir = std::env::temp_dir().join(format!("atelier-gone-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-gone-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         let script = format!("cd '{}' && exec sleep 5", dir.display());
@@ -3473,13 +3473,13 @@ mod tests {
         let report = |report, cx: &mut VisualTestContext| {
             agents.update(cx, |agents, cx| agents.report(&task(), PaneId(hidden), report, SystemTime::now(), cx))
         };
-        report(atelier_core::agents::Report::Working, cx).unwrap();
+        report(oyez_core::agents::Report::Working, cx).unwrap();
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let face = |cx: &mut VisualTestContext| space.read_with(cx, |space, cx| space.face(PaneId(hidden), cx));
         assert_eq!(face(cx).and_then(|face| face.dot), Some(DotState::Thinking));
         assert!(found(cx, format!("tab-dot-{hidden}")).is_some());
-        report(atelier_core::agents::Report::NeedsYou, cx).unwrap();
+        report(oyez_core::agents::Report::NeedsYou, cx).unwrap();
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(face(cx).and_then(|face| face.dot), Some(DotState::Waiting), "within a frame");
@@ -3490,7 +3490,7 @@ mod tests {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         // A shell and the task file, as a space first opens; its task landed in review meanwhile.
         let mut saved = space_file::fresh();
-        saved.arrange = Some(atelier_core::space::Preset::Review);
+        saved.arrange = Some(oyez_core::space::Preset::Review);
         space_file::save(&vault.0, &task(), &saved).unwrap();
         let program = with_keymap(cx);
         let store = Store { vault: vault.0.clone(), task: task() };
@@ -3551,8 +3551,8 @@ mod tests {
         assert!(cx.debug_bounds("diff-checks").is_none(), "no checks ran: no line");
         let model = space.read_with(cx, |space, _| space.model.clone().unwrap());
         let mut checks =
-            atelier_core::checks::Checks::started("review", std::time::SystemTime::now(), &["cargo test".into()]);
-        checks.checks[0].state = atelier_core::checks::State::Failed;
+            oyez_core::checks::Checks::started("review", std::time::SystemTime::now(), &["cargo test".into()]);
+        checks.checks[0].state = oyez_core::checks::State::Failed;
         model.update(cx, |model, cx| model.set_checks(&task(), checks, cx));
         settle(cx);
         assert!(cx.debug_bounds("diff-checks").is_some(), "its checks, at the top");
@@ -3575,8 +3575,8 @@ mod tests {
                 shown: "a.rs".into(),
                 worktree: root.clone(),
                 path: "a.rs".into(),
-                diff: atelier_core::diff::wholly_added("a.rs", "one\ntwo\n"),
-                since: atelier_core::looked::Since::Never,
+                diff: oyez_core::diff::wholly_added("a.rs", "one\ntwo\n"),
+                since: oyez_core::looked::Since::Never,
                 folded: None,
             }],
             trouble: None,
@@ -3637,7 +3637,7 @@ mod tests {
 
     /// The vault at `vault` as the app holds it, from a window's context.
     fn model_in(cx: &mut VisualTestContext, vault: &Path) -> Entity<VaultModel> {
-        let loaded = atelier_core::vault::Vault::load(vault).unwrap_or_default();
+        let loaded = oyez_core::vault::Vault::load(vault).unwrap_or_default();
         let root = vault.to_path_buf();
         cx.update(|_, cx| cx.new(|cx| VaultModel::new(root, loaded, cx)))
     }
@@ -3649,7 +3649,7 @@ mod tests {
 
     /// The vault at `vault` as the app holds it; an empty one if it cannot be read.
     fn model(cx: &mut TestAppContext, vault: &Path) -> Entity<VaultModel> {
-        let loaded = atelier_core::vault::Vault::load(vault).unwrap_or_default();
+        let loaded = oyez_core::vault::Vault::load(vault).unwrap_or_default();
         let root = vault.to_path_buf();
         cx.new(|cx| VaultModel::new(root, loaded, cx))
     }
@@ -3692,7 +3692,7 @@ mod tests {
     fn a_pane_s_agent_knows_its_pane_and_goes_when_the_pane_closes(cx: &mut TestAppContext) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         with_keymap(cx);
-        let program = Some(("/bin/sh".to_string(), vec!["-c".into(), "echo \"pane=$ATELIER_PANE\"; exec cat".into()]));
+        let program = Some(("/bin/sh".to_string(), vec!["-c".into(), "echo \"pane=$OYEZ_PANE\"; exec cat".into()]));
         let store = Store { vault: vault.0.clone(), task: task() };
         let loaded = space_file::load_to_reopen(&vault.0, &task(), &vault.0);
         let model = model(cx, &vault.0);
@@ -3708,13 +3708,13 @@ mod tests {
         assert!(terminal.read_with(cx, |terminal, _| terminal.screen_text().contains("pane=0")), "its pane's id");
         let report = |cx: &mut VisualTestContext| {
             agents.update(cx, |agents, cx| {
-                agents.report(&task(), PaneId(0), atelier_core::agents::Report::Working, SystemTime::now(), cx)
+                agents.report(&task(), PaneId(0), oyez_core::agents::Report::Working, SystemTime::now(), cx)
             })
         };
         assert!(report(cx).is_ok(), "an open pane of the task: noted");
         settle_quick(cx);
         let shown = terminal.read_with(cx, |terminal, _| terminal.agent());
-        assert_eq!(shown, Some(atelier_core::agents::Report::Working), "its header shows it");
+        assert_eq!(shown, Some(oyez_core::agents::Report::Working), "its header shows it");
         assert!(cx.debug_bounds("pane-agent").is_some(), "a dot in the pane's header");
         // As Claude, running a command of its own, then asking a permission.
         let said = |cx: &mut VisualTestContext, report, detail| {
@@ -3724,7 +3724,7 @@ mod tests {
             settle_quick(cx);
             terminal.read_with(cx, |terminal, _| terminal.header_words())
         };
-        use atelier_core::agents::{Detail, Report};
+        use oyez_core::agents::{Detail, Report};
         let claude = Detail { harness: Some("claude".into()), command: Some("cargo test".into()), ..Detail::default() };
         let (name, right) = said(cx, Report::Working, claude);
         assert_eq!(name, "Claude Code");
@@ -3775,7 +3775,7 @@ mod tests {
             SpaceView::reopen(program, store, model, Opened::bare(loaded), window, cx)
         });
         agents.update(cx, |agents, cx| {
-            agents.report(&task(), PaneId(0), atelier_core::agents::Report::Working, SystemTime::now(), cx).unwrap()
+            agents.report(&task(), PaneId(0), oyez_core::agents::Report::Working, SystemTime::now(), cx).unwrap()
         });
         let ended = |cx: &mut VisualTestContext| {
             space.read_with(cx, |space, cx| space.focused_terminal().is_some_and(|t| t.read(cx).exited()))
@@ -3839,7 +3839,7 @@ mod tests {
     #[gpui::test]
     fn an_agent_comes_back_by_its_own_resume_command_waiting_on_you(cx: &mut TestAppContext) {
         let (agent, _) = resumed(cx, false);
-        assert_eq!(agent.report, atelier_core::agents::Report::Done, "back unseen: your move");
+        assert_eq!(agent.report, oyez_core::agents::Report::Done, "back unseen: your move");
         assert!(!agent.seen);
         let typed = "CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume abc123";
         assert_eq!(agent.resume_command().as_deref(), Some(typed), "kept for the next relaunch");
@@ -3848,13 +3848,13 @@ mod tests {
     #[gpui::test]
     fn an_agent_whose_turn_you_had_seen_comes_back_quiet_and_stays_so(cx: &mut TestAppContext) {
         let (agent, kept) = resumed(cx, true);
-        assert_eq!((agent.report, agent.lit()), (atelier_core::agents::Report::Done, None));
+        assert_eq!((agent.report, agent.lit()), (oyez_core::agents::Report::Done, None));
         assert!(kept.is_some_and(|kept| kept.seen), "saved seen again");
     }
 
     /// A space reopened with an agent to resume, its last turn seen or not: the agent as it comes
     /// back, and the session the space keeps for it.
-    fn resumed(cx: &mut TestAppContext, seen: bool) -> (atelier_core::agents::Agent, Option<AgentSession>) {
+    fn resumed(cx: &mut TestAppContext, seen: bool) -> (oyez_core::agents::Agent, Option<AgentSession>) {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         let agent = AgentSession {
             harness: Some("claude".into()),
@@ -3977,7 +3977,7 @@ mod tests {
         });
         // An agent holds the file's lock (until told, or a while): closing must not wait for it.
         let path = vault.0.join("boards/b/fix-auth.md");
-        let lock = atelier_core::fs::lock(&path).unwrap();
+        let lock = oyez_core::fs::lock(&path).unwrap();
         let hold = Duration::from_secs(5);
         let (let_go, told) = std::sync::mpsc::channel::<()>();
         let release = std::thread::spawn(move || {
@@ -4317,7 +4317,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn an_edit_not_saved_when_atelier_quits_comes_back_when_its_file_opens_again(cx: &mut TestAppContext) {
+    fn an_edit_not_saved_when_oyez_quits_comes_back_when_its_file_opens_again(cx: &mut TestAppContext) {
         let (vault, drafts) = (TempDir::new(), TempDir::new());
         cx.update(|cx| cx.set_global(crate::reader::DraftsDir(drafts.0.clone())));
         let (_space, reader, path, cx) = a_file_open(cx, &vault, "drag.rs", "fn drag() {}\n");
@@ -4545,7 +4545,7 @@ mod tests {
     const TALL: &str = "iVBORw0KGgoAAAANSUhEUgAAABQAAAAoCAYAAAD+MdrbAAAAKUlEQVR4nO3MMQEAAAQAMHFEFFErQnDu2LvI6vkUQqFQKBQKhUKhUHizRdiCSsPcRSUAAAAASUVORK5CYII=";
 
     fn png(base64: &str) -> Vec<u8> {
-        atelier_terminal::graphics::base64(base64.as_bytes()).unwrap()
+        oyez_terminal::graphics::base64(base64.as_bytes()).unwrap()
     }
 
     #[gpui::test]
@@ -4924,7 +4924,7 @@ mod tests {
         let ran = space
             .update_in(cx, |space, window, cx| space.run(Some(PaneId(0)), None, ToRun::new("sleep 30"), window, cx));
         let Ok(Reply::Pane { pane: run }) = ran else { panic!("{ran:?}") };
-        cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
+        cx.executor().advance_clock(oyez_core::runs::SHOW_AFTER);
         settle_quick(cx);
         assert_eq!(shown(cx), [PaneId(0), run], "two: shown in the pane next to it");
         let strip = space.read_with(cx, |space, _| space.layout.pane_of(run).unwrap().tabs().to_vec());
@@ -4959,7 +4959,7 @@ mod tests {
         let ran = space
             .update_in(cx, |space, window, cx| space.run(Some(PaneId(0)), None, ToRun::new("sleep 30"), window, cx));
         let Ok(Reply::Pane { pane }) = ran else { panic!("{ran:?}") };
-        cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
+        cx.executor().advance_clock(oyez_core::runs::SHOW_AFTER);
         settle_quick(cx);
         let strip = space.read_with(cx, |space, _| space.layout.pane_of(pane).map(|tabs| tabs.tabs().to_vec()));
         assert_eq!(strip, Some(vec![PaneId(0), pane]), "a tab beside its agent's, in view");
@@ -4978,7 +4978,7 @@ mod tests {
         let answer = wait(&space, pane, cx);
         settle_quick(cx);
         assert!(answer.borrow().is_none(), "it waits");
-        cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
+        cx.executor().advance_clock(oyez_core::runs::SHOW_AFTER);
         settle_quick(cx);
         assert!(in_view(cx), "shown after ten seconds");
         assert_eq!(space.read_with(cx, |space, _| space.layout.focused()), PaneId(0), "without taking focus");
@@ -4999,7 +4999,7 @@ mod tests {
         // An ok run that was shown folds away when the turn ends.
         crate::test_support::remove(&gate);
         let ok = run_from_agent(&space, &format!("while [ ! -e '{}' ]; do sleep 0.05; done", gate.display()), cx);
-        cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
+        cx.executor().advance_clock(oyez_core::runs::SHOW_AFTER);
         settle_quick(cx);
         assert!(space.read_with(cx, |space, _| space.layout.tabs().contains(&ok)));
         crate::test_support::write(&gate, "");
@@ -5063,18 +5063,17 @@ mod tests {
         let vault = TempDir::vault(&[("boards/b/fix-auth.md", TASK)]);
         let (space, _agents, cx) = marking_space(&vault, cx);
         // Quick runs, out of view, from an agent whose hooks never say done.
-        let quick: Vec<PaneId> =
-            (0..atelier_core::runs::MAX_RUNS).map(|_| run_from_agent(&space, "true", cx)).collect();
+        let quick: Vec<PaneId> = (0..oyez_core::runs::MAX_RUNS).map(|_| run_from_agent(&space, "true", cx)).collect();
         for pane in &quick {
             said(&wait(&space, *pane, cx), cx);
         }
         let more = run_from_agent(&space, "sleep 30", cx);
         let kept = space.read_with(cx, |space, _| space.runs.len());
-        assert_eq!(kept, atelier_core::runs::MAX_RUNS, "the oldest ended one let go to make room");
+        assert_eq!(kept, oyez_core::runs::MAX_RUNS, "the oldest ended one let go to make room");
         assert!(!space.read_with(cx, |space, _| space.panes.contains_key(&quick[0])), "its shell with it");
         assert!(space.read_with(cx, |space, _| space.runs.contains_key(&more)));
         // All going at once: a new one is refused, in words.
-        for _ in 1..atelier_core::runs::MAX_RUNS {
+        for _ in 1..oyez_core::runs::MAX_RUNS {
             run_from_agent(&space, "sleep 30", cx);
         }
         let refused =
@@ -5098,7 +5097,7 @@ mod tests {
 
         // Ctrl-C in its pane, once shown.
         let pane = run_from_agent(&space, "echo started; sleep 30", cx);
-        cx.executor().advance_clock(atelier_core::runs::SHOW_AFTER);
+        cx.executor().advance_clock(oyez_core::runs::SHOW_AFTER);
         settle_quick(cx);
         let answer = wait(&space, pane, cx);
         space.update_in(cx, |space, window, cx| space.focus_pane_at(pane, window, cx));

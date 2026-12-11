@@ -3,7 +3,7 @@
 use std::fmt;
 
 /// A task's id: its file's name without `.md`, whatever it is (David, 5 December 2026). The ids
-/// Atelier makes are slugs (`TaskId::suggest`); where git needs one, `branch` cleans a name up.
+/// oyez makes are slugs (`TaskId::suggest`); where git needs one, `branch` cleans a name up.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TaskId(String);
 
@@ -33,7 +33,7 @@ pub fn is_slug(text: &str) -> bool {
 
 impl TaskId {
     /// Its branch: `task/<id>`, its name cleaned up where git needs it (`My notes`:
-    /// `task/my-notes`). An id Atelier made is a slug already, so its branch is as it always was.
+    /// `task/my-notes`). An id oyez made is a slug already, so its branch is as it always was.
     pub fn branch(&self) -> String {
         if is_slug(&self.0) {
             return format!("task/{}", self.0);
@@ -240,7 +240,7 @@ mod tests {
     fn transliterates_accents_and_joins_apostrophes() {
         assert_eq!(suggest("Café crème brûlée"), "cafe-creme-brulee");
         assert_eq!(suggest("Don't crash on an empty vault"), "dont-crash-empty");
-        assert_eq!(suggest("Œuvre à l\u{2019}atelier"), "oeuvre-latelier");
+        assert_eq!(suggest("Œuvre à l\u{2019}oyez"), "oeuvre-loyez");
     }
 
     #[test]

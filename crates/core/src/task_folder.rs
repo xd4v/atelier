@@ -11,7 +11,7 @@ use crate::machine::Machine;
 use crate::state::StateFileError;
 use crate::task::TaskId;
 
-/// The version of the clones file this Atelier writes, and the newest it reads.
+/// The version of the clones file this oyez writes, and the newest it reads.
 pub const SCHEMA: i64 = 1;
 
 /// The longest a clone may take: big repos are slow, but nothing waits forever.
@@ -365,7 +365,7 @@ pub fn clone_url(repo: &str) -> String {
     }
 }
 
-/// Where task folders live: `ATELIER_WORK` if set (a leading `~/` is the home folder), else `work/`
+/// Where task folders live: `OYEZ_WORK` if set (a leading `~/` is the home folder), else `work/`
 /// in the vault.
 pub fn work_root(vault: &Path, override_root: Option<&str>, home: Option<&Path>) -> PathBuf {
     match override_root.filter(|root| !root.is_empty()) {
@@ -378,7 +378,7 @@ pub fn work_root(vault: &Path, override_root: Option<&str>, home: Option<&Path>)
 }
 
 /// Refuses a work folder inside a git repository other than the vault's: worktrees must never land
-/// inside a code repo (on a case-insensitive disk `~/Atelier` is also `~/atelier`).
+/// inside a code repo (on a case-insensitive disk `~/oyez` is also `~/oyez`).
 pub fn check_work_root(work: &Path, vault: &Path) -> Result<(), String> {
     let Some(existing) = work.ancestors().find(|ancestor| ancestor.is_dir()) else { return Ok(()) };
     let Ok(top) = git::run(existing, &["rev-parse", "--show-toplevel"]) else { return Ok(()) };
@@ -386,10 +386,7 @@ pub fn check_work_root(work: &Path, vault: &Path) -> Result<(), String> {
     if vault.canonicalize().ok().as_ref() == Some(&top) {
         return Ok(());
     }
-    Err(format!(
-        "task folders would land inside the git repository {}: set ATELIER_WORK to somewhere else",
-        top.display()
-    ))
+    Err(format!("task folders would land inside the git repository {}: set OYEZ_WORK to somewhere else", top.display()))
 }
 
 /// The clones this machine knows, from `path`; none when there is no file yet.
@@ -459,7 +456,7 @@ pub fn make(root: &Path, machine: &Machine, board: &str, task: &TaskId, repos: &
     folder.errors.extend(plan.invalid.iter().map(|repo| format!("`{repo}` in repos: names no repo")));
     let fallback = match check_work_root(&machine.work, root) {
         Ok(()) => {
-            // Its file moved to this board some way Atelier did not see: its folder follows now.
+            // Its file moved to this board some way oyez did not see: its folder follows now.
             if let Some(from) = left_on(&machine.work, board, task)
                 && let Err(why) = move_task(&machine.work, &from, board, task)
             {
@@ -544,7 +541,7 @@ fn is_link(path: &Path) -> bool {
 
 /// Moves `task`'s folder under `work` from board `from`'s to `to`'s, its task moved there: git
 /// told where each copy went, and a link left where it was, so what runs there still (an agent,
-/// a shell) keeps working until Atelier next starts (`sweep_links`). `false`: nothing to move
+/// a shell) keeps working until oyez next starts (`sweep_links`). `false`: nothing to move
 /// (never made, or moved already). Git: off the UI thread.
 pub fn move_task(work: &Path, from: &str, to: &str, task: &TaskId) -> Result<bool, String> {
     crate::lighten::wait_for(work, task);
@@ -569,7 +566,7 @@ pub fn move_task(work: &Path, from: &str, to: &str, task: &TaskId) -> Result<boo
 }
 
 /// Takes away the links moves left under `work` (`move_task`), and the board folders they leave
-/// empty: what ran there ended with the Atelier that started it. Only a link to a task folder
+/// empty: what ran there ended with the oyez that started it. Only a link to a task folder
 /// beside it (`../<board>/<task>`), as a move makes, is taken. Disk: off the UI thread.
 pub fn sweep_links(work: &Path) {
     let ours = |link: &Path| {
@@ -589,7 +586,7 @@ pub fn sweep_links(work: &Path) {
 
 /// A task's environment, for its panes and its hooks: `TASK_ID`, `TASK_FILE`, `TASK_DIR`,
 /// `TASK_BRANCH` (its name cleaned up for git where it must be), `BOARD`, and the vault it is in,
-/// for `atl` and `atl mcp` run there (decisions.md §10).
+/// for `oyez` and `oyez mcp` run there (decisions.md §10).
 pub fn env(root: &Path, board: &str, task: &TaskId, plan: &Plan) -> HashMap<String, String> {
     HashMap::from([
         ("TASK_ID".to_string(), task.to_string()),
@@ -597,7 +594,7 @@ pub fn env(root: &Path, board: &str, task: &TaskId, plan: &Plan) -> HashMap<Stri
         ("TASK_DIR".to_string(), plan.dir.to_string_lossy().into_owned()),
         ("TASK_BRANCH".to_string(), plan.branch.clone()),
         ("BOARD".to_string(), board.to_string()),
-        ("ATELIER_VAULT".to_string(), root.to_string_lossy().into_owned()),
+        ("OYEZ_VAULT".to_string(), root.to_string_lossy().into_owned()),
     ])
 }
 
@@ -635,12 +632,12 @@ mod tests {
             _ => None,
         };
         let named = |url: &str| normalize_with(url, resolve);
-        assert_eq!(named("github.com-xd4v:xd4v/atelier.git").as_deref(), Some("github.com/xd4v/atelier"));
-        assert_eq!(named("git@gh:xd4v/atelier.git").as_deref(), Some("github.com/xd4v/atelier"), "dotless too");
-        assert_eq!(named("ssh://git@github.com-xd4v:22/xd4v/atelier").as_deref(), Some("github.com/xd4v/atelier"));
+        assert_eq!(named("github.com-xd4v:xd4v/oyez.git").as_deref(), Some("github.com/xd4v/oyez"));
+        assert_eq!(named("git@gh:xd4v/oyez.git").as_deref(), Some("github.com/xd4v/oyez"), "dotless too");
+        assert_eq!(named("ssh://git@github.com-xd4v:22/xd4v/oyez").as_deref(), Some("github.com/xd4v/oyez"));
         assert_eq!(
-            named("https://github.com-xd4v/xd4v/atelier").as_deref(),
-            Some("github.com-xd4v/xd4v/atelier"),
+            named("https://github.com-xd4v/xd4v/oyez").as_deref(),
+            Some("github.com-xd4v/xd4v/oyez"),
             "https is no ssh"
         );
         assert_eq!(named("git@gitlab.com:org/api.git").as_deref(), Some("gitlab.com/org/api"), "no alias: as it is");

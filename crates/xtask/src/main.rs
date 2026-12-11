@@ -1,5 +1,5 @@
-//! `cargo xtask bundle [--release]`: builds the app and `atl`, then makes
-//! `target/<profile>/Atelier.app` (`docs/plans/dev-bundle.md`).
+//! `cargo xtask bundle [--release]`: builds the app and `oyez`, then makes
+//! `target/<profile>/oyez.app` (`docs/plans/dev-bundle.md`).
 //! `cargo xtask install`: the release bundle, copied into /Applications.
 //! `cargo xtask check [--all | --since <ref>]`: before a commit, formatting, clippy and the tests
 //! of what changed; `--since <ref>`, what a branch changed since it left `<ref>` too (a task signed
@@ -45,7 +45,7 @@ fn make(release: bool) -> Result<PathBuf, String> {
     let root = root()?;
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut build = Command::new(cargo);
-    build.current_dir(&root).args(["build", "--locked", "-p", "atelier-app", "-p", "atelier-cli"]);
+    build.current_dir(&root).args(["build", "--locked", "-p", "oyez-app", "-p", "oyez-cli"]);
     if release {
         build.arg("--release");
     }
@@ -55,10 +55,10 @@ fn make(release: bool) -> Result<PathBuf, String> {
     }
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     let out = target.join(if release { "release" } else { "debug" });
-    let (app, atl) = (out.join(bundle::EXECUTABLE), out.join("atl"));
+    let (app, oyez) = (out.join(bundle::EXECUTABLE), out.join("oyez"));
     let icon = root.join("crates/app/icon/AppIcon.icns");
     let bundled = out.join(format!("{}.app", bundle::NAME));
-    bundle::make(&bundled, &[&app, &atl], &icon, &bundle::info_plist(env!("CARGO_PKG_VERSION")))?;
+    bundle::make(&bundled, &[&app, &oyez], &icon, &bundle::info_plist(env!("CARGO_PKG_VERSION")))?;
     Ok(bundled)
 }
 
@@ -68,8 +68,8 @@ fn install() -> Result<(), String> {
     let app = make(true)?;
     let installed = bundle::install(&app, Path::new("/Applications"))?;
     println!("installed {}", installed.display());
-    println!("quit Atelier if it runs, then open it from /Applications");
-    println!("once: Settings › Agents, reconnect, so agents call the atl inside it");
+    println!("quit oyez if it runs, then open it from /Applications");
+    println!("once: Settings › Agents, reconnect, so agents call the oyez inside it");
     Ok(())
 }
 

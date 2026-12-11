@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use atelier_core::autocommit;
-use atelier_core::sync::{self, Phase, Said};
-use atelier_terminal::wakeup::Wakeup;
 use gpui::{Context, Entity, SharedString, Subscription, Task};
+use oyez_core::autocommit;
+use oyez_core::sync::{self, Phase, Said};
+use oyez_terminal::wakeup::Wakeup;
 
 use crate::agents_model::AgentsModel;
 use crate::vault_model::{ReposChanged, VaultChanged, VaultModel};
@@ -21,7 +21,7 @@ gpui::actions!(vault_git, [SyncNow]);
 pub struct Committer {
     root: PathBuf,
     /// Who you are, for the tasks a pull assigns you: the vault's.
-    you: Arc<atelier_core::you::Finder>,
+    you: Arc<oyez_core::you::Finder>,
     /// Its vault's agents: their writes are committed under their names.
     agents: Entity<AgentsModel>,
     /// The first and last change of the burst waiting to be committed, if one waits.
@@ -110,7 +110,7 @@ impl Committer {
         self.busy
     }
 
-    /// What the status bar says of the vault's sync, if anything (`atelier-sync-states`).
+    /// What the status bar says of the vault's sync, if anything (`oyez-sync-states`).
     pub fn said(&self) -> Option<Said> {
         let running = self.phase.as_ref().filter(|_| self.phase_shown);
         let phase = running.and_then(|phase| *phase.lock().unwrap_or_else(|e| e.into_inner()));
@@ -306,9 +306,9 @@ impl Committer {
 mod tests {
     use super::*;
     use crate::test_support::{Run, TempDir};
-    use atelier_core::autocommit::COMMIT_SETTLE as SETTLE;
-    use atelier_core::vault::Vault;
     use gpui::{AppContext, TestAppContext};
+    use oyez_core::autocommit::COMMIT_SETTLE as SETTLE;
+    use oyez_core::vault::Vault;
     use std::path::Path;
     use std::process::Command;
 
@@ -400,7 +400,7 @@ mod tests {
         assert!(committer.read_with(cx, |committer, _| !committer.busy));
         assert_eq!(said(&committer, cx), pulled, "said for its while, not until the next sync");
         assert_eq!(fetched(), before, "nothing committed: no sync");
-        cx.executor().advance_clock(atelier_core::sync::PULLED_FADE);
+        cx.executor().advance_clock(oyez_core::sync::PULLED_FADE);
         cx.run_until_parked();
         assert_eq!(said(&committer, cx), None, "it fades");
     }
@@ -416,14 +416,14 @@ mod tests {
         committer.update(cx, |committer, cx| committer.activated(true, cx));
         cx.run_until_parked();
         assert!(!vault.0.join("boards/b/one.md").exists(), "focus again at once: no sync");
-        cx.executor().advance_clock(atelier_core::sync::SYNC_INTERVAL);
+        cx.executor().advance_clock(oyez_core::sync::SYNC_INTERVAL);
         cx.run_until_parked();
         assert!(vault.0.join("boards/b/one.md").exists(), "the interval syncs");
     }
 
     #[gpui::test]
     fn a_clash_while_you_are_away_keeps_yours_and_is_said_until_you_have_seen_it(cx: &mut TestAppContext) {
-        use atelier_core::sync::{Clash, ClashKind};
+        use oyez_core::sync::{Clash, ClashKind};
         let (vault, model, committer) = committed_vault(cx, true);
         let (_remote, sam) = with_remote(&vault);
         committer.update(cx, |committer, cx| committer.activated(false, cx));
@@ -433,14 +433,14 @@ mod tests {
         let clash = Clash { file: "boards/b/old.md".into(), who: "Sam".into(), kind: ClashKind::BothChanged };
         assert_eq!(said(&committer, cx), Some(Said::Clashed(vec![clash])));
         assert!(std::fs::read_to_string(vault.0.join("boards/b/old.md")).unwrap().contains("doing"), "yours kept");
-        cx.executor().advance_clock(atelier_core::sync::PULLED_FADE * 3);
+        cx.executor().advance_clock(oyez_core::sync::PULLED_FADE * 3);
         cx.run_until_parked();
         assert!(said(&committer, cx).is_some(), "away: still said");
         committer.update(cx, |committer, cx| committer.activated(true, cx));
         cx.run_until_parked();
         assert!(!committer.read_with(cx, |committer, _| committer.busy));
         assert!(said(&committer, cx).is_some(), "back: said for its while");
-        cx.executor().advance_clock(atelier_core::sync::PULLED_FADE);
+        cx.executor().advance_clock(oyez_core::sync::PULLED_FADE);
         cx.run_until_parked();
         assert!(said(&committer, cx).is_none(), "seen: it goes");
     }
@@ -478,7 +478,7 @@ mod tests {
         for n in 0..20 {
             vault.write(&format!("boards/b/new-{n}.md"), "---\nstatus: todo\n---\n# New\n");
         }
-        model.update(cx, |model, cx| model.move_task(&atelier_core::task::TaskId::parse("old").unwrap(), "doing", cx));
+        model.update(cx, |model, cx| model.move_task(&oyez_core::task::TaskId::parse("old").unwrap(), "doing", cx));
         pass(cx, 2);
         assert_eq!(commits(&vault), 1, "not while it settles");
         pass(cx, SETTLE.as_secs() + 2);
@@ -504,19 +504,19 @@ mod tests {
 
     #[gpui::test]
     fn an_agent_s_write_is_committed_under_its_name(cx: &mut TestAppContext) {
-        use atelier_core::protocol::Request;
-        use atelier_core::space::PaneId;
+        use oyez_core::protocol::Request;
+        use oyez_core::space::PaneId;
         let (vault, model, _committer) = committed_vault(cx, true);
         let agents = model.read_with(cx, |model, _| model.agents().clone());
-        let task = atelier_core::task::TaskId::parse("old").unwrap();
+        let task = oyez_core::task::TaskId::parse("old").unwrap();
         agents.update(cx, |agents, cx| {
             agents.opened(&task, PaneId(0));
-            let claude = atelier_core::agents::Detail { harness: Some("claude".into()), ..Default::default() };
+            let claude = oyez_core::agents::Detail { harness: Some("claude".into()), ..Default::default() };
             agents
                 .report_with(
                     &task,
                     PaneId(0),
-                    atelier_core::agents::Report::Working,
+                    oyez_core::agents::Report::Working,
                     claude,
                     std::time::SystemTime::now(),
                     cx,

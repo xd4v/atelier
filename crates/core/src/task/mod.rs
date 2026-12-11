@@ -33,7 +33,7 @@ pub struct Task {
     body: Body,
 }
 
-/// An edit Atelier refused: the request was not valid, or the result would have changed more
+/// An edit oyez refused: the request was not valid, or the result would have changed more
 /// than the edit owns. The file is left untouched either way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditError {
@@ -112,8 +112,8 @@ impl Task {
     }
 
     /// Edits the file at `path`: reads it fresh from disk, applies `edit`, and writes it back
-    /// atomically right away, so a change made by someone else since Atelier last read it is never
-    /// lost. Atelier's writers hold a lock across the read and the write, so two of its edits never
+    /// atomically right away, so a change made by someone else since oyez last read it is never
+    /// lost. oyez's writers hold a lock across the read and the write, so two of its edits never
     /// overwrite each other. Nothing is written when the edit fails or changes nothing.
     pub fn edit_file(path: &Path, edit: impl FnOnce(&mut Task) -> Result<(), EditError>) -> Result<Task, FileError> {
         let _lock = crate::fs::lock(path).map_err(FileError::Io)?;
@@ -149,7 +149,7 @@ impl Task {
         self.frontmatter.entries.iter().map(|entry| (entry.key.as_str(), &entry.value))
     }
 
-    /// A frontmatter value as written, for keys Atelier has no accessor for.
+    /// A frontmatter value as written, for keys oyez has no accessor for.
     pub fn field(&self, key: &str) -> Option<&Value> {
         self.frontmatter.get(key).map(|e| &e.value)
     }
@@ -183,7 +183,7 @@ impl Task {
     }
 
     /// The text under any `## <name>` heading, its name in any case, as written: what
-    /// `atl task section` prints (a PR's body from `## Implementation`).
+    /// `oyez task section` prints (a PR's body from `## Implementation`).
     pub fn section_named(&self, name: &str) -> Option<&str> {
         self.body.named(name).map(|s| &self.raw[s.content.clone()])
     }

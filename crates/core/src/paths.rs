@@ -1,4 +1,4 @@
-//! Paths as Atelier shows them.
+//! Paths as oyez shows them.
 
 use std::path::Path;
 
@@ -19,9 +19,9 @@ mod tests {
     #[test]
     fn the_home_folder_is_said_with_a_tilde() {
         let home = Some(Path::new("/Users/me"));
-        assert_eq!(tilde(Path::new("/Users/me/Atelier"), home), "~/Atelier");
+        assert_eq!(tilde(Path::new("/Users/me/oyez"), home), "~/oyez");
         assert_eq!(tilde(Path::new("/Users/me"), home), "~");
-        assert_eq!(tilde(Path::new("/Users/meg/Atelier"), home), "/Users/meg/Atelier", "not a prefix of a name");
+        assert_eq!(tilde(Path::new("/Users/meg/oyez"), home), "/Users/meg/oyez", "not a prefix of a name");
         assert_eq!(tilde(Path::new("/Volumes/x"), None), "/Volumes/x");
     }
 }

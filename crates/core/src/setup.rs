@@ -1,4 +1,4 @@
-//! Setting up a task's copies of its repos (`docs/plans/repo-setup.md`): `atl setup`, which a
+//! Setting up a task's copies of its repos (`docs/plans/repo-setup.md`): `oyez setup`, which a
 //! new task's first pane runs before your shell. Each copy's `repos.yml` commands run in it, shown
 //! as if you had typed them, marked in violet (automations); then what your checkout has that the
 //! copy lacks. Pure here: running a command, asking about one, and looking for files are given.
@@ -113,7 +113,7 @@ pub struct Done {
     pub failed: usize,
 }
 
-/// The violet bar that starts each line Atelier writes, where a prompt would be.
+/// The violet bar that starts each line oyez writes, where a prompt would be.
 pub fn bar(ink: &Ink) -> String {
     format!("{}\u{258d}{}", ink.automation, ink.reset)
 }
@@ -153,7 +153,7 @@ pub fn ended_line(ink: &Ink, ended: &Ended) -> (String, bool) {
 /// (`▍ api · npm install  repos.yml`) and its end said (`▍ ✓ 0.2s`, `▍ × exit 1 · 4.1s` in coral);
 /// a command not `trusted` asked about first (`ask`), skipped on no; a copy stopping at its first
 /// failure, the others going on. Then, for each copy, what its checkout has that it lacks
-/// (`lacks`), and the `atl link` line that links one for every task; `atl setup` again after a
+/// (`lacks`), and the `oyez link` line that links one for every task; `oyez setup` again after a
 /// failure. What went wrong before any of it (`trouble`: a copy that could not be made, a line of
 /// `repos.yml` left out) is said first, in coral. Nothing to say, nothing written.
 pub fn run(
@@ -209,13 +209,13 @@ pub fn run(
         }
     }
     if done.failed > 0 {
-        after.push_str(&format!("{bar} {secondary}run the setup again:{reset} atl setup\n"));
+        after.push_str(&format!("{bar} {secondary}run the setup again:{reset} oyez setup\n"));
     }
     // How it works, every time a task's copies are set up: the command, and the file to open.
     if !copies.is_empty() {
         let link = match &example {
-            Some(file) => format!("{secondary}link one into every task's copy:{reset} atl link {file}"),
-            None => format!("{secondary}link a file of your checkout into every task's copy:{reset} atl link <file>"),
+            Some(file) => format!("{secondary}link one into every task's copy:{reset} oyez link {file}"),
+            None => format!("{secondary}link a file of your checkout into every task's copy:{reset} oyez link <file>"),
         };
         after.push_str(&format!("{bar} {link}\n"));
         after.push_str(&format!("{bar} {secondary}how each repo's copy is set up:{reset} {repos_file}\n"));
@@ -231,7 +231,7 @@ pub fn run(
     Ok(done)
 }
 
-/// The setup line that links `file` from your checkout into a copy: what `atl link` adds.
+/// The setup line that links `file` from your checkout into a copy: what `oyez link` adds.
 pub fn link_line(file: &str) -> String {
     let word = crate::quote::shell_word(file);
     match word == file {
@@ -242,8 +242,8 @@ pub fn link_line(file: &str) -> String {
 }
 
 /// A task's copies, made where they are missing (only adding, as opening its space does), each
-/// with its setup; and what went wrong on the way, to say: what `atl setup` sets up. `reference`
-/// names the task as `atl` does (an id, `board/id`, or its branch). Disk and git.
+/// with its setup; and what went wrong on the way, to say: what `oyez setup` sets up. `reference`
+/// names the task as `oyez` does (an id, `board/id`, or its branch). Disk and git.
 pub fn of_task(
     root: &std::path::Path,
     machine: &crate::machine::Machine,
@@ -389,7 +389,7 @@ mod tests {
             concat!(
                 "\u{258d} api \u{b7} ln -sf x .env  repos.yml\n\u{258d} \u{2713} 0.2s\n",
                 "\u{258d} web \u{b7} npm install  repos.yml\n\u{258d} \u{2713} 0.2s\n\n",
-                "\u{258d} link a file of your checkout into every task's copy: atl link <file>\n",
+                "\u{258d} link a file of your checkout into every task's copy: oyez link <file>\n",
                 "\u{258d} how each repo's copy is set up: ~/v/repos.yml\n\n"
             )
         );
@@ -411,7 +411,7 @@ mod tests {
         let (out, ran, done) = said(&copies, |_, _| true, Answer::Yes, &[("exit 3", 3)], &[]);
         assert_eq!(ran, ["api exit 3", "web touch still"], "stopped there, the next copy ran");
         assert!(out.contains("\u{258d} \u{d7} exit 3 \u{b7} 0.2s\n"), "{out}");
-        assert!(out.contains("\u{258d} run the setup again: atl setup\n"), "{out}");
+        assert!(out.contains("\u{258d} run the setup again: oyez setup\n"), "{out}");
         assert_eq!(done, Done { failed: 1 });
     }
 
@@ -437,7 +437,7 @@ mod tests {
                 "\u{258d} ~/code/web has files that look like secrets or settings, not in this copy:\n",
                 "\u{258d}   .env.local\n\u{258d}   config/keys.json\n\u{258d}   a.env\n\u{258d}   b.env\n\u{258d}   c.env\n",
                 "\u{258d}   and 2 more\n",
-                "\u{258d} link one into every task's copy: atl link .env.local\n",
+                "\u{258d} link one into every task's copy: oyez link .env.local\n",
                 "\u{258d} how each repo's copy is set up: ~/v/repos.yml\n\n"
             ),
             "at most five, so a pane never floods"

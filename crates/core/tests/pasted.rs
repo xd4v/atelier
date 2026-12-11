@@ -4,8 +4,8 @@ mod common;
 
 use std::fs;
 
-use atelier_core::pasted::save;
 use common::TempDir;
+use oyez_core::pasted::save;
 
 /// A two-by-two PNG.
 const PNG: [u8; 74] = [

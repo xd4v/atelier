@@ -1,4 +1,4 @@
-//! What `atl` and the MCP server do to a vault, named: one action, run one way, so a person at the
+//! What `oyez` and the MCP server do to a vault, named: one action, run one way, so a person at the
 //! command line and an agent over MCP get the same vault and the same answers.
 
 use std::io;
@@ -59,7 +59,7 @@ pub enum Action {
     },
 }
 
-/// The task `atl` means when none is named: its pane's (`TASK_ID`), else the branch checked out
+/// The task `oyez` means when none is named: its pane's (`TASK_ID`), else the branch checked out
 /// where it runs, when it is a task's (`task/<id>`).
 /// What a task command says when it names none and runs outside a task.
 const NAME_A_TASK: &str = "name a task (an id, board/id or task/<id>), or run this in a task's pane or worktree";
@@ -98,7 +98,7 @@ pub fn perform(root: &Path, action: Action, json: bool, today: &str) -> Result<D
         Err(e) if e.kind() == io::ErrorKind::NotFound && matches!(action, Action::BoardNew { .. }) => Vault::default(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Err(format!(
-                "no vault at {}: create a board with `atl board new <name>`, or set ATELIER_VAULT",
+                "no vault at {}: create a board with `oyez board new <name>`, or set OYEZ_VAULT",
                 root.display()
             ));
         }
@@ -291,7 +291,7 @@ fn column_of<'a>(vault: &'a Vault, task: &str) -> Option<&'a str> {
 
 /// What a move to another column of `board` sets off (`moving::hooks_said`), read as the app
 /// will read it: the board's hooks for the column, else this Mac's defaults; the hooks trusted
-/// in the vault; whether Atelier asks first (Settings › Boards). Nothing when it did not
+/// in the vault; whether oyez asks first (Settings › Boards). Nothing when it did not
 /// change column, as the app then runs nothing. Defaults or trust that cannot be read are taken
 /// as the app takes them (none; nothing trusted) and said after, as the app says them.
 fn hooks_note(root: &Path, vault: &Vault, board: &str, was: Option<&str>, moved: &Task) -> Option<String> {

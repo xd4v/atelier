@@ -7,8 +7,8 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use atelier_core::git::head;
 use common::TempDir;
+use oyez_core::git::head;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -77,10 +77,10 @@ fn a_worktree_s_branch_is_read_from_its_files() {
     let repo = repo(&dir);
     let tree = dir.0.join("tree");
     git(&repo, &["worktree", "add", "-q", "-b", "task/x", tree.to_str().unwrap()]);
-    assert_eq!(atelier_core::git::branch(&tree.join("deep/er")).as_deref(), Some("task/x"), "from a folder within it");
+    assert_eq!(oyez_core::git::branch(&tree.join("deep/er")).as_deref(), Some("task/x"), "from a folder within it");
     git(&tree, &["checkout", "-q", "--detach"]);
-    assert_eq!(atelier_core::git::branch(&tree), None, "detached");
-    assert_eq!(atelier_core::git::branch(&dir.0.join("nowhere")), None);
+    assert_eq!(oyez_core::git::branch(&tree), None, "detached");
+    assert_eq!(oyez_core::git::branch(&dir.0.join("nowhere")), None);
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn no_commit_is_none() {
     git(&empty, &["init", "-q"]);
     assert_eq!(head(&empty), None, "no commit yet");
     assert_eq!(head(&dir.0.join("nowhere")), None);
-    let outside = std::env::temp_dir().join(format!("atelier-no-git-{}", std::process::id()));
+    let outside = std::env::temp_dir().join(format!("oyez-no-git-{}", std::process::id()));
     fs::create_dir_all(&outside).unwrap();
     // The temp folder is in no repository (unless yours is in one).
     if Command::new("git")

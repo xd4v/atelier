@@ -32,20 +32,20 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --locked
       - name: terminal budgets
-        run: cargo test --release --locked -p atelier-terminal --test budget -- --ignored --nocapture --test-threads 1
+        run: cargo test --release --locked -p oyez-terminal --test budget -- --ignored --nocapture --test-threads 1
         env:
-          ATELIER_BUDGET_FACTOR: "2"
+          OYEZ_BUDGET_FACTOR: "2"
       - name: board budget
         # A 1,000-task board, drawn with the real text system: scrolling and an edited file.
-        run: cargo test --profile budget --locked -p atelier-app a_thousand -- --ignored --nocapture
+        run: cargo test --profile budget --locked -p oyez-app a_thousand -- --ignored --nocapture
         env:
-          ATELIER_BUDGET_FACTOR: "2"
+          OYEZ_BUDGET_FACTOR: "2"
       - name: file reader budget
         # An 8 MB file opened at its middle, drawn with the real text system.
-        run: cargo test --profile budget --locked -p atelier-app a_large_file -- --ignored --nocapture
+        run: cargo test --profile budget --locked -p oyez-app a_large_file -- --ignored --nocapture
         env:
-          ATELIER_BUDGET_FACTOR: "2"
+          OYEZ_BUDGET_FACTOR: "2"
       - name: vault load budget
-        run: cargo test --release --locked -p atelier-core --test vault_budget -- --ignored --nocapture
+        run: cargo test --release --locked -p oyez-core --test vault_budget -- --ignored --nocapture
         env:
-          ATELIER_BUDGET_FACTOR: "2"
+          OYEZ_BUDGET_FACTOR: "2"

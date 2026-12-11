@@ -162,7 +162,7 @@ mod tests {
 
     #[test]
     fn a_failure_git_says_nothing_about_is_still_said() {
-        let dir = std::env::temp_dir().join(format!("atl-git-quiet-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-git-quiet-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         run(&dir, &["init", "-q"]).unwrap();
         let why = run(&dir, &["rev-parse", "--verify", "--quiet", "nothing"]).unwrap_err();

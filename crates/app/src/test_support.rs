@@ -24,7 +24,7 @@ pub struct TempDir(pub PathBuf);
 impl TempDir {
     pub fn new() -> TempDir {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let name = format!("atelier-app-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let name = format!("oyez-app-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let dir = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&dir).unwrap();
         TempDir(dir.canonicalize().unwrap())
@@ -114,7 +114,7 @@ pub trait Run {
 
 impl Run for std::process::Command {
     fn run(&mut self) -> std::process::Output {
-        atelier_core::process::output(self).unwrap()
+        oyez_core::process::output(self).unwrap()
     }
 }
 
@@ -126,7 +126,7 @@ impl SocketDir {
     pub fn new() -> SocketDir {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir =
-            PathBuf::from(format!("/tmp/atl-app-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            PathBuf::from(format!("/tmp/oyez-app-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         SocketDir(dir)
@@ -134,7 +134,7 @@ impl SocketDir {
 
     /// Where an app's socket goes in it.
     pub fn socket(&self) -> PathBuf {
-        self.0.join("atelier.sock")
+        self.0.join("oyez.sock")
     }
 }
 
@@ -144,7 +144,7 @@ impl Drop for SocketDir {
     }
 }
 
-/// A stand-in for a shell with Atelier's integration: each line typed runs, between the marks the
+/// A stand-in for a shell with oyez's integration: each line typed runs, between the marks the
 /// integration prints (`133;C` a command runs, with its line; `133;D;<code>` it is done). Ctrl-C stops what runs,
 /// not the stand-in, as with a shell's job control.
 pub const MARKING_SHELL: &str = r#"trap : INT; printf 'ready\n'; while IFS= read -r line; do printf '\033]133;C;cmdline_url=%s\007' "${line//;/%3B}"; sh -c "$line"; printf '\033]133;D;%s\007' $?; done"#;

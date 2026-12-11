@@ -1,4 +1,4 @@
-//! A task file as its preview draws it (decisions.md §6 Markdown pane, `atelier-review`): our own
+//! A task file as its preview draws it (decisions.md §6 Markdown pane, `oyez-review`): our own
 //! small reading of markdown, enough for what agents and people write in a task: headings,
 //! paragraphs, lists, fenced code, inline code and strong text. Anything else reads as the text
 //! it is. Pure: the pane parses the text it already holds.
@@ -450,13 +450,13 @@ mod tests {
 
     #[test]
     fn inline_code_and_strong_text_are_their_own_spans() {
-        let blocks = preview("---\n---\nSaves to `.atelier/x.json` on **every** change, a_b_c *kept*.\n");
+        let blocks = preview("---\n---\nSaves to `.oyez/x.json` on **every** change, a_b_c *kept*.\n");
         assert_eq!(
             blocks,
             [Block::Paragraph {
                 text: vec![
                     plain("Saves to "),
-                    Span { text: ".atelier/x.json".into(), style: Style::Code, link: None },
+                    Span { text: ".oyez/x.json".into(), style: Style::Code, link: None },
                     plain(" on "),
                     Span { text: "every".into(), style: Style::Strong, link: None },
                     plain(" change, a_b_c "),

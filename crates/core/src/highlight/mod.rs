@@ -1,5 +1,5 @@
-//! Syntax colour for the files Atelier asks you to edit: YAML (`board.yml`, `repos.yml`) and
-//! markdown (task files, any `.md`), decisions.md §16 and `atelier-file-reader-syntax`. Our own
+//! Syntax colour for the files oyez asks you to edit: YAML (`board.yml`, `repos.yml`) and
+//! markdown (task files, any `.md`), decisions.md §16 and `oyez-file-reader-syntax`. Our own
 //! small readers, no grammar: each reads one line at a time, given the little a line cannot know
 //! alone (inside a fenced block, a block scalar, a comment), so an edit reads again only the
 //! lines it touched, and those after while what they start in changed.
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn ten_thousand_lines_read_in_well_under_a_frame() {
         let yaml =
-            "  # a comment\n  - name: quality check\n    cmd: atl send \"Run the skill\" # why\n    tags: [a, b]\n";
+            "  # a comment\n  - name: quality check\n    cmd: oyez send \"Run the skill\" # why\n    tags: [a, b]\n";
         let markdown = "## Spec\n\nA file open as `text`, **strong**, *emphasis*, [a link](a.md).\n- an item\n```\nlet a = 1;\n```\n";
         for (language, block) in [(Language::Yaml, yaml), (Language::Markdown, markdown)] {
             let text = block.repeat(10_000usize.div_ceil(block.lines().count()));

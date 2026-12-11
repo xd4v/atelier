@@ -1,13 +1,13 @@
-//! Reading `atl`'s command line. Our own parser: a handful of subcommands and flags do not need a
+//! Reading `oyez`'s command line. Our own parser: a handful of subcommands and flags do not need a
 //! dependency (CLAUDE.md).
 
 use std::fmt;
 
-pub use atelier_core::actions::{Action, Change};
+pub use oyez_core::actions::{Action, Change};
 
-pub const HELP: &str = "atl: boards and tasks in your Atelier vault
+pub const HELP: &str = "oyez: your boards and tasks, from a terminal
 
-usage: atl [--vault <path>] [--json] <command>
+usage: oyez [--vault <path>] [--json] <command>
 
   board list                          boards, with their tasks per column
   board new <name> [--columns a,b,c]  a new board (columns default to todo, ongoing, review, done)
@@ -26,15 +26,15 @@ usage: atl [--vault <path>] [--json] <command>
   setup                               this task's copies of its repos set up (repos.yml), and what
                                       they lack said; a new task's first pane runs it
   link <file>                         a file of your checkout linked into this copy, and into every
-                                      task's (repos.yml), e.g. atl link .env
-  open <file> [--line <n>]            the file in a tab of this pane's space, beside it, e.g. atl
+                                      task's (repos.yml), e.g. oyez link .env
+  open <file> [--line <n>]            the file in a tab of this pane's space, beside it, e.g. oyez
                                       open docs/plan.md
   send <text>                         typed into this task's agent's pane and sent, as ⌘L does,
-                                      e.g. from a column's hook: atl send /quality-check
+                                      e.g. from a column's hook: oyez send /quality-check
   status working|waiting|done         an agent's state, from its hooks, in a task's pane
   mcp                                 the MCP server, for an agent (its MCP config runs it)
 
-  --vault <path>  the vault (default: $ATELIER_VAULT, then ~/Atelier)
+  --vault <path>  the vault (default: $OYEZ_VAULT, then ~/oyez)
   --json          machine-readable output, for scripts and agents
 ";
 
@@ -64,13 +64,13 @@ pub enum Command {
     Send(String),
 }
 
-/// A command line `atl` cannot run, and why.
+/// A command line `oyez` cannot run, and why.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Usage(pub String);
 
 impl fmt::Display for Usage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} (see `atl help`)", self.0)
+        write!(f, "{} (see `oyez help`)", self.0)
     }
 }
 
@@ -117,12 +117,12 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
             options(&flags, "setup", &[])?;
             Command::Setup
         }
-        ["link"] => return usage("`link` needs a file from your checkout, like `atl link .env`"),
+        ["link"] => return usage("`link` needs a file from your checkout, like `oyez link .env`"),
         ["link", file] => {
             options(&flags, "link", &[])?;
             Command::Link(file.to_string())
         }
-        ["open"] => return usage("`open` needs a file, like `atl open docs/plan.md`"),
+        ["open"] => return usage("`open` needs a file, like `oyez open docs/plan.md`"),
         ["open", file] => {
             let mut line = None;
             for (_, value) in options(&flags, "open", &["--line"])? {
@@ -130,7 +130,7 @@ fn command(words: &[&str], flags: Vec<(String, String)>) -> Result<Command, Usag
             }
             Command::Open { path: file.to_string(), line }
         }
-        ["send"] => return usage("`send` needs what to send, like `atl send /quality-check`"),
+        ["send"] => return usage("`send` needs what to send, like `oyez send /quality-check`"),
         ["send", text @ ..] => {
             options(&flags, "send", &[])?;
             Command::Send(text.join(" "))

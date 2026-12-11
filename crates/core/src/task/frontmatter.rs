@@ -9,7 +9,7 @@ use crate::yaml::{self, Layout, Node, error};
 
 pub use crate::yaml::ParseError;
 
-/// A frontmatter value. Every scalar is text: Atelier never guesses a type from how a value looks.
+/// A frontmatter value. Every scalar is text: oyez never guesses a type from how a value looks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
     Text(String),

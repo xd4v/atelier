@@ -14,7 +14,7 @@ pub struct BoardConfig {
     pub columns: Vec<String>,
     /// The hooks to run when a task lands in a status, in order (`hooks.on_status`).
     pub on_status: Vec<(String, Vec<Hook>)>,
-    /// Keys under `hooks:` Atelier does not run (`on_open`), each with its line: said, never
+    /// Keys under `hooks:` oyez does not run (`on_open`), each with its line: said, never
     /// refused, so a board keeps its columns whatever its hooks say.
     pub unknown_hooks: Vec<(String, usize)>,
     /// Hooks that cannot run (a `name` with no `cmd`), each with its line and why: said, the
@@ -236,9 +236,7 @@ fn rename_key(text: &str, entry: &Entry, from: &str, to: &str, what: &str) -> Re
         .into_iter()
         .find(|key| written.starts_with(key.as_str()) && written[key.len()..].starts_with(':'))
         .map(|key| key.len())
-        .ok_or_else(|| {
-            EditError::Invalid(format!("the {what} of `{from}` is written in a way Atelier does not edit"))
-        })?;
+        .ok_or_else(|| EditError::Invalid(format!("the {what} of `{from}` is written in a way oyez does not edit")))?;
     let key = line.start + indent;
     Ok(splice(text, key..key + length, &frontmatter::scalar_text(to, false)))
 }

@@ -160,7 +160,7 @@ pub fn is_offline(said: &str) -> bool {
     OUT_OF_REACH.iter().any(|words| said.contains(words))
 }
 
-/// Whether `assignee` is you: who Atelier knows you as (`you`, a username: its `@` dropped), your
+/// Whether `assignee` is you: who oyez knows you as (`you`, a username: its `@` dropped), your
 /// git name, or your email's name before the `@`, without case.
 pub fn is_me(assignee: &str, you: Option<&str>, name: Option<&str>, email: Option<&str>) -> bool {
     let assignee = assignee.trim();
@@ -323,7 +323,7 @@ fn clashes_in(status: &str) -> Vec<(String, ClashKind)> {
         .collect()
 }
 
-/// The tasks a pull from `before` to now assigned to you, by id: you as Atelier knows you for
+/// The tasks a pull from `before` to now assigned to you, by id: you as oyez knows you for
 /// each (`you`), or by your git name or email.
 fn assigned_by(vault: &Path, before: &str, you: &Finder) -> Vec<String> {
     let git = |args: &[&str]| git::run(vault, args);
@@ -448,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn you_are_who_atelier_knows_you_as_your_git_name_or_your_email_s_name() {
+    fn you_are_who_oyez_knows_you_as_your_git_name_or_your_email_s_name() {
         let (name, email) = (Some("David Baussart"), Some("david@example.com"));
         assert!(is_me("xd4v", Some("xd4v"), name, email), "the you a task you start is assigned to");
         assert!(is_me("@XD4V", Some("xd4v"), None, None), "as a username: its @, without case");

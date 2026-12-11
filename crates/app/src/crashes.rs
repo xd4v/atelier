@@ -1,4 +1,4 @@
-//! A panic leaves a report (`core::crashes`) in Atelier's folder; the next launch says so in the
+//! A panic leaves a report (`core::crashes`) in oyez's folder; the next launch says so in the
 //! status bar, in coral, with the report to show in Finder.
 
 use std::path::{Path, PathBuf};
@@ -22,10 +22,9 @@ pub fn record_panics(dir: PathBuf) {
             .unwrap_or_else(|| "a panic with no message".into());
         let location = info.location().map(|at| format!("{}:{}:{}", at.file(), at.line(), at.column()));
         let backtrace = std::backtrace::Backtrace::force_capture().to_string();
-        let report =
-            atelier_core::crashes::report(&message, location.as_deref(), env!("CARGO_PKG_VERSION"), &backtrace);
+        let report = oyez_core::crashes::report(&message, location.as_deref(), env!("CARGO_PKG_VERSION"), &backtrace);
         // Panicking already: a report that cannot be written leaves the panic as it was.
-        let _ = atelier_core::crashes::keep(&dir, &report, std::time::SystemTime::now());
+        let _ = oyez_core::crashes::keep(&dir, &report, std::time::SystemTime::now());
         before(info);
     }));
 }
@@ -33,7 +32,7 @@ pub fn record_panics(dir: PathBuf) {
 /// Looks for a report not yet said, off the UI thread.
 pub fn look(dir: &Path, cx: &mut App) {
     let dir = dir.to_path_buf();
-    let looking = cx.background_executor().spawn(async move { atelier_core::crashes::unseen(&dir) });
+    let looking = cx.background_executor().spawn(async move { oyez_core::crashes::unseen(&dir) });
     cx.spawn(async move |cx| {
         let found = looking.await;
         cx.update(|cx| {
@@ -60,7 +59,7 @@ pub fn dismiss(cx: &mut App) {
     // Marked said off the UI thread; failing, it is said again next launch, which is the safe side.
     cx.background_executor()
         .spawn(async move {
-            let _ = atelier_core::crashes::seen(&report);
+            let _ = oyez_core::crashes::seen(&report);
         })
         .detach();
 }

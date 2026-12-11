@@ -18,7 +18,7 @@ pub const BOARDS: &str = "boards";
 /// And how each repo's copy is set up, which reaches every Mac as the boards do.
 pub const REPOS: &str = crate::repos_file::FILE;
 /// A write's temp file (`crate::fs::write_atomic`): never staged.
-pub const TEMP_SUFFIX: &str = ".atelier-tmp";
+pub const TEMP_SUFFIX: &str = ".oyez-tmp";
 
 /// How long to wait yet before committing, `since_first` the first change of a burst and
 /// `since_last` its last: zero when due.
@@ -58,7 +58,7 @@ pub struct Line {
 
 /// The line for `path` (relative to the vault), `before` as it was committed and `after` as it is
 /// (`None`: not there): `pane-layout: review → done`, `drag-cards: created in todo`,
-/// `fix-auth: deleted`, `fix-auth: title · decisions`, `board atelier: board.yml`. `from`: where
+/// `fix-auth: deleted`, `fix-auth: title · decisions`, `board oyez: board.yml`. `from`: where
 /// a task came from when it moved to another board.
 pub fn describe(path: &str, from: Option<&str>, before: Option<&str>, after: Option<&str>) -> Line {
     let parts: Vec<&str> = path.split('/').collect();
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn git_status_is_read_renames_and_all_temp_files_left_out() {
-        let text = " M boards/b/fix-auth.md\0?? boards/b/new.md\0 D boards/b/gone.md\0R  boards/c/moved.md\0boards/b/moved.md\0?? boards/b/.fix-auth.md.42-1.atelier-tmp\0";
+        let text = " M boards/b/fix-auth.md\0?? boards/b/new.md\0 D boards/b/gone.md\0R  boards/c/moved.md\0boards/b/moved.md\0?? boards/b/.fix-auth.md.42-1.oyez-tmp\0";
         let changed = |path: &str, from: Option<&str>| Changed { path: path.into(), from: from.map(String::from) };
         assert_eq!(
             parse_status(text),
@@ -316,10 +316,10 @@ mod tests {
     #[test]
     fn other_files_of_the_boards_say_themselves() {
         assert_eq!(
-            describe("boards/atelier/board.yml", None, Some("a"), Some("b")),
-            Line { task: None, words: "board atelier: board.yml".into() }
+            describe("boards/oyez/board.yml", None, Some("a"), Some("b")),
+            Line { task: None, words: "board oyez: board.yml".into() }
         );
-        assert_eq!(describe("boards/atelier/notes.txt", None, None, Some("x")).words, "boards/atelier/notes.txt");
+        assert_eq!(describe("boards/oyez/notes.txt", None, None, Some("x")).words, "boards/oyez/notes.txt");
         let moved = describe("boards/c/fix-auth.md", Some("boards/b/fix-auth.md"), Some(BEFORE), Some(BEFORE));
         assert_eq!(moved, Line { task: id("fix-auth"), words: "fix-auth: moved to board c".into() });
     }

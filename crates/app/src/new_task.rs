@@ -1,4 +1,4 @@
-//! The new task sheet (decisions.md §6 New task, `mockups/atelier-new-task.html`): over the board,
+//! The new task sheet (decisions.md §6 New task, `mockups/oyez-new-task.html`): over the board,
 //! "new task in <board>": its title, column, repo, branch and spec. The branch is `task/<id>`
 //! (§3): it follows the title until you edit it, and editing it sets the id. Create, or Create and
 //! open (⌘↵) into its space, a shell there: you start what you want in it.
@@ -6,17 +6,17 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
-use atelier_core::date;
-use atelier_core::ops::{self, NewTask};
-use atelier_core::task::TaskId;
-use atelier_core::task_folder;
-use atelier_core::vault::{TaskSummary, Vault, task_path};
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px,
 };
 use gpui_base::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use oyez_core::date;
+use oyez_core::ops::{self, NewTask};
+use oyez_core::task::TaskId;
+use oyez_core::task_folder;
+use oyez_core::vault::{TaskSummary, Vault, task_path};
 
 use crate::form::{self, Cancel, Confirm, NextField, PreviousField, Select, SelectAction};
 use crate::keymap::{self, Command};
@@ -128,7 +128,7 @@ impl NewTaskSheet {
         .detach();
         // The vault's template, if it has one; one that cannot be read is said, the default used.
         let root = model.read(cx).root().to_path_buf();
-        let reading = cx.background_executor().spawn(async move { atelier_core::template::load(&root) });
+        let reading = cx.background_executor().spawn(async move { oyez_core::template::load(&root) });
         cx.spawn(async move |this, cx| {
             let read = reading.await;
             let _ = this.update(cx, |sheet, cx| {
@@ -136,7 +136,7 @@ impl NewTaskSheet {
                     Ok(Some(template)) => sheet.template = template,
                     Ok(None) => {}
                     Err(why) => {
-                        let file = atelier_core::template::FILE;
+                        let file = oyez_core::template::FILE;
                         sheet.error = Some(format!("{file} could not be read ({why}): the default is used").into());
                     }
                 }
@@ -159,7 +159,7 @@ impl NewTaskSheet {
             followed: String::new(),
             spec,
             today: None,
-            template: atelier_core::template::DEFAULT.to_string(),
+            template: oyez_core::template::DEFAULT.to_string(),
             error: None,
             creating: false,
             _subscriptions: subscriptions,
@@ -295,7 +295,7 @@ impl NewTaskSheet {
     fn spec_where(&self, cx: &App) -> String {
         let branch = self.branch.read(cx).value();
         let id = branch.trim().strip_prefix("task/").filter(|id| !id.is_empty());
-        let under = atelier_core::template::spec_heading(&self.template).map(|heading| format!("under ## {heading}"));
+        let under = oyez_core::template::spec_heading(&self.template).map(|heading| format!("under ## {heading}"));
         match (under, id) {
             (Some(under), Some(id)) => format!(" \u{b7} goes {under} in {id}.md"),
             (Some(under), None) => format!(" \u{b7} goes {under}"),
@@ -353,7 +353,7 @@ impl NewTaskSheet {
                     let ready = ready.clone();
                     async move {
                         ops::write_task(&ready)?;
-                        let listed = repo.map_or(Ok(()), |repo| atelier_core::repos_file::add_repo(&root, &repo));
+                        let listed = repo.map_or(Ok(()), |repo| oyez_core::repos_file::add_repo(&root, &repo));
                         Ok::<_, ops::OpError>(listed.err())
                     }
                 });
@@ -583,7 +583,7 @@ pub fn repo_choices(vault: &Vault, board: &str, clones: &[String]) -> (Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atelier_core::vault::Change;
+    use oyez_core::vault::Change;
     use std::time::{Duration, SystemTime};
 
     #[test]

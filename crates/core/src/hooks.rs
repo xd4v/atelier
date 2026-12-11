@@ -228,7 +228,7 @@ fn stop_group(group: u32) {
     }
 }
 
-/// The app's default hooks (`hooks.yml` in Atelier's folder, the same `hooks:` block as a
+/// The app's default hooks (`hooks.yml` in oyez's folder, the same `hooks:` block as a
 /// board's): none when there is no such file.
 pub fn load_defaults(path: &std::path::Path) -> Result<Option<BoardConfig>, String> {
     let text = match std::fs::read_to_string(path) {
@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn the_app_s_defaults_are_read_from_their_own_file() {
-        let dir = std::env::temp_dir().join(format!("atelier-hooks-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-hooks-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(load_defaults(&dir.join("none.yml")), Ok(None));
         std::fs::write(dir.join("hooks.yml"), "hooks:\n  on_status:\n    review: [\"cargo test\"]\n").unwrap();

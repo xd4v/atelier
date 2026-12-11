@@ -484,9 +484,9 @@ fn answer(state: &State, bytes: Vec<u8>) {
 }
 
 /// Whether variable `key` says which terminal a program runs in, and that terminal is another
-/// one: Atelier launched from Ghostty, cmux, kitty or tmux inherits theirs, and a pane passing it
-/// on tells a program it can draw what Atelier cannot (pi reserved rows for Ghostty's images).
-/// Atelier drops them at launch; a pane says `TERM_PROGRAM=Atelier`.
+/// one: oyez launched from Ghostty, cmux, kitty or tmux inherits theirs, and a pane passing it
+/// on tells a program it can draw what oyez cannot (pi reserved rows for Ghostty's images).
+/// oyez drops them at launch; a pane says `TERM_PROGRAM=oyez`.
 pub fn another_terminal_s(key: &str) -> bool {
     const NAMED: [&str; 12] = [
         "TERM_PROGRAM",
@@ -545,8 +545,8 @@ impl Session {
         let mut env = options.env;
         env.insert("TERM".into(), "xterm-256color".into());
         env.insert("COLORTERM".into(), "truecolor".into());
-        env.insert("TERM_PROGRAM".into(), "Atelier".into());
-        // pi learns what a terminal draws from its environment only, and knows no `Atelier`: a pane
+        env.insert("TERM_PROGRAM".into(), "oyez".into());
+        // pi learns what a terminal draws from its environment only, and knows no `oyez`: a pane
         // draws its images and opens its hyperlinks (OSC 8, on a ⌘-click), so a markdown link is
         // its text, not `text (url)`.
         env.insert("PI_IMAGE_PROTOCOL".into(), "kitty".into());

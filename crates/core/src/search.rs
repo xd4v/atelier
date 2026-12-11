@@ -1,4 +1,4 @@
-//! Search the vault (⇧⌘F; decisions.md §6, `mockups/atelier-search.html`): the phrase you type,
+//! Search the vault (⇧⌘F; decisions.md §6, `mockups/oyez-search.html`): the phrase you type,
 //! found in every task's title and task file, each line it is on said with where it is: its
 //! section and line (`spec :8`, `impl :3`).
 //! Go to (⌘P) finds a task by its name; this finds it by what is written.
@@ -303,7 +303,7 @@ pub fn read(root: &Path, cards: &[Card]) -> Vec<Doc> {
 }
 
 /// As `read`, with each task's terminals: those `live` (its space open), else those kept on this
-/// Mac under `kept` (Atelier's folder) when it last quit.
+/// Mac under `kept` (oyez's folder) when it last quit.
 pub fn read_with_terminals(
     root: &Path,
     cards: &[Card],
@@ -444,7 +444,7 @@ mod tests {
     fn a_closed_task_is_found_by_what_its_panes_showed_and_an_open_one_by_what_they_show() {
         use crate::space::{Layout, PaneId};
         use crate::space_file::{AgentSession, SavedPane, SavedSpace};
-        let dir = std::env::temp_dir().join(format!("atelier-search-kept-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-search-kept-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (vault, kept) = (dir.join("vault"), dir.join("support"));
         for (task, file) in [("closed", "# Closed\n"), ("open", "# Open\n")] {
@@ -490,7 +490,7 @@ mod tests {
 
     #[test]
     fn search_reads_kept_histories_within_a_bound_the_latest_kept_first() {
-        let dir = std::env::temp_dir().join(format!("atelier-search-budget-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-search-budget-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (vault, kept) = (dir.join("vault"), dir.join("support"));
         let mut cards = Vec::new();
@@ -524,7 +524,7 @@ mod tests {
     fn a_pane_is_named_by_its_tab_else_its_agent_else_shell() {
         assert_eq!(&*pane_name(Some("server"), Some("pi")), "server");
         assert_eq!(&*pane_name(None, Some("pi")), "pi");
-        assert_eq!(&*pane_name(None, Some("claude")), "Claude Code", "an agent Atelier knows, by its title");
+        assert_eq!(&*pane_name(None, Some("claude")), "Claude Code", "an agent oyez knows, by its title");
         assert_eq!(&*pane_name(None, None), "shell");
         assert_eq!(&*pane_name(Some("  "), None), "shell");
     }

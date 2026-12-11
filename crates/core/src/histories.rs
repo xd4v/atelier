@@ -1,6 +1,6 @@
-//! What a task's shell panes showed, kept on this Mac when Atelier quits so they come back with it
+//! What a task's shell panes showed, kept on this Mac when oyez quits so they come back with it
 //! (decisions.md §6 Space). Never in the vault, so never in git: a terminal shows secrets. Under
-//! Atelier's folder, readable only by you, a folder per task keyed by its vault's path.
+//! oyez's folder, readable only by you, a folder per task keyed by its vault's path.
 
 use std::collections::HashMap;
 use std::io;
@@ -138,13 +138,13 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("atelier-histories-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-histories-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
 
     #[test]
-    fn a_task_s_histories_are_under_atelier_s_folder_one_folder_per_vault_and_task() {
+    fn a_task_s_histories_are_under_oyez_s_folder_one_folder_per_vault_and_task() {
         let task = TaskId::parse("drag-cards").unwrap();
         let one = dir(Path::new("/s"), Path::new("/Users/me/vault"), &task);
         let other = dir(Path::new("/s"), Path::new("/Users/me/work-vault"), &task);

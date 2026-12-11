@@ -1,4 +1,4 @@
-//! The one theme module (decisions.md §16, `mockups/atelier-type-and-colour.html`). Every colour,
+//! The one theme module (decisions.md §16, `mockups/oyez-type-and-colour.html`). Every colour,
 //! size, spacing and duration a view uses comes from here; views never hardcode a value.
 //!
 //! Colours are typed `const`s, so a view cannot pass a stray hex. Measures the mockups use off the
@@ -29,7 +29,7 @@ pub mod colour {
 
     pub const GROUND_HEX: u32 = 0x0E0F13;
     pub const TEXT_HEX: u32 = 0xE6E6EA;
-    pub const TEXT_SECONDARY_HEX: u32 = atelier_core::ink::SECONDARY;
+    pub const TEXT_SECONDARY_HEX: u32 = oyez_core::ink::SECONDARY;
 
     pub const GROUND: Rgba = hex(GROUND_HEX);
     pub const HAIRLINE: Rgba = hex(0x1D1E24);
@@ -41,13 +41,13 @@ pub mod colour {
     pub const YOU: Rgba = hex(0x7C9CFF);
     pub const YOU_HOVER: Rgba = hex(0xA3B8FF);
     /// Coral: only for what failed. Text and dots, never fills.
-    pub const FAILED: Rgba = hex(atelier_core::ink::FAILED);
+    pub const FAILED: Rgba = hex(oyez_core::ink::FAILED);
     /// Violet: only for what your files run for you (`repos.yml`'s setup, hooks): automations.
-    pub const AUTOMATION: Rgba = hex(atelier_core::ink::AUTOMATION);
+    pub const AUTOMATION: Rgba = hex(oyez_core::ink::AUTOMATION);
     /// The idle dot's ring.
     pub const IDLE_RING: Rgba = hex(0x5C5F6B);
     /// The done dot, and quiet separators (`/`, `·`).
-    pub const QUIET: Rgba = hex(atelier_core::ink::QUIET);
+    pub const QUIET: Rgba = hex(oyez_core::ink::QUIET);
     /// Input borders.
     pub const BORDER: Rgba = hex(0x2A2B32);
     /// A control under the pointer.
@@ -55,7 +55,7 @@ pub mod colour {
     /// Inline code's wash in a markdown preview: the text is one family, so code stands out by
     /// what is behind it (David, 9 December 2026), as calm as a hairline.
     pub const CODE: Rgba = HAIRLINE;
-    /// Syntax colour in a file's text (`atelier-file-reader-syntax`, §16): tone does most of the
+    /// Syntax colour in a file's text (`oyez-file-reader-syntax`, §16): tone does most of the
     /// work, and the two colours it adds are the terminal palette's own, clear of lime, blue,
     /// coral and violet. A YAML value written plain: the palette's white, a step under a key.
     pub const SYNTAX_VALUE: Rgba = hex(super::terminal::PALETTE.ansi[7]);
@@ -63,16 +63,16 @@ pub mod colour {
     pub const SYNTAX_LITERAL: Rgba = hex(super::terminal::PALETTE.ansi[6]);
     /// The current row (the open board in the sidebar).
     pub const SELECTED: Rgba = hex(0x16171C);
-    /// A sheet over the board (`atelier-new-task`): a step above the ground. In that mockup, not
+    /// A sheet over the board (`oyez-new-task`): a step above the ground. In that mockup, not
     /// in §16's list of greys.
     pub const SHEET: Rgba = hex(0x121318);
-    /// The diff pane (`atelier-review`, `atelier-type-and-colour`): an added line's ground and a
+    /// The diff pane (`oyez-review`, `oyez-type-and-colour`): an added line's ground and a
     /// removed line's, the only filled grounds (§16), a removed line's text, and a hunk's `@@`.
     pub const DIFF_ADDED: Rgba = hex(0x131C16);
     pub const DIFF_REMOVED: Rgba = hex(0x1E1517);
     pub const DIFF_REMOVED_TEXT: Rgba = hex(0xA9ABB4);
     pub const DIFF_HUNK: Rgba = hex(0x111217);
-    /// A pane's tab strip (`atelier-tabs`): a step below the ground, so the active tab, on the
+    /// A pane's tab strip (`oyez-tabs`): a step below the ground, so the active tab, on the
     /// ground, joins its pane.
     pub const STRIP: Rgba = hex(0x0B0C0F);
     /// A tab under the pointer, a step above the ground (the sheet's grey).
@@ -89,7 +89,7 @@ pub mod colour {
     /// How strongly a row is drawn while it is being dragged, its copy under the pointer. A feel
     /// dial (not in a mockup).
     pub const DRAGGED_ROW_STRENGTH: f32 = 0.65;
-    /// The same for a tab being dragged (`atelier-tabs` uses the board's drag language).
+    /// The same for a tab being dragged (`oyez-tabs` uses the board's drag language).
     pub const DRAGGED_TAB_STRENGTH: f32 = DRAGGED_ROW_STRENGTH;
     // Dimmed, still readable: a tweak outside this does not build.
     const _: () = assert!(UNFOCUSED_PANE_STRENGTH > 0.3 && UNFOCUSED_PANE_STRENGTH < 1.0);
@@ -129,7 +129,7 @@ pub mod space {
     pub const S48: f32 = 48.0;
 }
 
-/// Measures of the window chrome, from `mockups/atelier-board.html`. Values off the spacing scale
+/// Measures of the window chrome, from `mockups/oyez-board.html`. Values off the spacing scale
 /// are the mockup's own, kept faithful.
 pub mod layout {
     use super::space::*;
@@ -157,7 +157,7 @@ pub mod layout {
     /// which renames the task. A feel dial (not in a mockup).
     pub const TITLE_DRAG_SLOP: f32 = S4;
     pub const SIDEBAR_WIDTH: f32 = 200.0;
-    /// Padding of the sidebar: top (above the vault switcher, `atelier-board`), sides, bottom.
+    /// Padding of the sidebar: top (above the vault switcher, `oyez-board`), sides, bottom.
     pub const SIDEBAR_PAD: (f32, f32, f32) = (12.0, S16, 20.0);
     /// Padding of the sidebar's bottom row: vertical, horizontal.
     pub const SIDEBAR_FOOTER_PAD: (f32, f32) = (3.0, S16);
@@ -188,7 +188,7 @@ pub mod layout {
     pub const RADIUS: f32 = S4;
     pub const DOT: f32 = 6.0;
 
-    // The board (`atelier-board`).
+    // The board (`oyez-board`).
     /// A sidebar entry's padding: vertical, horizontal.
     pub const SIDEBAR_ITEM_PAD: (f32, f32) = (6.0, S8);
     /// Columns share the width, none narrower than this; past that the board scrolls sideways.
@@ -203,36 +203,36 @@ pub mod layout {
     pub const COLUMN_PLUS_MARGIN: (f32, f32) = (-5.0, -6.0);
     /// A column's `···`: pulled in toward its `+` (vertical, right) as the mockup's margins do.
     pub const COLUMN_MORE_MARGIN: (f32, f32) = (-5.0, 0.0);
-    /// A column's menu (`atelier-board-column-menu`): its width, and its top below the column's,
+    /// A column's menu (`oyez-board-column-menu`): its width, and its top below the column's,
     /// its right edge on the column's.
     pub const COLUMN_MENU_WIDTH: f32 = 240.0;
-    /// An empty board's words in its first column (`atelier-empty-board`): below the header, the
+    /// An empty board's words in its first column (`oyez-empty-board`): below the header, the
     /// space above and below its sentence, the sentence's measure (36 characters at 12 px), and
     /// the space between a link and its key.
     pub const EMPTY_PAD_TOP: f32 = S16;
     pub const EMPTY_TEXT_GAP: (f32, f32) = (6.0, S16);
     pub const EMPTY_MEASURE: f32 = 36.0 * super::text::ADVANCE * super::text::META;
     pub const EMPTY_KEY_GAP: f32 = 12.0;
-    /// A vault with no board (`atelier-empty-vault`): from the top of the main area, the space
+    /// A vault with no board (`oyez-empty-vault`): from the top of the main area, the space
     /// below its sentence, and the sentence's measure.
     pub const VAULT_EMPTY_TOP: f32 = S16;
     pub const VAULT_EMPTY_BELOW: f32 = S24;
     pub const VAULT_EMPTY_MEASURE: f32 = 64.0 * super::text::ADVANCE * super::text::META;
-    /// The title bar's `+` menu (`atelier-new-menu`): its width, the space down to it from the
+    /// The title bar's `+` menu (`oyez-new-menu`): its width, the space down to it from the
     /// button, and how far left of the button it starts.
     pub const NEW_MENU_WIDTH: f32 = 200.0;
     pub const NEW_MENU_BELOW: f32 = 6.0;
     pub const NEW_MENU_LEFT: f32 = -S4;
-    /// A shortcut hint (`atelier-tip-rules`'s `.tip`): its space from its control, height (its 18
+    /// A shortcut hint (`oyez-tip-rules`'s `.tip`): its space from its control, height (its 18
     /// px line, padding and border), side padding, the gap between its name and keys, its shadow.
     pub const HINT_BELOW: f32 = 6.0;
     pub const HINT_HEIGHT: f32 = 28.0;
     pub const HINT_PAD: f32 = S8;
     pub const HINT_GAP: f32 = 12.0;
     pub const HINT_SHADOW: (f32, f32, f32) = (S8, S24, 0.4);
-    /// An assignee's circle at a card's top right (`atelier-board-calm`).
+    /// An assignee's circle at a card's top right (`oyez-board-calm`).
     pub const AVATAR: f32 = 18.0;
-    /// The done timeline (`atelier-done-timeline`): the main area's padding (top, sides) and
+    /// The done timeline (`oyez-done-timeline`): the main area's padding (top, sides) and
     /// measure; a day's heading's space above and below; a row's padding (top, sides) and the gap
     /// between its columns; the time's column (7 characters), the dot's, the id's and the code's
     /// (12 characters).
@@ -245,7 +245,7 @@ pub mod layout {
     pub const TIMELINE_TIME_COLUMN: f32 = 7.0 * super::text::ADVANCE * super::text::META;
     pub const TIMELINE_DOT_COLUMN: f32 = 14.0;
     pub const TIMELINE_ID_COLUMN: f32 = 12.0 * super::text::ADVANCE * super::text::META;
-    /// Its range menu (`atelier-done-range`): its width, under the breadcrumb, its custom range's
+    /// Its range menu (`oyez-done-range`): its width, under the breadcrumb, its custom range's
     /// padding (top and bottom, sides) and gap, a field's height, padding, gap and label (4
     /// characters).
     pub const TIMELINE_MENU_WIDTH: f32 = 260.0;
@@ -256,7 +256,7 @@ pub mod layout {
     pub const TIMELINE_FIELD_PAD: f32 = 10.0;
     pub const TIMELINE_FIELD_GAP: f32 = 12.0;
     pub const TIMELINE_FIELD_LABEL: f32 = 4.0 * super::text::ADVANCE * super::text::META;
-    /// Find's bar (`atelier-find`): from the pane body's top right, the gap between its parts,
+    /// Find's bar (`oyez-find`): from the pane body's top right, the gap between its parts,
     /// its padding (top and right, left), its corners, its field's width and its icons.
     pub const FIND_TOP: f32 = S8;
     pub const FIND_RIGHT: f32 = S16;
@@ -276,7 +276,7 @@ pub mod layout {
     pub const COLUMN_LIST_PAD_TOP: f32 = S4;
     /// How far the selected row's grey reaches past its column on each side (`margin: 0 -8px`).
     pub const ROW_SELECTED_OUTSET: f32 = S8;
-    // The diff pane (`atelier-review`, `atelier-review-comment`).
+    // The diff pane (`oyez-review`, `oyez-review-comment`).
     /// A file's header: its padding (vertical, horizontal) and the gap between its parts.
     pub const DIFF_FILE_PAD: (f32, f32) = (10.0, S16);
     pub const DIFF_FILE_GAP: f32 = 12.0;
@@ -293,12 +293,12 @@ pub mod layout {
     pub const DIFF_CHECKS_PAD: (f32, f32) = (10.0, S16);
     pub const DIFF_CHECKS_GAP: (f32, f32) = (S4, S24);
     /// A pane header's icon buttons (the task file's edit and preview): 24 px, a 14 px icon, 16 px
-    /// apart (`atelier-review`'s `.ic` in `.r`).
+    /// apart (`oyez-review`'s `.ic` in `.r`).
     pub const PANE_ICON_BUTTON: f32 = 24.0;
     pub const PANE_ICON: f32 = 14.0;
     pub const PANE_ICON_GAP: f32 = S16;
 
-    /// The task file's preview (`atelier-review`'s `.md`): its padding (vertical, horizontal), line
+    /// The task file's preview (`oyez-review`'s `.md`): its padding (vertical, horizontal), line
     /// height as a multiple of the size, and measure (62 characters of 14 px JetBrains Mono, whose
     /// advance is 0.6 em).
     pub const PREVIEW_PAD: (f32, f32) = (20.0, S24);
@@ -333,7 +333,7 @@ pub mod layout {
     pub const DIFF_NUMBER_PAD: f32 = 12.0;
     pub const DIFF_SIGN_WIDTH: f32 = 16.0;
     pub const DIFF_SELECTED_RULE: f32 = 2.0;
-    /// The note to the agent under the lines selected (`atelier-review-comment`): its margins (top,
+    /// The note to the agent under the lines selected (`oyez-review-comment`): its margins (top,
     /// right, bottom, left), corners, its field's padding (vertical, horizontal) and gap, its foot's
     /// padding and gaps (between lines, between parts).
     pub const COMPOSER_MARGIN: (f32, f32, f32, f32) = (6.0, S16, 10.0, 60.0);
@@ -349,12 +349,12 @@ pub mod layout {
     /// 11 px; it is the meta size here, §16 having two.
     pub const KEY_HINT_HEIGHT: f32 = 18.0;
     pub const KEY_HINT_PAD_X: f32 = 5.0;
-    /// The last column's cards shown before `27 more` (`atelier-board-calm`): it is quiet.
+    /// The last column's cards shown before `27 more` (`oyez-board-calm`): it is quiet.
     pub const QUIET_COLUMN_SHOWN: usize = 8;
     /// Rows a list lays out beyond the visible ones, so a fast scroll never shows a gap.
     pub const LIST_OVERDRAW: f32 = 400.0;
 
-    // Forms (`atelier-new-task`, `atelier-first-run`).
+    // Forms (`oyez-new-task`, `oyez-first-run`).
     /// A field: its label over its box, this far apart; the box this tall, padded this much.
     pub const FIELD_LABEL_GAP: f32 = S8;
     pub const FIELD_HEIGHT: f32 = 36.0;
@@ -376,19 +376,19 @@ pub mod layout {
     pub const BUTTON_SHORTCUT_STRENGTH: f32 = 0.7;
     /// A menu's item: padding vertical, horizontal (the mockups' `.mi`).
     pub const MENU_ITEM_PAD: (f32, f32) = (6.0, 10.0);
-    /// The file reader (`atelier-file-reader`): its text's padding (vertical, horizontal), and the
+    /// The file reader (`oyez-file-reader`): its text's padding (vertical, horizontal), and the
     /// space between a line number and its line.
     pub const READER_PAD: (f32, f32) = (S16, S16);
     pub const READER_GUTTER_GAP: f32 = S16;
     /// Lines shown above the one the reader opens at, so you see what leads to it. A feel dial.
     pub const READER_CONTEXT_LINES: u32 = 6;
-    /// Settings (`atelier-settings-agents`): its window, its tabs' column, its page's padding
+    /// Settings (`oyez-settings-agents`): its window, its tabs' column, its page's padding
     /// (vertical, horizontal) and the space between sections.
     pub const SETTINGS_SIZE: (f32, f32) = (960.0, 660.0);
     pub const SETTINGS_NAV_WIDTH: f32 = 180.0;
     pub const SETTINGS_PAD: (f32, f32) = (S24, 40.0);
     pub const SETTINGS_SECTION_GAP: f32 = S32;
-    /// Settings › Boards (`atelier-settings-boards`): a setting's padding (vertical), its line's
+    /// Settings › Boards (`oyez-settings-boards`): a setting's padding (vertical), its line's
     /// least height and the space between its title and its control, the space down to what it
     /// does, kept to a measure of 56 characters.
     pub const SETTING_PAD: f32 = S8;
@@ -400,7 +400,7 @@ pub mod layout {
     pub const SWITCH: (f32, f32) = (28.0, S16);
     pub const SWITCH_KNOB: f32 = 12.0;
     pub const SWITCH_INSET: f32 = 2.0;
-    /// Settings › Shortcuts (`atelier-settings-shortcuts`): its search field (height, padding,
+    /// Settings › Shortcuts (`oyez-settings-shortcuts`): its search field (height, padding,
     /// gap), the space between its groups (vertical, horizontal), a group's rows below its
     /// heading, a row's least height and padding, and a key's chip (height, padding, least width,
     /// the space between chips).
@@ -421,7 +421,7 @@ pub mod layout {
     pub const AGENT_ROW_GAP: f32 = 10.0;
     pub const AGENT_COLUMNS: [f32; 4] = [3.0, 4.0, 3.0, 2.0];
     pub const AGENT_COLUMN_GAP: f32 = S16;
-    /// No agent found (`atelier-agents-none`): its title below the heading, the space above and
+    /// No agent found (`oyez-agents-none`): its title below the heading, the space above and
     /// below its sentence, a docs row's padding, the Look again line above its rows and between
     /// its parts, and another agent's line below its heading.
     pub const AGENTS_NONE_PAD_TOP: f32 = S16;
@@ -441,7 +441,7 @@ pub mod layout {
     /// A menu taller than this scrolls.
     pub const MENU_MAX_HEIGHT: f32 = 280.0;
 
-    // Tabs in a pane (`atelier-tabs`).
+    // Tabs in a pane (`oyez-tabs`).
     /// The strip, without its hairline: as tall as a one-tab pane's header without its own.
     pub const TAB_STRIP_HEIGHT: f32 = 34.0;
     /// A tab's padding across, and the space between its dot, label and close.
@@ -469,12 +469,12 @@ pub mod layout {
     pub const MENU_ITEM_GAP: f32 = S16;
     pub const MENU_SHADOW: (f32, f32, f32) = (S16, 40.0, 0.45);
     pub const MENU_RULE_MARGIN: f32 = S4;
-    /// The task menu (`atelier-task-menu`) and its Move to submenu, 4 px beside it.
+    /// The task menu (`oyez-task-menu`) and its Move to submenu, 4 px beside it.
     pub const TASK_MENU_WIDTH: f32 = 230.0;
     pub const TASK_SUBMENU_WIDTH: f32 = 200.0;
     pub const SUBMENU_GAP: f32 = S4;
 
-    // A sheet over the board (`atelier-new-task`).
+    // A sheet over the board (`oyez-new-task`).
     pub const SHEET_WIDTH: f32 = 600.0;
     pub const SHEET_TOP: f32 = 120.0;
     /// Kept from the window's edges when it is narrow.
@@ -490,11 +490,11 @@ pub mod layout {
     pub const SHEET_GAP: f32 = S16;
     /// The footer's padding: vertical, horizontal.
     pub const SHEET_FOOTER_PAD: (f32, f32) = (12.0, S16);
-    /// The confirmation before a hook runs (`atelier-move-confirm`): its width and how far down;
+    /// The confirmation before a hook runs (`oyez-move-confirm`): its width and how far down;
     /// its header's padding (top, sides, bottom) and gap; its body's padding (vertical,
     /// horizontal), its label's gap to its hairline, a hook's row padding and the gap between its
     /// number (`2ch` wide) and its words; the most a command of several lines takes before it
-    /// scrolls (`atelier-move-confirm-script`); its foot's padding; the box's size and corners,
+    /// scrolls (`oyez-move-confirm-script`); its foot's padding; the box's size and corners,
     /// and its gap to its words.
     pub const HOOK_CONFIRM_WIDTH: f32 = 520.0;
     pub const HOOK_CONFIRM_TOP: f32 = 160.0;
@@ -511,10 +511,10 @@ pub mod layout {
     pub const CHECKBOX: f32 = 12.0;
     pub const CHECKBOX_RADIUS: f32 = 3.0;
     pub const CHECKBOX_GAP: f32 = S8;
-    /// A hook's output (`atelier-check-failed`): its padding, as a terminal's, and its foot's.
+    /// A hook's output (`oyez-check-failed`): its padding, as a terminal's, and its foot's.
     pub const CHECK_PAD: (f32, f32) = (S16, S16);
     pub const CHECK_FOOT_PAD: (f32, f32) = (12.0, S16);
-    /// A dialog that asks first (`atelier-task-delete`): its width, how far down, its padding
+    /// A dialog that asks first (`oyez-task-delete`): its width, how far down, its padding
     /// (vertical, horizontal), and its lines' padding and label column (`14ch` at the meta size).
     pub const DIALOG_WIDTH: f32 = 480.0;
     pub const DIALOG_TOP: f32 = 200.0;
@@ -526,7 +526,7 @@ pub mod layout {
     /// about five shades, and GPUI draws it without dithering, so 64 px of blur showed as rings.
     pub const SHEET_SHADOW: (f32, f32, f32) = (S8, S24, 0.5);
 
-    // The vault switcher (`atelier-vault-menu`, `atelier-board`), at the top of the sidebar.
+    // The vault switcher (`oyez-vault-menu`, `oyez-board`), at the top of the sidebar.
     /// Its button: padding, vertical and side; the gap between its name, chevron and dot.
     pub const SWITCHER_PAD: (f32, f32) = (6.0, S8);
     pub const SWITCHER_GAP: f32 = S8;
@@ -545,14 +545,14 @@ pub mod layout {
     pub const VAULT_ROW_GAP: f32 = 12.0;
     pub const VAULT_COUNT_GAP: f32 = 6.0;
 
-    // Cloning a vault (`atelier-vault-add`): a sheet; its body's padding (vertical, side) and the
+    // Cloning a vault (`oyez-vault-add`): a sheet; its body's padding (vertical, side) and the
     // gap between its fields.
     pub const ADD_VAULT_WIDTH: f32 = 560.0;
     pub const ADD_VAULT_TOP: f32 = 140.0;
     pub const ADD_VAULT_PAD: (f32, f32) = (20.0, S16);
     pub const ADD_VAULT_GAP: f32 = 18.0;
 
-    // Go to and commands (`atelier-go-to`, `atelier-commands`): a sheet's panel.
+    // Go to and commands (`oyez-go-to`, `oyez-commands`): a sheet's panel.
     pub const PALETTE_WIDTH: f32 = 560.0;
     /// From the window's top.
     pub const PALETTE_TOP: f32 = 120.0;
@@ -570,7 +570,7 @@ pub mod layout {
     pub const PALETTE_ROW_RADIUS: f32 = S4;
     /// The rule between sections, inset from the panel's sides.
     pub const PALETTE_RULE_INSET: f32 = S4;
-    // Search (`atelier-search`): the palette's panel, wider, each row with the lines found in it.
+    // Search (`oyez-search`): the palette's panel, wider, each row with the lines found in it.
     pub const SEARCH_WIDTH: f32 = 720.0;
     /// Between rows, and between a row's name and its lines.
     pub const SEARCH_ROW_SPACING: f32 = S4;
@@ -582,7 +582,7 @@ pub mod layout {
     pub const SEARCH_FOOTER_PAD: (f32, f32) = (10.0, 20.0);
     pub const SEARCH_FOOTER_GAP: f32 = S16;
 
-    // First run (`atelier-first-run`).
+    // First run (`oyez-first-run`).
     /// The page's padding: top, sides, bottom; its widest; between its parts.
     pub const FIRST_RUN_PAD: (f32, f32, f32) = (120.0, 96.0, S48);
     pub const FIRST_RUN_MAX_WIDTH: f32 = 760.0;
@@ -596,11 +596,11 @@ pub mod layout {
     pub const SECTION_BUTTON_TOP: f32 = S8;
 }
 
-/// The terminal pane (§16 Terminal, `mockups/atelier-space.html`).
+/// The terminal pane (§16 Terminal, `mockups/oyez-space.html`).
 pub mod terminal {
     use std::time::Duration;
 
-    use atelier_terminal::screen::Palette;
+    use oyez_terminal::screen::Palette;
 
     use super::colour::{GROUND_HEX, TEXT_HEX, TEXT_SECONDARY_HEX};
 
@@ -631,7 +631,7 @@ pub mod terminal {
     pub const CURSOR_BAR: f32 = 2.0;
     /// Selected text's wash (§16: neutral, so blue keeps its meaning).
     pub const SELECTION: gpui::Rgba = super::colour::BORDER;
-    /// What find found, but the place shown (the selection): a quieter wash (`atelier-find`).
+    /// What find found, but the place shown (the selection): a quieter wash (`oyez-find`).
     pub const FOUND: gpui::Rgba = super::colour::HOVER;
     /// One blink of the cursor: shown for half, hidden for half.
     pub const BLINK: Duration = Duration::from_millis(1100);
@@ -695,7 +695,7 @@ pub mod motion {
 }
 
 /// gpui-base's theme, filled from these tokens so its components (input, scrollbars, popovers) draw
-/// in Atelier's colours, type and radius rather than their own defaults.
+/// in oyez's colours, type and radius rather than their own defaults.
 pub fn base_theme() -> gpui_base::Theme {
     use gpui::{Hsla, px};
     use gpui_base::{ColorTokens, TextStyleToken, Theme, ThemeAppearance};

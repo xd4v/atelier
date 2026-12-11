@@ -12,13 +12,13 @@ own words, the landing page, a launch post, a README) reads it first and takes i
 - A line the product left behind moves to §11, Retired, with when and why. It is never brought
   back without a decision.
 - When a change here touches what the site says, a task on the `landing-page` board brings the
-  site along (`atelier-site`, whose `docs/positioning.md` is only the page's copy).
+  site along (`oyez-site`, whose `docs/positioning.md` is only the page's copy).
 
 `§` numbers alone (§7) are `decisions.md`'s; this document's own are written "§3 here".
 
-**The name is oyez** (David, 11 December 2026; §8 here). It was Atelier: the code, `decisions.md`
-and the app still say Atelier and `atl` until the rename lands (`docs/plans/rename-to-oyez.md`).
-This document already says what we will say.
+**The name is oyez** (David, 11 December 2026; §8 here). It was Atelier, and `atl` its command:
+both are retired (§11 here), in the app, the command, the code and the docs alike
+(`docs/plans/rename-to-oyez.md`).
 
 ---
 
@@ -472,7 +472,7 @@ glance at the dot, a check passing, the task moving on, and nothing celebrating 
 loud: the weekly card, on bone, sets your week in big capitals with the box small in a corner.
 The done timeline in the app stays silent.
 
-The landing page's sections, in order, with their copy: `atelier-site`, `docs/positioning.md`
+The landing page's sections, in order, with their copy: `oyez-site`, `docs/positioning.md`
 §7. The film: the board breathing, one dot turning blue, ⇧⌘U, the agent working again, its card
 sliding into review on its own, a note sent with ⌘L, the move to done and its checks one line at a
 time, the task going quiet, the done timeline, then a hard cut to the box. No voice-over, no music.
@@ -489,7 +489,7 @@ time, the task going quiet, the done timeline, then a hard cut to the box. No vo
 | The brief for the studio                       | `brand/studio-brief.md`, this repo                      |
 | Brand files and their rules                    | `brand/`, `brand/design-system/` (Cell's until redrawn) |
 | Renaming the product to oyez                   | `docs/plans/rename-to-oyez.md`, this repo               |
-| The page's copy, section by section, its calls | `docs/positioning.md`, `atelier-site`                   |
+| The page's copy, section by section, its calls | `docs/positioning.md`, `oyez-site`                      |
 | How an agent works in a repo                   | `CLAUDE.md` in each repo, pointing here for words       |
 
 ---
@@ -533,7 +533,7 @@ surface, it is a bug.
       public and before the studio is paid.
 - [ ] **The studio**: the finished box, the outside's design system, the icon and the banner
       (`brand/studio-brief.md`). Budget USD 14,500, perhaps more for the design system (David).
-- [ ] **The rename in the code** (`docs/plans/rename-to-oyez.md`): before M6.1, as the bundle
-      identifier is for good once a signed build ships.
+- [x] **The rename in the code** (`docs/plans/rename-to-oyez.md`): done 11 December 2026, before
+      M6.1; the release's bundle identifier waits on the domain.
 - [ ] **The site's revamp**: the page at full volume (`landing-page/site-goes-loud`), after the
       studio's design system.

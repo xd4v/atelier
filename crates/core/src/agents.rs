@@ -10,7 +10,7 @@ use crate::json::Json;
 use crate::space::PaneId;
 use crate::task::TaskId;
 
-/// An agent Atelier knows by name: how it is called, where its config lives, how it resumes.
+/// An agent oyez knows by name: how it is called, where its config lives, how it resumes.
 /// Everything that differs between agents is said here, once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Harness {
@@ -22,7 +22,7 @@ pub enum Harness {
 impl Harness {
     pub const ALL: [Harness; 3] = [Harness::Claude, Harness::Pi, Harness::Codex];
 
-    /// Its name in `atl status --harness` and in a space file.
+    /// Its name in `oyez status --harness` and in a space file.
     pub fn name(self) -> &'static str {
         match self {
             Harness::Claude => "claude",
@@ -45,7 +45,7 @@ impl Harness {
     }
 
     /// Where to read how to install it, as its own files name it: Settings › Agents links it
-    /// when no agent is found (never an install command Atelier could not vouch for).
+    /// when no agent is found (never an install command oyez could not vouch for).
     pub fn docs(self) -> &'static str {
         match self {
             Harness::Claude => "https://code.claude.com/docs/en/overview",
@@ -104,7 +104,7 @@ pub fn in_profiles(template: &str, var: impl Fn(&str) -> Option<String>) -> Stri
     line + template
 }
 
-/// What an agent said last (`atl status working | waiting | done`).
+/// What an agent said last (`oyez status working | waiting | done`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Report {
     Working,
@@ -115,7 +115,7 @@ pub enum Report {
 }
 
 impl Report {
-    /// The word `atl status` takes.
+    /// The word `oyez status` takes.
     pub fn parse(word: &str) -> Option<Report> {
         [Report::Working, Report::NeedsYou, Report::Done].into_iter().find(|report| report.as_str() == word)
     }
@@ -146,7 +146,7 @@ pub struct Detail {
     pub harness: Option<String>,
     pub session: Option<String>,
     /// How to bring its session back, as its hook says: a command, `{session}` standing for its
-    /// session (`claude --resume {session}`). Atelier knows no harness's own.
+    /// session (`claude --resume {session}`). oyez knows no harness's own.
     pub resume: Option<String>,
     pub message: Option<String>,
     pub command: Option<String>,
@@ -170,7 +170,7 @@ pub const MAX_RUNNING: usize = 8;
 pub fn from_payload(payload: &Json) -> Detail {
     let said = |key: &str| payload.get(key).and_then(Json::as_str).map(String::from);
     // Only a shell runs a command the agent runs: another tool's `command` argument (an MCP
-    // server's, Atelier's own `run`) is not one.
+    // server's, oyez's own `run`) is not one.
     let shell = said("tool_name").is_none_or(|tool| SHELL_TOOLS.contains(&tool.as_str()));
     let input = payload.get("tool_input").filter(|_| shell);
     let command = input.and_then(|input| match input.get("command").or_else(|| input.get("cmd"))? {
@@ -742,10 +742,10 @@ mod tests {
             r#"{"hook_event_name":"PostToolUse","tool_input":{"command":"sleep 9"},"tool_response":{"interrupted":true}}"#,
         );
         assert_eq!(interrupted.exit, None);
-        // Only a shell runs a command: another tool's `command` argument (Atelier's own `run`,
+        // Only a shell runs a command: another tool's `command` argument (oyez's own `run`,
         // which Codex's hooks see too) is not one the agent runs.
         let mcp = read(
-            r#"{"hook_event_name":"PreToolUse","tool_name":"mcp__atelier__run","tool_input":{"command":"cargo test"}}"#,
+            r#"{"hook_event_name":"PreToolUse","tool_name":"mcp__oyez__run","tool_input":{"command":"cargo test"}}"#,
         );
         assert_eq!(mcp.command, None);
         let codex_shell = read(r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#);
@@ -975,7 +975,7 @@ mod tests {
     }
 
     #[test]
-    fn the_words_atl_status_takes() {
+    fn the_words_oyez_status_takes() {
         assert_eq!(Report::parse("working"), Some(Report::Working));
         assert_eq!(Report::parse("waiting"), Some(Report::NeedsYou));
         assert_eq!(Report::parse("done"), Some(Report::Done));

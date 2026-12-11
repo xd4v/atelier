@@ -410,10 +410,10 @@ mod tests {
         None
     }
 
-    /// A vault with `fix-auth` (on board `atelier`) and `crates`.
+    /// A vault with `fix-auth` (on board `oyez`) and `crates`.
     fn tasks(written: &str) -> Option<String> {
         match written {
-            "fix-auth" | "atelier/fix-auth" | "task/fix-auth" => Some("fix-auth".into()),
+            "fix-auth" | "oyez/fix-auth" | "task/fix-auth" => Some("fix-auth".into()),
             "crates" => Some("crates".into()),
             _ => None,
         }
@@ -427,12 +427,12 @@ mod tests {
             find_in_text(row, at, folder, None, disk(there, &[]), tasks)
         };
         let fix_auth = |chars: Range<usize>| Some(Link { opens: Opens::Task("fix-auth".into()), chars });
-        assert_eq!(task("moved atelier/fix-auth to review", "        ^", &[]), fix_auth(6..22));
+        assert_eq!(task("moved oyez/fix-auth to review", "        ^", &[]), fix_auth(6..19));
         assert_eq!(task("on task/fix-auth", "   ^", &[]), fix_auth(3..16));
         assert_eq!(task("see fix-auth.", "    ^", &[]), fix_auth(4..12), "its trailing `.` left out");
         assert_eq!(task("(fix-auth): done", " ^", &[]), fix_auth(1..9));
         assert_eq!(task("fix-auth: done", "^", &[]), fix_auth(0..8));
-        assert_eq!(task("open `atelier/fix-auth` now", "       ^", &[]), fix_auth(6..22));
+        assert_eq!(task("open `oyez/fix-auth` now", "       ^", &[]), fix_auth(6..19));
         assert_eq!(task("see staff here", "    ^", &[]), None, "a word that is no task");
         let folder_first = task("ls crates", "   ^", &["/w/crates"]).map(|link| link.opens);
         assert_eq!(folder_first, Some(Opens::Folder("/w/crates".into())), "a path that is there wins");
@@ -444,7 +444,7 @@ mod tests {
     #[test]
     fn every_task_named_in_a_document_s_text_is_found() {
         let there = |path: &Path| (path == Path::new("/notes/crates")).then_some(Kind::Folder);
-        let text = "After `atelier/fix-auth`, see crates and fix-auth. Not staff.";
+        let text = "After `oyez/fix-auth`, see crates and fix-auth. Not staff.";
         let found: Vec<(Opens, Range<usize>)> = all_in_text(text, &[Some(Path::new("/notes"))], None, there, tasks)
             .into_iter()
             .map(|link| (link.opens, link.chars))
@@ -452,9 +452,9 @@ mod tests {
         assert_eq!(
             found,
             [
-                (Opens::Task("fix-auth".into()), 7..23),
-                (Opens::Folder("/notes/crates".into()), 30..36),
-                (Opens::Task("fix-auth".into()), 41..49),
+                (Opens::Task("fix-auth".into()), 7..20),
+                (Opens::Folder("/notes/crates".into()), 27..33),
+                (Opens::Task("fix-auth".into()), 38..46),
             ]
         );
     }

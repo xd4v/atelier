@@ -3,12 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
-use atelier_core::task::TaskId;
-use atelier_core::windows::{self, Location};
 use gpui::{
     App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
+use oyez_core::task::TaskId;
+use oyez_core::windows::{self, Location};
 
 use crate::agents_model::AgentsModel;
 use crate::board::DraggedTask;
@@ -17,10 +17,10 @@ use crate::dot::{DotState, dot};
 use crate::first_run::{FirstRun, VaultReady};
 use crate::theme::{colour, layout, text};
 use crate::workspace::{Note, Workspace};
-use atelier_core::agents::Lit;
-use atelier_core::code_state;
-use atelier_core::sync::{self, Said};
-use atelier_core::task_folder::Folder;
+use oyez_core::agents::Lit;
+use oyez_core::code_state;
+use oyez_core::sync::{self, Said};
+use oyez_core::task_folder::Folder;
 
 /// A window on the vault at `root`, where it last was (a board or a space) or on the first board;
 /// `note` (why something is off at launch, like the shell integration) joins the status bar. The
@@ -141,7 +141,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
                     .text_color(if selected { colour::TEXT } else { colour::TEXT_SECONDARY })
                     .when(selected, |entry| entry.bg(colour::SELECTED))
                     // A task dragged from the board shown lands on another: ringed in blue while it
-                    // is over it (`atelier-move-to-board`). Its own board is no place to go.
+                    // is over it (`oyez-move-to-board`). Its own board is no place to go.
                     .border(px(layout::HAIRLINE))
                     .border_color(gpui::transparent_black())
                     .when(!selected, |entry| {
@@ -233,7 +233,7 @@ pub fn board_window(root: &Path, note: Option<String>, window: &mut Window, cx: 
             .into_iter()
             .map(|words| div().debug_selector(|| "code-state".into()).text_color(colour::TEXT_SECONDARY).child(words));
         // In a space whose move a hook stopped: what happened, at the left, and what to do about
-        // it, at the right (`atelier-check-failed`); what was noted of it, not said twice.
+        // it, at the right (`oyez-check-failed`); what was noted of it, not said twice.
         let in_space = matches!(workspace.read(cx).current(), Location::Space(_));
         let stopped = here.clone().filter(|_| in_space).and_then(|task| stopped_elements(&workspace, &task, cx));
         let noted = noted.filter(|_| stopped.is_none());
@@ -315,7 +315,7 @@ pub fn first_run_window(
 /// it took back, `move anyway`.
 fn stopped_elements(
     workspace: &Entity<Workspace>,
-    task: &atelier_core::task::TaskId,
+    task: &oyez_core::task::TaskId,
     cx: &App,
 ) -> Option<(gpui::AnyElement, gpui::AnyElement)> {
     let stopped = workspace.read(cx).stopped(task)?;
@@ -364,7 +364,7 @@ fn stopped_elements(
     Some((said, actions))
 }
 
-/// What the last delete came to, at the status bar's right (`atelier-task-delete-failed`): done, in
+/// What the last delete came to, at the status bar's right (`oyez-task-delete-failed`): done, in
 /// grey; failed, after a coral dot, its reason in coral, with retry.
 fn note_element(note: Note, workspace: &Entity<Workspace>) -> gpui::AnyElement {
     let right = div().ml_auto().flex().items_center().gap(px(layout::STATUS_NOTE_GAP));
@@ -400,7 +400,7 @@ fn note_element(note: Note, workspace: &Entity<Workspace>) -> gpui::AnyElement {
     }
 }
 
-/// What the status bar says of the vault's sync, at its right (`atelier-sync-states`): in grey, a
+/// What the status bar says of the vault's sync, at its right (`oyez-sync-states`): in grey, a
 /// conflict in blue (your move), a failure in coral; the tasks a pull assigned to you, a link to
 /// the first.
 fn sync_element(said: Said, workspace: &Entity<Workspace>) -> gpui::AnyElement {
@@ -453,7 +453,7 @@ pub fn agents_said(agents: &Entity<AgentsModel>, cx: &App) -> (Option<String>, O
     (working, (waiting > 0).then(|| format!("{waiting} waiting on you")))
 }
 
-/// `Atelier hit a bug last time · show report`, in coral, once after a panic (`crate::crashes`).
+/// `oyez hit a bug last time · show report`, in coral, once after a panic (`crate::crashes`).
 fn crash_notice(cx: &App) -> Option<gpui::AnyElement> {
     crate::crashes::notice(cx)?;
     let notice = div()
@@ -463,19 +463,19 @@ fn crash_notice(cx: &App) -> Option<gpui::AnyElement> {
         .gap(px(layout::STATUS_DOT_GAP))
         .cursor_pointer()
         .on_click(|_, _, cx| crate::crashes::dismiss(cx))
-        .child("Atelier hit a bug last time")
+        .child("oyez hit a bug last time")
         .child(div().text_color(colour::YOU).child("show report"));
     Some(notice.into_any_element())
 }
 
 /// Moves a hook stopped in the vaults not shown: each vault's name, the task, and what failed.
 #[cfg(test)]
-pub fn stopped_elsewhere_words(cx: &App) -> Vec<(String, atelier_core::task::TaskId, String)> {
+pub fn stopped_elsewhere_words(cx: &App) -> Vec<(String, oyez_core::task::TaskId, String)> {
     stopped_elsewhere(cx).into_iter().map(|(name, _, task, failed)| (name, task, failed)).collect()
 }
 
 /// As `stopped_elsewhere_words`, with each vault's folder, to go there.
-fn stopped_elsewhere(cx: &App) -> Vec<(String, std::path::PathBuf, atelier_core::task::TaskId, String)> {
+fn stopped_elsewhere(cx: &App) -> Vec<(String, std::path::PathBuf, oyez_core::task::TaskId, String)> {
     let Some(vaults) = cx.try_global::<crate::vaults::Vaults>() else { return Vec::new() };
     let shown = vaults.shown().map(|open| open.root.clone());
     let mut said = Vec::new();
@@ -557,7 +557,7 @@ fn agents_line(workspace: &Entity<Workspace>, cx: &App) -> Option<gpui::AnyEleme
     Some(line.into_any_element())
 }
 
-/// `no agents connected · connect` (`atelier-empty-first-run`): connect opens Settings, on Agents.
+/// `no agents connected · connect` (`oyez-empty-first-run`): connect opens Settings, on Agents.
 fn no_agents() -> gpui::AnyElement {
     let connect = div()
         .id("agents-connect")
@@ -638,7 +638,7 @@ fn breadcrumb(
     match here {
         Location::Board(_) => {
             let count = board_view.task_count();
-            let tasks = atelier_core::words::count(count, "task");
+            let tasks = oyez_core::words::count(count, "task");
             let count_selector = format!("crumb-count-{count}");
             // Its name, renamed where it is said, as a task's title is.
             div()
@@ -656,7 +656,7 @@ fn breadcrumb(
         Location::Done(_) => timeline_crumb(workspace, &board, cx),
         // The vault's, not the board's: its name alone.
         Location::ReposFile(_) => {
-            div().debug_selector(|| "crumb-repos-file".into()).child(atelier_core::repos_file::FILE).into_any_element()
+            div().debug_selector(|| "crumb-repos-file".into()).child(oyez_core::repos_file::FILE).into_any_element()
         }
         Location::Space(_) | Location::BoardFile(_) => {
             // A task's title, or the board's file.
@@ -687,8 +687,8 @@ fn breadcrumb(
     }
 }
 
-/// The done timeline's breadcrumb (`atelier-done-timeline`): its board (back to it), its last
-/// column, the range (a click opens its menu, `atelier-done-range`), how many tasks.
+/// The done timeline's breadcrumb (`oyez-done-timeline`): its board (back to it), its last
+/// column, the range (a click opens its menu, `oyez-done-range`), how many tasks.
 fn timeline_crumb(workspace: &Entity<Workspace>, board: &str, cx: &mut gpui::App) -> gpui::AnyElement {
     let Some(timeline) = workspace.read(cx).timeline().cloned() else { return div().into_any_element() };
     let (column, range, count) = {
@@ -754,7 +754,7 @@ fn timeline_crumb(workspace: &Entity<Workspace>, board: &str, cx: &mut gpui::App
             div()
                 .debug_selector(|| "timeline-count".into())
                 .text_color(colour::TEXT_SECONDARY)
-                .child(SharedString::from(atelier_core::words::count(count, "task"))),
+                .child(SharedString::from(oyez_core::words::count(count, "task"))),
         )
         .into_any_element()
 }
@@ -763,8 +763,8 @@ fn timeline_crumb(workspace: &Entity<Workspace>, board: &str, cx: &mut gpui::App
 mod tests {
     use super::*;
     use crate::test_support::{Run, TempDir};
-    use atelier_core::windows::{self, Location};
     use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
+    use oyez_core::windows::{self, Location};
 
     const FILES: &[(&str, &str)] = &[
         ("boards/alpha/one.md", "---\nstatus: todo\n---\n# One\n"),
@@ -799,10 +799,10 @@ mod tests {
         cx: &mut VisualTestContext,
         task: &str,
         pane: u64,
-        report: atelier_core::agents::Report,
+        report: oyez_core::agents::Report,
     ) {
         let task = TaskId::parse(task).unwrap();
-        let pane = atelier_core::space::PaneId(pane);
+        let pane = oyez_core::space::PaneId(pane);
         agents.update(cx, |agents, cx| {
             agents.opened(&task, pane);
             agents.report(&task, pane, report, std::time::SystemTime::now(), cx).unwrap();
@@ -957,8 +957,8 @@ mod tests {
             ("boards/alpha/old.md", "---\nstatus: doing\n---\n# Old\n"),
         ]);
         let trusted =
-            atelier_core::hook_trust::Trusted { board: "alpha".into(), column: "done".into(), cmd: "exit 3".into() };
-        atelier_core::hook_trust::trust(&vault.0, &trusted).unwrap();
+            oyez_core::hook_trust::Trusted { board: "alpha".into(), column: "done".into(), cmd: "exit 3".into() };
+        oyez_core::hook_trust::trust(&vault.0, &trusted).unwrap();
         let cx = open(cx, &vault);
         let workspace = shown_workspace(cx);
         let task = TaskId::parse("old").unwrap();
@@ -989,7 +989,7 @@ mod tests {
 
     #[gpui::test]
     fn agents_light_the_sidebar_and_the_status_bar_says_them(cx: &mut TestAppContext) {
-        use atelier_core::agents::Report;
+        use oyez_core::agents::Report;
         let vault = TempDir::vault(FILES);
         cx.update(|cx| {
             gpui_base::init(cx);
@@ -1013,12 +1013,12 @@ mod tests {
         assert!(wait_for(cx, "task-file"), "it opens the task waiting on you, the only one");
     }
 
-    /// The milestone's own test: an agent reports as `atl status` does, over the real socket, and
+    /// The milestone's own test: an agent reports as `oyez status` does, over the real socket, and
     /// one frame later every surface says so.
     #[gpui::test]
     fn a_fake_agent_s_report_flips_every_surface_within_one_frame(cx: &mut TestAppContext) {
-        use atelier_core::agents::Report;
-        use atelier_core::protocol::{Reply, Request};
+        use oyez_core::agents::Report;
+        use oyez_core::protocol::{Reply, Request};
         let vault = TempDir::vault(FILES);
         windows::save(&vault.0, &[Location::Board("beta".into())]).unwrap();
         cx.update(|cx| {
@@ -1041,11 +1041,11 @@ mod tests {
         let hook = std::thread::spawn(move || {
             let request = Request::Status {
                 task: TaskId::parse("two").unwrap(),
-                pane: atelier_core::space::PaneId(0),
+                pane: oyez_core::space::PaneId(0),
                 report: Report::Working,
                 detail: Default::default(),
             };
-            atelier_core::socket::call(&path, &request.into(), crate::test_support::HANG)
+            oyez_core::socket::call(&path, &request.into(), crate::test_support::HANG)
         });
         while !hook.is_finished() {
             cx.run_until_parked();
@@ -1079,7 +1079,7 @@ mod tests {
 
     #[gpui::test]
     fn a_folder_opened_is_a_vault_an_empty_one_made_one_named_after_it(cx: &mut TestAppContext) {
-        use atelier_core::settings::KnownVault;
+        use oyez_core::settings::KnownVault;
         let personal = TempDir::vault(FILES);
         let (elsewhere, settings) = (TempDir::new(), TempDir::new().0.join("settings.json"));
         cx.update(|cx| {
@@ -1110,8 +1110,8 @@ mod tests {
             bounds(cx, &*Box::leak(format!("crumb-{}", crate::first_run::FIRST_BOARD).into_boxed_str())).is_some()
         });
         assert!(switched, "made, and shown");
-        assert!(atelier_core::vault::is_vault(&folder));
-        let remembered = atelier_core::settings::load(&settings).unwrap();
+        assert!(oyez_core::vault::is_vault(&folder));
+        let remembered = oyez_core::settings::load(&settings).unwrap();
         let last = remembered.vaults.last().map(|v| (v.name.as_str(), v.path.clone()));
         assert_eq!(last, Some(("open-source", folder.clone())), "named after its folder: renamed in its row");
         assert_eq!(remembered.current(), Some(folder.as_path()), "and current");
@@ -1128,15 +1128,15 @@ mod tests {
     /// An agent says it waits on you, in its own words.
     fn waits(agents: &Entity<crate::agents_model::AgentsModel>, cx: &mut VisualTestContext, task: &str, said: &str) {
         let task = TaskId::parse(task).unwrap();
-        let pane = atelier_core::space::PaneId(1);
-        let detail = atelier_core::agents::Detail {
+        let pane = oyez_core::space::PaneId(1);
+        let detail = oyez_core::agents::Detail {
             harness: Some("claude".into()),
             message: Some(said.into()),
             ..Default::default()
         };
         agents.update(cx, |agents, cx| {
             agents.opened(&task, pane);
-            let waiting = atelier_core::agents::Report::NeedsYou;
+            let waiting = oyez_core::agents::Report::NeedsYou;
             agents.report_with(&task, pane, waiting, detail, std::time::SystemTime::now(), cx).unwrap();
         });
         redraw(cx);
@@ -1144,7 +1144,7 @@ mod tests {
 
     #[gpui::test]
     fn an_agent_waiting_on_you_is_a_banner_and_the_badge_and_its_click_opens_where_it_waits(cx: &mut TestAppContext) {
-        cx.update(|cx| cx.set_app_identity("local.atelier.dev", "Atelier"));
+        cx.update(|cx| cx.set_app_identity("local.oyez.dev", "oyez"));
         let vault = TempDir::vault(FILES);
         let cx = open(cx, &vault);
         cx.update(|window, _| window.activate_window());
@@ -1163,7 +1163,7 @@ mod tests {
         });
         redraw(cx);
         let here = shown_workspace(cx).read_with(cx, |w, _| w.current().clone());
-        assert_eq!(here, atelier_core::windows::Location::Space(TaskId::parse("one").unwrap()), "where it waits");
+        assert_eq!(here, oyez_core::windows::Location::Space(TaskId::parse("one").unwrap()), "where it waits");
         assert!(
             crate::test_support::until(|| {
                 redraw(cx);
@@ -1176,7 +1176,7 @@ mod tests {
 
     #[gpui::test]
     fn a_banner_s_changes_within_ten_seconds_post_once_the_latest_words(cx: &mut TestAppContext) {
-        cx.update(|cx| cx.set_app_identity("local.atelier.dev", "Atelier"));
+        cx.update(|cx| cx.set_app_identity("local.oyez.dev", "oyez"));
         let vault = TempDir::vault(FILES);
         let cx = open(cx, &vault);
         let agents = vault_agents(cx);
@@ -1333,7 +1333,7 @@ mod tests {
 
     #[gpui::test]
     fn the_banners_refused_while_macos_asked_are_posted_again_once_allowed(cx: &mut TestAppContext) {
-        cx.update(|cx| cx.set_app_identity("local.atelier.dev", "Atelier"));
+        cx.update(|cx| cx.set_app_identity("local.oyez.dev", "oyez"));
         let vault = TempDir::vault(FILES);
         let cx = open(cx, &vault);
         let agents = vault_agents(cx);
@@ -1346,7 +1346,7 @@ mod tests {
 
     #[gpui::test]
     fn a_vault_not_shown_posts_nothing(cx: &mut TestAppContext) {
-        cx.update(|cx| cx.set_app_identity("local.atelier.dev", "Atelier"));
+        cx.update(|cx| cx.set_app_identity("local.oyez.dev", "oyez"));
         let (_personal, _work, _settings, cx) = two_vaults(cx);
         let work = cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all()[1].model.read(cx).agents().clone());
         waits(&work, cx, "x", "Which one?");
@@ -1362,14 +1362,14 @@ mod tests {
     }
 
     fn two_vaults(cx: &mut TestAppContext) -> (TempDir, TempDir, PathBuf, &mut VisualTestContext) {
-        use atelier_core::settings::KnownVault;
+        use oyez_core::settings::KnownVault;
         let personal = TempDir::vault(FILES);
         let work = TempDir::vault(&[("boards/team/x.md", "---\nstatus: todo\n---\n# X\n")]);
         let settings = TempDir::new().0.join("settings.json");
         for vault in [&personal, &work] {
-            atelier_core::settings::remember(&settings, &vault.0, None).unwrap();
+            oyez_core::settings::remember(&settings, &vault.0, None).unwrap();
         }
-        atelier_core::settings::remember(&settings, &personal.0, None).unwrap();
+        oyez_core::settings::remember(&settings, &personal.0, None).unwrap();
         cx.update(|cx| {
             gpui_base::init(cx);
             let bindings = crate::keymap::key_bindings(crate::command_action, cx);
@@ -1435,11 +1435,11 @@ mod tests {
         assert!(bounds(cx, "remove-vault").is_none());
         assert_eq!(cx.update(|_, cx| crate::vaults::known(cx).len()), 1, "forgotten here");
         assert_eq!(cx.update(|_, cx| cx.global::<crate::vaults::Vaults>().all().len()), 1, "and let go");
-        assert!(atelier_core::vault::is_vault(&work.0), "its folder stays");
+        assert!(oyez_core::vault::is_vault(&work.0), "its folder stays");
         assert!(
             crate::test_support::until(|| {
                 redraw(cx);
-                atelier_core::settings::load(&settings).unwrap().vaults.len() == 1
+                oyez_core::settings::load(&settings).unwrap().vaults.len() == 1
             }),
             "and on this Mac"
         );
@@ -1501,8 +1501,7 @@ mod tests {
         assert!(bounds(cx, "vault-key-0").is_some() && bounds(cx, "vault-check-1").is_some());
         let written = crate::test_support::until(|| {
             redraw(cx);
-            atelier_core::settings::load(&settings).unwrap().vaults.first().map(|v| v.path.clone())
-                == Some(work.0.clone())
+            oyez_core::settings::load(&settings).unwrap().vaults.first().map(|v| v.path.clone()) == Some(work.0.clone())
         });
         assert!(written, "this Mac's order");
         cx.simulate_keystrokes("escape");
@@ -1678,7 +1677,7 @@ mod tests {
         cx.simulate_keystrokes("cmd-backspace");
         redraw(cx);
         assert!(bounds(cx, "crumb-team").is_some(), "the next vault shown");
-        assert!(atelier_core::vault::is_vault(&personal.0));
+        assert!(oyez_core::vault::is_vault(&personal.0));
     }
 
     #[gpui::test]
@@ -1695,7 +1694,7 @@ mod tests {
         assert!(
             crate::test_support::until(|| {
                 redraw(cx);
-                atelier_core::settings::load(&settings).unwrap().vaults[1].name == "team"
+                oyez_core::settings::load(&settings).unwrap().vaults[1].name == "team"
             }),
             "kept on this Mac"
         );
@@ -1759,9 +1758,9 @@ mod tests {
 
     #[gpui::test]
     fn the_switcher_says_where_to_switch_and_its_menu_switches(cx: &mut TestAppContext) {
-        use atelier_core::agents::Report;
-        use atelier_core::settings::KnownVault;
-        use atelier_core::space::PaneId;
+        use oyez_core::agents::Report;
+        use oyez_core::settings::KnownVault;
+        use oyez_core::space::PaneId;
         let personal = TempDir::vault(FILES);
         let work = TempDir::vault(&[("boards/team/x.md", "---\nstatus: todo\n---\n# X\n")]);
         cx.update(|cx| {
@@ -1788,7 +1787,7 @@ mod tests {
         });
         redraw(cx);
         assert!(bounds(cx, "vault-switcher-dot").is_some(), "another vault waits on you: its dot");
-        // As `atelier-board` draws it: 12 px under the sidebar's top, 30 px tall, the boards 8 px
+        // As `oyez-board` draws it: 12 px under the sidebar's top, 30 px tall, the boards 8 px
         // below it.
         let (button, first_board) = (bounds(cx, "vault-switcher").unwrap(), bounds(cx, "sidebar-alpha").unwrap());
         assert_eq!(button.size.height, px(30.0));
@@ -1799,7 +1798,7 @@ mod tests {
         cx.simulate_click(switcher, Modifiers::default());
         redraw(cx);
         assert!(bounds(cx, "vault-menu").is_some(), "its menu");
-        // `atelier-vault-menu`: a name, a dot an agent, its key; the current one checked.
+        // `oyez-vault-menu`: a name, a dot an agent, its key; the current one checked.
         assert!(bounds(cx, "vault-dot-1-0").is_some() && bounds(cx, "vault-dot-0-0").is_none(), "each vault's agents");
         assert!(bounds(cx, "vault-key-1").is_some() && bounds(cx, "vault-key-0").is_none());
         assert!(bounds(cx, "vault-check-0").is_some() && bounds(cx, "vault-check-1").is_none());
@@ -1820,7 +1819,7 @@ mod tests {
 
     #[gpui::test]
     fn the_vaults_not_shown_open_behind_their_files_read_off_the_ui_thread(cx: &mut TestAppContext) {
-        use atelier_core::settings::KnownVault;
+        use oyez_core::settings::KnownVault;
         let (personal, work) = (TempDir::vault(FILES), TempDir::vault(FILES));
         let gone = personal.0.join("not-a-vault");
         cx.update(|cx| {
@@ -1895,9 +1894,9 @@ mod tests {
 
     #[gpui::test]
     fn ctrl_cmd_digits_switch_vaults_and_a_vault_comes_back_as_it_was(cx: &mut TestAppContext) {
-        use atelier_core::agents::Report;
-        use atelier_core::settings::KnownVault;
-        use atelier_core::space::PaneId;
+        use oyez_core::agents::Report;
+        use oyez_core::settings::KnownVault;
+        use oyez_core::space::PaneId;
         let personal = TempDir::vault(FILES);
         let work = TempDir::vault(&[("boards/team/x.md", "---\nstatus: todo\n---\n# X\n")]);
         let settings = personal.0.join("settings-of-this-mac.json");
@@ -1926,7 +1925,7 @@ mod tests {
         redraw(cx);
         assert!(bounds(cx, "crumb-team").is_some(), "the second vault's board");
         assert_eq!(
-            atelier_core::settings::load(&settings).ok().and_then(|s| s.current().map(PathBuf::from)),
+            oyez_core::settings::load(&settings).ok().and_then(|s| s.current().map(PathBuf::from)),
             Some(work.0.clone()),
             "remembered for the next launch"
         );
@@ -1994,24 +1993,24 @@ mod tests {
 
     #[gpui::test]
     fn a_vault_not_shown_runs_its_hooks_and_asks_only_once_shown(cx: &mut TestAppContext) {
-        use atelier_core::settings::KnownVault;
-        use atelier_core::windows::Location;
+        use oyez_core::settings::KnownVault;
+        use oyez_core::windows::Location;
         let personal = TempDir::vault(FILES);
         let work = TempDir::vault(&[
             (
                 "boards/team/board.yml",
-                "columns: [todo, review, done]\nhooks:\n  on_status:\n    review: [\"touch $ATELIER_VAULT/ran-review\"]\n    done: [\"touch $ATELIER_VAULT/ran-done\"]\n",
+                "columns: [todo, review, done]\nhooks:\n  on_status:\n    review: [\"touch $OYEZ_VAULT/ran-review\"]\n    done: [\"touch $OYEZ_VAULT/ran-done\"]\n",
             ),
             ("boards/team/x.md", "---\nstatus: todo\n---\n# X\n"),
         ]);
         let x = TaskId::parse("x").unwrap();
-        let trusted = atelier_core::hook_trust::Trusted {
+        let trusted = oyez_core::hook_trust::Trusted {
             board: "team".into(),
             column: "done".into(),
-            cmd: "touch $ATELIER_VAULT/ran-done".into(),
+            cmd: "touch $OYEZ_VAULT/ran-done".into(),
         };
-        atelier_core::hook_trust::trust(&work.0, &trusted).unwrap();
-        atelier_core::windows::save(&work.0, &[Location::Space(x.clone())]).unwrap();
+        oyez_core::hook_trust::trust(&work.0, &trusted).unwrap();
+        oyez_core::windows::save(&work.0, &[Location::Space(x.clone())]).unwrap();
         cx.update(|cx| {
             gpui_base::init(cx);
             let bindings = crate::keymap::key_bindings(crate::command_action, cx);
@@ -2052,8 +2051,8 @@ mod tests {
 
     #[gpui::test]
     fn a_hook_failing_in_a_vault_not_shown_is_said_in_the_one_shown_and_leads_there(cx: &mut TestAppContext) {
-        use atelier_core::settings::KnownVault;
-        use atelier_core::windows::Location;
+        use oyez_core::settings::KnownVault;
+        use oyez_core::windows::Location;
         let personal = TempDir::vault(FILES);
         let work = TempDir::vault(&[
             (
@@ -2064,8 +2063,8 @@ mod tests {
         ]);
         let x = TaskId::parse("x").unwrap();
         let trusted =
-            atelier_core::hook_trust::Trusted { board: "team".into(), column: "done".into(), cmd: "exit 3".into() };
-        atelier_core::hook_trust::trust(&work.0, &trusted).unwrap();
+            oyez_core::hook_trust::Trusted { board: "team".into(), column: "done".into(), cmd: "exit 3".into() };
+        oyez_core::hook_trust::trust(&work.0, &trusted).unwrap();
         cx.update(|cx| {
             gpui_base::init(cx);
             let bindings = crate::keymap::key_bindings(crate::command_action, cx);
@@ -2106,7 +2105,7 @@ mod tests {
     fn a_panic_last_time_is_said_once_with_its_report(cx: &mut TestAppContext) {
         let vault = TempDir::vault(FILES);
         let crashes = TempDir::new();
-        let report = atelier_core::crashes::keep(&crashes.0, "Atelier panicked", std::time::SystemTime::now()).unwrap();
+        let report = oyez_core::crashes::keep(&crashes.0, "oyez panicked", std::time::SystemTime::now()).unwrap();
         let cx = open(cx, &vault);
         cx.update(|_, cx| crate::crashes::look(&crashes.0, cx));
         let until = |cx: &mut VisualTestContext, done: &dyn Fn(&mut VisualTestContext) -> bool| {
@@ -2120,7 +2119,7 @@ mod tests {
         cx.simulate_click(at, Modifiers::default());
         redraw(cx);
         assert!(bounds(cx, "crash-notice").is_none(), "said once");
-        assert_eq!(atelier_core::crashes::unseen(&crashes.0), None, "not said at the next launch");
+        assert_eq!(oyez_core::crashes::unseen(&crashes.0), None, "not said at the next launch");
         assert!(report.exists(), "kept, to read");
     }
 
@@ -2136,7 +2135,7 @@ mod tests {
             let path = vault.0.join(format!("boards/b/{file}.md"));
             std::fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
         }
-        atelier_core::windows::save(&vault.0, &[Location::Done("b".into())]).unwrap();
+        oyez_core::windows::save(&vault.0, &[Location::Done("b".into())]).unwrap();
         cx.update(|cx| {
             gpui_base::init(cx);
             let bindings = crate::keymap::key_bindings(crate::command_action, cx);
@@ -2256,9 +2255,9 @@ mod tests {
 
     #[gpui::test]
     fn an_agent_is_its_vault_s_even_when_another_vault_has_the_same_task(cx: &mut TestAppContext) {
-        use atelier_core::agents::Report;
-        use atelier_core::protocol::{Reply, Request, Sent};
-        use atelier_core::space::PaneId;
+        use oyez_core::agents::Report;
+        use oyez_core::protocol::{Reply, Request, Sent};
+        use oyez_core::space::PaneId;
         let (shown, other) = (TempDir::vault(FILES), TempDir::vault(FILES));
         cx.update(|cx| {
             gpui_base::init(cx);
@@ -2283,7 +2282,7 @@ mod tests {
             Request::Status { task: two.clone(), pane: PaneId(0), report: Report::Working, detail: Default::default() };
         let sent = Sent { vault: Some(other.0.clone()), request: status };
         let path = dir.socket();
-        let call = std::thread::spawn(move || atelier_core::socket::call(&path, &sent, crate::test_support::HANG));
+        let call = std::thread::spawn(move || oyez_core::socket::call(&path, &sent, crate::test_support::HANG));
         while !call.is_finished() {
             cx.run_until_parked();
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -2300,8 +2299,8 @@ mod tests {
 
     #[gpui::test]
     fn an_agent_runs_a_command_over_the_socket_and_waits_a_bounded_time(cx: &mut TestAppContext) {
-        use atelier_core::protocol::{Reply, Request, Response};
-        use atelier_core::space::PaneId;
+        use oyez_core::protocol::{Reply, Request, Response};
+        use oyez_core::space::PaneId;
         let vault = TempDir::vault(FILES);
         cx.update(|cx| {
             gpui_base::init(cx);
@@ -2313,11 +2312,11 @@ mod tests {
         cx.update(|cx| crate::agents_model::serve(&socket, cx));
         let cx = open(cx, &vault);
         let path = dir.socket();
-        // Each request on a thread, as `atl mcp` makes it, the app's clock moving meanwhile.
+        // Each request on a thread, as `oyez mcp` makes it, the app's clock moving meanwhile.
         let ask = |request: Request| -> Response {
             let path = path.clone();
             let call = std::thread::spawn(move || {
-                atelier_core::socket::call(&path, &request.into(), std::time::Duration::from_secs(70)).unwrap()
+                oyez_core::socket::call(&path, &request.into(), std::time::Duration::from_secs(70)).unwrap()
             });
             while !call.is_finished() {
                 cx.executor().advance_clock(std::time::Duration::from_millis(100));
@@ -2363,7 +2362,7 @@ mod tests {
         assert!(opened.load(Ordering::SeqCst), "connect: Settings");
         // An agent reporting is one connected: its counts instead.
         let agents = vault_agents(cx);
-        report(&agents, cx, "one", 0, atelier_core::agents::Report::Working);
+        report(&agents, cx, "one", 0, oyez_core::agents::Report::Working);
         assert!(bounds(cx, "agents-none").is_none() && bounds(cx, "agents-working").is_some());
         cx.update(|_, cx| crate::settings_view::know_connected(true, cx));
         redraw(cx);
@@ -2451,20 +2450,20 @@ mod tests {
     #[gpui::test]
     fn the_first_run_creates_a_vault_and_the_window_becomes_its_board(cx: &mut TestAppContext) {
         let dir = TempDir::new();
-        let (vault, settings) = (dir.0.join("Atelier"), dir.0.join("support/settings.json"));
+        let (vault, settings) = (dir.0.join("oyez"), dir.0.join("support/settings.json"));
         let cx = first_run(cx, vault.clone(), settings.clone());
         assert!(bounds(cx, "first-run").is_some() && bounds(cx, "sidebar").is_none());
         cx.simulate_keystrokes("cmd-enter");
         assert!(wait_for(cx, "crumb-tasks"), "{:?}", bounds(cx, "first-run-error"));
-        assert!(atelier_core::vault::is_vault(&vault));
-        let remembered = atelier_core::settings::load(&settings).unwrap();
+        assert!(oyez_core::vault::is_vault(&vault));
+        let remembered = oyez_core::settings::load(&settings).unwrap();
         assert_eq!(remembered.current(), Some(vault.as_path()), "this Mac remembers it");
     }
 
     #[gpui::test]
     fn the_first_run_lays_out_at_the_mockup_s_measures(cx: &mut TestAppContext) {
         let dir = TempDir::new();
-        let cx = first_run(cx, dir.0.join("Atelier"), dir.0.join("settings.json"));
+        let cx = first_run(cx, dir.0.join("oyez"), dir.0.join("settings.json"));
         let title = bounds(cx, "first-run-title").unwrap();
         let (top, side, _) = layout::FIRST_RUN_PAD;
         assert_eq!(title.origin, gpui::point(gpui::px(side), gpui::px(layout::TITLE_BAR_HEIGHT + top)));
@@ -2488,19 +2487,19 @@ mod tests {
     #[gpui::test]
     fn command_enter_in_the_remote_s_field_clones_rather_than_creates(cx: &mut TestAppContext) {
         let dir = TempDir::new();
-        let cx = first_run(cx, dir.0.join("Atelier"), dir.0.join("settings.json"));
+        let cx = first_run(cx, dir.0.join("oyez"), dir.0.join("settings.json"));
         let remote = bounds(cx, "remote-field").expect("the remote's field");
         cx.simulate_click(remote.center(), Modifiers::default());
         cx.simulate_keystrokes("cmd-enter");
         assert!(wait_for(cx, "first-run-error"), "no remote to clone");
-        assert!(!dir.0.join("Atelier").exists(), "no vault made");
+        assert!(!dir.0.join("oyez").exists(), "no vault made");
     }
 
     #[gpui::test]
     fn joining_a_team_clones_its_vault_where_the_vault_field_says(cx: &mut TestAppContext) {
         let dir = TempDir::new();
         let team = dir.0.join("team");
-        atelier_core::ops::create_vault(&team, "core").unwrap();
+        oyez_core::ops::create_vault(&team, "core").unwrap();
         for args in [&["add", "."][..], &["commit", "-q", "-m", "first"]] {
             let out = std::process::Command::new("git")
                 .arg("-C")
@@ -2518,13 +2517,13 @@ mod tests {
         let clone = bounds(cx, "clone-vault").expect("Clone");
         cx.simulate_click(clone.center(), Modifiers::default());
         assert!(wait_for(cx, "crumb-core"), "{:?}", bounds(cx, "first-run-error"));
-        assert!(atelier_core::vault::is_vault(&mine));
+        assert!(oyez_core::vault::is_vault(&mine));
     }
 
     #[gpui::test]
     fn choose_asks_where_and_fills_the_field(cx: &mut TestAppContext) {
         let dir = TempDir::new();
-        let cx = first_run(cx, dir.0.join("Atelier"), dir.0.join("settings.json"));
+        let cx = first_run(cx, dir.0.join("oyez"), dir.0.join("settings.json"));
         let choose = bounds(cx, "choose-vault").expect("choose…");
         cx.simulate_click(choose.center(), Modifiers::default());
         redraw(cx);
@@ -2534,7 +2533,7 @@ mod tests {
         redraw(cx);
         cx.simulate_keystrokes("cmd-enter");
         assert!(wait_for(cx, "crumb-tasks"));
-        assert!(atelier_core::vault::is_vault(&chosen));
+        assert!(oyez_core::vault::is_vault(&chosen));
     }
 
     #[gpui::test]

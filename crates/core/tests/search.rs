@@ -2,9 +2,9 @@
 
 mod common;
 
-use atelier_core::search::{cards, read, search};
-use atelier_core::vault::Vault;
 use common::TempDir;
+use oyez_core::search::{cards, read, search};
+use oyez_core::vault::Vault;
 
 #[test]
 fn a_vault_is_read_with_its_columns() {

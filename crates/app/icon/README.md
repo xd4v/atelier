@@ -1,4 +1,4 @@
-# Atelier app icon: "Cell"
+# oyez app icon: "Cell"
 
 A braille cell on a night body: six pits, one raised dot in bone, dot 1, the letter a. The brand's
 masters, its other sizes and its rules are in [`brand/`](../../../brand/README.md); this folder is

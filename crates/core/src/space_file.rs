@@ -1,6 +1,6 @@
-//! A space saved to disk (`.atelier/spaces/<task-id>.json`, decisions.md §6 Space): its panes,
+//! A space saved to disk (`.oyez/spaces/<task-id>.json`, decisions.md §6 Space): its panes,
 //! splits and ratios, the focus, each pane's name, folder and agent session. Versioned JSON, so a
-//! later change can migrate, and a file from a newer Atelier is refused rather than overwritten.
+//! later change can migrate, and a file from a newer oyez is refused rather than overwritten.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use crate::space::{Axis, Layout, Node, PaneId, Preset, Split, SplitId, Tabs};
 use crate::state::{self, STATE_DIR, StateFileError};
 use crate::task::TaskId;
 
-/// The version this Atelier writes, and the newest it reads.
+/// The version this oyez writes, and the newest it reads.
 pub const SCHEMA: i64 = 2;
 
 /// An agent's session in a pane, to resume it (M3.3): what its hook said to type to bring it

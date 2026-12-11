@@ -1,4 +1,4 @@
-//! Assignees on cards (`atelier-board-calm`): a small circle at the card's top right, the
+//! Assignees on cards (`oyez-board-calm`): a small circle at the card's top right, the
 //! assignee's GitHub picture once loaded (`core::avatars`), their initial until then and without
 //! one. Each user is loaded once a launch, off the UI thread; what is loaded is kept for the app.
 
@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use std::time::SystemTime;
 
-use atelier_core::avatars;
 use gpui::{App, Global, RenderImage};
+use oyez_core::avatars;
 
 use crate::images;
 
@@ -23,7 +23,7 @@ pub enum Avatar {
 /// Fetches a picture's URL to a file: `core::avatars::fetch`, or a test's own.
 pub type Fetch = Arc<dyn Fn(&str, &Path) -> Result<(), String> + Send + Sync>;
 
-/// Where pictures come from: Atelier's folder on this Mac, and how they are fetched.
+/// Where pictures come from: oyez's folder on this Mac, and how they are fetched.
 #[derive(Clone)]
 pub struct Source {
     pub support: PathBuf,
@@ -91,10 +91,10 @@ pub fn avatar(assignee: Option<&str>, cx: &mut App) -> Option<Avatar> {
     Some(initial)
 }
 
-/// This Mac's folder for Atelier, and GitHub through `curl`.
+/// This Mac's folder for oyez, and GitHub through `curl`.
 #[cfg(not(test))]
 fn this_mac() -> Option<Source> {
-    let support = atelier_core::settings::support_dir(&std::env::home_dir()?);
+    let support = oyez_core::settings::support_dir(&std::env::home_dir()?);
     Some(Source { support, fetch: Arc::new(avatars::fetch) })
 }
 

@@ -1,4 +1,4 @@
-//! Who you are, read from real git repos (`atelier_core::you`): your setting, the repo's
+//! Who you are, read from real git repos (`oyez_core::you`): your setting, the repo's
 //! `user.name`, the SSH greeting of its remote's host (ssh itself a stand-in), and the edit that
 //! assigns a task you start.
 
@@ -8,10 +8,10 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use atelier_core::machine::Machine;
-use atelier_core::task::{Task, TaskId};
-use atelier_core::you::{self, Assigned, Finder};
 use common::TempDir;
+use oyez_core::machine::Machine;
+use oyez_core::task::{Task, TaskId};
+use oyez_core::you::{self, Assigned, Finder};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
@@ -93,8 +93,8 @@ fn what_a_host_said_is_kept_for_a_command_and_asked_again_once_a_launch() {
     let denied = "git@github.com: Permission denied (publickey).";
     let (_, app) = finder(GITHUB, false);
     assert_eq!(app.in_dir(&vault).as_deref(), Some("xd4v"));
-    let (asked, atl) = finder(denied, true);
-    assert_eq!(atl.in_dir(&vault).as_deref(), Some("xd4v"), "kept in .atelier/");
+    let (asked, oyez) = finder(denied, true);
+    assert_eq!(oyez.in_dir(&vault).as_deref(), Some("xd4v"), "kept in .oyez/");
     assert!(asked.lock().unwrap().is_empty(), "a command asks no host that was");
     let (asked, app) = finder("Hi david-w! You've successfully authenticated, but", false);
     assert_eq!(app.in_dir(&vault).as_deref(), Some("david-w"), "the app asks again");
@@ -129,7 +129,7 @@ fn a_task_is_read_in_its_repo_s_clone_else_in_the_vault() {
     repo(&dir.0.join("api"), "xd4v", None);
     let machine = machine(&dir);
     let clones = [("github.com/org/api".to_string(), dir.0.join("api"))].into_iter().collect();
-    atelier_core::task_folder::save_clones(&machine.clones, &clones).unwrap();
+    oyez_core::task_folder::save_clones(&machine.clones, &clones).unwrap();
     let (_, runner) = ssh("");
     let finder = Finder::new(&vault, machine, None, runner, false);
     let id = TaskId::parse("fix-auth").unwrap();
@@ -147,10 +147,10 @@ fn a_task_with_its_own_copy_is_read_there_before_its_clone() {
     repo(&dir.0.join("api"), "xd4v", None);
     let machine = machine(&dir);
     let clones = [("github.com/org/api".to_string(), dir.0.join("api"))].into_iter().collect();
-    atelier_core::task_folder::save_clones(&machine.clones, &clones).unwrap();
+    oyez_core::task_folder::save_clones(&machine.clones, &clones).unwrap();
     let id = TaskId::parse("fix-auth").unwrap();
     let task = Task::from_raw("---\nstatus: ongoing\nrepos: [github.com/org/api]\n---\n");
-    let plan = atelier_core::task_folder::plan(&machine.work, "b", &id, &task.repos(), &clones);
+    let plan = oyez_core::task_folder::plan(&machine.work, "b", &id, &task.repos(), &clones);
     let copy = plan.worktrees[0].path.clone();
     let (_, runner) = ssh("");
     let finder = Finder::new(&vault, machine, None, runner, false);

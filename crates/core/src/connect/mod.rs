@@ -1,5 +1,5 @@
 //! Connecting an agent (decisions.md §6 Settings › Agents, `docs/plans/connecting-agents.md`):
-//! the hooks that make it report through `atl status`, merged into its config, and taken out again
+//! the hooks that make it report through `oyez status`, merged into its config, and taken out again
 //! exactly. Pure here, on text; reading and writing the files, with their backup, is `install`.
 
 use std::path::{Path, PathBuf};
@@ -9,19 +9,20 @@ use crate::json::Json;
 
 pub mod server;
 use crate::quote::{first_word, shell_word};
+use crate::renamed;
 
-/// Whether a config has Atelier's hooks.
+/// Whether a config has oyez's hooks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hooked {
     No,
     Yes,
-    /// Ours, but for an `atl` somewhere else (the app moved), or not all of them (an older
-    /// Atelier wrote fewer): to connect again.
+    /// Ours, but for an `oyez` somewhere else (the app moved), or not all of them (an older
+    /// oyez wrote fewer): to connect again.
     Stale,
 }
 
-/// The hooks Atelier adds for a harness that takes them in JSON: its event, the tool it matches
-/// (for a command run in its own shell), and the word `atl status` says.
+/// The hooks oyez adds for a harness that takes them in JSON: its event, the tool it matches
+/// (for a command run in its own shell), and the word `oyez status` says.
 fn hooks(harness: Harness) -> &'static [(&'static str, Option<&'static str>, &'static str)] {
     match harness {
         Harness::Claude => &[
@@ -36,7 +37,7 @@ fn hooks(harness: Harness) -> &'static [(&'static str, Option<&'static str>, &'s
             // A command that failed: it ends too, with its exit code.
             ("PostToolUseFailure", None, "working"),
         ],
-        // Codex's shell tool is not matched by name: `atl` reads a command from any tool's payload,
+        // Codex's shell tool is not matched by name: `oyez` reads a command from any tool's payload,
         // and a tool without one is only working.
         Harness::Codex => &[
             ("UserPromptSubmit", None, "working"),
@@ -50,7 +51,7 @@ fn hooks(harness: Harness) -> &'static [(&'static str, Option<&'static str>, &'s
 }
 
 /// What connecting adds, as the Agents tab lists it: each hook's event (and the tool it matches)
-/// and the `atl status` it runs, then Atelier's MCP server, and how its tools are trusted.
+/// and the `oyez status` it runs, then oyez's MCP server, and how its tools are trusted.
 pub fn described(harness: Harness) -> Vec<(String, String)> {
     let said = |left: &str, right: String| (left.to_string(), right);
     let mut lines: Vec<(String, String)> = match harness {
@@ -62,17 +63,17 @@ pub fn described(harness: Harness) -> Vec<(String, String)> {
             ("tool_execution_end \u{b7} bash", "working"),
         ]
         .into_iter()
-        .map(|(event, word)| said(event, format!("atl status {word}")))
+        .map(|(event, word)| said(event, format!("oyez status {word}")))
         .collect(),
         harness => hooks(harness)
             .iter()
             .map(|(event, matcher, word)| {
                 let event = matcher.map_or_else(|| event.to_string(), |matcher| format!("{event} \u{b7} {matcher}"));
-                (event, format!("atl status {word}"))
+                (event, format!("oyez status {word}"))
             })
             .collect(),
     };
-    lines.push(said("mcp server atelier", "atl mcp".into()));
+    lines.push(said("mcp server oyez", "oyez mcp".into()));
     // pi asks no permissions: its tools, like its own bash, run unasked.
     if harness != Harness::Pi {
         lines.push(said("trusted", "its task tools, wait_for_exit, read_pane".into()));
@@ -81,18 +82,24 @@ pub fn described(harness: Harness) -> Vec<(String, String)> {
     lines
 }
 
-/// The command a hook runs: Atelier's `atl`, by its full path (an agent's PATH may not have it).
-pub fn hook_command(atl: &Path, word: &str, harness: Harness, resume: &str) -> String {
-    let atl = shell_word(&atl.to_string_lossy());
-    format!("{atl} status {word} --harness {} --resume {}", harness.name(), shell_word(resume))
+/// The command a hook runs: oyez's `oyez`, by its full path (an agent's PATH may not have it).
+pub fn hook_command(oyez: &Path, word: &str, harness: Harness, resume: &str) -> String {
+    let oyez = shell_word(&oyez.to_string_lossy());
+    format!("{oyez} status {word} --harness {} --resume {}", harness.name(), shell_word(resume))
 }
 
-/// The `atl` a hook handler of ours runs, if it is ours: `<path to atl> status ... --harness ...`.
+/// Whether `program` is oyez's command, or Atelier's `atl` before it (decisions.md §2): what either
+/// connected is ours, so connecting again moves Atelier's over.
+fn ours_program(program: &str) -> bool {
+    let name = program.rsplit('/').next().unwrap_or(program);
+    name == "oyez" || name == renamed::PROGRAM
+}
+
+/// The program a hook handler of ours runs, if it is ours: `<path to oyez> status ... --harness ...`.
 fn ours(handler: &Json) -> Option<String> {
     let command = handler.get("command")?.as_str()?;
     let (program, rest) = first_word(command);
-    let atl = program == "atl" || program.ends_with("/atl");
-    (atl && rest.starts_with("status ") && rest.contains("--harness ")).then_some(program)
+    (ours_program(&program) && rest.starts_with("status ") && rest.contains("--harness ")).then_some(program)
 }
 
 /// A config's top-level fields: none for a missing or empty file.
@@ -107,29 +114,35 @@ fn fields(text: Option<&str>) -> Result<Vec<(String, Json)>, String> {
     }
 }
 
-/// Claude's permissions for Atelier's tools it trusts (`server::TRUSTED`), one rule each: never the
+/// Claude's permissions for oyez's tools it trusts (`server::TRUSTED`), one rule each: never the
 /// whole server, whose `run` asks as Claude's own Bash does.
 fn trust_rules() -> impl Iterator<Item = String> {
     server::TRUSTED.iter().map(|tool| format!("mcp__{}__{tool}", server::NAME))
 }
 
-/// The rules an older Atelier wrote: trusting the whole server, and the tools it no longer has
+/// The rules an older oyez wrote: trusting the whole server, and the tools it no longer has
 /// (the work log's, revamp item 3). Still its own, so taken out, and read as out of date.
-const RETIRED: [&str; 3] = ["mcp__atelier", "mcp__atelier__append_log", "mcp__atelier__add_decision"];
+const RETIRED: [&str; 3] = ["mcp__oyez", "mcp__oyez__append_log", "mcp__oyez__add_decision"];
 
-/// Whether a rule in `permissions.allow` is one of Atelier's, now or once.
-fn ours_rule(rule: &Json) -> bool {
-    rule.as_str().is_some_and(|rule| RETIRED.contains(&rule) || trust_rules().any(|ours| ours == rule))
+/// Whether a rule is one oyez no longer writes: retired, or Atelier's, for its server's old name.
+fn retired(rule: &str) -> bool {
+    let atelier = rule.strip_prefix("mcp__").and_then(|rest| rest.strip_prefix(renamed::SERVER));
+    RETIRED.contains(&rule) || atelier.is_some_and(|rest| rest.is_empty() || rest.starts_with("__"))
 }
 
-/// Whether a config's `permissions.allow` trusts Atelier's tools as it does now.
+/// Whether a rule in `permissions.allow` is one of oyez's, now or once.
+fn ours_rule(rule: &Json) -> bool {
+    rule.as_str().is_some_and(|rule| retired(rule) || trust_rules().any(|ours| ours == rule))
+}
+
+/// Whether a config's `permissions.allow` trusts oyez's tools as it does now.
 fn trusts(fields: &[(String, Json)]) -> bool {
     let allow = fields.iter().find(|(key, _)| key == "permissions").and_then(|(_, p)| p.get("allow"));
     let rules: Vec<&str> = allow.and_then(Json::as_array).unwrap_or_default().iter().filter_map(Json::as_str).collect();
-    !rules.iter().any(|rule| RETIRED.contains(rule)) && trust_rules().all(|ours| rules.contains(&ours.as_str()))
+    !rules.iter().any(|rule| retired(rule)) && trust_rules().all(|ours| rules.contains(&ours.as_str()))
 }
 
-/// Takes the trust in Atelier's tools out, with the `allow` and `permissions` it leaves empty.
+/// Takes the trust in oyez's tools out, with the `allow` and `permissions` it leaves empty.
 fn distrust(fields: &mut Vec<(String, Json)>) {
     let Some(at) = fields.iter().position(|(key, _)| key == "permissions") else { return };
     let Json::Object(permissions) = &mut fields[at].1 else { return };
@@ -145,7 +158,7 @@ fn distrust(fields: &mut Vec<(String, Json)>) {
     }
 }
 
-/// Adds the trust in Atelier's tools to `permissions.allow`, once.
+/// Adds the trust in oyez's tools to `permissions.allow`, once.
 fn trust(fields: &mut Vec<(String, Json)>) -> Result<(), String> {
     if !fields.iter().any(|(key, _)| key == "permissions") {
         fields.push(("permissions".into(), Json::Object(Vec::new())));
@@ -159,7 +172,7 @@ fn trust(fields: &mut Vec<(String, Json)>) -> Result<(), String> {
     let Some((_, Json::Array(allow))) = permissions.iter_mut().find(|(key, _)| key == "allow") else {
         return Err("its `permissions.allow` is not a JSON list".into());
     };
-    allow.retain(|rule| !rule.as_str().is_some_and(|rule| RETIRED.contains(&rule)));
+    allow.retain(|rule| !rule.as_str().is_some_and(retired));
     for rule in trust_rules() {
         if !allow.iter().any(|known| known.as_str() == Some(&rule)) {
             allow.push(Json::str(rule));
@@ -168,8 +181,8 @@ fn trust(fields: &mut Vec<(String, Json)>) -> Result<(), String> {
     Ok(())
 }
 
-/// Takes Atelier's hook handlers out, with the groups, events and `hooks` they leave empty (and
-/// only those: an empty list of yours stays), and its trust in Atelier's tools.
+/// Takes oyez's hook handlers out, with the groups, events and `hooks` they leave empty (and
+/// only those: an empty list of yours stays), and its trust in oyez's tools.
 fn strip(fields: &mut Vec<(String, Json)>) {
     distrust(fields);
     let Some(at) = fields.iter().position(|(key, _)| key == "hooks") else { return };
@@ -201,10 +214,10 @@ fn written(fields: Vec<(String, Json)>) -> String {
     format!("{}\n", Json::Object(fields).pretty())
 }
 
-/// A config's text with Atelier's hooks for `harness`, added once: any of ours already there
-/// (an older `atl` path) are replaced, and everything else is kept as it was, in its order.
+/// A config's text with oyez's hooks for `harness`, added once: any of ours already there
+/// (an older `oyez` path) are replaced, and everything else is kept as it was, in its order.
 /// Written as the agent writes it (two-space JSON, a final newline).
-pub fn add_hooks(text: Option<&str>, atl: &Path, harness: Harness, resume: &str) -> Result<String, String> {
+pub fn add_hooks(text: Option<&str>, oyez: &Path, harness: Harness, resume: &str) -> Result<String, String> {
     let mut fields = fields(text)?;
     strip(&mut fields);
     if !fields.iter().any(|(key, _)| key == "hooks") {
@@ -222,7 +235,7 @@ pub fn add_hooks(text: Option<&str>, atl: &Path, harness: Harness, resume: &str)
         };
         let handler = Json::object([
             ("type", Json::str("command")),
-            ("command", Json::str(hook_command(atl, word, harness, resume))),
+            ("command", Json::str(hook_command(oyez, word, harness, resume))),
         ]);
         let mut group = Vec::new();
         if let Some(matcher) = matcher {
@@ -237,7 +250,7 @@ pub fn add_hooks(text: Option<&str>, atl: &Path, harness: Harness, resume: &str)
     Ok(written(fields))
 }
 
-/// A config's text without Atelier's hooks: only ours come out, with the lists and objects that
+/// A config's text without oyez's hooks: only ours come out, with the lists and objects that
 /// held nothing else.
 pub fn remove_hooks(text: &str) -> Result<String, String> {
     let mut fields = fields(Some(text))?;
@@ -245,8 +258,8 @@ pub fn remove_hooks(text: &str) -> Result<String, String> {
     Ok(written(fields))
 }
 
-/// Whether a config's text has Atelier's hooks for `harness`, for this `atl`.
-pub fn hooked(text: Option<&str>, atl: &Path, harness: Harness, resume: &str) -> Hooked {
+/// Whether a config's text has oyez's hooks for `harness`, for this `oyez`.
+pub fn hooked(text: Option<&str>, oyez: &Path, harness: Harness, resume: &str) -> Hooked {
     // One of ours saying how to resume otherwise (or not at all, from before): connect again.
     let says = format!("--resume {}", shell_word(resume));
     let Ok(fields) = fields(text) else { return Hooked::No };
@@ -264,8 +277,8 @@ pub fn hooked(text: Option<&str>, atl: &Path, harness: Harness, resume: &str) ->
             }
         }
     }
-    let here = atl.to_string_lossy();
-    // Claude trusts Atelier's tools in the same file; Codex in its config.toml.
+    let here = oyez.to_string_lossy();
+    // Claude trusts oyez's tools in the same file; Codex in its config.toml.
     let trusted = harness != Harness::Claude || trusts(&fields);
     match () {
         _ if found.is_empty() && (harness != Harness::Claude || !trusted) => Hooked::No,
@@ -275,36 +288,36 @@ pub fn hooked(text: Option<&str>, atl: &Path, harness: Harness, resume: &str) ->
         {
             Hooked::Yes
         }
-        // Some of ours missing, or for an `atl` elsewhere: connecting again makes it whole.
+        // Some of ours missing, or for an `oyez` elsewhere: connecting again makes it whole.
         _ => Hooked::Stale,
     }
 }
 
-/// pi's extension: reports to `atl` from pi's own events, inside an Atelier pane only.
-pub fn pi_extension(atl: &Path, resume: &str) -> String {
-    let atl = Json::str(atl.to_string_lossy()).to_string();
+/// pi's extension: reports to `oyez` from pi's own events, inside an oyez pane only.
+pub fn pi_extension(oyez: &Path, resume: &str) -> String {
+    let oyez = Json::str(oyez.to_string_lossy()).to_string();
     let resume = Json::str(resume).to_string();
     format!(
-        r#"// Atelier: tells the Atelier pane this pi session runs in what it is doing. Written by
-// Atelier's Settings › Agents; disconnecting deletes this file.
+        r#"// oyez: tells the oyez pane this pi session runs in what it is doing. Written by
+// oyez's Settings › Agents; disconnecting deletes this file.
 import {{ spawn }} from "node:child_process";
 
-const ATL = {atl};
-// How Atelier brings a session back after a relaunch: typed into its pane's shell.
+const OYEZ = {oyez};
+// How oyez brings a session back after a relaunch: typed into its pane's shell.
 const RESUME = {resume};
 
 export default function (pi: any) {{
-  // Outside an Atelier pane there is nothing to tell.
-  if (!process.env.TASK_ID || !process.env.ATELIER_PANE) return;
+  // Outside an oyez pane there is nothing to tell.
+  if (!process.env.TASK_ID || !process.env.OYEZ_PANE) return;
   // One call at a time, in pi's order: separate processes would arrive in any order. Awaited only
-  // at a turn's start, for what it prints (atl answers within a fraction of a second).
+  // at a turn's start, for what it prints (oyez answers within a fraction of a second).
   let queue: Promise<string> = Promise.resolve("");
   const status = (word: string, ctx: any, more: string[] = []): Promise<string> => {{
     const session = ctx?.sessionManager?.getSessionId?.();
     const args = ["status", word, "--harness", "pi", "--resume", RESUME, ...(session ? ["--session", session] : []), ...more];
     queue = queue.then(() => new Promise<string>((done) => {{
       // Its arguments as a list, never through a shell.
-      const call = spawn(ATL, args, {{ stdio: ["ignore", "pipe", "ignore"] }});
+      const call = spawn(OYEZ, args, {{ stdio: ["ignore", "pipe", "ignore"] }});
       let said = "";
       call.stdout.on("data", (chunk: any) => {{ said += chunk; }});
       call.on("close", () => done(said));
@@ -317,11 +330,11 @@ export default function (pi: any) {{
   pi.on("before_agent_start", async (event: any, ctx: any) => {{
     if (event.messageType !== "user") return;
     const said = await status("working", ctx, ["--turn"]);
-    if (said) return {{ message: {{ customType: "atelier", content: said, display: false }} }};
+    if (said) return {{ message: {{ customType: "oyez", content: said, display: false }} }};
   }});
   pi.on("agent_start", (_event: any, ctx: any) => status("working", ctx));
   pi.on("agent_settled", (_event: any, ctx: any) => status("done", ctx));
-  // Where it runs, and how a command ended: for Atelier's command log.
+  // Where it runs, and how a command ended: for oyez's command log.
   const where = (ctx: any) => (ctx?.cwd ? ["--cwd", String(ctx.cwd)] : []);
   pi.on("tool_execution_start", (event: any, ctx: any) => {{
     if (event.toolName === "bash") status("running", ctx, ["--command", String(event.args?.command ?? ""), ...where(ctx)]);
@@ -340,7 +353,7 @@ export default function (pi: any) {{
 
 /// The marker around the PATH a login shell prints, so whatever else its startup prints is
 /// ignored.
-pub const PATH_MARK: &str = "__ATELIER_PATH__";
+pub const PATH_MARK: &str = "__OYEZ_PATH__";
 
 /// The PATH out of a login shell's output, between `PATH_MARK`s.
 pub fn marked_path(output: &str) -> Option<&str> {
@@ -423,7 +436,7 @@ pub struct Profile {
     pub folder: PathBuf,
 }
 
-/// What connecting puts in an agent's config, a file each: its hooks (the dot), and Atelier's MCP
+/// What connecting puts in an agent's config, a file each: its hooks (the dot), and oyez's MCP
 /// server (its tools), which Claude Code is given through its own command instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Piece {
@@ -445,7 +458,7 @@ impl Profile {
 
     /// How its hooks say to bring one of its sessions back: the harness's own resume command,
     /// `{session}` for the session, in this profile when it is not the default. The one place
-    /// Atelier knows it: what the hooks say is all the app reads.
+    /// oyez knows it: what the hooks say is all the app reads.
     pub fn resume_template(&self) -> String {
         let command = match self.harness {
             Harness::Claude => "claude --resume {session}",
@@ -489,7 +502,7 @@ impl Profile {
             (Harness::Claude, _) => self.folder.join("settings.json"),
             (Harness::Codex, Piece::Hooks) => self.folder.join("hooks.json"),
             (Harness::Codex, Piece::Server) => self.folder.join("config.toml"),
-            (Harness::Pi, Piece::Hooks) => self.folder.join("extensions").join("atelier.ts"),
+            (Harness::Pi, Piece::Hooks) => self.folder.join("extensions").join("oyez.ts"),
             (Harness::Pi, Piece::Server) => self.folder.join("mcp.json"),
         }
     }
@@ -506,28 +519,28 @@ impl Profile {
         read_text(&self.file_of(piece))
     }
 
-    /// Whether a file of it has what connecting puts there, for this `atl`.
-    fn state_of(&self, piece: Piece, text: Option<&str>, atl: &Path) -> Result<Hooked, String> {
+    /// Whether a file of it has what connecting puts there, for this `oyez`.
+    fn state_of(&self, piece: Piece, text: Option<&str>, oyez: &Path) -> Result<Hooked, String> {
         let state = match (self.harness, piece) {
             (Harness::Pi, Piece::Hooks) => Ok(match text {
                 None => Hooked::No,
-                Some(text) if text == pi_extension(atl, &self.resume_template()) => Hooked::Yes,
+                Some(text) if text == pi_extension(oyez, &self.resume_template()) => Hooked::Yes,
                 Some(_) => Hooked::Stale,
             }),
-            (harness, Piece::Hooks) => Ok(hooked(text, atl, harness, &self.resume_template())),
-            (Harness::Codex, Piece::Server) => server::toml_state(text, atl),
-            (_, Piece::Server) => server::json_state(text, &server::pi_entry(atl)),
+            (harness, Piece::Hooks) => Ok(hooked(text, oyez, harness, &self.resume_template())),
+            (Harness::Codex, Piece::Server) => server::toml_state(text, oyez),
+            (_, Piece::Server) => server::json_state(text, &server::pi_entry(oyez)),
         };
         state.map_err(|why| format!("{}: {why}", self.file_of(piece).display()))
     }
 
     /// A file's text with what connecting puts there.
-    fn added(&self, piece: Piece, text: Option<&str>, atl: &Path) -> Result<String, String> {
+    fn added(&self, piece: Piece, text: Option<&str>, oyez: &Path) -> Result<String, String> {
         let added = match (self.harness, piece) {
-            (Harness::Pi, Piece::Hooks) => Ok(pi_extension(atl, &self.resume_template())),
-            (harness, Piece::Hooks) => add_hooks(text, atl, harness, &self.resume_template()),
-            (Harness::Codex, Piece::Server) => server::add_toml(text, atl),
-            (_, Piece::Server) => server::add_json(text, server::pi_entry(atl)),
+            (Harness::Pi, Piece::Hooks) => Ok(pi_extension(oyez, &self.resume_template())),
+            (harness, Piece::Hooks) => add_hooks(text, oyez, harness, &self.resume_template()),
+            (Harness::Codex, Piece::Server) => server::add_toml(text, oyez),
+            (_, Piece::Server) => server::add_json(text, server::pi_entry(oyez)),
         };
         added.map_err(|why| format!("{} was left as it is: {why}", self.file_of(piece).display()))
     }
@@ -543,45 +556,85 @@ impl Profile {
         removed.map_err(|why| format!("{} was left as it is: {why}", self.file_of(piece).display()))
     }
 
-    /// Whether its files have what connecting writes in them, for this `atl`. Reads the disk.
-    pub fn state(&self, atl: &Path) -> Result<Hooked, String> {
-        let states = self.pieces().iter().map(|piece| self.state_of(*piece, self.read(*piece)?.as_deref(), atl));
-        Ok(together(states.collect::<Result<Vec<_>, _>>()?))
+    /// Whether anything Atelier connected is still in its files: its hooks, its trust in its tools,
+    /// its pi extension, its server. Reads the disk.
+    pub fn atelier_left(&self) -> bool {
+        let text = |path: &Path| read_text(path).ok().flatten().unwrap_or_default();
+        let hooks = match self.harness {
+            Harness::Pi => self.atelier_extension().is_some(),
+            _ => atelier_hooks(&text(&self.file())),
+        };
+        hooks
+            || match self.harness {
+                Harness::Claude => server::has_ours_json(&text(&self.claude_json()), renamed::SERVER),
+                Harness::Pi => server::has_ours_json(&text(&self.file_of(Piece::Server)), renamed::SERVER),
+                Harness::Codex => server::has_atelier_toml(&text(&self.file_of(Piece::Server))),
+            }
     }
 
-    /// Writes its hooks, and for pi and Codex Atelier's tools, in their files. Before the first
+    /// Atelier's own pi extension, if it is still there beside where oyez's goes. A file of that
+    /// name Atelier did not write is not ours.
+    fn atelier_extension(&self) -> Option<PathBuf> {
+        let file = self.folder.join("extensions").join(renamed::PI_EXTENSION);
+        let text = read_text(&file).ok().flatten()?;
+        (self.harness == Harness::Pi && text.starts_with(renamed::PI_EXTENSION_START)).then_some(file)
+    }
+
+    /// Takes Atelier's pi extension out, once oyez's is in or on disconnect.
+    fn drop_atelier_extension(&self) -> Result<(), String> {
+        match self.atelier_extension().map(std::fs::remove_file) {
+            Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(format!("cannot remove Atelier's {}: {e}", renamed::PI_EXTENSION))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether its files have what connecting writes in them, for this `oyez`. Reads the disk.
+    pub fn state(&self, oyez: &Path) -> Result<Hooked, String> {
+        let states = self.pieces().iter().map(|piece| self.state_of(*piece, self.read(*piece)?.as_deref(), oyez));
+        let mut states = states.collect::<Result<Vec<_>, _>>()?;
+        // Atelier's pi extension beside oyez's would report every event twice.
+        if self.atelier_extension().is_some() {
+            states.push(Hooked::Stale);
+        }
+        Ok(together(states))
+    }
+
+    /// Writes its hooks, and for pi and Codex oyez's tools, in their files. Before the first
     /// write of each, the file as it was (or that there was none) is kept in `backups`, with what
     /// was written; connecting again changes nothing.
-    pub fn connect(&self, atl: &Path, backups: &Path) -> Result<(), String> {
-        self.connect_with(atl, backups, &mut || {})
+    pub fn connect(&self, oyez: &Path, backups: &Path) -> Result<(), String> {
+        self.connect_with(oyez, backups, &mut || {})
     }
 
     /// `connect`, with `meanwhile` run between each read of a file and its write: where an agent
     /// rewriting its own config lands, for tests.
-    fn connect_with(&self, atl: &Path, backups: &Path, meanwhile: &mut dyn FnMut()) -> Result<(), String> {
+    fn connect_with(&self, oyez: &Path, backups: &Path, meanwhile: &mut dyn FnMut()) -> Result<(), String> {
         // Each file read first, and nothing written if one of them refuses (a server not ours).
         for piece in self.pieces() {
-            self.state_of(*piece, self.read(*piece)?.as_deref(), atl)?;
+            self.state_of(*piece, self.read(*piece)?.as_deref(), oyez)?;
         }
         for piece in self.pieces() {
-            self.connect_piece(*piece, atl, backups, meanwhile)?;
+            self.connect_piece(*piece, oyez, backups, meanwhile)?;
         }
-        Ok(())
+        self.drop_atelier_extension()
     }
 
     fn connect_piece(
         &self,
         piece: Piece,
-        atl: &Path,
+        oyez: &Path,
         backups: &Path,
         meanwhile: &mut dyn FnMut(),
     ) -> Result<(), String> {
-        if self.state_of(piece, self.read(piece)?.as_deref(), atl)? == Hooked::Yes {
+        if self.state_of(piece, self.read(piece)?.as_deref(), oyez)? == Hooked::Yes {
             return Ok(());
         }
         let file = self.file_of(piece);
         let record = self.record(piece, backups);
-        // A backup kept by an earlier connect (an atl since moved) is the one to go back to.
+        // A backup kept by an earlier connect (an oyez since moved, or Atelier's): the one to go back
+        // to while the file is still what that connect wrote.
         let earlier = Record::load(&record)?;
         let folder = file.parent().unwrap_or(&self.folder);
         let made_folder = earlier.as_ref().map_or(!folder.exists(), |earlier| earlier.made_folder);
@@ -589,8 +642,16 @@ impl Profile {
         // was read, else read again, a few times.
         let mut attempt = || -> Result<bool, String> {
             let current = self.read(piece)?;
-            let written = self.added(piece, current.as_deref(), atl)?;
-            let original = earlier.as_ref().map_or(current.clone(), |earlier| earlier.original.clone());
+            let written = self.added(piece, current.as_deref(), oyez)?;
+            let original = match (&earlier, &current) {
+                // Untouched since the earlier connect: its backup is still the exact undo.
+                (Some(earlier), Some(now)) if *now == earlier.written => earlier.original.clone(),
+                // Changed since (a `/model` switch, a server of yours): going back to before the
+                // earlier connect would undo that too, so back to now, without ours.
+                (Some(_), Some(now)) => self.removed(piece, now)?,
+                (Some(earlier), None) => earlier.original.clone(),
+                (None, _) => current.clone(),
+            };
             // The backup first: a config is never changed without it.
             private_backups(backups, &record)?;
             let kept = Record { file: file.clone(), original, made_folder, written: written.clone() };
@@ -603,7 +664,7 @@ impl Profile {
             crate::fs::write_if_unchanged(&target, current.as_deref(), written.as_bytes())
                 .map_err(|e| format!("cannot write {}: {e}", file.display()))
         };
-        let mut failed = format!("{} kept changing while Atelier wrote to it: try again", file.display());
+        let mut failed = format!("{} kept changing while oyez wrote to it: try again", file.display());
         for _ in 0..ATTEMPTS {
             match attempt() {
                 Ok(true) => return Ok(()),
@@ -625,14 +686,14 @@ impl Profile {
             Some(earlier) => write_file(&record, &earlier.to_json()),
         };
         if let Err(e) = restored {
-            failed = format!("{failed}; and Atelier's backup {} could not be put back: {e}", record.display());
+            failed = format!("{failed}; and oyez's backup {} could not be put back: {e}", record.display());
         }
         Err(failed)
     }
 
-    /// Takes out what connecting wrote. A file still exactly as Atelier wrote it goes back as it
+    /// Takes out what connecting wrote. A file still exactly as oyez wrote it goes back as it
     /// was, byte for byte (or goes, if there was none); one something changed since keeps the
-    /// change, and only what Atelier put there comes out.
+    /// change, and only what oyez put there comes out.
     pub fn disconnect(&self, backups: &Path) -> Result<(), String> {
         self.disconnect_with(backups, &mut || {})
     }
@@ -640,8 +701,9 @@ impl Profile {
     /// `disconnect`, with `meanwhile` run between each read of a file and its write.
     fn disconnect_with(&self, backups: &Path, meanwhile: &mut dyn FnMut()) -> Result<(), String> {
         // Each file on its own: one that cannot be given back does not keep the others.
-        let failed: Vec<String> =
+        let mut failed: Vec<String> =
             self.pieces().iter().filter_map(|piece| self.disconnect_piece(*piece, backups, meanwhile).err()).collect();
+        failed.extend(self.drop_atelier_extension().err());
         if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
     }
 
@@ -675,9 +737,9 @@ impl Profile {
             }
         }
         if !done {
-            return Err(format!("{} kept changing while Atelier wrote to it: try again", file.display()));
+            return Err(format!("{} kept changing while oyez wrote to it: try again", file.display()));
         }
-        // A folder Atelier made for its file goes with it, if nothing else is in it.
+        // A folder oyez made for its file goes with it, if nothing else is in it.
         if kept.as_ref().is_some_and(|kept| kept.made_folder)
             && let Some(folder) = file.parent()
         {
@@ -695,12 +757,18 @@ impl Profile {
         }
     }
 
-    /// Whether Claude Code has Atelier's server, for this `atl` (only read: that file is
+    /// Whether Claude Code has oyez's server, for this `oyez` (only read: that file is
     /// Claude's own, rewritten as it runs). Other agents have it in their files (`state`).
-    fn registered(&self, atl: &Path) -> Result<Hooked, String> {
+    fn registered(&self, oyez: &Path) -> Result<Hooked, String> {
         let path = self.claude_json();
-        server::json_state(read_text(&path)?.as_deref(), &server::entry(atl))
+        server::json_state(read_text(&path)?.as_deref(), &server::entry(oyez))
             .map_err(|why| format!("{}: {why}", path.display()))
+    }
+
+    /// The servers of ours Claude Code has, by name: oyez's, and Atelier's from before.
+    fn claude_servers(&self) -> Result<Vec<&'static str>, String> {
+        let text = read_text(&self.claude_json())?.unwrap_or_default();
+        Ok([server::NAME, renamed::SERVER].into_iter().filter(|name| server::has_ours_json(&text, name)).collect())
     }
 
     /// Runs Claude Code's own `claude` on this profile.
@@ -720,30 +788,38 @@ impl Profile {
         }
     }
 
-    /// Whether it has everything connecting gives: its hooks, and Atelier's tools.
-    pub fn linked(&self, atl: &Path) -> Result<Hooked, String> {
-        let files = self.state(atl)?;
+    /// Whether it has everything connecting gives: its hooks, and oyez's tools.
+    pub fn linked(&self, oyez: &Path) -> Result<Hooked, String> {
+        let files = self.state(oyez)?;
         Ok(match self.harness {
-            Harness::Claude => together(vec![files, self.registered(atl)?]),
+            Harness::Claude => together(vec![files, self.registered(oyez)?]),
             _ => files,
         })
     }
 
-    /// Connects everything: its hooks, and Atelier's tools (Claude Code's through its own
-    /// `program`, found where your shell finds it). Nothing at all if an `atelier` server is not
+    /// Connects everything: its hooks, and oyez's tools (Claude Code's through its own
+    /// `program`, found where your shell finds it). Nothing at all if an `oyez` server is not
     /// ours.
-    pub fn link(&self, atl: &Path, backups: &Path, program: Option<&Path>) -> Result<(), String> {
+    pub fn link(&self, oyez: &Path, backups: &Path, program: Option<&Path>) -> Result<(), String> {
         if self.harness != Harness::Claude {
-            return self.connect(atl, backups);
+            return self.connect(oyez, backups);
         }
-        let registered = self.registered(atl)?;
-        self.connect(atl, backups)?;
+        let registered = self.registered(oyez)?;
+        self.connect(oyez, backups)?;
         let Some(program) = program else {
-            return Err("Claude Code was not found where your shell looks, so it cannot be given Atelier's tools: \
+            return Err("Claude Code was not found where your shell looks, so it cannot be given oyez's tools: \
                         connect again once it is"
                 .into());
         };
-        let entry = server::entry(atl).to_string();
+        let entry = server::entry(oyez).to_string();
+        // Atelier's server first, under its old name; then how oyez's stands without it.
+        let registered = match self.claude_servers()?.contains(&renamed::SERVER) {
+            true => {
+                self.claude(program, &["mcp", "remove", "--scope", "user", renamed::SERVER])?;
+                self.registered(oyez)?
+            }
+            false => registered,
+        };
         if registered == Hooked::Stale {
             self.claude(program, &["mcp", "remove", "--scope", "user", server::NAME])?;
         }
@@ -757,17 +833,20 @@ impl Profile {
     pub fn unlink(&self, backups: &Path, program: Option<&Path>) -> Result<(), String> {
         let mut failed: Vec<String> = self.disconnect(backups).err().into_iter().collect();
         if self.harness == Harness::Claude {
-            // Ours for any `atl`: the one connected may have moved since.
-            let ours = matches!(self.registered(Path::new("")), Ok(Hooked::Stale | Hooked::Yes));
+            // Ours for any `oyez`, the one connected may have moved since; and Atelier's.
+            let ours = self.claude_servers().unwrap_or_default();
             match program {
-                Some(program) if ours => {
-                    failed.extend(self.claude(program, &["mcp", "remove", "--scope", "user", server::NAME]).err());
+                Some(program) => {
+                    for name in ours {
+                        failed.extend(self.claude(program, &["mcp", "remove", "--scope", "user", name]).err());
+                    }
                 }
-                None if ours => failed.push(format!(
-                    "Claude Code was not found where your shell looks, so its `atelier` server stays in {}",
+                None if !ours.is_empty() => failed.push(format!(
+                    "Claude Code was not found where your shell looks, so its `{}` server stays in {}",
+                    ours.join("` and `"),
                     self.claude_json().display()
                 )),
-                _ => {}
+                None => {}
             }
         }
         if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
@@ -829,7 +908,7 @@ fn write_file(path: &Path, text: &str) -> Result<(), String> {
     crate::fs::write_atomic(path, text.as_bytes()).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-/// What a connect kept: the file as it was (`None`: there was none), whether Atelier made its
+/// What a connect kept: the file as it was (`None`: there was none), whether oyez made its
 /// folder, and what it wrote, to tell whether anything changed it since.
 struct Record {
     file: PathBuf,
@@ -853,14 +932,14 @@ impl Record {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(format!("cannot read Atelier's backup {}: {e}", path.display())),
+            Err(e) => return Err(format!("cannot read oyez's backup {}: {e}", path.display())),
         };
         // Made private, then cut off before a byte of it: the config was never touched (the
         // backup is always written first), so there is nothing to go back to.
         if text.is_empty() {
             return Ok(None);
         }
-        let unreadable = || format!("Atelier's backup {} is unreadable", path.display());
+        let unreadable = || format!("oyez's backup {} is unreadable", path.display());
         let json = Json::parse(&text).map_err(|_| unreadable())?;
         Ok(Some(Record {
             file: PathBuf::from(json.get("file").and_then(Json::as_str).ok_or_else(unreadable)?),
@@ -871,10 +950,45 @@ impl Record {
     }
 }
 
-/// Whether any agent's profile in `home` has Atelier's hooks (current or from before: either
+/// Whether any agent's profile in `home` has oyez's hooks (current or from before: either
 /// reports): what the status bar's `no agents connected` waits on. Reads their files.
-pub fn any_connected(home: &Path, atl: &Path) -> bool {
-    profiles(home).iter().any(|profile| matches!(profile.state(atl), Ok(Hooked::Yes | Hooked::Stale)))
+pub fn any_connected(home: &Path, oyez: &Path) -> bool {
+    profiles(home).iter().any(|profile| matches!(profile.state(oyez), Ok(Hooked::Yes | Hooked::Stale)))
+}
+
+/// Moves every profile Atelier connected over to oyez, as a connect does (backed up, merged, its
+/// first backup kept for an exact undo): how many were, or what could not be. A profile with
+/// nothing of Atelier's is not touched. Reads and writes the agents' files, and runs `claude`:
+/// off the UI thread.
+pub fn migrate(home: &Path, oyez: &Path, backups: &Path, claude: Option<&Path>) -> Result<usize, String> {
+    let mut moved = 0;
+    let mut failed = Vec::new();
+    for profile in profiles(home).iter().filter(|profile| profile.atelier_left()) {
+        match profile.link(oyez, backups, claude) {
+            Ok(()) => moved += 1,
+            Err(why) => failed.push(why),
+        }
+    }
+    if failed.is_empty() { Ok(moved) } else { Err(failed.join("; ")) }
+}
+
+/// Whether a hooks config still has Atelier's hooks, or its trust in Atelier's tools.
+fn atelier_hooks(text: &str) -> bool {
+    let Ok(fields) = fields(Some(text)) else { return false };
+    let atelier = |program: &str| program.rsplit('/').next() == Some(renamed::PROGRAM);
+    let hooks = fields.iter().find(|(key, _)| key == "hooks").map(|(_, events)| events);
+    let handlers = match hooks {
+        Some(Json::Object(events)) => events
+            .iter()
+            .flat_map(|(_, groups)| groups.as_array().unwrap_or_default())
+            .flat_map(|group| group.get("hooks").and_then(Json::as_array).unwrap_or_default())
+            .collect(),
+        _ => Vec::new(),
+    };
+    let rules = fields.iter().find(|(key, _)| key == "permissions").and_then(|(_, p)| p.get("allow"));
+    let rules = rules.and_then(Json::as_array).unwrap_or_default();
+    handlers.iter().any(|handler| ours(handler).is_some_and(|program| atelier(&program)))
+        || rules.iter().filter_map(Json::as_str).any(|rule| retired(rule) && !RETIRED.contains(&rule))
 }
 
 /// The agents' config folders in a home folder: the default of each, then its other profiles
@@ -908,7 +1022,7 @@ mod tests {
     fn claude_profile(settings: &str) -> (Profile, PathBuf) {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("atelier-connect-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-connect-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".claude")).unwrap();
         std::fs::write(dir.join(".claude/settings.json"), settings).unwrap();
@@ -925,7 +1039,7 @@ mod tests {
         let mut writes = 0;
         let file = profile.file();
         profile
-            .connect_with(atl(), &backups, &mut || {
+            .connect_with(oyez(), &backups, &mut || {
                 if writes == 0 {
                     std::fs::write(&file, SWITCHED).unwrap();
                 }
@@ -934,7 +1048,7 @@ mod tests {
             .unwrap();
         let now = std::fs::read_to_string(&file).unwrap();
         assert!(now.contains("sonnet"), "the agent's switch survives: {now}");
-        assert_eq!(profile.state(atl()).unwrap(), Hooked::Yes, "and ours is in");
+        assert_eq!(profile.state(oyez()).unwrap(), Hooked::Yes, "and ours is in");
         profile.disconnect(&backups).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), SWITCHED, "undone to the switch, not before it");
         let _ = std::fs::remove_dir_all(backups.parent().unwrap());
@@ -946,7 +1060,7 @@ mod tests {
         let file = profile.file();
         let mut n = 0;
         let why = profile
-            .connect_with(atl(), &backups, &mut || {
+            .connect_with(oyez(), &backups, &mut || {
                 n += 1;
                 std::fs::write(&file, format!("{{\"model\": \"m{n}\"}}\n")).unwrap();
             })
@@ -969,7 +1083,7 @@ mod tests {
         let folder = profile.folder.clone();
         let lock = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
         // The config's folder turns read-only before the write: nothing can be put beside it.
-        let why = profile.connect_with(atl(), &backups, &mut || lock(0o500)).unwrap_err();
+        let why = profile.connect_with(oyez(), &backups, &mut || lock(0o500)).unwrap_err();
         lock(0o700);
         assert!(why.contains("cannot write"), "{why}");
         assert_eq!(std::fs::read_to_string(profile.file()).unwrap(), BEFORE, "untouched");
@@ -983,10 +1097,10 @@ mod tests {
         // Formatted your way: only the backup gives these bytes back.
         let yours = r#"{"model":"opus"}"#;
         let (profile, backups) = claude_profile(yours);
-        profile.connect(Path::new("/old/place/atl"), &backups).unwrap();
+        profile.connect(Path::new("/old/place/oyez"), &backups).unwrap();
         let folder = profile.folder.clone();
         let lock = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
-        profile.connect_with(atl(), &backups, &mut || lock(0o500)).unwrap_err();
+        profile.connect_with(oyez(), &backups, &mut || lock(0o500)).unwrap_err();
         lock(0o700);
         profile.disconnect(&backups).unwrap();
         assert_eq!(std::fs::read_to_string(profile.file()).unwrap(), yours, "byte for byte");
@@ -994,11 +1108,11 @@ mod tests {
     }
 
     #[test]
-    fn a_config_atelier_made_is_not_removed_over_an_agent_s_write() {
+    fn a_config_oyez_made_is_not_removed_over_an_agent_s_write() {
         let (profile, backups) = claude_profile(BEFORE);
         let file = profile.file();
         std::fs::remove_file(&file).unwrap();
-        profile.connect(atl(), &backups).unwrap();
+        profile.connect(oyez(), &backups).unwrap();
         let mut once = true;
         profile
             .disconnect_with(&backups, &mut || {
@@ -1010,14 +1124,14 @@ mod tests {
             .unwrap();
         let now = std::fs::read_to_string(&file).expect("the agent's file stays");
         assert!(now.contains("sonnet"), "{now}");
-        assert_eq!(profile.state(atl()).unwrap(), Hooked::No);
+        assert_eq!(profile.state(oyez()).unwrap(), Hooked::No);
         let _ = std::fs::remove_dir_all(backups.parent().unwrap());
     }
 
     #[test]
     fn an_agent_s_own_write_during_a_disconnect_is_kept() {
         let (profile, backups) = claude_profile(BEFORE);
-        profile.connect(atl(), &backups).unwrap();
+        profile.connect(oyez(), &backups).unwrap();
         let file = profile.file();
         let mut once = true;
         profile
@@ -1030,14 +1144,14 @@ mod tests {
             .unwrap();
         let now = std::fs::read_to_string(&file).unwrap();
         assert!(now.contains("sonnet"), "the switch survives: {now}");
-        assert_eq!(profile.state(atl()).unwrap(), Hooked::No, "and ours is out");
+        assert_eq!(profile.state(oyez()).unwrap(), Hooked::No, "and ours is out");
         let _ = std::fs::remove_dir_all(backups.parent().unwrap());
     }
 
-    const ATL: &str = "/Applications/Atelier.app/Contents/MacOS/atl";
+    const OYEZ: &str = "/Applications/oyez.app/Contents/MacOS/oyez";
 
-    fn atl() -> &'static Path {
-        Path::new(ATL)
+    fn oyez() -> &'static Path {
+        Path::new(OYEZ)
     }
 
     fn json(text: &str) -> Json {
@@ -1069,21 +1183,21 @@ mod tests {
     fn the_agents_tab_lists_each_hook_and_names_each_profile() {
         let line = |left: &str, right: &str| (left.to_string(), right.to_string());
         let claude = described(Harness::Claude);
-        assert_eq!(claude[0], line("UserPromptSubmit", "atl status working"));
-        assert!(claude.contains(&line("PreToolUse \u{b7} Bash", "atl status running")));
+        assert_eq!(claude[0], line("UserPromptSubmit", "oyez status working"));
+        assert!(claude.contains(&line("PreToolUse \u{b7} Bash", "oyez status running")));
         // A prompt is a wait the moment it shows; after any tool (an approved edit), it works again.
-        assert!(claude.contains(&line("PermissionRequest", "atl status waiting")));
-        assert!(claude.contains(&line("PostToolUse", "atl status working")));
+        assert!(claude.contains(&line("PermissionRequest", "oyez status waiting")));
+        assert!(claude.contains(&line("PostToolUse", "oyez status working")));
         // A command that failed ends too, with its exit code.
-        assert!(claude.contains(&line("PostToolUseFailure", "atl status working")));
+        assert!(claude.contains(&line("PostToolUseFailure", "oyez status working")));
         // Its tools, and their trust.
-        assert!(claude.contains(&line("mcp server atelier", "atl mcp")));
+        assert!(claude.contains(&line("mcp server oyez", "oyez mcp")));
         assert!(claude.contains(&line("asks you first", "run, open_pane, close_pane, open_space")));
         assert!(described(Harness::Codex).contains(&line("asks you first", "run, open_pane, close_pane, open_space")));
         let pi = described(Harness::Pi);
-        assert_eq!(pi[0], line("before_agent_start", "atl status working --turn"), "its task's news, read");
-        assert_eq!(pi[2], line("agent_settled", "atl status done"));
-        assert_eq!(pi.last(), Some(&line("mcp server atelier", "atl mcp")), "pi asks no permissions");
+        assert_eq!(pi[0], line("before_agent_start", "oyez status working --turn"), "its task's news, read");
+        assert_eq!(pi[2], line("agent_settled", "oyez status done"));
+        assert_eq!(pi.last(), Some(&line("mcp server oyez", "oyez mcp")), "pi asks no permissions");
         let profile = |harness, folder: &str| Profile { harness, folder: PathBuf::from(folder) };
         assert_eq!(profile(Harness::Claude, "/Users/me/.claude").label(), None);
         assert_eq!(profile(Harness::Claude, "/Users/me/.claude-personal").label().as_deref(), Some("personal"));
@@ -1096,15 +1210,15 @@ mod tests {
     const PI: &str = "pi --session {session}";
 
     #[test]
-    fn a_hook_runs_atelier_s_own_atl_by_its_full_path_saying_how_to_resume() {
+    fn a_hook_runs_oyez_s_own_oyez_by_its_full_path_saying_how_to_resume() {
         assert_eq!(
-            hook_command(atl(), "working", Harness::Claude, CLAUDE),
-            format!("{ATL} status working --harness claude --resume 'claude --resume {{session}}'")
+            hook_command(oyez(), "working", Harness::Claude, CLAUDE),
+            format!("{OYEZ} status working --harness claude --resume 'claude --resume {{session}}'")
         );
-        let spaced = Path::new("/Users/me/my apps/atl");
+        let spaced = Path::new("/Users/me/my apps/oyez");
         assert_eq!(
             hook_command(spaced, "done", Harness::Codex, CODEX),
-            "'/Users/me/my apps/atl' status done --harness codex --resume 'codex resume {session}'"
+            "'/Users/me/my apps/oyez' status done --harness codex --resume 'codex resume {session}'"
         );
     }
 
@@ -1129,22 +1243,22 @@ mod tests {
             Some("CLAUDE_CONFIG_DIR=/Users/me/.claude-personal claude --resume 'x; rm -rf ~'"),
             "a session is never run as code"
         );
-        let before = add_hooks(None, atl(), Harness::Claude, CLAUDE)
+        let before = add_hooks(None, oyez(), Harness::Claude, CLAUDE)
             .unwrap()
             .replace(" --resume 'claude --resume {session}'", "");
         assert_eq!(
-            hooked(Some(&before), atl(), Harness::Claude, CLAUDE),
+            hooked(Some(&before), oyez(), Harness::Claude, CLAUDE),
             Hooked::Stale,
             "hooks from before: connect again"
         );
-        let extension = pi_extension(atl(), PI);
+        let extension = pi_extension(oyez(), PI);
         assert!(extension.contains(r#"const RESUME = "pi --session {session}";"#), "{extension}");
         assert!(extension.contains(r#""--resume", RESUME"#), "{extension}");
     }
 
     #[test]
     fn hooks_go_into_an_empty_or_missing_config_as_the_agent_would_write_it() {
-        let added = add_hooks(None, atl(), Harness::Claude, CLAUDE).unwrap();
+        let added = add_hooks(None, oyez(), Harness::Claude, CLAUDE).unwrap();
         assert!(added.starts_with("{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n"), "{added}");
         assert!(added.ends_with("}\n"));
         let hooks = json(&added);
@@ -1153,18 +1267,18 @@ mod tests {
         assert_eq!(command.get("type").and_then(Json::as_str), Some("command"));
         assert_eq!(
             command.get("command").and_then(Json::as_str),
-            Some(hook_command(atl(), "done", Harness::Claude, CLAUDE).as_str())
+            Some(hook_command(oyez(), "done", Harness::Claude, CLAUDE).as_str())
         );
         let pre = &hooks.get("hooks").unwrap().get("PreToolUse").unwrap().as_array().unwrap()[0];
         assert_eq!(pre.get("matcher").and_then(Json::as_str), Some("Bash"));
         assert_eq!(
-            add_hooks(Some(""), atl(), Harness::Claude, CLAUDE).unwrap(),
+            add_hooks(Some(""), oyez(), Harness::Claude, CLAUDE).unwrap(),
             added,
             "an empty file is an empty config"
         );
-        let codex = json(&add_hooks(None, atl(), Harness::Codex, CODEX).unwrap());
+        let codex = json(&add_hooks(None, oyez(), Harness::Codex, CODEX).unwrap());
         let codex_pre = &codex.get("hooks").unwrap().get("PreToolUse").unwrap().as_array().unwrap()[0];
-        assert_eq!(codex_pre.get("matcher"), None, "every tool: atl reads the command from the payload");
+        assert_eq!(codex_pre.get("matcher"), None, "every tool: oyez reads the command from the payload");
         assert!(codex.get("hooks").unwrap().get("PermissionRequest").is_some());
     }
 
@@ -1183,7 +1297,7 @@ mod tests {
   },
   "env": { "A": "1" }
 }"#;
-        let added = add_hooks(Some(yours), atl(), Harness::Claude, CLAUDE).unwrap();
+        let added = add_hooks(Some(yours), oyez(), Harness::Claude, CLAUDE).unwrap();
         let config = json(&added);
         let keys: Vec<&str> = match &config {
             Json::Object(fields) => fields.iter().map(|(key, _)| key.as_str()).collect(),
@@ -1193,19 +1307,19 @@ mod tests {
         let stop = config.get("hooks").unwrap().get("Stop").unwrap().as_array().unwrap();
         assert_eq!(stop.len(), 2, "yours first, then ours");
         assert_eq!(stop[0], json(r#"{ "hooks": [ { "type": "command", "command": "say done" } ] }"#));
-        assert_eq!(add_hooks(Some(&added), atl(), Harness::Claude, CLAUDE).unwrap(), added, "twice is once");
+        assert_eq!(add_hooks(Some(&added), oyez(), Harness::Claude, CLAUDE).unwrap(), added, "twice is once");
         assert_eq!(json(&remove_hooks(&added).unwrap()), json(yours), "out again, only ours");
         // A group of yours stays, even empty; an event list that only ours filled goes with them
         // (an empty `"Stop": []` of yours with it: it ran nothing). The exact undo is the backup.
         let empties = r#"{"hooks": {"Stop": [], "PreToolUse": [{"matcher": "Edit", "hooks": []}]}}"#;
-        let round = remove_hooks(&add_hooks(Some(empties), atl(), Harness::Claude, CLAUDE).unwrap()).unwrap();
+        let round = remove_hooks(&add_hooks(Some(empties), oyez(), Harness::Claude, CLAUDE).unwrap()).unwrap();
         assert_eq!(json(&round), json(r#"{"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": []}]}}"#));
     }
 
     #[test]
-    fn hooks_connected_by_an_older_atelier_are_seen_and_reconnecting_brings_them_up_to_date() {
+    fn hooks_connected_by_an_older_oyez_are_seen_and_reconnecting_brings_them_up_to_date() {
         // As M3.3 first wrote them: no PermissionRequest, PostToolUse for the shell only.
-        let hook = |word: &str| format!(r#"{{"type": "command", "command": "{ATL} status {word} --harness claude"}}"#);
+        let hook = |word: &str| format!(r#"{{"type": "command", "command": "{OYEZ} status {word} --harness claude"}}"#);
         let older = format!(
             r#"{{"model": "opus", "hooks": {{
                 "UserPromptSubmit": [{{"hooks": [{}]}}],
@@ -1219,79 +1333,85 @@ mod tests {
             hook("running"),
             hook("working")
         );
-        assert_eq!(hooked(Some(&older), atl(), Harness::Claude, CLAUDE), Hooked::Stale, "offered again, not connected");
-        let now = add_hooks(Some(&older), atl(), Harness::Claude, CLAUDE).unwrap();
-        assert_eq!(hooked(Some(&now), atl(), Harness::Claude, CLAUDE), Hooked::Yes);
-        assert_eq!(json(&now), json(&add_hooks(Some(r#"{"model": "opus"}"#), atl(), Harness::Claude, CLAUDE).unwrap()));
+        assert_eq!(
+            hooked(Some(&older), oyez(), Harness::Claude, CLAUDE),
+            Hooked::Stale,
+            "offered again, not connected"
+        );
+        let now = add_hooks(Some(&older), oyez(), Harness::Claude, CLAUDE).unwrap();
+        assert_eq!(hooked(Some(&now), oyez(), Harness::Claude, CLAUDE), Hooked::Yes);
+        assert_eq!(
+            json(&now),
+            json(&add_hooks(Some(r#"{"model": "opus"}"#), oyez(), Harness::Claude, CLAUDE).unwrap())
+        );
     }
 
     #[test]
-    fn claude_trusts_atelier_s_tools_beside_yours_and_forgets_only_that() {
+    fn claude_trusts_oyez_s_tools_beside_yours_and_forgets_only_that() {
         let yours = r#"{"permissions": {"allow": ["Bash(git status)"], "defaultMode": "auto"}}"#;
-        let added = add_hooks(Some(yours), atl(), Harness::Claude, CLAUDE).unwrap();
+        let added = add_hooks(Some(yours), oyez(), Harness::Claude, CLAUDE).unwrap();
         let allow = json(&added).get("permissions").and_then(|p| p.get("allow")).cloned().unwrap();
         let rules: Vec<&str> = allow.as_array().unwrap().iter().filter_map(Json::as_str).collect();
         assert_eq!(rules[0], "Bash(git status)", "yours first");
-        assert!(rules.contains(&"mcp__atelier__update_task") && rules.contains(&"mcp__atelier__read_pane"));
-        assert!(!rules.contains(&"mcp__atelier__run"), "a command asks, as Claude's own Bash does");
-        assert!(!rules.contains(&"mcp__atelier"), "never the whole server");
-        // An older Atelier trusted the whole server: out of date, and replaced.
-        let legacy = r#"{"permissions": {"allow": ["mcp__atelier"]}}"#;
-        let legacy = add_hooks(Some(legacy), atl(), Harness::Claude, CLAUDE)
+        assert!(rules.contains(&"mcp__oyez__update_task") && rules.contains(&"mcp__oyez__read_pane"));
+        assert!(!rules.contains(&"mcp__oyez__run"), "a command asks, as Claude's own Bash does");
+        assert!(!rules.contains(&"mcp__oyez"), "never the whole server");
+        // An older oyez trusted the whole server: out of date, and replaced.
+        let legacy = r#"{"permissions": {"allow": ["mcp__oyez"]}}"#;
+        let legacy = add_hooks(Some(legacy), oyez(), Harness::Claude, CLAUDE)
             .unwrap()
-            .replace("mcp__atelier__list_boards", "mcp__atelier");
-        assert_eq!(hooked(Some(&legacy), atl(), Harness::Claude, CLAUDE), Hooked::Stale);
-        let mended = add_hooks(Some(&legacy), atl(), Harness::Claude, CLAUDE).unwrap();
-        assert!(!mended.contains("\"mcp__atelier\""), "{mended}");
-        assert_eq!(hooked(Some(&mended), atl(), Harness::Claude, CLAUDE), Hooked::Yes);
-        // A tool Atelier no longer has (the work log's, revamp item 3): out of date, its rule
+            .replace("mcp__oyez__list_boards", "mcp__oyez");
+        assert_eq!(hooked(Some(&legacy), oyez(), Harness::Claude, CLAUDE), Hooked::Stale);
+        let mended = add_hooks(Some(&legacy), oyez(), Harness::Claude, CLAUDE).unwrap();
+        assert!(!mended.contains("\"mcp__oyez\""), "{mended}");
+        assert_eq!(hooked(Some(&mended), oyez(), Harness::Claude, CLAUDE), Hooked::Yes);
+        // A tool oyez no longer has (the work log's, revamp item 3): out of date, its rule
         // taken out by connecting again and by disconnecting, never left behind.
-        let retired =
-            added.replace("mcp__atelier__list_boards", "mcp__atelier__append_log\", \"mcp__atelier__list_boards");
-        assert!(retired.contains("mcp__atelier__append_log"), "{retired}");
-        assert_eq!(hooked(Some(&retired), atl(), Harness::Claude, CLAUDE), Hooked::Stale);
-        assert!(!add_hooks(Some(&retired), atl(), Harness::Claude, CLAUDE).unwrap().contains("append_log"));
+        let retired = added.replace("mcp__oyez__list_boards", "mcp__oyez__append_log\", \"mcp__oyez__list_boards");
+        assert!(retired.contains("mcp__oyez__append_log"), "{retired}");
+        assert_eq!(hooked(Some(&retired), oyez(), Harness::Claude, CLAUDE), Hooked::Stale);
+        assert!(!add_hooks(Some(&retired), oyez(), Harness::Claude, CLAUDE).unwrap().contains("append_log"));
         assert_eq!(json(&remove_hooks(&retired).unwrap()), json(yours), "ours out, the retired one too");
-        assert_eq!(add_hooks(Some(&added), atl(), Harness::Claude, CLAUDE).unwrap(), added, "once");
+        assert_eq!(add_hooks(Some(&added), oyez(), Harness::Claude, CLAUDE).unwrap(), added, "once");
         assert_eq!(json(&remove_hooks(&added).unwrap()), json(yours), "yours kept, ours out");
-        // Hooked, but not trusting the tools: an older Atelier's, to connect again.
+        // Hooked, but not trusting the tools: an older oyez's, to connect again.
         let mut fields = super::fields(Some(&added)).unwrap();
         fields.retain(|(key, _)| key != "permissions");
-        assert_eq!(hooked(Some(&written(fields)), atl(), Harness::Claude, CLAUDE), Hooked::Stale);
+        assert_eq!(hooked(Some(&written(fields)), oyez(), Harness::Claude, CLAUDE), Hooked::Stale);
         // Codex trusts them in its own config.toml table: none here.
-        let codex = add_hooks(None, atl(), Harness::Codex, CODEX).unwrap();
+        let codex = add_hooks(None, oyez(), Harness::Codex, CODEX).unwrap();
         assert!(json(&codex).get("permissions").is_none());
-        assert_eq!(hooked(Some(&codex), atl(), Harness::Codex, CODEX), Hooked::Yes);
+        assert_eq!(hooked(Some(&codex), oyez(), Harness::Codex, CODEX), Hooked::Yes);
     }
 
     #[test]
-    fn a_moved_atl_is_seen_and_reconnecting_replaces_it() {
-        let old = add_hooks(None, Path::new("/old/place/atl"), Harness::Claude, CLAUDE).unwrap();
-        assert_eq!(hooked(Some(&old), atl(), Harness::Claude, CLAUDE), Hooked::Stale);
-        let again = add_hooks(Some(&old), atl(), Harness::Claude, CLAUDE).unwrap();
-        assert_eq!(again, add_hooks(None, atl(), Harness::Claude, CLAUDE).unwrap(), "replaced, not added beside");
-        assert_eq!(hooked(Some(&again), atl(), Harness::Claude, CLAUDE), Hooked::Yes);
-        assert_eq!(hooked(None, atl(), Harness::Claude, CLAUDE), Hooked::No);
-        assert_eq!(hooked(Some("{\"model\":\"opus\"}"), atl(), Harness::Claude, CLAUDE), Hooked::No);
+    fn a_moved_oyez_is_seen_and_reconnecting_replaces_it() {
+        let old = add_hooks(None, Path::new("/old/place/oyez"), Harness::Claude, CLAUDE).unwrap();
+        assert_eq!(hooked(Some(&old), oyez(), Harness::Claude, CLAUDE), Hooked::Stale);
+        let again = add_hooks(Some(&old), oyez(), Harness::Claude, CLAUDE).unwrap();
+        assert_eq!(again, add_hooks(None, oyez(), Harness::Claude, CLAUDE).unwrap(), "replaced, not added beside");
+        assert_eq!(hooked(Some(&again), oyez(), Harness::Claude, CLAUDE), Hooked::Yes);
+        assert_eq!(hooked(None, oyez(), Harness::Claude, CLAUDE), Hooked::No);
+        assert_eq!(hooked(Some("{\"model\":\"opus\"}"), oyez(), Harness::Claude, CLAUDE), Hooked::No);
         assert_eq!(remove_hooks(&again).unwrap(), "{}\n", "nothing but ours: nothing left");
     }
 
     #[test]
     fn a_config_that_is_not_json_or_not_an_object_is_refused() {
-        assert!(add_hooks(Some("{ broken"), atl(), Harness::Claude, CLAUDE).unwrap_err().contains("not valid JSON"));
-        assert!(add_hooks(Some("[]"), atl(), Harness::Claude, CLAUDE).unwrap_err().contains("not a JSON object"));
+        assert!(add_hooks(Some("{ broken"), oyez(), Harness::Claude, CLAUDE).unwrap_err().contains("not valid JSON"));
+        assert!(add_hooks(Some("[]"), oyez(), Harness::Claude, CLAUDE).unwrap_err().contains("not a JSON object"));
         let hooks_not_an_object = r#"{"hooks": []}"#;
-        assert!(add_hooks(Some(hooks_not_an_object), atl(), Harness::Claude, CLAUDE).is_err());
+        assert!(add_hooks(Some(hooks_not_an_object), oyez(), Harness::Claude, CLAUDE).is_err());
     }
 
     #[test]
-    fn pi_s_extension_reports_from_pi_s_own_events_only_inside_atelier() {
-        let extension = pi_extension(Path::new("/Users/me/my apps/atl"), PI);
+    fn pi_s_extension_reports_from_pi_s_own_events_only_inside_oyez() {
+        let extension = pi_extension(Path::new("/Users/me/my apps/oyez"), PI);
         for event in ["agent_start", "agent_settled", "tool_execution_start", "tool_execution_end"] {
             assert!(extension.contains(&format!("\"{event}\"")), "{event}");
         }
-        assert!(extension.contains("\"/Users/me/my apps/atl\""), "atl by its full path, as a JS string");
-        assert!(extension.contains("process.env.TASK_ID") && extension.contains("process.env.ATELIER_PANE"));
+        assert!(extension.contains("\"/Users/me/my apps/oyez\""), "oyez by its full path, as a JS string");
+        assert!(extension.contains("process.env.TASK_ID") && extension.contains("process.env.OYEZ_PANE"));
         assert!(extension.contains("getSessionId"));
         assert!(extension.contains("--harness") && extension.contains("\"pi\""));
         // One at a time, in pi's order: separate processes would arrive in any order.

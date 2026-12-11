@@ -1,4 +1,4 @@
-//! JSON, written and read: `atl --json` output, a space's saved layout, and later the socket
+//! JSON, written and read: `oyez --json` output, a space's saved layout, and later the socket
 //! protocol. Our own, because it is small and a dependency for it is not (CLAUDE.md, keep
 //! dependencies to a bare minimum).
 

@@ -30,7 +30,7 @@ pub struct Watcher {
 }
 
 /// Every watcher of the process and the one stream that follows all their folders. macOS lets a
-/// process open about 512 streams, and Atelier watches a folder for each vault, work folder,
+/// process open about 512 streams, and oyez watches a folder for each vault, work folder,
 /// clone and open file, in every space running behind: one stream never runs out.
 struct Hub {
     next: u64,
@@ -104,8 +104,7 @@ fn retire(stream: Stream) {
     static RETIRE: OnceLock<SyncSender<Stream>> = OnceLock::new();
     let retire = RETIRE.get_or_init(|| {
         let (send, streams) = mpsc::sync_channel::<Stream>(RETIRING);
-        let _ =
-            std::thread::Builder::new().name("atelier-watch".into()).spawn(move || streams.into_iter().for_each(drop));
+        let _ = std::thread::Builder::new().name("oyez-watch".into()).spawn(move || streams.into_iter().for_each(drop));
         send
     });
     if let Err(mpsc::SendError(stream)) = retire.send(stream) {
@@ -230,7 +229,7 @@ impl Stream {
             if stream.is_null() {
                 return None;
             }
-            let queue = ffi::dispatch_queue_create(c"atelier.watch".as_ptr(), std::ptr::null());
+            let queue = ffi::dispatch_queue_create(c"oyez.watch".as_ptr(), std::ptr::null());
             ffi::FSEventStreamSetDispatchQueue(stream, queue);
             if ffi::FSEventStreamStart(stream) == 0 {
                 ffi::FSEventStreamInvalidate(stream);

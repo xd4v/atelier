@@ -8,14 +8,14 @@ use crate::task_folder;
 /// Where this machine keeps what is its own: task folders, and where its clones are.
 #[derive(Clone, Debug)]
 pub struct Machine {
-    /// Task folders: `ATELIER_WORK`, or `work/` in the vault.
+    /// Task folders: `OYEZ_WORK`, or `work/` in the vault.
     pub work: PathBuf,
     /// The clones this machine knows (`repos.json`).
     pub clones: PathBuf,
     /// The shell lifecycle hooks run in, and what it is given before a hook: your login shell, so
     /// a hook has your PATH.
     pub hooks_shell: Vec<String>,
-    /// The app's default hooks (`hooks.yml` in Atelier's folder).
+    /// The app's default hooks (`hooks.yml` in oyez's folder).
     pub hook_defaults: PathBuf,
     /// Where clones are found without being linked: your home folder.
     pub found_in: Option<PathBuf>,
@@ -25,7 +25,7 @@ impl Machine {
     /// This machine's, for the vault at `vault`.
     pub fn here(vault: &Path) -> Machine {
         let home = std::env::home_dir();
-        let work = task_folder::work_root(vault, std::env::var("ATELIER_WORK").ok().as_deref(), home.as_deref());
+        let work = task_folder::work_root(vault, std::env::var("OYEZ_WORK").ok().as_deref(), home.as_deref());
         // With no home folder, the vault's own state folder: never a path relative to wherever
         // the app was started.
         let support = match &home {

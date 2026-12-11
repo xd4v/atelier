@@ -4,8 +4,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use atelier_core::json::Json;
-use atelier_mcp::Server;
+use oyez_core::json::Json;
+use oyez_mcp::Server;
 
 /// A vault with a board `core` (todo, doing, review, done) and one task, removed when dropped.
 struct Vault(PathBuf);
@@ -14,7 +14,7 @@ impl Vault {
     fn new() -> Vault {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "atelier-mcp-{}-{}",
+            "oyez-mcp-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -59,7 +59,7 @@ fn it_introduces_itself_in_the_version_the_agent_speaks() {
     let result = answer.get("result").expect("a result");
     assert_eq!(result.get("protocolVersion").and_then(Json::as_str), Some("2025-06-18"));
     assert!(result.get("capabilities").and_then(|c| c.get("tools")).is_some(), "it has tools");
-    assert_eq!(result.get("serverInfo").and_then(|i| i.get("name")).and_then(Json::as_str), Some("atelier"));
+    assert_eq!(result.get("serverInfo").and_then(|i| i.get("name")).and_then(Json::as_str), Some("oyez"));
     let instructions = result.get("instructions").and_then(Json::as_str).unwrap_or_default();
     assert!(instructions.contains("update_task") && instructions.contains("run"), "{instructions}");
     // Its status is the agent's to keep true as the work goes, without asking (David, 9 December
@@ -253,14 +253,14 @@ fn a_title_too_long_to_read_whole_is_said_when_it_is_changed_too() {
 }
 
 #[test]
-fn a_move_says_what_its_column_s_hooks_do_as_atl_says_it() {
+fn a_move_says_what_its_column_s_hooks_do_as_oyez_says_it() {
     let vault = Vault::new();
     let board = "columns: [todo, doing, review, done]\nhooks:\n  on_status:\n    done:\n      - name: push\n        cmd: git push\n      - cargo test\n    review: []\n";
     fs::write(vault.0.join("boards/core/board.yml"), board).unwrap();
     // Trusted, so they run now whatever this Mac's Settings say.
     let trusted = r#"{"schema":1,"trusted":[{"board":"core","column":"done","cmd":"git push"},{"board":"core","column":"done","cmd":"cargo test"}]}"#;
-    fs::create_dir_all(vault.0.join(".atelier")).unwrap();
-    fs::write(vault.0.join(".atelier/hooks-trusted.json"), trusted).unwrap();
+    fs::create_dir_all(vault.0.join(".oyez")).unwrap();
+    fs::write(vault.0.join(".oyez/hooks-trusted.json"), trusted).unwrap();
     let mut server = vault.server(Some("fix-auth"));
     let note = |said: &str| Json::parse(said).unwrap().get("note").and_then(Json::as_str).map(String::from);
     let (failed, said) = call(&mut server, "update_task", r#"{"status":"done"}"#);
@@ -349,7 +349,7 @@ fn a_tool_that_fails_says_why_to_the_agent() {
 fn it_serves_a_line_each_way_and_a_line_too_long_does_not_stop_it() {
     let vault = Vault::new();
     let mut server = vault.server(None);
-    let too_long = format!("{{\"pad\":\"{}\"}}", "x".repeat(atelier_mcp::MAX_LINE));
+    let too_long = format!("{{\"pad\":\"{}\"}}", "x".repeat(oyez_mcp::MAX_LINE));
     let input = format!(
         "{}\n{}\n\n{}\n{}\n",
         r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
@@ -358,7 +358,7 @@ fn it_serves_a_line_each_way_and_a_line_too_long_does_not_stop_it() {
         r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#
     );
     let mut output = Vec::new();
-    atelier_mcp::serve(std::io::Cursor::new(input), &mut output, &mut server).unwrap();
+    oyez_mcp::serve(std::io::Cursor::new(input), &mut output, &mut server).unwrap();
     let lines: Vec<Json> = String::from_utf8(output).unwrap().lines().map(|line| Json::parse(line).unwrap()).collect();
     assert_eq!(lines.len(), 3, "{lines:?}");
     assert_eq!(lines[0].get("id"), Some(&Json::Int(1)));
@@ -370,11 +370,11 @@ fn it_serves_a_line_each_way_and_a_line_too_long_does_not_stop_it() {
 /// `answers` in turn, and gives back what it heard once a ping says the test is done.
 fn fake_app(
     name: &str,
-    answers: Vec<atelier_core::protocol::Response>,
-) -> (PathBuf, std::thread::JoinHandle<Vec<atelier_core::protocol::Request>>) {
-    use atelier_core::protocol::Request;
-    use atelier_core::socket;
-    let dir = PathBuf::from(format!("/tmp/atl-mcp-{}-{name}", std::process::id()));
+    answers: Vec<oyez_core::protocol::Response>,
+) -> (PathBuf, std::thread::JoinHandle<Vec<oyez_core::protocol::Request>>) {
+    use oyez_core::protocol::Request;
+    use oyez_core::socket;
+    let dir = PathBuf::from(format!("/tmp/oyez-mcp-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("app.sock");
@@ -387,7 +387,7 @@ fn fake_app(
             let sent = socket::read_request(&mut stream).unwrap();
             let request = sent.request;
             if request == Request::Ping {
-                socket::answer(&mut stream, &Ok(atelier_core::protocol::Reply::Noted)).unwrap();
+                socket::answer(&mut stream, &Ok(oyez_core::protocol::Reply::Noted)).unwrap();
                 return heard;
             }
             assert!(sent.vault.is_some(), "every request names the vault it serves: {request:?}");
@@ -399,18 +399,15 @@ fn fake_app(
 }
 
 fn done(path: &std::path::Path) {
-    let _ = atelier_core::socket::call(
-        path,
-        &atelier_core::protocol::Request::Ping.into(),
-        std::time::Duration::from_secs(2),
-    );
+    let _ =
+        oyez_core::socket::call(path, &oyez_core::protocol::Request::Ping.into(), std::time::Duration::from_secs(2));
 }
 
 #[test]
 fn what_an_agent_writes_is_told_to_the_app_to_commit_under_its_name() {
-    use atelier_core::protocol::{Reply, Request};
-    use atelier_core::space::PaneId;
-    use atelier_core::task::TaskId;
+    use oyez_core::protocol::{Reply, Request};
+    use oyez_core::space::PaneId;
+    use oyez_core::task::TaskId;
     let vault = Vault::new();
     let (path, heard) = fake_app("wrote", vec![Ok(Reply::Noted)]);
     let mut server = vault.server(Some("fix-auth")).with_app(path.clone(), Some(PaneId(2)));
@@ -429,9 +426,9 @@ fn what_an_agent_writes_is_told_to_the_app_to_commit_under_its_name() {
 
 #[test]
 fn an_agent_runs_a_command_beside_its_pane_and_waits_for_it() {
-    use atelier_core::protocol::{Reply, Request};
-    use atelier_core::space::PaneId;
-    use atelier_core::task::TaskId;
+    use oyez_core::protocol::{Reply, Request};
+    use oyez_core::space::PaneId;
+    use oyez_core::task::TaskId;
     let vault = Vault::new();
     let (path, heard) = fake_app(
         "run",
@@ -502,9 +499,9 @@ fn with_agents_panes_off_an_agent_has_no_tool_to_open_one() {
 
 #[test]
 fn the_other_live_tools_name_their_pane_and_the_space() {
-    use atelier_core::protocol::{Code, Refusal, Reply, Request};
-    use atelier_core::space::PaneId;
-    use atelier_core::task::TaskId;
+    use oyez_core::protocol::{Code, Refusal, Reply, Request};
+    use oyez_core::space::PaneId;
+    use oyez_core::task::TaskId;
     let vault = Vault::new();
     let (path, heard) = fake_app(
         "panes",
@@ -545,18 +542,18 @@ fn the_other_live_tools_name_their_pane_and_the_space() {
 #[test]
 fn the_live_tools_need_the_app_and_a_pane_and_say_so() {
     let vault = Vault::new();
-    let nowhere = PathBuf::from(format!("/tmp/atl-mcp-{}-none.sock", std::process::id()));
+    let nowhere = PathBuf::from(format!("/tmp/oyez-mcp-{}-none.sock", std::process::id()));
     let mut server = vault.server(Some("fix-auth")).with_app(nowhere, None);
     let (failed, said) = call(&mut server, "run", r#"{"command":"ls"}"#);
-    assert!(failed && said.contains("Atelier is not running"), "{said}");
+    assert!(failed && said.contains("oyez is not running"), "{said}");
     let mut outside = vault.server(None);
     let (failed, said) = call(&mut outside, "run", r#"{"command":"ls"}"#);
-    assert!(failed && said.contains("Atelier pane"), "{said}");
+    assert!(failed && said.contains("oyez pane"), "{said}");
 }
 
 #[test]
 fn every_tool_is_either_trusted_or_asks_and_none_is_both() {
-    use atelier_core::connect::server::{ASKS, TRUSTED};
+    use oyez_core::connect::server::{ASKS, TRUSTED};
     let vault = Vault::new();
     let mut server = vault.server(None);
     let answer = ask(&mut server, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
@@ -570,8 +567,8 @@ fn every_tool_is_either_trusted_or_asks_and_none_is_both() {
 
 #[test]
 fn an_agent_opens_a_file_beside_its_pane() {
-    use atelier_core::protocol::{Reply, Request};
-    use atelier_core::space::PaneId;
+    use oyez_core::protocol::{Reply, Request};
+    use oyez_core::space::PaneId;
     let vault = Vault::new();
     let (path, heard) = fake_app("open", vec![Ok(Reply::Said { text: "opened".into() })]);
     let mut server = vault.server(Some("fix-auth")).with_app(path.clone(), Some(PaneId(0)));
@@ -579,7 +576,7 @@ fn an_agent_opens_a_file_beside_its_pane() {
     let (failed, said) = call(&mut server, "open_file", &format!(r#"{{"path":"{}","line":4}}"#, file.display()));
     assert!(!failed && said == "opened", "{said}");
     done(&path);
-    let task = atelier_core::task::TaskId::parse("fix-auth").unwrap();
+    let task = oyez_core::task::TaskId::parse("fix-auth").unwrap();
     let opened =
         Request::OpenFile { task, caller: Some(PaneId(0)), path: file.to_string_lossy().into_owned(), line: Some(4) };
     assert_eq!(heard.join().unwrap(), [opened]);

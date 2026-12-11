@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("atelier-setup-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("oyez-setup-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -26,12 +26,12 @@ fn what_is_offered_is_read_from_the_checkout_and_the_copy() {
     std::fs::write(main.join("node_modules/x/index.js"), "").unwrap();
     std::fs::write(main.join("tracked.txt"), "").unwrap();
     std::fs::write(task.join(".env.local"), "linked already\n").unwrap();
-    let offered = atelier_core::setup::missing_in(&main, &task).unwrap();
+    let offered = oyez_core::setup::missing_in(&main, &task).unwrap();
     assert_eq!(offered, [".env", "config/secrets.yml"]);
     // A link there already, even one pointing nowhere: yours, not offered again.
     std::os::unix::fs::symlink(root.join("moved-away"), task.join(".env")).unwrap();
-    assert_eq!(atelier_core::setup::missing_in(&main, &task).unwrap(), ["config/secrets.yml"]);
-    assert!(atelier_core::setup::missing_in(&root.join("nowhere"), &task).is_err(), "no checkout: said");
+    assert_eq!(oyez_core::setup::missing_in(&main, &task).unwrap(), ["config/secrets.yml"]);
+    assert!(oyez_core::setup::missing_in(&root.join("nowhere"), &task).is_err(), "no checkout: said");
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -60,22 +60,22 @@ fn a_task_s_copies_are_made_and_come_with_their_setup_and_what_went_wrong() {
     let task = "---\nstatus: todo\nrepos: [github.com/org/api, github.com/org/gone]\n---\n# Fix\n";
     std::fs::write(vault.join("boards/b/fix.md"), task).unwrap();
     std::fs::write(vault.join("repos.yml"), "github.com/org/api:\n  setup: [npm install]\nnotes: x\n").unwrap();
-    let machine = atelier_core::machine::Machine {
+    let machine = oyez_core::machine::Machine {
         work: vault.join("work"),
         clones: root.join("repos.json"),
         hooks_shell: vec!["/bin/sh".into(), "-c".into()],
         hook_defaults: root.join("hooks.yml"),
         found_in: None,
     };
-    let clones = atelier_core::task_folder::Clones::from([("github.com/org/api".to_string(), api.clone())]);
-    atelier_core::task_folder::save_clones(&machine.clones, &clones).unwrap();
-    let (copies, trouble) = atelier_core::setup::of_task(&vault, &machine, "task/fix", Some(&home)).unwrap();
+    let clones = oyez_core::task_folder::Clones::from([("github.com/org/api".to_string(), api.clone())]);
+    oyez_core::task_folder::save_clones(&machine.clones, &clones).unwrap();
+    let (copies, trouble) = oyez_core::setup::of_task(&vault, &machine, "task/fix", Some(&home)).unwrap();
     assert_eq!(copies.len(), 1);
     assert!(copies[0].dir.join("README").is_file(), "the copy made");
     assert_eq!(copies[0].setup[0].cmd, "npm install");
     assert_eq!(copies[0].main_checkout, api);
     assert!(trouble.iter().any(|why| why.contains("github.com/org/gone")), "{trouble:?}");
     assert!(trouble.iter().any(|why| why.contains("repos.yml line 3")), "{trouble:?}");
-    assert!(atelier_core::setup::of_task(&vault, &machine, "nothing", None).is_err(), "no such task: said");
+    assert!(oyez_core::setup::of_task(&vault, &machine, "nothing", None).is_err(), "no such task: said");
     std::fs::remove_dir_all(&root).unwrap();
 }

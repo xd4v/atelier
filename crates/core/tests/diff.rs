@@ -6,8 +6,8 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use atelier_core::diff::{Kind, Status, read};
 use common::TempDir;
+use oyez_core::diff::{Kind, Status, read};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")

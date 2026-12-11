@@ -1,13 +1,13 @@
-//! Clone a vault… (decisions.md §4 Several vaults, `mockups/atelier-vault-add.html`): a team's
+//! Clone a vault… (decisions.md §4 Several vaults, `mockups/oyez-vault-add.html`): a team's
 //! vault from git, named, with its folder beside the name. Then this Mac knows it, and the window
 //! switches to it. A folder already on this Mac is opened from the menu (`vaults::open_folder`).
 
 use std::path::{Path, PathBuf};
 
-use atelier_core::ops;
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window, div, px};
 use gpui_base::input::{Input, InputEvent, InputState};
+use oyez_core::ops;
 
 use crate::form::{self, Cancel, Confirm, NextField, PreviousField};
 use crate::keymap::{self, Command, Scope};
@@ -30,7 +30,7 @@ pub fn folder_for(name: &str, beside: &Path) -> PathBuf {
     beside.join(folder)
 }
 
-/// A cloned vault's name until you change it: its repo's (`atelier-vault`).
+/// A cloned vault's name until you change it: its repo's (`oyez-vault`).
 pub fn name_from(remote: &str) -> String {
     let last = remote.trim().trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or_default();
     last.strip_suffix(".git").unwrap_or(last).to_string()
@@ -50,7 +50,7 @@ pub fn check(remote: &str, name: &str, folder: Option<&Path>, known: &[PathBuf])
         return Err("choose the vault's folder".into());
     };
     if known.iter().any(|known| known == folder) {
-        return Err(format!("{} is already in Atelier", folder.display()));
+        return Err(format!("{} is already in oyez", folder.display()));
     }
     Ok(Adding { folder: folder.to_path_buf(), name: name.to_string(), remote: remote.to_string() })
 }
@@ -174,7 +174,7 @@ impl AddVaultSheet {
             let Adding { folder, name, remote } = adding;
             ops::clone_vault(&remote, &folder).map_err(|e| e.to_string())?;
             if let Some(settings) = settings {
-                atelier_core::settings::remember(&settings, &folder, Some(&name))
+                oyez_core::settings::remember(&settings, &folder, Some(&name))
                     .map_err(|e| format!("the vault is there, but this Mac could not remember it: {e}"))?;
             }
             Ok::<_, String>((folder, name))
@@ -235,7 +235,7 @@ impl Render for AddVaultSheet {
                 .child(div().text_color(colour::YOU).child("\u{203A}"))
                 .child(div().flex_1().child(Input::new(&self.remote))),
         );
-        let folder = atelier_core::paths::tilde(&self.folder(cx), self.home.as_deref());
+        let folder = oyez_core::paths::tilde(&self.folder(cx), self.home.as_deref());
         let name_focused = focused(self.name.read(cx).focus_handle(cx));
         let name = form::field(
             "name",
@@ -327,7 +327,7 @@ mod tests {
         assert_eq!(folder_for("whimsical", Path::new("/Users/me")), PathBuf::from("/Users/me/whimsical-vault"));
         assert_eq!(folder_for("Team Notes", Path::new("/Users/me")), PathBuf::from("/Users/me/team-notes-vault"));
         assert_eq!(folder_for("  ", Path::new("/Users/me")), PathBuf::from("/Users/me/vault"), "unnamed yet");
-        assert_eq!(name_from("git@github.com:whimsical/atelier-vault.git"), "atelier-vault");
+        assert_eq!(name_from("git@github.com:whimsical/oyez-vault.git"), "oyez-vault");
         assert_eq!(name_from("https://github.com/acme/team/"), "team");
         assert_eq!(name_from(""), "");
     }
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn what_is_missing_is_said_and_a_vault_known_already_is_not_added_twice() {
         let folder = Path::new("/Users/me/whimsical-vault");
-        let remote = "git@github.com:whimsical/atelier-vault.git";
+        let remote = "git@github.com:whimsical/oyez-vault.git";
         assert_eq!(
             check(remote, "whimsical", Some(folder), &[]),
             Ok(Adding { folder: folder.into(), name: "whimsical".into(), remote: remote.into() })

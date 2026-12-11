@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn output_with_no_summary_says_nothing() {
-        assert_eq!(summary("Compiling atelier v0.1.0\n    Finished dev in 3.1s\n"), None);
+        assert_eq!(summary("Compiling oyez v0.1.0\n    Finished dev in 3.1s\n"), None);
         assert_eq!(summary(""), None);
         // A line that merely mentions passing is not a tool's summary.
         assert_eq!(summary("all 3 checks passed\n"), None);

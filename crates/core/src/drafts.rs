@@ -1,4 +1,4 @@
-//! What a file you were editing held when Atelier quit (decisions.md §6 Space, the file reader):
+//! What a file you were editing held when oyez quit (decisions.md §6 Space, the file reader):
 //! your text and what the file held under it, kept per Mac so quitting never loses an edit you
 //! had not saved. The next time the file opens, it comes back unsaved; a file changed meanwhile is
 //! said, as an agent's write under your edit is.
@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn a_draft_kept_is_taken_back_once() {
-        let dir = std::env::temp_dir().join(format!("atelier-drafts-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oyez-drafts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let kept = draft("/v/boards/b/board.yml");
         keep(&dir, &kept).unwrap();

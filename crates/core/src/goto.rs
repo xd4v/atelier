@@ -1,4 +1,4 @@
-//! Go to (⌘P; decisions.md §6, `mockups/atelier-go-to.html`, `docs/plans/go-to-and-commands.md`):
+//! Go to (⌘P; decisions.md §6, `mockups/oyez-go-to.html`, `docs/plans/go-to-and-commands.md`):
 //! what the palette lists, from the vault, the tasks you opened lately and what you type.
 
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ pub enum Place {
     Vault(PathBuf),
 }
 
-/// Another of this Mac's vaults, as Go to lists it (`atelier-go-to`): its name, its folder, how
+/// Another of this Mac's vaults, as Go to lists it (`oyez-go-to`): its name, its folder, how
 /// many boards it has and agents wait on you there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OtherVault {
@@ -150,9 +150,9 @@ pub fn opened(recent: &[TaskId], task: &TaskId) -> Vec<TaskId> {
     std::iter::once(task.clone()).chain(recent.iter().filter(|id| *id != task).cloned()).take(RECENT_KEPT).collect()
 }
 
-/// The recent list's file in a vault (per machine, gitignored with the rest of `.atelier/`).
+/// The recent list's file in a vault (per machine, gitignored with the rest of `.oyez/`).
 pub fn recent_path(vault: &Path) -> std::path::PathBuf {
-    vault.join(".atelier/recent.json")
+    vault.join(".oyez/recent.json")
 }
 
 /// The recent list as its file says it (`["drag-cards", ...]`): what is not an id is skipped, a
@@ -315,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "a measure, run by hand: cargo test -p atelier-core --release goto -- --ignored --nocapture"]
+    #[ignore = "a measure, run by hand: cargo test -p oyez-core --release goto -- --ignored --nocapture"]
     fn a_keystroke_over_ten_thousand_tasks_is_well_within_a_frame() {
         let vault = big(40, 250);
         let agents = Agents::default();

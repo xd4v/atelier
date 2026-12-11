@@ -1,5 +1,5 @@
-//! The colours Atelier writes into a terminal itself (`atl setup`'s lines), as `0xRRGGBB`: kept
-//! here so `atl` and the app's theme (decisions.md §16), which takes its tokens from them, never
+//! The colours oyez writes into a terminal itself (`oyez setup`'s lines), as `0xRRGGBB`: kept
+//! here so `oyez` and the app's theme (decisions.md §16), which takes its tokens from them, never
 //! drift apart.
 
 /// Violet: what your files run for you (`repos.yml`'s setup, hooks): automations.

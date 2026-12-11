@@ -1,17 +1,17 @@
 //! The vault load budget (docs/plans/execution-plan.md): 10,000 tasks load in under 200 ms with a
 //! warm file cache. Run in an optimized build, where the number means something:
 //!
-//! `cargo test --release -p atelier-core --test vault_budget -- --ignored --nocapture`
+//! `cargo test --release -p oyez-core --test vault_budget -- --ignored --nocapture`
 //!
-//! CI runners are slower and noisier than a developer's Mac, so CI sets `ATELIER_BUDGET_FACTOR=2`:
+//! CI runners are slower and noisier than a developer's Mac, so CI sets `OYEZ_BUDGET_FACTOR=2`:
 //! it still catches a real regression without failing on noise.
 
 mod common;
 
 use std::time::{Duration, Instant};
 
-use atelier_core::vault::Vault;
 use common::TempDir;
+use oyez_core::vault::Vault;
 
 const BOARDS: usize = 20;
 const TASKS_PER_BOARD: usize = 500;
@@ -56,7 +56,7 @@ fn ten_thousand_tasks_load_within_budget() {
     if cfg!(debug_assertions) {
         println!("debug build: not checking the budget, run with --release");
     } else {
-        let factor: f64 = std::env::var("ATELIER_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
+        let factor: f64 = std::env::var("OYEZ_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
         let limit = BUDGET.mul_f64(factor);
         assert!(median < limit, "median {median:?} is over {limit:?} ({factor}x the {BUDGET:?} budget)");
     }
@@ -67,7 +67,7 @@ fn ten_thousand_tasks_load_within_budget() {
 #[test]
 #[ignore = "a benchmark: run with --release, see the module docs"]
 fn ten_thousand_tasks_search_within_budget() {
-    use atelier_core::search::{cards, read, search};
+    use oyez_core::search::{cards, read, search};
     const READ_BUDGET: Duration = Duration::from_millis(200);
     const SEARCH_BUDGET: Duration = Duration::from_millis(30);
     const CARDS_BUDGET: Duration = Duration::from_millis(4);
@@ -115,7 +115,7 @@ fn ten_thousand_tasks_search_within_budget() {
         (0..5)
             .map(|_| {
                 let start = Instant::now();
-                std::hint::black_box(atelier_core::search::cards(&vault));
+                std::hint::black_box(oyez_core::search::cards(&vault));
                 start.elapsed()
             })
             .collect(),
@@ -123,7 +123,7 @@ fn ten_thousand_tasks_search_within_budget() {
     println!("10,000 tasks' cards: median {carding:?}");
     println!("10,000 tasks read for search: median {reading:?} (budget {READ_BUDGET:?})");
     if !cfg!(debug_assertions) {
-        let factor: f64 = std::env::var("ATELIER_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
+        let factor: f64 = std::env::var("OYEZ_BUDGET_FACTOR").ok().and_then(|f| f.parse().ok()).unwrap_or(1.0);
         assert!(reading < READ_BUDGET.mul_f64(factor), "reading {reading:?}");
         assert!(slowest < SEARCH_BUDGET.mul_f64(factor), "a search {slowest:?}");
         assert!(carding < CARDS_BUDGET.mul_f64(factor), "the cards, on the UI thread: {carding:?}");

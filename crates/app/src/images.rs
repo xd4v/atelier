@@ -6,10 +6,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use atelier_terminal::graphics::PNG_SIGNATURE;
 use gpui::{ImageFormat, RenderImage, SvgRenderer};
+use oyez_terminal::graphics::PNG_SIGNATURE;
 
-use atelier_terminal::screen::Tile;
+use oyez_terminal::screen::Tile;
 
 /// The most decoded pixels a pane keeps, in bytes (4 a pixel); past it, the image drawn least
 /// lately goes, never one on screen.

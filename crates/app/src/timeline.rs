@@ -1,4 +1,4 @@
-//! The done timeline (`mockups/atelier-done-timeline.html`, `atelier-done-range`): a board's tasks
+//! The done timeline (`mockups/oyez-done-timeline.html`, `oyez-done-range`): a board's tasks
 //! in its last column, a day at a time, newest first, within a range; ↑ and ↓ go through them, ↵
 //! opens one (`core::timeline`). When each got there is read from the vault's history off the UI
 //! thread, again only when the tasks there or the range change.
@@ -6,14 +6,14 @@
 use std::collections::HashMap;
 use std::time::SystemTime;
 
-use atelier_core::task::TaskId;
-use atelier_core::timeline::{self, Day, Range};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListState, SharedString,
     Subscription, Task, Window, div, list, px,
 };
 use gpui_base::input::{InputEvent, InputState};
+use oyez_core::task::TaskId;
+use oyez_core::timeline::{self, Day, Range};
 
 use crate::board::{Deselect, OpenSelected, SelectBottom, SelectDown, SelectTop, SelectUp};
 use crate::dot::{DotState, dot};
@@ -306,7 +306,7 @@ impl TimelineView {
         }
     }
 
-    /// The range menu (`atelier-done-range`), its presets and custom range, under the breadcrumb.
+    /// The range menu (`oyez-done-range`), its presets and custom range, under the breadcrumb.
     pub fn menu_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.menu {
             return None;
@@ -591,7 +591,7 @@ pub mod tests_support {
     /// The day `days` ago, as the fields say it.
     pub fn date_days_ago(days: i64) -> String {
         let now = super::unix(std::time::SystemTime::now()) - days * 86_400;
-        atelier_core::timeline::date_words(atelier_core::timeline::date_of(now, super::local_offset(now)))
+        oyez_core::timeline::date_words(oyez_core::timeline::date_of(now, super::local_offset(now)))
     }
 }
 

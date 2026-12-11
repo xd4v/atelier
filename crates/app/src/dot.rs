@@ -1,13 +1,13 @@
 //! The dot: one 6 px dot, six meanings, used everywhere (decisions.md §7,
-//! `mockups/atelier-task-states.html`).
+//! `mockups/oyez-task-states.html`).
 
 use gpui::{
     Animation, AnimationExt, AnyElement, ElementId, InteractiveElement, IntoElement, ParentElement, Rgba, Styled, div,
     px,
 };
 
-use atelier_core::agents::{Agent, Lit};
-use atelier_core::board_view::RowState;
+use oyez_core::agents::{Agent, Lit};
+use oyez_core::board_view::RowState;
 
 use crate::theme::colour;
 use crate::theme::motion::BREATH_FLOOR;
@@ -23,7 +23,7 @@ pub enum DotState {
     Waiting,
     /// Done: in the last column, it goes quiet: solid dark grey.
     Done,
-    /// A check failed: solid coral (`atelier-task-states`, revamp items 6 and 8).
+    /// A check failed: solid coral (`oyez-task-states`, revamp items 6 and 8).
     Failed,
     /// Its column's hooks are running: violet, breathing (§16: violet means automation).
     Automating,
@@ -150,10 +150,10 @@ mod tests {
 
     #[test]
     fn a_pane_s_agent_done_is_blue_until_seen_then_the_quiet_ring() {
-        let mut agents = atelier_core::agents::Agents::default();
-        let (task, pane) = (atelier_core::task::TaskId::parse("a").unwrap(), atelier_core::space::PaneId(0));
-        let state = |agents: &atelier_core::agents::Agents| DotState::of_agent(agents.of_pane(&task, pane).unwrap());
-        agents.report(&task, pane, atelier_core::agents::Report::Done, std::time::SystemTime::now());
+        let mut agents = oyez_core::agents::Agents::default();
+        let (task, pane) = (oyez_core::task::TaskId::parse("a").unwrap(), oyez_core::space::PaneId(0));
+        let state = |agents: &oyez_core::agents::Agents| DotState::of_agent(agents.of_pane(&task, pane).unwrap());
+        agents.report(&task, pane, oyez_core::agents::Report::Done, std::time::SystemTime::now());
         assert_eq!(state(&agents), DotState::Waiting, "unread (David, 7 December 2026)");
         agents.look(&task, &[pane]);
         assert_eq!(state(&agents), DotState::Idle, "read");

@@ -3,13 +3,13 @@
 //! clicking away keeps what is typed, Escape leaves it as it was, as for a tab, a column or a vault.
 //! Nothing says it can be: you click a name to rename it.
 
-use atelier_core::task::{TaskId, retitled};
-use atelier_core::windows::Location;
 use gpui::prelude::*;
 use gpui::{
     Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, SharedString, Subscription, Window, div, px,
 };
 use gpui_base::input::{Input, InputEvent, InputState};
+use oyez_core::task::{TaskId, retitled};
+use oyez_core::windows::Location;
 
 use crate::theme::layout;
 use crate::workspace::Workspace;
@@ -100,7 +100,7 @@ impl CrumbTitle {
                 }
                 // Read kindly as a board's name: `Engine Room` is `engine-room`.
                 Named::Board(board) => {
-                    let name = atelier_core::ops::board_name_from(&typed);
+                    let name = oyez_core::ops::board_name_from(&typed);
                     if !name.is_empty() {
                         self.workspace.update(cx, |w, cx| w.rename_board(board, name, window, cx));
                     }
