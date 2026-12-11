@@ -413,14 +413,16 @@ def wordmark_shapes():
     return shapes, lefts
 
 
-# The gap between E's arms (37 - 26): C's mouth and G's slit.
-COUNTER = 11
+# F's middle bar, a little lower than E's (37) to give it a character of
+# its own; the gap it leaves under the top bar is C's mouth.
+F_MID = 32
+F_GAP = (100 - T) - (F_MID + T)  # 16
 
 
 def letter_C():
-    """The O's ring with a slit on the right as tall as E's counters, both
-    ends cut level."""
-    return minus(ring(R_OUT, 50, R_OUT, R_IN), rect(R_OUT, 50 - COUNTER / 2, 2 * R_OUT + 1, 50 + COUNTER / 2))
+    """The O's ring with a slit on the right as tall as F's gap, both ends
+    cut level."""
+    return minus(ring(R_OUT, 50, R_OUT, R_IN), rect(R_OUT, 50 - F_GAP / 2, 2 * R_OUT + 1, 50 + F_GAP / 2))
 
 
 def letter_Q():
@@ -440,11 +442,9 @@ def letter_Q():
 
 
 def letter_F(e: pathops.Path):
-    """The E without its bottom bar, its middle bar set a little lower than
-    E's (32 against 37) to give it a character of its own."""
+    """The E without its bottom bar, its middle bar at F_MID."""
     _, _, w, _ = bounds(e)
-    mid = 32
-    return union(rect(0, 0, T, 100), rect(0, 100 - T, w, 100), rect(0, mid, w - 8, mid + T))
+    return union(rect(0, 0, T, 100), rect(0, 100 - T, w, 100), rect(0, F_MID, w - 8, F_MID + T))
 
 
 def _tangent(cx, cy, r, px, py, side):
@@ -564,18 +564,17 @@ def ink_runs(shape: pathops.Path, x: float) -> list[tuple[float, float]]:
 
 
 def letter_G(font: Font) -> pathops.Path:
-    """Archivo's G, made monoline like every other letter, its slit opened
-    again: thickening the horizontals all but closed it (2 units), so the
-    terminal is cut level higher, leaving E's counter between it and the bar.
-    In font units, ink from x 0."""
-    g = font.rounded(path_of(font.gs, "G"))
-    g = moved(g, dx=-bounds(g)[0])
-    _, _, width, _ = bounds(g)
-    bar, terminal = ink_runs(g, width * 0.85)[:2]  # the bar and side, then the terminal
-    bar_top = bar[1]
-    if terminal[0] - bar_top < COUNTER * U:
-        g = minus(g, rect(width / 2, bar_top, width + 1, bar_top + COUNTER * U))
-    return g
+    """Archivo's G, made monoline like every other letter, with its slit
+    where Archivo has it: thickening the horizontals grows the bar up and
+    the terminal down until the slit all but closes, so the slit is cut
+    back to Archivo's own, scaled to the cap. In font units, ink from x 0."""
+    raw = path_of(font.gs, "G")
+    x0, _, x1, _ = bounds(raw)
+    bar, terminal = ink_runs(raw, x0 + (x1 - x0) * 0.85)[:2]  # the bar and side, then the terminal
+    g = font.rounded(raw)
+    # from inside the counter (past the bowl's left stroke) to the right edge
+    g = minus(g, rect(x0 + (x1 - x0) * 0.32, font.y_of(bar[1]), x1 + 1, font.y_of(terminal[0])))
+    return moved(g, dx=-bounds(g)[0])
 
 
 def white(shape: pathops.Path, side: int, depth: float = 20 * U, step: float = U) -> float:

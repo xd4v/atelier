@@ -19,8 +19,9 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
    and scaled back to the cap height, so stems stay 26 and bars become 26.
 3. **The wordmark's letters:** O Y E Z and the full stop are read from
    `assets/Logos/oyez-wordmark-night.svg` itself.
-4. **What follows from them:** C is the O's ring opened by a level slit as tall as E's counters (11);
-   G is Archivo's own, made monoline, its slit reopened to the same 11 (thickening had closed it); Q is the O with a diagonal tail cut level on the baseline (only the comma goes under
+4. **What follows from them:** C is the O's ring opened by a level slit as tall as F's gap (16);
+   G is Archivo's own, made monoline, its slit cut back to where Archivo has it (thickening had
+   closed it); Q is the O with a diagonal tail cut level on the baseline (only the comma goes under
    it); F is the E without its bottom bar, its middle bar a little lower than E's (32 against 37);
    Ø and Œ are built from the O and the E; the accented capitals carry the new letters.
 5. **Round dots everywhere:** every square dot (full stop, colon, ! ? ¡ ¿, the ellipsis, ·, the
