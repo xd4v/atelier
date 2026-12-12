@@ -18,7 +18,12 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
    the same. Every glyph is thickened vertically, then scaled back to the cap height, so stems stay
    26 and bars become 26: each edge moves up or down, away from the ink, and each point goes where
    its two moved edges meet (FreeType's emboldening, vertical only). A diagonal keeps its corner on
-   the baseline and the cap, and rounds and counters stay smooth.
+   the baseline and the cap, and rounds and counters stay smooth. Where that would close white
+   Archivo leaves open (a 6's terminal over its bowl, the bars of ¥ and €, the plus over the bar of
+   ±), the edges facing it grow less, so it keeps at least 5 units (`KEEP_WHITE`). Small forms
+   (superiors, the fractions' figures, ª º ™) grow in proportion to their size and are scaled back
+   into their own height. The accents are Archivo's own, unthickened, where Archivo puts them: swept
+   with their letter they grew onto it (a gap of one unit over the cap) and turned heavy.
 3. **The wordmark's letters:** O Y E Z and the full stop are read from
    `assets/Logos/oyez-wordmark-night.svg` itself.
 4. **What follows from them:** C is the O's ring opened by a level slit as tall as F's gap (16);
@@ -31,9 +36,12 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
    accents' dots) becomes a circle, sized by the same ratio as the full stop. The comma is the full
    stop with a tail (two tangents to a level cut), and the quotes, the semicolon and the comma
    accents below (Ģ Ķ Ļ Ņ Ŗ) are made from it.
-6. **Spacing:** Archivo's. A changed glyph keeps the room Archivo's leaves: its side bearing moves
-   by the difference in white each holds inside that side (averaged over the cap height, up to 20
-   units deep), so the round O sits closer than Archivo's squarish one and the dense E further.
+6. **Spacing:** Archivo's. Every glyph keeps the room Archivo's leaves: its side bearing moves by
+   the difference in white each holds inside that side (averaged over the cap height, up to 20 units
+   deep), so the round O sits closer than Archivo's squarish one, the dense E further, and a round
+   whose shoulders thickening filled (B, S, the figures) or a diagonal whose feet it spread (K, X)
+   no closer than Archivo's. Tabular figures, the fractions' figures and the math signs keep
+   Archivo's widths.
    Four pairs (OY, YE, EZ, Z.) land `OYEZ.` on the mark. The brand's -4.5% tracking closes some pairs
    up entirely (Archivo 900's too: TT's bars, AA's feet, LX), so a last pass kerns every pair of
    capitals and digits apart: edges facing each other in parallel (two bars, two diagonals) at least
@@ -41,19 +49,35 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
    a third of the O.
    Hyphens and dashes sit on the capitals' height.
 
-The build ends by setting `OYEZ.` and comparing it with the SVG, position and outline; it fails if
-anything is more than one unit off.
+Every outline is stored clean: overlaps merged, wound as PostScript wants, a point at each curve's
+extremes, on whole units, without the slivers and zero-length segments rounding leaves.
+
+The build ends with two checks: every glyph has as many pieces and counters as Archivo's (nothing
+closed, no accent joined to its letter), and `OYEZ.` set in the font matches the SVG, position and
+outline, within one unit.
 
 ```sh
-uv run build.py      # the font, OFL.txt, and the check against the wordmark
+uv run build.py      # the font, OFL.txt, and the checks
 uv run specimen.py   # specimen.html and specimen.png (headless Chrome)
+uv run proof.py      # proof.html and proof/*.png: the proof against Archivo
 ```
+
+## The proof
+
+`proof.py` proofs the font as built against Archivo 900, the way a type designer does: both at the
+same cap height and the brand's tracking, on night and on bone. Every title on the site (read from
+oyez-site's built pages, `--site` or beside this repo; kept in `proof-titles.json`), the spacing
+strings (`HHxHH OOxOO HOxOH`), every pair of capitals, words of common letter pairs, pangrams, the
+squint and upside-down tests, a waterfall, the accents, and the same measured: each glyph's ink over
+its width, and the white each side and each pair holds against Archivo's. Then fontspector
+(`cargo install fontspector`), each of its findings either to fix or said why it does not apply.
 
 ## What it holds
 
-Capitals (Latin-1 and Latin Extended-A), digits, punctuation, € £ $ © ® ™ and arrows: 249 glyphs,
-19 KB as woff2. No lowercase: the brand sets capitals only, so lowercase is left out to make misuse
-impossible. `ss01` switches C G Q F back to Archivo's own (made monoline), for comparing.
+Capitals (Latin-1 and Latin Extended-A), digits, punctuation, € £ $ © ® ™ and arrows: 248 glyphs,
+18 KB as woff2. No lowercase: the brand sets capitals only, so lowercase is left out to make misuse
+impossible. `ss01` ("Archivo's C G Q F") switches C G Q F back to Archivo's own (made monoline), for
+comparing.
 
 ## Licence
 

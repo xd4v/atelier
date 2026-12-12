@@ -21,6 +21,7 @@ Run: uv run build.py
 from __future__ import annotations
 
 import hashlib
+import io
 import math
 import re
 import sys
@@ -31,9 +32,11 @@ from pathlib import Path
 import pathops
 from fontTools import subset
 from fontTools.fontBuilder import FontBuilder
+from fontTools.misc.bezierTools import splitCubicAtT
 from fontTools.otlLib import builder as otl
 from fontTools.pens.basePen import BasePen
 from fontTools.pens.recordingPen import RecordingPen
+from fontTools.pens.roundingPen import RoundingPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
@@ -78,6 +81,10 @@ R_OUT = 50  # the O: outer diameter 100
 R_IN = R_OUT - T  # inner diameter 48
 DOT = 15  # the full stop's radius
 
+# The least white thickening may leave where Archivo leaves some: a 6's
+# terminal over its bowl, the plus over the bar of ±.
+KEEP_WHITE = 5
+
 # The brand sets titles at -4.5% tracking: at that tracking, OYEZ. set in the
 # font lands on the wordmark's positions.
 TRACKING = -0.045
@@ -95,7 +102,7 @@ KAPPA = 4 * (math.sqrt(2) - 1) / 3
 # punctuation. Lowercase is left out: the brand sets capitals only.
 UNICODES = (
     [*range(0x20, 0x61), *range(0x7B, 0x7F)]
-    + [c for c in range(0xA0, 0xDF) if c != 0xD7] + [0xD7]
+    + [c for c in range(0xA0, 0xDF) if c not in (0xAD, 0xD7)] + [0xD7]
     + [c for c in range(0x100, 0x17F) if chr(c).isupper() or c == 0x130]
     + [0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E]
     + [0x2022, 0x2026, 0x2039, 0x203A, 0x20AC, 0x2122, 0x2190, 0x2192]
@@ -171,6 +178,116 @@ def union(*shapes) -> pathops.Path:
     return out if len(shapes) > 1 else _op(out, pathops.Path(), pathops.PathOp.UNION)
 
 
+def clean(shape: pathops.Path) -> pathops.Path:
+    """An outline as the font stores it: overlaps merged, each contour wound
+    as PostScript wants, a point at every curve's extremes, on whole units,
+    and nothing the rounding leaves behind: a sliver, a segment of no
+    length, a point on a straight line, a step back and forth."""
+    rounded = pathops.Path()
+    shape.draw(_Explicit(RoundingPen(rounded.getPen())))
+    out = pathops.Path()
+    pen = out.getPen()
+    for c in contours(union(rounded)):
+        if abs(c.area) < 4:
+            continue
+        rec = _Explicit()
+        c.draw(rec)
+        start = rec.value[0][1][0]
+        segs, last = [], start
+        for op, args in rec.value[1:]:
+            if op == "closePath":
+                break
+            seg = (last, *args)
+            if op == "qCurveTo":  # as a cubic
+                p0, q, p1 = seg
+                seg = (p0, _lerp(p0, q, 2 / 3), _lerp(p1, q, 2 / 3), p1)
+            segs.extend(_at_extremes(seg))
+            last = args[-1]
+        if last != start:
+            segs.append((last, start))
+        _draw_clean(pen, _tidy([tuple((round(x), round(y)) for x, y in seg) for seg in segs]))
+    return out
+
+
+def _lerp(a, b, t):
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+
+def _at_extremes(seg):
+    """A cubic split where it turns level or upright between its ends and
+    reaches past them by more than half a unit."""
+    if len(seg) != 4:
+        return [seg]
+    ts = []
+    for axis in (0, 1):
+        a, b, c, d = (p[axis] for p in seg)
+        # the derivative's roots: 3(-a+3b-3c+d) t^2 + 6(a-2b+c) t + 3(b-a)
+        qa, qb, qc = -a + 3 * b - 3 * c + d, 2 * (a - 2 * b + c), b - a
+        if abs(qa) < 1e-9:
+            roots = [-qc / qb] if abs(qb) > 1e-9 else []
+        else:
+            disc = qb * qb - 4 * qa * qc
+            roots = [(-qb + sign * math.sqrt(disc)) / (2 * qa) for sign in (1, -1)] if disc >= 0 else []
+        for t in roots:
+            if 0.01 < t < 0.99:
+                v = _bezier(seg, t)[0][axis]
+                if v < min(a, d) - 0.5 or v > max(a, d) + 0.5:
+                    ts.append(t)
+    if not ts:
+        return [seg]
+    return list(splitCubicAtT(*seg, *sorted(ts)))
+
+
+def _tidy(segs):
+    """Segments on whole units without the rounding's debris: no segment of
+    no length, no curve too small to curve, no line under two units (the
+    next segment starts where it started), no point off a straight line by
+    half a unit or less, no short step back on itself."""
+    out = []
+    for seg in segs:
+        if all(pt == seg[0] for pt in seg[1:]):
+            continue
+        if len(seg) == 4 and max(math.dist(seg[0], pt) for pt in seg[1:]) < 2:
+            seg = (seg[0], seg[-1])
+        out.append(seg)
+    i = 0
+    while len(out) > 2 and i < len(out):
+        a, b = out[i - 1], out[i]
+        if len(b) == 2 and math.dist(*b) < 2:
+            nxt = (i + 1) % len(out)
+            out[nxt] = (b[0], *out[nxt][1:])
+            del out[i]
+            i = max(i - 1, 0)
+            continue
+        if len(a) == 2 and len(b) == 2:
+            u = (a[1][0] - a[0][0], a[1][1] - a[0][1])
+            v = (b[1][0] - b[0][0], b[1][1] - b[0][1])
+            chord = math.dist(a[0], b[1])
+            dot = u[0] * v[0] + u[1] * v[1]
+            off = abs(u[0] * v[1] - u[1] * v[0]) / chord if chord else 0.0
+            short = min(math.hypot(*u), math.hypot(*v)) < 12
+            step_back = dot < 0 and short and off < 0.3 * -dot / max(math.hypot(*v), 1)
+            if (dot > 0 and off <= 0.5) or step_back:
+                out[i - 1] = (a[0], b[1])
+                del out[i]
+                i = max(i - 1, 0)
+                continue
+        i += 1
+    return [seg for seg in out if seg[0] != seg[-1]]
+
+
+def _draw_clean(pen, segs):
+    if len(segs) < 2:
+        return
+    pen.moveTo(segs[0][0])
+    for seg in segs:
+        if len(seg) == 2:
+            pen.lineTo(seg[1])
+        else:
+            pen.curveTo(*seg[1:])
+    pen.closePath()
+
+
 def minus(a, b) -> pathops.Path:
     return _op(a, b, pathops.PathOp.DIFFERENCE)
 
@@ -199,6 +316,27 @@ def contours(shape: pathops.Path) -> list[pathops.Path]:
     return list(shape.contours)
 
 
+def filled(shape: pathops.Path, n: int) -> pathops.Path:
+    """An outline with up to n of its smallest counters filled, if they are
+    pinholes (under KEEP_WHITE square): what thickening leaves where a mark
+    meets its letter at a sharp angle."""
+    found = solid(shape)
+    biggest = max(found, key=lambda c: abs(c.area))
+    holes = sorted((c for c in found if c.clockwise != biggest.clockwise), key=lambda c: abs(c.area))[:n]
+    holes = [c for c in holes if abs(c.area) < (KEEP_WHITE * U) ** 2]
+    out = pathops.Path()
+    for c in found:
+        if not any(c is h for h in holes):
+            out.addPath(c)
+    return out
+
+
+def solid(shape: pathops.Path) -> list[pathops.Path]:
+    """The contours of an outline, overlaps merged, slivers dropped: what
+    shows, the counters included."""
+    return [c for c in contours(union(shape)) if abs(c.area) > 2]
+
+
 def across(thickness, dx, dy) -> float:
     """The level-cut width of a stroke `thickness` thick running dx across dy up."""
     return thickness * math.hypot(dx, dy) / dy
@@ -207,69 +345,181 @@ def across(thickness, dx, dy) -> float:
 # ------------------------------------------------ the monoline transformation
 
 
-def thicken_y(shape: pathops.Path, d: float) -> pathops.Path:
+def thicken_y(shape: pathops.Path, d: float, keep: float | None = None) -> pathops.Path:
     """Every edge of the outline moved d up or down, away from the ink, and
     every point to where its two moved edges meet: a level stroke grows by
     2d, a vertical one not at all, a diagonal keeps its corners on the
     baseline and the cap (A's feet, V's tops), and a round grows smoothly,
     its counters too. FreeType's emboldening, vertical only. Control points
-    move with their edges, so the outline keeps its points and its curves."""
+    move with their edges, so the outline keeps its points and its curves.
+
+    With `keep`, an edge facing white narrower than 2d + keep grows less,
+    so that white stays at least `keep` tall: a terminal near a bowl (6, 9),
+    two parts of a symbol (the plus and the bar of ±)."""
     rec = _Explicit()
     shape.draw(rec)
     # The ink's side of each edge: the biggest contour's direction says.
     biggest = max(contours(shape), key=lambda c: abs(c.area), default=None)
     ink_left = biggest is not None and not biggest.clockwise
-    out = pathops.Path()
-    pen = out.getPen()
-    contour: list[tuple[str, tuple]] = []
+    found: list[list[tuple[str, tuple]]] = []
     for op, args in rec.value:
         if op == "moveTo":
-            contour = [(op, args)]
-        elif op in ("closePath", "endPath"):
-            _draw_thickened(pen, contour, d, ink_left)
-        else:
-            contour.append((op, args))
+            found.append([(op, args)])
+        elif op not in ("closePath", "endPath"):
+            found[-1].append((op, args))
+    growths = _growths(found, d, ink_left, keep) if keep is not None else [None] * len(found)
+    out = pathops.Path()
+    pen = out.getPen()
+    for contour, growth in zip(found, growths):
+        _draw_thickened(pen, contour, d, ink_left, growth)
     return union(out)
+
+
+# How far along its own contour a ray's hit may be and still be the same
+# counter's other side (its tip, where the white narrows to nothing), in
+# multiples of the white's height: a terminal and the bowl it nears are far
+# apart along the outline.
+TIP_ARC = 2.5
+
+
+def _segments(contour):
+    """A contour's segments as Bezier point lists, the closing line included."""
+    start = contour[0][1][0]
+    segs, last = [], start
+    for _, args in contour[1:]:
+        segs.append((last, *args))
+        last = args[-1]
+    if last != start:
+        segs.append((last, start))
+    return segs
+
+
+def _bezier(seg, t):
+    """A segment's point and tangent at t."""
+    pts = list(seg)
+    while len(pts) > 2:
+        pts = [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for a, b in zip(pts, pts[1:])]
+    a, b = pts
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), (b[0] - a[0], b[1] - a[1])
+
+
+def _growths(found, d, ink_left, keep, samples=8):
+    """For each contour, each segment's growth: d, or less where a vertical
+    ray from it, away from the ink, meets the outline within 2d + keep, so
+    the white between keeps at least `keep`. A hit on the same contour close
+    along it is the counter's own tip, and does not count."""
+    # Every contour flattened, each edge with where it starts along its contour.
+    flat, perimeters, sampled = [], [], []
+    for ci, contour in enumerate(found):
+        arc, prev = 0.0, None
+        pts = []
+        for si, seg in enumerate(_segments(contour)):
+            for k in range(samples + 1):
+                if si and not k:
+                    continue
+                p, tangent = _bezier(seg, k / samples)
+                if prev is not None:
+                    arc += math.dist(prev, p)
+                    flat.append((prev, p, ci, arc - math.dist(prev, p)))
+                pts.append((si, p, tangent, arc))
+                prev = p
+        if pts:
+            first = pts[0][1]
+            flat.append((prev, first, ci, arc))
+            arc += math.dist(prev, first)
+        perimeters.append(arc)
+        sampled.append(pts)
+
+    def ray(x, y, up, ci, arc):
+        best = None
+        for a, b, cj, start in flat:
+            if (a[0] - x) * (b[0] - x) > 0 or a[0] == b[0]:
+                continue
+            t = (x - a[0]) / (b[0] - a[0])
+            hy = a[1] + (b[1] - a[1]) * t
+            dist = (hy - y) if up else (y - hy)
+            if dist <= 0.5 or (best is not None and dist >= best[0]):
+                continue
+            best = (dist, cj, start + math.dist(a, b) * t)
+        if best is None:
+            return math.inf
+        dist, cj, hit = best
+        if cj == ci:
+            along = abs(hit - arc)
+            if min(along, perimeters[ci] - along) < TIP_ARC * dist:
+                return math.inf
+        return dist
+
+    out = []
+    for ci, contour in enumerate(found):
+        growth = [d] * (len(_segments(contour)) + 1)
+        for si, p, tangent, arc in sampled[ci]:
+            length = math.hypot(*tangent) or 1.0
+            ny = (-tangent[0] if ink_left else tangent[0]) / length  # away from the ink
+            if abs(ny) < 0.3:
+                continue  # a steep edge barely grows
+            dist = ray(p[0], p[1], ny > 0, ci, arc)
+            growth[si] = min(growth[si], max(0.0, min(d, (dist - keep) / 2)))
+        out.append(growth)
+    return out
 
 
 class _Explicit(BasePen, RecordingPen):
     """The outline recorded as single segments: TrueType's implied on-curve
-    points (and its contours of only off-curve points) made explicit."""
+    points (and its contours of only off-curve points) made explicit. Given
+    a pen, it draws them into it as well."""
 
-    def __init__(self):
+    def __init__(self, out=None):
         BasePen.__init__(self, None)
         RecordingPen.__init__(self)
+        self.out = out
+
+    def _add(self, op, args):
+        self.value.append((op, args))
+        if self.out is not None:
+            getattr(self.out, op)(*args)
 
     def _moveTo(self, pt):
-        self.value.append(("moveTo", (pt,)))
+        self._add("moveTo", (pt,))
 
     def _lineTo(self, pt):
-        self.value.append(("lineTo", (pt,)))
+        self._add("lineTo", (pt,))
 
     def _qCurveToOne(self, p1, p2):
-        self.value.append(("qCurveTo", (p1, p2)))
+        self._add("qCurveTo", (p1, p2))
 
     def _curveToOne(self, p1, p2, p3):
-        self.value.append(("curveTo", (p1, p2, p3)))
+        self._add("curveTo", (p1, p2, p3))
 
     def _closePath(self):
-        self.value.append(("closePath", ()))
+        self._add("closePath", ())
 
     _endPath = _closePath
 
 
-def _draw_thickened(pen, contour, d, ink_left):
+def _draw_thickened(pen, contour, d, ink_left, growth=None):
     pts = [pt for _, args in contour for pt in args]
     on = [i == len(args) - 1 for _, args in contour for i in range(len(args))]
+    # Each point's segment (the moveTo is 0): an edge grows as the segment
+    # its far end belongs to, the closing edge as the closing segment.
+    seg_of = [k for k, (_, args) in enumerate(contour) for _ in args]
     closing = len(pts) > 1 and pts[-1] == pts[0]  # a last segment back onto the start
     ring_ = pts[:-1] if closing else pts
     n = len(ring_)
+
+    def grows(j):
+        """How much the edge into ring point j grows."""
+        if growth is None:
+            return d
+        seg = (seg_of[-1] if closing else len(contour)) if j == 0 else seg_of[j]
+        return growth[seg - 1]
+
     new, around = [], []
     for i, p in enumerate(ring_):
         prev = next((j for j in ((i - k) % n for k in range(1, n)) if ring_[j] != p), i)
         nxt = next((j for j in ((i + k) % n for k in range(1, n)) if ring_[j] != p), i)
         around.append((prev, nxt))
-        new.append(_offset_point(ring_[prev], p, ring_[nxt], d, ink_left))
+        new.append(_offset_point(ring_[prev], p, ring_[nxt], grows(i), grows(nxt), ink_left))
     # A smooth on-curve point stays on the line between its moved neighbours,
     # at the same place along it, or the curve kinks there.
     for i, p in enumerate(ring_):
@@ -292,9 +542,9 @@ def _draw_thickened(pen, contour, d, ink_left):
     pen.closePath()
 
 
-def _offset_point(prev, p, nxt, d, ink_left):
-    """Where p goes when the edges prev-p and p-nxt each move d up or down,
-    away from the ink."""
+def _offset_point(prev, p, nxt, d_in, d_out, ink_left):
+    """Where p goes when the edges prev-p and p-nxt move d_in and d_out up or
+    down, away from the ink."""
 
     def normal(a, b):
         dx, dy = b[0] - a[0], b[1] - a[1]
@@ -302,7 +552,8 @@ def _offset_point(prev, p, nxt, d, ink_left):
         return (dy / length, -dx / length) if ink_left else (-dy / length, dx / length)
 
     n1, n2 = normal(prev, p), normal(p, nxt)
-    t1, t2 = d * abs(n1[1]), d * abs(n2[1])  # a line moved d up or down moves d |ny| across
+    t1, t2 = d_in * abs(n1[1]), d_out * abs(n2[1])  # a line moved d up or down moves d |ny| across
+    d = max(d_in, d_out)
     det = n1[0] * n2[1] - n1[1] * n2[0]
     if abs(det) < 0.05:  # the two edges run on: move across both
         nx, ny = n1[0] + n2[0], n1[1] + n2[1]
@@ -320,6 +571,26 @@ def _offset_point(prev, p, nxt, d, ink_left):
 # ------------------------------------------------------------------ the font
 
 
+LAYOUT_FEATURES = ["kern", "tnum", "pnum", "lnum", "zero", "frac", "ss01"]
+
+
+def kept_glyphs(src: TTFont) -> set[str]:
+    """The glyphs of Archivo the font keeps: those of its characters, what
+    its features reach from them, and the case forms it maps."""
+    buf = io.BytesIO()
+    src.save(buf)
+    buf.seek(0)
+    copy = TTFont(buf)
+    opts = subset.Options()
+    opts.layout_features = LAYOUT_FEATURES
+    opts.notdef_outline = True
+    opts.glyph_names = True
+    sub = subset.Subsetter(opts)
+    sub.populate(unicodes=UNICODES)
+    sub.subset(copy)
+    return set(copy.getGlyphOrder()) | {f"{name}.case" for name in CASE_DEFAULTS}
+
+
 class Font:
     """Archivo instanced, and the new outlines as they are made."""
 
@@ -329,13 +600,18 @@ class Font:
         self.gs = self.src.getGlyphSet()
         self.hmtx = self.src["hmtx"]
         self.cmap = self.src.getBestCmap()
-        self.order = self.src.getGlyphOrder()
+        kept = kept_glyphs(self.src)
+        self.order = [g for g in self.src.getGlyphOrder() if g in kept]
         # How far each horizontal grows before scaling back: (b + 2d) / (100 + 2d)
         # = T / 100 for Archivo's bar b, in font units.
         b = self.bar_thickness()
         self.d = (T * CAP_FU - 100 * b) / (2 * (100 - T)) if b < T * U else 0.0
         self.sy = CAP_FU / (CAP_FU + 2 * self.d)
         self.period_side = self.dot_squares(path_of(self.gs, "period"))[0][2]
+        # A small form's size against a figure's.
+        _, z0, _, z1 = bounds(path_of(self.gs, "zero.numr"))
+        _, f0, _, f1 = bounds(path_of(self.gs, "zero"))
+        self.small = (z1 - z0) / (f1 - f0)
 
     def bar_thickness(self) -> float:
         """Archivo's E: its top bar's thickness, where its stem ends."""
@@ -343,10 +619,28 @@ class Font:
         return CAP_FU - ys[-2]
 
     def ysweep(self, shape: pathops.Path) -> pathops.Path:
-        """Archivo's outline made monoline: thickened, then back to the cap."""
+        """Archivo's outline made monoline: thickened, then back to the cap.
+        Where thickening would close white Archivo leaves open (a 6's
+        terminal meeting its bowl), the edges facing it grow less, so it
+        keeps KEEP_WHITE."""
         if not shape.points:
             return shape
-        return moved(thicken_y(shape, self.d), dy=self.d * self.sy, sy=self.sy)
+        swept = thicken_y(shape, self.d, keep=KEEP_WHITE * U)
+        if len(solid(swept)) > len(solid(shape)):
+            swept = filled(swept, len(solid(swept)) - len(solid(shape)))
+        return moved(swept, dy=self.d * self.sy, sy=self.sy)
+
+    def fitted(self, shape: pathops.Path) -> pathops.Path:
+        """A small form made monoline: Archivo draws its strokes thinner, in
+        proportion to its size, so it grows as much less, then is scaled
+        back into the height it had."""
+        if not shape.points:
+            return shape
+        _, y0, _, y1 = bounds(shape)
+        swept = thicken_y(shape, self.d * self.small, keep=KEEP_WHITE * U * self.small)
+        _, s0, _, s1 = bounds(swept)
+        k = (y1 - y0) / (s1 - s0)
+        return moved(swept, dy=y0 - s0 * k, sy=k)
 
     def y_of(self, y: float) -> float:
         """Where a height in Archivo lands after ysweep."""
@@ -379,10 +673,12 @@ class Font:
             found.append(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, w, min(ys)))
         return found
 
-    def rounded(self, source: pathops.Path) -> pathops.Path:
+    def rounded(self, source: pathops.Path, sweep: bool = True, small: bool = False) -> pathops.Path:
         """An Archivo outline made monoline, its square dots made round: each
         circle sized as the full stop's change, a dot on the baseline kept
-        on it."""
+        on it. Without `sweep` (an accent), only its dots change; `small`
+        (a superior, a fraction's figure), it is made monoline as `fitted`
+        does."""
         dots = self.dot_squares(source)
         kept = []
         for c in contours(source):
@@ -393,11 +689,11 @@ class Font:
         shape = pathops.Path()
         for c in kept:
             shape.addPath(c)  # as they were: a union would fill the counters
-        shape = self.ysweep(shape)
+        shape = self.fitted(shape) if small else self.ysweep(shape) if sweep else shape
         circles = []
         for cx, cy, side, bottom in dots:
             r = DOT * U * side / self.period_side
-            y = r if abs(bottom) < 1 else self.y_of(cy)
+            y = r if abs(bottom) < 1 else self.y_of(cy) if sweep else cy
             circles.append(disk(cx, y, r))
         return union(shape, *circles) if circles else shape
 
@@ -518,6 +814,13 @@ CASE_DEFAULTS = ["hyphen", "uni00AD", "uni2011", "endash", "emdash", "exclamdown
 # The letters drawn from the wordmark's O and E rather than taken from
 # Archivo: David's call on the specimen (ss01 shows Archivo's).
 DERIVED = ["C", "G", "Q", "F"]
+
+# Small forms, besides the fractions' figures (.numr, .dnom): drawn lighter
+# by Archivo, in proportion to their size, and made monoline in proportion.
+SMALL_FORMS = [
+    *("ordfeminine", "ordmasculine", "uni00B9", "uni00B2", "uni00B3"),
+    *("onequarter", "onehalf", "threequarters", "trademark"),
+]
 
 # Letters Archivo draws with a comma below (Latvian, Romanian).
 COMMA_BELOW = [0x122, 0x136, 0x13B, 0x145, 0x156]
@@ -685,24 +988,61 @@ def placed(shape: pathops.Path, lsb: float, rsb: float):
     return moved(shape, dx=lsb - x0), round(lsb + (x1 - x0) + rsb)
 
 
-def accented_bases(font: Font, changed: set[str]) -> dict[str, str]:
-    """Accented glyphs whose base letter is a changed one: {glyph: base glyph}."""
+def accented_bases(font: Font) -> dict[str, str]:
+    """The accented capitals the font holds: {glyph: base glyph}."""
     out = {}
-    for code, name in font.cmap.items():
-        dec = unicodedata.decomposition(chr(code)).split()
-        if not dec or dec[0].startswith("<"):
-            continue
-        base = font.cmap.get(int(dec[0], 16))
-        while base and base not in changed:
-            inner = unicodedata.decomposition(chr(int(dec[0], 16))).split()
-            if not inner or inner[0].startswith("<"):
-                base = None
-                break
-            dec = inner
-            base = font.cmap.get(int(dec[0], 16))
-        if base in changed and name not in changed:
-            out[name] = base
+    for code in UNICODES:
+        name = font.cmap.get(code)
+        decomposed = unicodedata.normalize("NFD", chr(code))
+        if name and len(decomposed) > 1 and ord(decomposed[0]) in font.cmap:
+            out[name] = font.cmap[ord(decomposed[0])]
     return out
+
+
+def accented(
+    font: Font, name: str, base: str, new_base: pathops.Path, drawn: bool, spaced: float
+) -> pathops.Path:
+    """An accented capital: its base as built, and Archivo's marks made ours,
+    each where Archivo has it. A mark over the cap or under the baseline is
+    Archivo's own, its dots made round: swept with its letter, it would grow
+    down onto it, be pulled lower by the scaling back to the cap, and its
+    light strokes (a ring's, a breve's) turn heavy and squashed. A mark
+    that touches the base (an ogonek, a cedilla, Ľ's caron) is swept with
+    it. A base drawn here (`drawn`: O, E, C...) carries Archivo's marks
+    centred over it; Archivo's own base carries them as far as its spacing
+    moved it (`spaced`)."""
+    old_base = path_of(font.gs, base)
+    old = path_of(font.gs, name)
+    lost = minus(old_base, old)
+    if lost.points and abs(lost.area) > 0.01 * abs(old_base.area):
+        sys.exit(f"{name}: does not hold {base} where expected")
+    above, below, touching = pathops.Path(), pathops.Path(), pathops.Path()
+    for c in contours(minus(old, old_base)):
+        _, y0, _, y1 = c.bounds
+        if abs(c.area) < 2:
+            continue
+        near = union(*(moved(c, dx=dx, dy=dy) for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1))))
+        if clip(near, old_base).points:
+            touching.addPath(c)
+        else:
+            (above if y0 > CAP_FU / 2 else below).addPath(c)
+    shift = spaced
+    if drawn:
+        ox0, _, ox1, _ = bounds(old_base)
+        nx0, _, nx1, _ = bounds(new_base)
+        shift = (nx0 + nx1) / 2 - (ox0 + ox1) / 2
+        if touching.points:
+            touching = marks_of(font, touching, name)
+    elif touching.points:  # Archivo's own base: thickened with its mark, as one
+        new_base = moved(marks_of(font, union(old_base, touching), name), dx=shift)
+        touching = pathops.Path()
+    parts = [new_base, moved(touching, dx=shift)] if touching.points else [new_base]
+    if above.points:
+        parts.append(moved(marks_of(font, above, name, sweep=False), dx=shift))
+    if below.points:
+        mark = marks_of(font, below, name, sweep=False)
+        parts.append(moved(mark, dx=shift, dy=bounds(below)[3] - bounds(mark)[3]))
+    return union(*parts)
 
 
 def build_glyphs(font: Font):
@@ -712,52 +1052,60 @@ def build_glyphs(font: Font):
     for name, (shape, like) in new.items():
         out[name] = placed(shape, *optical_sides(font, shape, like))
 
-    for name, base in accented_bases(font, set(new)).items():
-        old_base = path_of(font.gs, base)
-        old = path_of(font.gs, name)
-        marks = minus(old, old_base)
-        lost = minus(old_base, old)
-        if lost.points and abs(lost.area) > 0.01 * abs(old_base.area):
-            sys.exit(f"{name}: does not hold {base} where expected")
-        new_base, advance = out[base]
-        ox0, _, ox1, _ = bounds(old_base)
-        nx0, _, nx1, _ = bounds(new_base)
-        shift = (nx0 + nx1) / 2 - (ox0 + ox1) / 2
-        out[name] = (union(new_base, moved(marks_of(font, marks, name), dx=shift)), advance)
-
+    # Archivo's own glyphs, made monoline, each keeping the room Archivo's
+    # leaves (as the new letters do): thickening fills a round's shoulders
+    # and spreads a diagonal's feet, so it would sit closer than Archivo's.
+    # Tabular figures and the fractions' keep Archivo's widths.
+    marked = {name: base for name, base in accented_bases(font).items() if name not in out}
+    shifts: dict[str, float] = {}
     for name in font.order:
-        if name in comma_below_names(font) and name not in out:
-            out[name] = (marks_of(font, path_of(font.gs, name), name), font.advance(name))
+        if name in out or name in marked:
+            continue
+        small = name.endswith((".numr", ".dnom")) or name in SMALL_FORMS
+        shape = font.rounded(path_of(font.gs, name), small=small)
+        if not shape.points or name.endswith(KEEP_WIDTH) or name in MATH:
+            out[name] = (shape, font.advance(name))
+            continue
+        out[name] = placed(shape, *optical_sides(font, shape, name))
+        shifts[name] = bounds(out[name][0])[0] - bounds(shape)[0]
 
-    for name in font.order:
-        if name not in out:
-            out[name] = (font.rounded(path_of(font.gs, name)), font.advance(name))
+    for name, base in marked.items():
+        shape = accented(font, name, base, out[base][0], base in new, shifts.get(base, 0.0))
+        out[name] = (shape, out[base][1])
 
     for name in ("space", "uni00A0"):
         out[name] = (pathops.Path(), round(SPACE * U))
 
     # The other call on C G Q F, for the specimen: Archivo's own, monoline.
     for name in DERIVED:
-        out[f"{name}.ss01"] = (font.rounded(path_of(font.gs, name)), font.advance(name))
+        shape = font.rounded(path_of(font.gs, name))
+        out[f"{name}.ss01"] = placed(shape, *optical_sides(font, shape, name))
     return out
+
+
+# Glyphs that keep Archivo's advance: the tabular figures, the fractions'
+# figures, which Archivo spaces around its fraction slash, and the math
+# signs, which share one width.
+KEEP_WIDTH = (".tf", ".tf.zero", ".numr", ".dnom")
+MATH = ["plus", "minus", "equal", "less", "greater", "multiply", "divide", "plusminus", "logicalnot"]
 
 
 def comma_below_names(font: Font) -> set[str]:
     return {font.cmap[c] for c in COMMA_BELOW}
 
 
-def marks_of(font: Font, shape: pathops.Path, name: str) -> pathops.Path:
-    """Archivo's outline made ours, and for a letter with a comma below
-    (Latvian, Romanian), that comma made ours: the same height, its dot
-    centred where Archivo's head was."""
+def marks_of(font: Font, shape: pathops.Path, name: str, sweep: bool = True) -> pathops.Path:
+    """Archivo's outline made ours (monoline unless not `sweep`), and for a
+    letter with a comma below (Latvian, Romanian), that comma made ours:
+    the same height, its dot centred where Archivo's head was."""
     if not shape.points:
         return shape
     if name not in comma_below_names(font):
-        return font.rounded(shape)
+        return font.rounded(shape, sweep)
     above, below = pathops.Path(), pathops.Path()
     for c in contours(shape):
         (above if c.bounds[3] > 1 else below).addPath(c)
-    x0, y0, x1, y1 = bounds(font.ysweep(below))
+    x0, y0, x1, y1 = bounds(font.ysweep(below) if sweep else below)
     comma = letter_comma()
     cx0, cy0, cx1, cy1 = bounds(comma)
     k = min((y1 - y0) / (cy1 - cy0), (x1 - x0) / (cx1 - cx0)) / U
@@ -887,13 +1235,16 @@ def add_kerns(font: TTFont, kerns: dict[tuple[str, str], int]):
             fr.Feature.LookupCount = len(fr.Feature.LookupListIndex)
 
 
-def add_feature(font: TTFont, tag: str, mapping: dict[str, str]):
-    """A single-substitution feature on every script and language."""
+def add_feature(font: TTFont, tag: str, mapping: dict[str, str], label: str):
+    """A single-substitution feature on every script and language, named
+    `label` where an app lists stylistic sets."""
     gsub = font["GSUB"].table
     gsub.LookupList.Lookup.append(otl.buildLookup([otl.buildSingleSubstSubtable(mapping)]))
     gsub.LookupList.LookupCount = len(gsub.LookupList.Lookup)
     feature = otTables.Feature()
-    feature.FeatureParams = None
+    feature.FeatureParams = otTables.FeatureParamsStylisticSet()
+    feature.FeatureParams.Version = 0
+    feature.FeatureParams.UINameID = font["name"].addMultilingualName({"en": label}, mac=False)
     feature.LookupListIndex = [gsub.LookupList.LookupCount - 1]
     feature.LookupCount = 1
     record = otTables.FeatureRecord()
@@ -916,12 +1267,13 @@ def write_font(font: Font, glyphs, kerns, out_dir: Path):
     charstrings, metrics = {}, {}
     for name in order:
         shape, advance = glyphs[name]
+        shape = clean(shape)
         pen = T2CharStringPen(advance, None)
         shape.draw(pen)
         charstrings[name] = pen.getCharString()
         metrics[name] = (advance, round(bounds(shape)[0]) if shape.points else 0)
 
-    cmap = dict(font.cmap)
+    cmap = {code: name for code, name in font.cmap.items() if name in glyphs}
     for name in CASE_DEFAULTS:
         case = f"{name}.case"
         for code, glyph in font.cmap.items():
@@ -934,7 +1286,8 @@ def write_font(font: Font, glyphs, kerns, out_dir: Path):
         "familyName": "Oyez Display",
         "styleName": "Regular",
         "uniqueFontIdentifier": "OyezDisplay-Regular",
-        "fullName": "Oyez Display",
+        "fullName": "Oyez Display Regular",
+        "designer": "Omnibus-Type (Archivo); the oyez Authors",
         "psName": "OyezDisplay-Regular",
         "version": "Version 1.000",
         "description": (
@@ -954,11 +1307,15 @@ def write_font(font: Font, glyphs, kerns, out_dir: Path):
     fb.setupCFF(names["psName"], {"FullName": names["fullName"]}, charstrings, {})
     fb.setupHorizontalMetrics(metrics)
     hhea = src["hhea"]
-    fb.setupHorizontalHeader(ascent=hhea.ascent, descent=hhea.descent, lineGap=hhea.lineGap)
+    # Archivo's ascender, or À's top if higher (by a unit): an accented
+    # capital inside the line, the measure font checks use. Å's ring goes
+    # above it, as Archivo's does.
+    ascent = max(hhea.ascent, math.ceil(bounds(glyphs["Agrave"][0])[3]))
+    fb.setupHorizontalHeader(ascent=ascent, descent=hhea.descent, lineGap=hhea.lineGap)
     os2 = src["OS/2"]
     fb.setupOS2(
         version=4,
-        sTypoAscender=os2.sTypoAscender,
+        sTypoAscender=ascent,
         sTypoDescender=os2.sTypoDescender,
         sTypoLineGap=os2.sTypoLineGap,
         usWinAscent=os2.usWinAscent,
@@ -966,17 +1323,19 @@ def write_font(font: Font, glyphs, kerns, out_dir: Path):
         sCapHeight=CAP_FU,
         sxHeight=CAP_FU,
         usWeightClass=400,
-        fsSelection=0x40 | 0x80,
+        fsSelection=0x40 | 0x80 | 0x100,  # regular, typo metrics, WWS names
+        fsType=0,  # installable: the OFL allows any embedding
         achVendID="OYEZ",
     )
     fb.setupPost(keepGlyphNames=False)
     for tag in ("GDEF", "GSUB", "GPOS"):
         fb.font[tag] = src[tag]
     add_kerns(fb.font, kerns)
-    add_feature(fb.font, "ss01", {g.split(".")[0]: g for g in glyphs if g.endswith(".ss01")})
+    add_feature(fb.font, "ss01", {g.split(".")[0]: g for g in glyphs if g.endswith(".ss01")}, "Archivo's C G Q F")
+    fb.setupStat([{"tag": "wght", "name": "Weight", "values": [{"value": 400, "name": "Regular", "flags": 0x2}]}])
 
     opts = subset.Options()
-    opts.layout_features = ["kern", "tnum", "pnum", "lnum", "zero", "frac", "ss01"]
+    opts.layout_features = LAYOUT_FEATURES
     opts.name_IDs = ["*"]
     opts.notdef_outline = True
     opts.glyph_names = True
@@ -1003,6 +1362,22 @@ def write_licence(out: Path):
     a modified version."""
     lines = (CACHE / "OFL.txt").read_text().splitlines(keepends=True)
     out.write_text(lines[0] + COPYRIGHT + "\n" + "".join(lines[1:]))
+
+
+def check_shapes(font: Font, built: TTFont):
+    """Every glyph shows as many pieces and counters as Archivo's: thickening
+    never closes a counter or joins a mark to its letter."""
+    gs = built.getGlyphSet()
+    wrong = []
+    for code in UNICODES:
+        name = built.getBestCmap().get(code)
+        if name and code in font.cmap:
+            ours, theirs = len(solid(path_of(gs, name))), len(solid(path_of(font.gs, font.cmap[code])))
+            if ours != theirs:
+                wrong.append(f"{chr(code)} {ours} against {theirs}")
+    if wrong:
+        sys.exit("pieces and counters unlike Archivo's: " + ", ".join(wrong))
+    print("every glyph has Archivo's pieces and counters")
 
 
 def check_wordmark(built: TTFont):
@@ -1060,6 +1435,7 @@ def main():
     kerns.update(guard)
     built = write_font(font, glyphs, kerns, HERE)
     print(f"OyezDisplay.otf: {len(built.getGlyphOrder())} glyphs")
+    check_shapes(font, built)
     check_wordmark(built)
 
 
