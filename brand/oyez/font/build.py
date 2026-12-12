@@ -608,7 +608,10 @@ def _offset_point(prev, p, nxt, d_in, d_out, ink_left):
 # ------------------------------------------------------------------ the font
 
 
-LAYOUT_FEATURES = ["kern", "tnum", "pnum", "lnum", "zero", "frac", "ss01"]
+# `case` raises hyphens, dashes and ¡ ¿ to the capitals' height: titles turn
+# it on (oyez-site sets it on every title); a statement in sentence case
+# keeps them where the lowercase wants them.
+LAYOUT_FEATURES = ["kern", "case", "tnum", "pnum", "lnum", "zero", "frac", "ss01"]
 
 
 def kept_glyphs(src: TTFont) -> set[str]:
@@ -625,7 +628,7 @@ def kept_glyphs(src: TTFont) -> set[str]:
     sub = subset.Subsetter(opts)
     sub.populate(unicodes=UNICODES)
     sub.subset(copy)
-    return set(copy.getGlyphOrder()) | {f"{name}.case" for name in CASE_DEFAULTS}
+    return set(copy.getGlyphOrder())
 
 
 class Font:
@@ -640,7 +643,8 @@ class Font:
         kept = kept_glyphs(self.src)
         self.order = [g for g in self.src.getGlyphOrder() if g in kept]
         self.lowercase = {name for code, name in self.cmap.items() if chr(code).islower()}
-        self.accents = {self.cmap[c] for c in ACCENTS if c in self.cmap}
+        bare = {self.cmap[c] for c in ACCENTS if c in self.cmap}
+        self.accents = {g for g in self.order if g.split(".")[0] in bare}
         # How far each horizontal grows before scaling back: (b + 2d) / (100 + 2d)
         # = T / 100 for Archivo's bar b, in font units.
         b = self.bar_thickness()
@@ -684,9 +688,13 @@ class Font:
         return moved(swept, dy=y0 - s0 * k, sy=k)
 
     def growth(self, name: str) -> float:
-        """How much of the capitals' growth a glyph takes: the figures and
-        the lowercase less (FIGURE_GROWTH, LOWERCASE_GROWTH)."""
-        if name.split(".")[0] in FIGURES:
+        """How much of the capitals' growth a glyph takes: the figures, the
+        lowercase and a few dense glyphs less (FIGURE_GROWTH,
+        LOWERCASE_GROWTH, GROWTH)."""
+        base = name.split(".")[0]
+        if base in GROWTH:
+            return GROWTH[base]
+        if base in FIGURES:
             return FIGURE_GROWTH
         return LOWERCASE_GROWTH if name in self.lowercase else 1.0
 
@@ -722,13 +730,19 @@ class Font:
         return found
 
     def rounded(
-        self, source: pathops.Path, sweep: bool = True, small: bool = False, growth: float = 1.0
+        self,
+        source: pathops.Path,
+        sweep: bool = True,
+        small: bool = False,
+        growth: float = 1.0,
+        dot_size: float | None = None,
     ) -> pathops.Path:
         """An Archivo outline made monoline, its square dots made round: each
         circle sized as the full stop's change, a dot on the baseline kept
         on it. Without `sweep` (an accent), only its dots change; `small`
         (a superior, a fraction's figure), it is made monoline as `fitted`
-        does."""
+        does. With `dot_size`, a circle is that many times Archivo's square
+        across (the lowercase's, LOWERCASE_DOT)."""
         dots = self.dot_squares(source)
         kept = []
         for c in contours(source):
@@ -742,7 +756,7 @@ class Font:
         shape = self.fitted(shape) if small else self.ysweep(shape, growth) if sweep else shape
         circles = []
         for cx, cy, side, bottom in dots:
-            r = DOT * U * side / self.period_side
+            r = DOT * U * side / self.period_side if dot_size is None else dot_size * side / 2
             y = r if abs(bottom) < 1 else self.y_of(cy) if sweep else cy
             under = [c.bounds[3] for c in kept if c.bounds[3] < bottom and c.bounds[0] < cx < c.bounds[2]]
             if sweep and under and abs(bottom) >= 1:
@@ -801,11 +815,19 @@ def letter_C():
     return minus(ring(R_OUT, 50, R_OUT, R_IN), rect(R_OUT, 50 - F_GAP / 2, 2 * R_OUT + 1, 50 + F_GAP / 2))
 
 
+# Q's tail, its centre line from inside the ring to the baseline: a little
+# longer and further in than it was ((66, 24) to (88, 0): Q measured 10%
+# lighter than Archivo's, and sat loose before U, W and S, its tail's foot
+# sticking out past the ring). Further in still, its top end shows inside
+# the counter (David, 12 December 2026, round 5).
+Q_TAIL = ((62, 28), (84, 0))
+
+
 def letter_Q():
     """The O, and a tail as Archivo draws it: a diagonal 27 across from
     inside the ring's lower right, cut level on the baseline like every
     other letter (nothing in the font goes under it but the comma)."""
-    top, bottom = (66, 24), (88, 0)  # the stroke's centre line
+    top, bottom = Q_TAIL  # the stroke's centre line
     dx, dy = bottom[0] - top[0], top[1] - bottom[1]
     w = across(TD, dx, dy)
     tail = poly(
@@ -894,11 +916,6 @@ def letter_command():
 
 
 # ------------------------------------------------------------------- the build
-
-# Punctuation set on the capitals' height by default, since the font is
-# capitals only: Archivo's case forms take their code points.
-CASE_DEFAULTS = ["hyphen", "uni00AD", "uni2011", "endash", "emdash", "exclamdown", "questiondown"]
-
 
 # The letters drawn from the wordmark's O and E rather than taken from
 # Archivo: David's call on the specimen (ss01 shows Archivo's).
@@ -1165,9 +1182,9 @@ def accented(
         nx0, _, nx1, _ = bounds(new_base)
         shift = (nx0 + nx1) / 2 - (ox0 + ox1) / 2
         if touching.points:
-            touching = marks_of(font, touching, name, growth=font.growth(name))
+            touching = marks_of(font, touching, name, growth=font.growth(base))
     elif touching.points:  # Archivo's own base: thickened with its mark, as one
-        new_base = moved(marks_of(font, union(old_base, touching), name, growth=font.growth(name)), dx=shift)
+        new_base = moved(marks_of(font, union(old_base, touching), name, growth=font.growth(base)), dx=shift)
         touching = pathops.Path()
     parts = [new_base, moved(touching, dx=shift)] if touching.points else [new_base]
     if above.points:
@@ -1201,7 +1218,8 @@ def build_glyphs(font: Font):
             out[name] = (font.rounded(path_of(font.gs, name), sweep=False), font.advance(name))
             continue
         small = name.endswith((".numr", ".dnom")) or name in SMALL_FORMS
-        shape = font.rounded(path_of(font.gs, name), small=small, growth=font.growth(name))
+        dot_size = LOWERCASE_DOT if name in font.lowercase else None
+        shape = font.rounded(path_of(font.gs, name), small=small, growth=font.growth(name), dot_size=dot_size)
         if not shape.points or name.endswith(KEEP_WIDTH) or name in MATH:
             out[name] = (shape, font.advance(name))
             continue
@@ -1229,6 +1247,17 @@ def build_glyphs(font: Font):
 # they are 2% darker (David, 12 December 2026, the proof's round 3).
 FIGURES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
 FIGURE_GROWTH = 0.5
+
+# The dots of i and j: as wide as the stem (Archivo's square), where the
+# full stop's ratio made them wider than it, lollipops, 10% darker than
+# Archivo's i and j (David, 12 December 2026, round 5).
+LOWERCASE_DOT = 1.0
+
+# Glyphs with more horizontals than the rest grow less, as the figures do:
+# S, three of them, measured 8% darker than Archivo's against the
+# capitals; $ and § are S's squeezed round a bar or onto each other, and
+# their bays closed at full growth (David, 12 December 2026, round 5).
+GROWTH = {"S": 0.75, "dollar": FIGURE_GROWTH, "section": FIGURE_GROWTH}
 
 # The lowercase grows half the capitals' way: its counters are small, and
 # thickening only up and down pinches them into lenses first (e's eye all
@@ -1431,11 +1460,6 @@ def write_font(font: Font, glyphs, kerns, out_dir: Path):
 
     cmap = {code: name for code, name in font.cmap.items() if name in glyphs}
     cmap[0x2318] = "uni2318"
-    for name in CASE_DEFAULTS:
-        case = f"{name}.case"
-        for code, glyph in font.cmap.items():
-            if glyph == name and case in glyphs:
-                cmap[code] = case
 
     archivo_copyright = src["name"].getDebugName(0)
     names = {

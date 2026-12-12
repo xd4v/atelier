@@ -23,9 +23,10 @@ sentence case.
    Archivo leaves open (a 6's terminal over its bowl, the bars of ¥ and €, the plus over the bar of
    ±), the edges facing it grow less, so it keeps at least 5 units (`KEEP_WHITE`). The figures grow
    half as much (`FIGURE_GROWTH`): narrow and mostly horizontals, at full growth they came out 6%
-   darker than the capitals, where Archivo's are a little lighter. Small forms
-   (superiors, the fractions' figures, ª º ™) grow in proportion to their size and are scaled back
-   into their own height. The accents are Archivo's own, unthickened, where Archivo puts them: swept
+   darker than the capitals, where Archivo's are a little lighter. S grows three quarters of the
+   way, $ and § half (`GROWTH`): more horizontals than the rest, they came out dark, and the bays
+   of $ and § closed. Small forms (superiors, the fractions' figures, ª º ™) grow in proportion to
+   their size and are scaled back into their own height. The accents are Archivo's own, unthickened, where Archivo puts them: swept
    with their letter they grew onto it (a gap of one unit over the cap) and turned heavy.
 3. **The wordmark's letters:** O Y E Z and the full stop are read from
    `assets/Logos/oyez-wordmark-night.svg` itself.
@@ -33,7 +34,7 @@ sentence case.
    G is Archivo's (its bar, its straight side down to the spur, its slit, its width) around a bowl a
    little rounder than Archivo's, to recall the O (`G_ROUND`, 0.64: a circle is 0.55, Archivo about
    0.70); Q is the O with a diagonal tail cut level on the baseline (only the comma goes under
-   it); F is the E without its bottom bar, its middle bar a little lower than E's (32 against 37);
+   it; `Q_TAIL`); F is the E without its bottom bar, its middle bar a little lower than E's (32 against 37);
    Ø and Œ are built from the O and the E; the accented capitals carry the new letters.
    ⌘, which Archivo lacks ("⌘-click everything"), is drawn here: a square whose sides curl into four
    loops, lighter than the letters (`COMMAND_T`, 16) so its counters stay open, spaced as the O.
@@ -41,7 +42,8 @@ sentence case.
    (`LOWERCASE_GROWTH`): its counters are small, and thickening only up and down pinches them first.
    o is a true ring on the baseline and the x-height, as the O is, its stroke the lowercase stem's; c
    is that ring opened by C's slit; ø (its slash lighter, `SLASH_LC`) and œ follow. The dots of i
-   and j keep Archivo's gap to their stems, as the accents keep theirs to their letters.
+   and j are as wide as the stem (`LOWERCASE_DOT`) and keep Archivo's gap to it, as the accents
+   keep theirs to their letters.
 5. **Round dots everywhere:** every square dot (full stop, colon, ! ? ¡ ¿, the ellipsis, ·, the
    accents' dots) becomes a circle, sized by the same ratio as the full stop. The comma is the full
    stop with a tail (two tangents to a level cut), and the quotes, the semicolon and the comma
@@ -58,7 +60,8 @@ sentence case.
    lowercase letter is in the pair): edges facing each other in parallel (two bars, two diagonals)
    at least 4 units, anything else at least 1, so rounds keep their tight optical spacing. The word
    space is a third of the O.
-   Hyphens and dashes sit on the capitals' height.
+   Hyphens, dashes, ¡ and ¿ sit on the lowercase's height; the `case` feature raises them to the
+   capitals' (oyez-site turns it on for every title).
 
 Every outline is stored clean: overlaps merged, wound as PostScript wants, a point at each curve's
 extremes, on whole units, without the slivers and zero-length segments rounding leaves.

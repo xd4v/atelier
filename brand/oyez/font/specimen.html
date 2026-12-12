@@ -11,6 +11,7 @@ section { border-top: 2px solid var(--bone); padding: 14px 0 48px; }
 h2 { font: 700 13px/1.4 "JetBrains Mono", ui-monospace, Menlo, monospace; margin-bottom: 4px; }
 .note { color: var(--muted); font-size: 13px; margin-bottom: 24px; max-width: 900px; }
 .d, .t, .m, .big, .grid { font-family: "Oyez Display"; letter-spacing: -0.045em; line-height: 0.88; }
+.d, .t, .m, .small p { font-feature-settings: "case"; }
 .ref { font-family: "Archivo 900"; font-weight: 900; font-stretch: 100%; color: var(--muted); }
 .mark { color: var(--bone); display: block; }
 .d { font-size: 145.349px; line-height: 104px; height: 104px; }
@@ -24,7 +25,7 @@ h2 { font: 700 13px/1.4 "JetBrains Mono", ui-monospace, Menlo, monospace; margin
 .t.s { font-size: 92px; }
 .pair { display: flex; gap: 48px; margin-top: 18px; }
 .m { font-size: 56px; flex: 1; }
-.m.alt { font-feature-settings: "ss01"; color: var(--muted); }
+.m.alt { font-feature-settings: "ss01", "case"; color: var(--muted); }
 .gs { display: flex; flex-wrap: wrap; gap: 8px 28px; }
 .g { display: flex; align-items: baseline; gap: 10px; }
 .big { font-size: 140px; }

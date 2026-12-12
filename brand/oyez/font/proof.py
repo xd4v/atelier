@@ -464,10 +464,14 @@ def titles_section(found: list[dict], source: str, oyez: TTFont) -> str:
         else ""
     )
     rows = "".join(
-        caption(f"{t['page']} {t['where']} · {t['size']:g} px") + pair(t["text"], t["size"], tracking=t.get("tracking"))
+        caption(f"{t['page']} {t['where']} · {t['size']:g} px")
+        + pair(t["text"], t["size"], "lc" if any(c.islower() for c in t["text"]) else "", t.get("tracking"))
         for t in found
     )
-    small = "".join(pair(t["text"].replace("\n", " "), 16, tracking=t.get("tracking")) for t in found)
+    small = "".join(
+        pair(t["text"].replace("\n", " "), 16, "lc" if any(c.islower() for c in t["text"]) else "", t.get("tracking"))
+        for t in found
+    )
     return section(
         "titles",
         "1. Every title on the site",
@@ -712,7 +716,8 @@ h1, h2 {{ font: 700 14px/1.4 "JetBrains Mono", ui-monospace, Menlo, monospace; m
 .o {{ font-family: "Oyez Display"; font-size: calc(var(--s) * 1px); }}
 .a {{ font-family: "Archivo 900"; font-size: calc(var(--s) * var(--k) * 1px); }}
 .sp {{ white-space: nowrap; }}
-.o.lc, .a.lc {{ letter-spacing: {STATEMENT_TRACKING}em; line-height: 1.1; }}
+.o, .a {{ font-feature-settings: "case"; }}
+.o.lc, .a.lc {{ letter-spacing: {STATEMENT_TRACKING}em; line-height: 1.1; font-feature-settings: normal; }}
 .kn, .acc, .o.kn, .a.kn, .o.acc, .a.acc {{ line-height: 1.3; }}
 .wf {{ white-space: nowrap; overflow: hidden; }}
 .squint {{ filter: blur(calc(var(--s) * 0.688 * 0.26 * 0.5px)); }}
