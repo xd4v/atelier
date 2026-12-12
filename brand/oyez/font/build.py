@@ -367,6 +367,24 @@ def offset_grown(shape: pathops.Path, delta: float) -> pathops.Path:
     return moved(grown, dx=x0 - gx0 * sx, dy=y0 - gy0 * sy, sx=sx, sy=sy)
 
 
+def letter_dollar(font: "Font") -> pathops.Path:
+    """$: Archivo's S of it grown as S is, and its bar only above and below
+    the S, not across it, as Archivo draws it (David, 12 December 2026):
+    the bar as wide as the S's strokes grew, reaching into its top and
+    bottom strokes to join them."""
+    grow = OFFSET["dollar"]
+    bar, *rest = sorted(contours(path_of(font.gs, "dollar")), key=lambda c: c.bounds[2] - c.bounds[0])
+    s = pathops.Path()
+    for c in rest:
+        s.addPath(c)
+    s = offset_grown(s, grow)
+    bx0, by0, bx1, by1 = bar.bounds
+    cx, half = (bx0 + bx1) / 2, (bx1 - bx0) / 2 + grow
+    _, sy0, _, sy1 = bounds(s)
+    into = 40  # font units into the S's bottom and top strokes
+    return union(s, rect(cx - half, by0, cx + half, sy0 + into), rect(cx - half, sy1 - into, cx + half, by1))
+
+
 def filled(shape: pathops.Path, n: int) -> pathops.Path:
     """An outline with up to n of its smallest counters filled, if they are
     pinholes (under KEEP_WHITE square): what thickening leaves where a mark
@@ -1229,7 +1247,9 @@ def build_glyphs(font: Font):
             continue
         small = name.endswith((".numr", ".dnom")) or name in SMALL_FORMS
         dot_size = LOWERCASE_DOT if name in font.lowercase else None
-        if name in OFFSET:
+        if name == "dollar":
+            shape = letter_dollar(font)
+        elif name in OFFSET:
             shape = offset_grown(path_of(font.gs, name), OFFSET[name])
         else:
             shape = font.rounded(path_of(font.gs, name), small=small, growth=font.growth(name), dot_size=dot_size)
@@ -1563,12 +1583,14 @@ def write_licence(out: Path):
 
 def check_shapes(font: Font, built: TTFont):
     """Every glyph shows as many pieces and counters as Archivo's: thickening
-    never closes a counter or joins a mark to its letter."""
+    never closes a counter or joins a mark to its letter. But $, whose bar
+    no longer crosses its S's bays (where Archivo's, overlapping the S, makes
+    two counters of them)."""
     gs = built.getGlyphSet()
     wrong = []
     for code in UNICODES:
         name = built.getBestCmap().get(code)
-        if name and code in font.cmap:
+        if name and code in font.cmap and name != "dollar":
             ours, theirs = len(solid(path_of(gs, name))), len(solid(path_of(font.gs, font.cmap[code])))
             if ours != theirs:
                 wrong.append(f"{chr(code)} {ours} against {theirs}")

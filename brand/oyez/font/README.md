@@ -26,7 +26,8 @@ sentence case.
    darker than the capitals, where Archivo's are a little lighter. S, s, $ and § are grown every
    way at once instead (`OFFSET`, 8 units: each edge pushed out along its normal, corners kept
    square), then scaled back into Archivo's box: thickening only up and down flattened their
-   diagonal spines and narrow bays into slots and points, an offset keeps Archivo's curves. Small
+   diagonal spines and narrow bays into slots and points, an offset keeps Archivo's curves. $'s bar
+   stops at its S, above and below, as Archivo 900 draws it, rather than crossing its bays. Small
    forms (superiors, the fractions' figures, ª º ™) grow in proportion to their size and are
    scaled back into their own height. The accents are Archivo's own, unthickened, where Archivo
    puts them: swept with their letter they grew onto it (a gap of one unit over the cap) and turned
