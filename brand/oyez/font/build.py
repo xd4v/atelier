@@ -253,7 +253,8 @@ def _tidy(segs):
     """Segments on whole units without the rounding's debris: no segment of
     no length, no curve too small to curve (under 5 units), no line under three units (the
     next segment starts where it started), no point off a straight line by
-    half a unit or less, no short step back on itself."""
+    half a unit or less (a unit, beside a short step), no short step back
+    on itself."""
     out = []
     for seg in segs:
         if all(pt == seg[0] for pt in seg[1:]):
@@ -283,7 +284,8 @@ def _tidy(segs):
                 b[1][0] - a[0][0],
                 b[1][1] - a[0][1],
             )
-            on_line = cos > 0 and off <= 0.5 and not square
+            # a short step a unit off the line (a mitred corner's), or any point half a unit off it
+            on_line = cos > 0 and off <= (1.0 if min(lu, lv) < 12 else 0.5) and not square
             step_back = cos < -0.85 and min(lu, lv) < 12
             if step_back and square:
                 # the short step goes; the level or upright line ends (or
