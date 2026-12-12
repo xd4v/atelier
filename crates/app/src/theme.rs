@@ -943,6 +943,104 @@ mod tests {
         assert_eq!(ICON_BUTTON - SHEET_CLOSE_ICON, -2.0 * SHEET_CLOSE_MARGIN);
     }
 
+    /// `mockups/tokens.css` is this module as CSS, each token under its name (`--text-secondary`
+    /// is `colour::TEXT_SECONDARY`): what a mockup draws with is what a view is built with.
+    #[test]
+    fn the_mockups_tokens_are_the_theme_s() {
+        use colour::*;
+        let css_colour = |c: Rgba| {
+            let byte = |v: f32| (v * 255.0).round() as u8;
+            if c.a == 1.0 {
+                hex_string(c).to_lowercase()
+            } else {
+                format!("rgba({}, {}, {}, {})", byte(c.r), byte(c.g), byte(c.b), c.a)
+            }
+        };
+        let colours = [
+            ("GROUND", GROUND),
+            ("HAIRLINE", HAIRLINE),
+            ("TEXT", TEXT),
+            ("TEXT_SECONDARY", TEXT_SECONDARY),
+            ("AGENT", AGENT),
+            ("YOU", YOU),
+            ("YOU_HOVER", YOU_HOVER),
+            ("FAILED", FAILED),
+            ("AUTOMATION", AUTOMATION),
+            ("IDLE_RING", IDLE_RING),
+            ("QUIET", QUIET),
+            ("BORDER", BORDER),
+            ("HOVER", HOVER),
+            ("CODE", CODE),
+            ("SYNTAX_VALUE", SYNTAX_VALUE),
+            ("SYNTAX_LITERAL", SYNTAX_LITERAL),
+            ("SELECTED", SELECTED),
+            ("SHEET", SHEET),
+            ("DIFF_ADDED", DIFF_ADDED),
+            ("DIFF_REMOVED", DIFF_REMOVED),
+            ("DIFF_REMOVED_TEXT", DIFF_REMOVED_TEXT),
+            ("DIFF_HUNK", DIFF_HUNK),
+            ("STRIP", STRIP),
+            ("TAB_HOVER", TAB_HOVER),
+            ("BACKDROP", BACKDROP),
+            ("ON_YOU", ON_YOU),
+        ];
+        // Every colour of the module, so a new one cannot be left out of the CSS.
+        let source = include_str!("theme.rs");
+        let module = &source[source.find("pub mod colour {").unwrap()..source.find("pub mod text {").unwrap()];
+        let declared: Vec<&str> = module
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("pub const ")?.strip_suffix(";")?.split_once(": Rgba ="))
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(declared, colours.map(|(name, _)| name), "a colour of the module, missing from this test");
+
+        let px = |v: f32| format!("{v}px");
+        let mut expected: Vec<(String, String)> = colours
+            .iter()
+            .map(|(name, c)| (format!("--{}", name.to_lowercase().replace('_', "-")), css_colour(*c)))
+            .collect();
+        expected.extend(
+            [
+                ("--family", format!("\"{}\"", text::FAMILY)),
+                ("--body", px(text::BODY)),
+                ("--meta", px(text::META)),
+                ("--regular", text::REGULAR.0.to_string()),
+                ("--semibold", text::SEMIBOLD.0.to_string()),
+                ("--line-height", text::LINE_HEIGHT.to_string()),
+                ("--preview-title", px(text::PREVIEW_TITLE)),
+                ("--preview-title-line-height", text::PREVIEW_TITLE_LINE_HEIGHT.to_string()),
+                ("--s4", px(space::S4)),
+                ("--s8", px(space::S8)),
+                ("--s16", px(space::S16)),
+                ("--s24", px(space::S24)),
+                ("--s32", px(space::S32)),
+                ("--s48", px(space::S48)),
+                ("--radius", px(layout::RADIUS)),
+                ("--dot", px(layout::DOT)),
+                ("--breath", format!("{}s", motion::BREATH.as_secs_f32())),
+                ("--breath-floor", motion::BREATH_FLOOR.to_string()),
+            ]
+            .map(|(name, value)| (name.to_string(), value)),
+        );
+
+        let tokens = include_str!("../../../mockups/tokens.css");
+        let root = &tokens[tokens.find(":root {").expect("tokens under :root")..];
+        let root = &root[..root.find('}').unwrap()];
+        let found: Vec<(String, String)> = root
+            .lines()
+            .filter_map(|line| line.trim().strip_suffix(';')?.split_once(':'))
+            .filter(|(name, _)| name.starts_with("--"))
+            .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()))
+            .collect();
+        for (name, value) in &expected {
+            let css = found.iter().find(|(css, _)| css == name).map(|(_, value)| value.as_str());
+            assert_eq!(css, Some(value.as_str()), "{name} in mockups/tokens.css");
+        }
+        for (name, _) in &found {
+            assert!(expected.iter().any(|(token, _)| token == name), "{name} in mockups/tokens.css is no token here");
+        }
+    }
+
     #[test]
     fn motion_matches_the_task_states_mockup() {
         use std::time::Duration;

@@ -4,37 +4,37 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>oyez · sync conflict</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<link rel="stylesheet" href="tokens.css">
 <style>
-body{margin:0;background:#0e0f13;font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
-a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
+body{margin:0;background:var(--ground);font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
+a{color:var(--you);text-decoration:none}a:hover{color:var(--you-hover)}
 button{font:inherit}
 @keyframes breathe{0%,100%{opacity:.3}50%{opacity:1}}
 .dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
-.idle{box-shadow:inset 0 0 0 1px #5c5f6b}
-.thinking{background:#c9ff3b;animation:breathe 2.4s ease-in-out infinite}
-.waiting{background:#7c9cff}
-.done{background:#4a4c55}
-.done-t{color:#8b8d98}
-.meta{font-size:12px;color:#8b8d98}.meta.unread{color:#e6e6ea}
-.av{width:18px;height:18px;flex:none;border-radius:50%;background:#1d1e24;display:block}
-.mi{all:unset;cursor:pointer;display:flex;gap:16px;padding:6px 10px;border-radius:4px;font-size:14px;color:#e6e6ea}.mi:hover{background:#1a1b21}.mi span{margin-left:auto;font-size:12px;color:#8b8d98}
-.tl{width:12px;height:12px;border-radius:50%;display:inline-block}.ic{all:unset;cursor:pointer;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;border-radius:4px;color:#8b8d98}.ic:hover{background:#1a1b21;color:#e6e6ea}
+.idle{box-shadow:inset 0 0 0 1px var(--idle-ring)}
+.thinking{background:var(--agent);animation:breathe 2.4s ease-in-out infinite}
+.waiting{background:var(--you)}
+.done{background:var(--quiet)}
+.done-t{color:var(--text-secondary)}
+.meta{font-size:12px;color:var(--text-secondary)}.meta.unread{color:var(--text)}
+.av{width:18px;height:18px;flex:none;border-radius:50%;background:var(--hairline);display:block}
+.mi{all:unset;cursor:pointer;display:flex;gap:16px;padding:6px 10px;border-radius:4px;font-size:14px;color:var(--text)}.mi:hover{background:var(--hover)}.mi span{margin-left:auto;font-size:12px;color:var(--text-secondary)}
+.tl{width:12px;height:12px;border-radius:50%;display:inline-block}.ic{all:unset;cursor:pointer;display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;border-radius:4px;color:var(--text-secondary)}.ic:hover{background:var(--hover);color:var(--text)}
 @media (prefers-reduced-motion:reduce){.thinking{animation:none}}
-input::placeholder,textarea::placeholder{color:#8b8d98}
-.opt{all:unset;cursor:pointer;box-sizing:border-box;display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid #2a2b32;border-radius:6px;min-width:0}
+input::placeholder,textarea::placeholder{color:var(--text-secondary)}
+.opt{all:unset;cursor:pointer;box-sizing:border-box;display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--border);border-radius:6px;min-width:0}
 .opt:hover{border-color:#3a3c44}
-.opt[aria-checked=true]{border-color:#7c9cff;box-shadow:inset 0 0 0 1px #7c9cff}
-.opt.focus,.opt:focus-visible{outline:1px solid #e6e6ea;outline-offset:3px}
-.who{display:flex;align-items:center;gap:8px;font-size:12px;color:#8b8d98}
-.ring{flex:none;width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 1.5px #5c5f6b;position:relative}
-.opt[aria-checked=true] .ring{box-shadow:inset 0 0 0 1.5px #7c9cff}
-.opt[aria-checked=true] .ring::after{content:"";position:absolute;inset:3px;border-radius:50%;background:#7c9cff}
-.val{font-size:14px;color:#e6e6ea}
-.pass{font-size:12px;line-height:1.7;color:#8b8d98;white-space:pre-wrap}
-.pass b{font-weight:400;color:#e6e6ea}
-.cap{margin:0;padding:40px 0 12px;font-size:12px;color:#8b8d98}
-.frame{width:1440px;height:900px;overflow:hidden;position:relative;border:1px solid #1d1e24}
+.opt[aria-checked=true]{border-color:var(--you);box-shadow:inset 0 0 0 1px var(--you)}
+.opt.focus,.opt:focus-visible{outline:1px solid var(--text);outline-offset:3px}
+.who{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary)}
+.ring{flex:none;width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--idle-ring);position:relative}
+.opt[aria-checked=true] .ring{box-shadow:inset 0 0 0 1.5px var(--you)}
+.opt[aria-checked=true] .ring::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--you)}
+.val{font-size:14px;color:var(--text)}
+.pass{font-size:12px;line-height:1.7;color:var(--text-secondary);white-space:pre-wrap}
+.pass b{font-weight:400;color:var(--text)}
+.cap{margin:0;padding:40px 0 12px;font-size:12px;color:var(--text-secondary)}
+.frame{width:1440px;height:900px;overflow:hidden;position:relative;border:1px solid var(--hairline)}
 section{padding:0 40px}
 body>section:last-child{padding-bottom:40px}
 body{width:1522px}
@@ -43,20 +43,20 @@ body{width:1522px}
 <body>
 <section><p class="cap">1 · one field, the common case</p><div class="frame">
 <div style="position: relative; min-height: 900px">
-<div style="min-height: 900px; display: flex; flex-direction: column; background: #0e0f13; color: #e6e6ea; font-size: 14px; line-height: 1.5">
-<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid #1d1e24; font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><span>monom-core</span><span style="color: #8b8d98">9 tasks</span></span></header>
+<div style="min-height: 900px; display: flex; flex-direction: column; background: var(--ground); color: var(--text); font-size: 14px; line-height: 1.5">
+<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--hairline); font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><span>monom-core</span><span style="color: var(--text-secondary)">9 tasks</span></span></header>
 <div style="flex: 1; display: flex; flex-wrap: wrap">
 
-<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid #1d1e24; display: flex; flex-direction: column; position: relative">
-<div class="vault" style="position: relative; padding: 12px 16px 0"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Vault: personal. Switch or add a vault" style="all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px; color: #8b8d98">personal<svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg><span class="dot waiting" title="whimsical: 1 waiting on you"></span></button></div>
+<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid var(--hairline); display: flex; flex-direction: column; position: relative">
+<div class="vault" style="position: relative; padding: 12px 16px 0"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Vault: personal. Switch or add a vault" style="all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px; color: var(--text-secondary)">personal<svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg><span class="dot waiting" title="whimsical: 1 waiting on you"></span></button></div>
 <nav style="flex: 1; padding: 8px 16px 20px; display: flex; flex-direction: column">
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: #16171c; color: #e6e6ea">monom-core<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span><span class="dot thinking"></span><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
-<a href="#" style="padding: 6px 8px; color: #8b8d98">website</a>
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">infra<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">experiments<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span></span></a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: var(--selected); color: var(--text)">monom-core<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span><span class="dot thinking"></span><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="padding: 6px 8px; color: var(--text-secondary)">website</a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: var(--text-secondary)">infra<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: var(--text-secondary)">experiments<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span></span></a>
 </nav>
 
-<div style="border-top: 1px solid #1d1e24; padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: #8b8d98"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
+<div style="border-top: 1px solid var(--hairline); padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: var(--text-secondary)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
 </aside>
 
 <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
@@ -66,9 +66,9 @@ body{width:1522px}
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 32px; align-items: start">
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">todo<span>3</span></h2><button type="button" class="ic" aria-label="todo options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in todo" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">todo<span>3</span></h2><button type="button" class="ic" aria-label="todo options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in todo" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="shortcuts" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="shortcuts" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Keyboard shortcuts for moving tasks</span>
@@ -77,7 +77,7 @@ body{width:1522px}
 
 </article>
 
-<article id="empty-board" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="empty-board" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Empty state for a new board</span>
@@ -86,7 +86,7 @@ body{width:1522px}
 
 </article>
 
-<article id="export-md" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="export-md" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Export a board as markdown</span>
@@ -98,18 +98,18 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">in-progress<span>2</span></h2><button type="button" class="ic" aria-label="in-progress options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in in-progress" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">in-progress<span>2</span></h2><button type="button" class="ic" aria-label="in-progress options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in in-progress" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="drag-cards" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="drag-cards" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot thinking" style="grid-column: 1; grid-row: 1"></span>
-<a href="#" style="grid-column: 2; grid-row: 1; color: #e6e6ea; font-weight: 600">Drag tasks between columns</a>
+<a href="#" style="grid-column: 2; grid-row: 1; color: var(--text); font-weight: 600">Drag tasks between columns</a>
 
 <img class="av" src="avatars/david.jpg" alt="Assigned to David" title="David" style="grid-column: 3; grid-row: 1; object-fit: cover">
 <span class="meta seen" style="grid-column: 2 / 4; grid-row: 2">drag-cards · 2 agents, 1 needs permission · 12m</span>
 
 </article>
 
-<article id="task-store" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="task-store" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot thinking" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="thinking-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Atomic writes for task files</span>
@@ -121,9 +121,9 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">review<span>1</span></h2><button type="button" class="ic" aria-label="review options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in review" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">review<span>1</span></h2><button type="button" class="ic" aria-label="review options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in review" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="pane-layout" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="pane-layout" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot waiting" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="waiting-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Persist pane layout per task</span>
@@ -136,9 +136,9 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">done<span>3</span></h2><button type="button" class="ic" aria-label="done options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in done" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">done<span>3</span></h2><button type="button" class="ic" aria-label="done options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in done" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="pty-resize" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="pty-resize" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Resize the PTY on pane split</span>
@@ -147,7 +147,7 @@ body{width:1522px}
 
 </article>
 
-<article id="sidebar-order" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="sidebar-order" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Reorder boards in the sidebar</span>
@@ -156,7 +156,7 @@ body{width:1522px}
 
 </article>
 
-<article id="exit-codes" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="exit-codes" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Show exit codes in pane titles</span>
@@ -170,46 +170,46 @@ body{width:1522px}
 </div>
 </main>
 
-<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid #1d1e24; font-size: 12px">
+<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid var(--hairline); font-size: 12px">
 <span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span>
-<span aria-hidden="true" style="color: #4a4c55">·</span>
+<span aria-hidden="true" style="color: var(--quiet)">·</span>
 <a href="#pane-layout" style="display: inline-flex; align-items: center; gap: 8px"><span class="dot waiting"></span>4 waiting on you</a>
-<span style="margin-left: auto"><a href="#" style="color: #7c9cff">conflict in drag-cards.md · resolve</a></span></footer>
+<span style="margin-left: auto"><a href="#" style="color: var(--you)">conflict in drag-cards.md · resolve</a></span></footer>
 </div>
 </div>
 </div>
 <div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(10, 11, 14, 0.62)"></div>
-<div role="dialog" aria-label="Sync conflict in drag-cards.md" style="position: absolute; top: 96px; left: 50%; width: 700px; max-width: calc(100% - 32px); transform: translateX(-50%); box-sizing: border-box; background: #121318; border: 1px solid #1d1e24; border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.5); color: #e6e6ea; font-size: 14px; line-height: 1.5">
-<div style="display: flex; align-items: center; height: 40px; padding: 0 16px; border-bottom: 1px solid #1d1e24; font-size: 12px; color: #8b8d98">sync conflict<span style="margin: 0 8px; color: #4a4c55">·</span><span style="color: #e6e6ea">drag-cards.md</span></div>
+<div role="dialog" aria-label="Sync conflict in drag-cards.md" style="position: absolute; top: 96px; left: 50%; width: 700px; max-width: calc(100% - 32px); transform: translateX(-50%); box-sizing: border-box; background: var(--sheet); border: 1px solid var(--hairline); border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.5); color: var(--text); font-size: 14px; line-height: 1.5">
+<div style="display: flex; align-items: center; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--hairline); font-size: 12px; color: var(--text-secondary)">sync conflict<span style="margin: 0 8px; color: var(--quiet)">·</span><span style="color: var(--text)">drag-cards.md</span></div>
 <div style="padding: 20px 16px; display: flex; flex-direction: column; gap: 24px">
 <div style="font-size: 12px; color: #c4c5cc">You and Sam both changed this task. Pick one side for each piece. Nothing syncs until you do.</div>
 <div role="radiogroup" aria-label="status" style="display: flex; flex-direction: column; gap: 10px">
-<div style="font-size: 12px; color: #8b8d98">status</div>
+<div style="font-size: 12px; color: var(--text-secondary)">status</div>
 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px"><button type="button" role="radio" aria-checked="false" class="opt focus"><span class="who"><span class="ring"></span>yours · 4m ago</span><div class="val">in-progress</div></button><button type="button" role="radio" aria-checked="false" class="opt"><span class="who"><span class="ring"></span>Sam · 2m ago</span><div class="val">review</div></button></div></div>
 </div>
-<div style="display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid #1d1e24">
-<span style="font-size: 12px; color: #8b8d98">← → pick a side · ↑ ↓ next piece</span>
-<span style="margin-left: auto; display: flex; align-items: center; gap: 16px"><button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 4px; color: #8b8d98">Later<span style="margin-left: 8px; font-size: 12px">esc</span></button>
-<button type="button" aria-disabled="true" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: #1d1e24; color: #5c5f6b; cursor: default; display: inline-flex; align-items: center; gap: 12px; white-space: nowrap">Keep these and sync<span style="font-size: 12px; opacity: .7">⌘↵</span></button></span>
+<div style="display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid var(--hairline)">
+<span style="font-size: 12px; color: var(--text-secondary)">← → pick a side · ↑ ↓ next piece</span>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 16px"><button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 4px; color: var(--text-secondary)">Later<span style="margin-left: 8px; font-size: 12px">esc</span></button>
+<button type="button" aria-disabled="true" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: var(--hairline); color: var(--idle-ring); cursor: default; display: inline-flex; align-items: center; gap: 12px; white-space: nowrap">Keep these and sync<span style="font-size: 12px; opacity: .7">⌘↵</span></button></span>
 </div></div>
 </div>
 </div></section>
 <section><p class="cap">2 · a field and a spec passage</p><div class="frame">
 <div style="position: relative; min-height: 900px">
-<div style="min-height: 900px; display: flex; flex-direction: column; background: #0e0f13; color: #e6e6ea; font-size: 14px; line-height: 1.5">
-<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid #1d1e24; font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><span>monom-core</span><span style="color: #8b8d98">9 tasks</span></span></header>
+<div style="min-height: 900px; display: flex; flex-direction: column; background: var(--ground); color: var(--text); font-size: 14px; line-height: 1.5">
+<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--hairline); font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><span>monom-core</span><span style="color: var(--text-secondary)">9 tasks</span></span></header>
 <div style="flex: 1; display: flex; flex-wrap: wrap">
 
-<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid #1d1e24; display: flex; flex-direction: column; position: relative">
-<div class="vault" style="position: relative; padding: 12px 16px 0"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Vault: personal. Switch or add a vault" style="all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px; color: #8b8d98">personal<svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg><span class="dot waiting" title="whimsical: 1 waiting on you"></span></button></div>
+<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid var(--hairline); display: flex; flex-direction: column; position: relative">
+<div class="vault" style="position: relative; padding: 12px 16px 0"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Vault: personal. Switch or add a vault" style="all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px; color: var(--text-secondary)">personal<svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg><span class="dot waiting" title="whimsical: 1 waiting on you"></span></button></div>
 <nav style="flex: 1; padding: 8px 16px 20px; display: flex; flex-direction: column">
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: #16171c; color: #e6e6ea">monom-core<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span><span class="dot thinking"></span><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
-<a href="#" style="padding: 6px 8px; color: #8b8d98">website</a>
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">infra<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">experiments<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span></span></a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: var(--selected); color: var(--text)">monom-core<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span><span class="dot thinking"></span><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="padding: 6px 8px; color: var(--text-secondary)">website</a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: var(--text-secondary)">infra<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: var(--text-secondary)">experiments<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span></span></a>
 </nav>
 
-<div style="border-top: 1px solid #1d1e24; padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: #8b8d98"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
+<div style="border-top: 1px solid var(--hairline); padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: var(--text-secondary)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
 </aside>
 
 <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
@@ -219,9 +219,9 @@ body{width:1522px}
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 32px; align-items: start">
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">todo<span>3</span></h2><button type="button" class="ic" aria-label="todo options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in todo" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">todo<span>3</span></h2><button type="button" class="ic" aria-label="todo options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in todo" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="shortcuts" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="shortcuts" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Keyboard shortcuts for moving tasks</span>
@@ -230,7 +230,7 @@ body{width:1522px}
 
 </article>
 
-<article id="empty-board" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="empty-board" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Empty state for a new board</span>
@@ -239,7 +239,7 @@ body{width:1522px}
 
 </article>
 
-<article id="export-md" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="export-md" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Export a board as markdown</span>
@@ -251,18 +251,18 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">in-progress<span>2</span></h2><button type="button" class="ic" aria-label="in-progress options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in in-progress" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">in-progress<span>2</span></h2><button type="button" class="ic" aria-label="in-progress options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in in-progress" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="drag-cards" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="drag-cards" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot thinking" style="grid-column: 1; grid-row: 1"></span>
-<a href="#" style="grid-column: 2; grid-row: 1; color: #e6e6ea; font-weight: 600">Drag tasks between columns</a>
+<a href="#" style="grid-column: 2; grid-row: 1; color: var(--text); font-weight: 600">Drag tasks between columns</a>
 
 <img class="av" src="avatars/david.jpg" alt="Assigned to David" title="David" style="grid-column: 3; grid-row: 1; object-fit: cover">
 <span class="meta seen" style="grid-column: 2 / 4; grid-row: 2">drag-cards · 2 agents, 1 needs permission · 12m</span>
 
 </article>
 
-<article id="task-store" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="task-store" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot thinking" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="thinking-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Atomic writes for task files</span>
@@ -274,9 +274,9 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">review<span>1</span></h2><button type="button" class="ic" aria-label="review options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in review" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">review<span>1</span></h2><button type="button" class="ic" aria-label="review options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in review" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="pane-layout" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="pane-layout" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot waiting" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="waiting-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Persist pane layout per task</span>
@@ -289,9 +289,9 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">done<span>3</span></h2><button type="button" class="ic" aria-label="done options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in done" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">done<span>3</span></h2><button type="button" class="ic" aria-label="done options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in done" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="pty-resize" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="pty-resize" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Resize the PTY on pane split</span>
@@ -300,7 +300,7 @@ body{width:1522px}
 
 </article>
 
-<article id="sidebar-order" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="sidebar-order" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Reorder boards in the sidebar</span>
@@ -309,7 +309,7 @@ body{width:1522px}
 
 </article>
 
-<article id="exit-codes" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="exit-codes" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Show exit codes in pane titles</span>
@@ -323,48 +323,48 @@ body{width:1522px}
 </div>
 </main>
 
-<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid #1d1e24; font-size: 12px">
+<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid var(--hairline); font-size: 12px">
 <span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span>
-<span aria-hidden="true" style="color: #4a4c55">·</span>
+<span aria-hidden="true" style="color: var(--quiet)">·</span>
 <a href="#pane-layout" style="display: inline-flex; align-items: center; gap: 8px"><span class="dot waiting"></span>4 waiting on you</a>
-<span style="margin-left: auto"><a href="#" style="color: #7c9cff">conflict in drag-cards.md · resolve</a></span></footer>
+<span style="margin-left: auto"><a href="#" style="color: var(--you)">conflict in drag-cards.md · resolve</a></span></footer>
 </div>
 </div>
 </div>
 <div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(10, 11, 14, 0.62)"></div>
-<div role="dialog" aria-label="Sync conflict in drag-cards.md" style="position: absolute; top: 96px; left: 50%; width: 700px; max-width: calc(100% - 32px); transform: translateX(-50%); box-sizing: border-box; background: #121318; border: 1px solid #1d1e24; border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.5); color: #e6e6ea; font-size: 14px; line-height: 1.5">
-<div style="display: flex; align-items: center; height: 40px; padding: 0 16px; border-bottom: 1px solid #1d1e24; font-size: 12px; color: #8b8d98">sync conflict<span style="margin: 0 8px; color: #4a4c55">·</span><span style="color: #e6e6ea">drag-cards.md</span></div>
+<div role="dialog" aria-label="Sync conflict in drag-cards.md" style="position: absolute; top: 96px; left: 50%; width: 700px; max-width: calc(100% - 32px); transform: translateX(-50%); box-sizing: border-box; background: var(--sheet); border: 1px solid var(--hairline); border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.5); color: var(--text); font-size: 14px; line-height: 1.5">
+<div style="display: flex; align-items: center; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--hairline); font-size: 12px; color: var(--text-secondary)">sync conflict<span style="margin: 0 8px; color: var(--quiet)">·</span><span style="color: var(--text)">drag-cards.md</span></div>
 <div style="padding: 20px 16px; display: flex; flex-direction: column; gap: 24px">
 <div style="font-size: 12px; color: #c4c5cc">You and Sam both changed this task. Pick one side for each piece. Nothing syncs until you do.</div>
 <div role="radiogroup" aria-label="status" style="display: flex; flex-direction: column; gap: 10px">
-<div style="font-size: 12px; color: #8b8d98">status</div>
+<div style="font-size: 12px; color: var(--text-secondary)">status</div>
 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px"><button type="button" role="radio" aria-checked="false" class="opt"><span class="who"><span class="ring"></span>yours · 4m ago</span><div class="val">in-progress</div></button><button type="button" role="radio" aria-checked="true" class="opt"><span class="who"><span class="ring"></span>Sam · 2m ago</span><div class="val">review</div></button></div></div><div role="radiogroup" aria-label="## Spec" style="display: flex; flex-direction: column; gap: 10px">
-<div style="font-size: 12px; color: #8b8d98">## Spec<span style="margin-left: 12px; color: #8b8d98">lines 9 to 11, differences in white</span></div>
+<div style="font-size: 12px; color: var(--text-secondary)">## Spec<span style="margin-left: 12px; color: var(--text-secondary)">lines 9 to 11, differences in white</span></div>
 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px"><button type="button" role="radio" aria-checked="true" class="opt"><span class="who"><span class="ring"></span>yours · 4m ago</span><div class="pass">Drag a task to another column to change its status. Escape cancels. <b>Order within a column is kept.</b></div></button><button type="button" role="radio" aria-checked="false" class="opt"><span class="who"><span class="ring"></span>Sam · 2m ago</span><div class="pass">Drag a task to another column to change its status. Escape cancels. <b>Dropping on a card inserts the task above it.</b></div></button></div></div>
 </div>
-<div style="display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid #1d1e24">
-<span style="font-size: 12px; color: #8b8d98">← → pick a side · ↑ ↓ next piece</span>
-<span style="margin-left: auto; display: flex; align-items: center; gap: 16px"><button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 4px; color: #8b8d98">Later<span style="margin-left: 8px; font-size: 12px">esc</span></button>
-<button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: #7c9cff; color: #0e0f13; display: inline-flex; align-items: center; gap: 12px; white-space: nowrap">Keep these and sync<span style="font-size: 12px; opacity: .7">⌘↵</span></button></span>
+<div style="display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid var(--hairline)">
+<span style="font-size: 12px; color: var(--text-secondary)">← → pick a side · ↑ ↓ next piece</span>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 16px"><button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 4px; color: var(--text-secondary)">Later<span style="margin-left: 8px; font-size: 12px">esc</span></button>
+<button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: var(--you); color: var(--ground); display: inline-flex; align-items: center; gap: 12px; white-space: nowrap">Keep these and sync<span style="font-size: 12px; opacity: .7">⌘↵</span></button></span>
 </div></div>
 </div>
 </div></section>
 <section><p class="cap">3 · deleted on one side, edited on the other</p><div class="frame">
 <div style="position: relative; min-height: 900px">
-<div style="min-height: 900px; display: flex; flex-direction: column; background: #0e0f13; color: #e6e6ea; font-size: 14px; line-height: 1.5">
-<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid #1d1e24; font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><span>monom-core</span><span style="color: #8b8d98">9 tasks</span></span></header>
+<div style="min-height: 900px; display: flex; flex-direction: column; background: var(--ground); color: var(--text); font-size: 14px; line-height: 1.5">
+<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--hairline); font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><span>monom-core</span><span style="color: var(--text-secondary)">9 tasks</span></span></header>
 <div style="flex: 1; display: flex; flex-wrap: wrap">
 
-<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid #1d1e24; display: flex; flex-direction: column; position: relative">
-<div class="vault" style="position: relative; padding: 12px 16px 0"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Vault: personal. Switch or add a vault" style="all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px; color: #8b8d98">personal<svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg><span class="dot waiting" title="whimsical: 1 waiting on you"></span></button></div>
+<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid var(--hairline); display: flex; flex-direction: column; position: relative">
+<div class="vault" style="position: relative; padding: 12px 16px 0"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Vault: personal. Switch or add a vault" style="all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px; color: var(--text-secondary)">personal<svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg><span class="dot waiting" title="whimsical: 1 waiting on you"></span></button></div>
 <nav style="flex: 1; padding: 8px 16px 20px; display: flex; flex-direction: column">
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: #16171c; color: #e6e6ea">monom-core<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span><span class="dot thinking"></span><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
-<a href="#" style="padding: 6px 8px; color: #8b8d98">website</a>
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">infra<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">experiments<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span></span></a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: var(--selected); color: var(--text)">monom-core<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span><span class="dot thinking"></span><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="padding: 6px 8px; color: var(--text-secondary)">website</a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: var(--text-secondary)">infra<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: var(--text-secondary)">experiments<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span></span></a>
 </nav>
 
-<div style="border-top: 1px solid #1d1e24; padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: #8b8d98"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
+<div style="border-top: 1px solid var(--hairline); padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: var(--text-secondary)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
 </aside>
 
 <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
@@ -374,9 +374,9 @@ body{width:1522px}
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 32px; align-items: start">
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">todo<span>3</span></h2><button type="button" class="ic" aria-label="todo options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in todo" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">todo<span>3</span></h2><button type="button" class="ic" aria-label="todo options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in todo" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="shortcuts" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="shortcuts" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Keyboard shortcuts for moving tasks</span>
@@ -385,7 +385,7 @@ body{width:1522px}
 
 </article>
 
-<article id="empty-board" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="empty-board" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Empty state for a new board</span>
@@ -394,7 +394,7 @@ body{width:1522px}
 
 </article>
 
-<article id="export-md" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="export-md" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Export a board as markdown</span>
@@ -406,18 +406,18 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">in-progress<span>2</span></h2><button type="button" class="ic" aria-label="in-progress options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in in-progress" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">in-progress<span>2</span></h2><button type="button" class="ic" aria-label="in-progress options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in in-progress" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="drag-cards" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="drag-cards" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot thinking" style="grid-column: 1; grid-row: 1"></span>
-<a href="#" style="grid-column: 2; grid-row: 1; color: #e6e6ea; font-weight: 600">Drag tasks between columns</a>
+<a href="#" style="grid-column: 2; grid-row: 1; color: var(--text); font-weight: 600">Drag tasks between columns</a>
 
 <img class="av" src="avatars/david.jpg" alt="Assigned to David" title="David" style="grid-column: 3; grid-row: 1; object-fit: cover">
 <span class="meta seen" style="grid-column: 2 / 4; grid-row: 2">drag-cards · 2 agents, 1 needs permission · 12m</span>
 
 </article>
 
-<article id="task-store" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="task-store" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot thinking" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="thinking-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Atomic writes for task files</span>
@@ -429,9 +429,9 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">review<span>1</span></h2><button type="button" class="ic" aria-label="review options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in review" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">review<span>1</span></h2><button type="button" class="ic" aria-label="review options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in review" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="pane-layout" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="pane-layout" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot waiting" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="waiting-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Persist pane layout per task</span>
@@ -444,9 +444,9 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">done<span>3</span></h2><button type="button" class="ic" aria-label="done options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in done" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">done<span>3</span></h2><button type="button" class="ic" aria-label="done options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in done" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="pty-resize" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="pty-resize" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Resize the PTY on pane split</span>
@@ -455,7 +455,7 @@ body{width:1522px}
 
 </article>
 
-<article id="sidebar-order" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="sidebar-order" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Reorder boards in the sidebar</span>
@@ -464,7 +464,7 @@ body{width:1522px}
 
 </article>
 
-<article id="exit-codes" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="exit-codes" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Show exit codes in pane titles</span>
@@ -478,46 +478,46 @@ body{width:1522px}
 </div>
 </main>
 
-<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid #1d1e24; font-size: 12px">
+<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid var(--hairline); font-size: 12px">
 <span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span>
-<span aria-hidden="true" style="color: #4a4c55">·</span>
+<span aria-hidden="true" style="color: var(--quiet)">·</span>
 <a href="#pane-layout" style="display: inline-flex; align-items: center; gap: 8px"><span class="dot waiting"></span>4 waiting on you</a>
-<span style="margin-left: auto"><a href="#" style="color: #7c9cff">conflict in export-md.md · resolve</a></span></footer>
+<span style="margin-left: auto"><a href="#" style="color: var(--you)">conflict in export-md.md · resolve</a></span></footer>
 </div>
 </div>
 </div>
 <div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(10, 11, 14, 0.62)"></div>
-<div role="dialog" aria-label="Sync conflict in export-md.md" style="position: absolute; top: 96px; left: 50%; width: 700px; max-width: calc(100% - 32px); transform: translateX(-50%); box-sizing: border-box; background: #121318; border: 1px solid #1d1e24; border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.5); color: #e6e6ea; font-size: 14px; line-height: 1.5">
-<div style="display: flex; align-items: center; height: 40px; padding: 0 16px; border-bottom: 1px solid #1d1e24; font-size: 12px; color: #8b8d98">sync conflict<span style="margin: 0 8px; color: #4a4c55">·</span><span style="color: #e6e6ea">export-md.md</span></div>
+<div role="dialog" aria-label="Sync conflict in export-md.md" style="position: absolute; top: 96px; left: 50%; width: 700px; max-width: calc(100% - 32px); transform: translateX(-50%); box-sizing: border-box; background: var(--sheet); border: 1px solid var(--hairline); border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.5); color: var(--text); font-size: 14px; line-height: 1.5">
+<div style="display: flex; align-items: center; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--hairline); font-size: 12px; color: var(--text-secondary)">sync conflict<span style="margin: 0 8px; color: var(--quiet)">·</span><span style="color: var(--text)">export-md.md</span></div>
 <div style="padding: 20px 16px; display: flex; flex-direction: column; gap: 24px">
 <div style="font-size: 12px; color: #c4c5cc">Sam deleted this task. You changed it after that. Keep it or let it go.</div>
 <div role="radiogroup" aria-label="the task" style="display: flex; flex-direction: column; gap: 10px">
-<div style="font-size: 12px; color: #8b8d98">the task</div>
-<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px"><button type="button" role="radio" aria-checked="true" class="opt"><span class="who"><span class="ring"></span>yours · 2m ago</span><div class="val">keep it, with your change<br><span style="font-size: 12px; color: #8b8d98">status: todo → in-progress</span></div></button><button type="button" role="radio" aria-checked="false" class="opt"><span class="who"><span class="ring"></span>Sam · 6m ago</span><div class="val">delete it<br><span style="font-size: 12px; color: #8b8d98">moves to the Trash on every machine</span></div></button></div></div>
+<div style="font-size: 12px; color: var(--text-secondary)">the task</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px"><button type="button" role="radio" aria-checked="true" class="opt"><span class="who"><span class="ring"></span>yours · 2m ago</span><div class="val">keep it, with your change<br><span style="font-size: 12px; color: var(--text-secondary)">status: todo → in-progress</span></div></button><button type="button" role="radio" aria-checked="false" class="opt"><span class="who"><span class="ring"></span>Sam · 6m ago</span><div class="val">delete it<br><span style="font-size: 12px; color: var(--text-secondary)">moves to the Trash on every machine</span></div></button></div></div>
 </div>
-<div style="display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid #1d1e24">
-<span style="font-size: 12px; color: #8b8d98">← → pick a side · ↑ ↓ next piece</span>
-<span style="margin-left: auto; display: flex; align-items: center; gap: 16px"><button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 4px; color: #8b8d98">Later<span style="margin-left: 8px; font-size: 12px">esc</span></button>
-<button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: #7c9cff; color: #0e0f13; display: inline-flex; align-items: center; gap: 12px; white-space: nowrap">Keep these and sync<span style="font-size: 12px; opacity: .7">⌘↵</span></button></span>
+<div style="display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid var(--hairline)">
+<span style="font-size: 12px; color: var(--text-secondary)">← → pick a side · ↑ ↓ next piece</span>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 16px"><button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 4px; color: var(--text-secondary)">Later<span style="margin-left: 8px; font-size: 12px">esc</span></button>
+<button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: var(--you); color: var(--ground); display: inline-flex; align-items: center; gap: 12px; white-space: nowrap">Keep these and sync<span style="font-size: 12px; opacity: .7">⌘↵</span></button></span>
 </div></div>
 </div>
 </div></section>
 <section><p class="cap">4 · the second of several files</p><div class="frame">
 <div style="position: relative; min-height: 900px">
-<div style="min-height: 900px; display: flex; flex-direction: column; background: #0e0f13; color: #e6e6ea; font-size: 14px; line-height: 1.5">
-<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid #1d1e24; font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><span>monom-core</span><span style="color: #8b8d98">9 tasks</span></span></header>
+<div style="min-height: 900px; display: flex; flex-direction: column; background: var(--ground); color: var(--text); font-size: 14px; line-height: 1.5">
+<header style="height: 40px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 16px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--hairline); font-size: 12px"><span aria-hidden="true" style="display: flex; gap: 8px"><span class="tl" style="background: #ff5f57"></span><span class="tl" style="background: #febc2e"></span><span class="tl" style="background: #28c840"></span></span><span style="width: 4px"></span><span style="display: flex; gap: 4px"><button type="button" class="ic" aria-label="Hide sidebar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2"></rect><path d="M6 2.5v11"></path></svg></button><button type="button" class="ic" aria-label="New board"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></span><span style="display: flex; gap: 12px; margin-left: 4px"><span>monom-core</span><span style="color: var(--text-secondary)">9 tasks</span></span></header>
 <div style="flex: 1; display: flex; flex-wrap: wrap">
 
-<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid #1d1e24; display: flex; flex-direction: column; position: relative">
-<div class="vault" style="position: relative; padding: 12px 16px 0"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Vault: personal. Switch or add a vault" style="all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px; color: #8b8d98">personal<svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg><span class="dot waiting" title="whimsical: 1 waiting on you"></span></button></div>
+<aside style="flex: 1 1 200px; box-sizing: border-box; border-right: 1px solid var(--hairline); display: flex; flex-direction: column; position: relative">
+<div class="vault" style="position: relative; padding: 12px 16px 0"><button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Vault: personal. Switch or add a vault" style="all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px; color: var(--text-secondary)">personal<svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6l5 5 5-5"></path></svg><span class="dot waiting" title="whimsical: 1 waiting on you"></span></button></div>
 <nav style="flex: 1; padding: 8px 16px 20px; display: flex; flex-direction: column">
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: #16171c; color: #e6e6ea">monom-core<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span><span class="dot thinking"></span><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
-<a href="#" style="padding: 6px 8px; color: #8b8d98">website</a>
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">infra<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
-<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #8b8d98">experiments<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span></span></a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: var(--selected); color: var(--text)">monom-core<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span><span class="dot thinking"></span><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="padding: 6px 8px; color: var(--text-secondary)">website</a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: var(--text-secondary)">infra<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot waiting"></span><span class="dot waiting"></span></span></a>
+<a href="#" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: var(--text-secondary)">experiments<span style="margin-left: auto; display: flex; gap: 4px"><span class="dot thinking"></span></span></a>
 </nav>
 
-<div style="border-top: 1px solid #1d1e24; padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: #8b8d98"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
+<div style="border-top: 1px solid var(--hairline); padding: 3px 16px; display: flex"><button type="button" class="ic" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" style="color: var(--text-secondary)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 5h7M12 5h2M2 11h2M7 11h7"></path><circle cx="10.5" cy="5" r="1.5"></circle><circle cx="5.5" cy="11" r="1.5"></circle></svg></button></div>
 </aside>
 
 <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
@@ -527,9 +527,9 @@ body{width:1522px}
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 32px; align-items: start">
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">todo<span>3</span></h2><button type="button" class="ic" aria-label="todo options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in todo" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">todo<span>3</span></h2><button type="button" class="ic" aria-label="todo options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in todo" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="shortcuts" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="shortcuts" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Keyboard shortcuts for moving tasks</span>
@@ -538,7 +538,7 @@ body{width:1522px}
 
 </article>
 
-<article id="empty-board" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="empty-board" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Empty state for a new board</span>
@@ -547,7 +547,7 @@ body{width:1522px}
 
 </article>
 
-<article id="export-md" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="export-md" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot idle" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="idle-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Export a board as markdown</span>
@@ -559,18 +559,18 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">in-progress<span>2</span></h2><button type="button" class="ic" aria-label="in-progress options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in in-progress" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">in-progress<span>2</span></h2><button type="button" class="ic" aria-label="in-progress options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in in-progress" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="drag-cards" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="drag-cards" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot thinking" style="grid-column: 1; grid-row: 1"></span>
-<a href="#" style="grid-column: 2; grid-row: 1; color: #e6e6ea; font-weight: 600">Drag tasks between columns</a>
+<a href="#" style="grid-column: 2; grid-row: 1; color: var(--text); font-weight: 600">Drag tasks between columns</a>
 
 <img class="av" src="avatars/david.jpg" alt="Assigned to David" title="David" style="grid-column: 3; grid-row: 1; object-fit: cover">
 <span class="meta seen" style="grid-column: 2 / 4; grid-row: 2">drag-cards · 2 agents, 1 needs permission · 12m</span>
 
 </article>
 
-<article id="task-store" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="task-store" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot thinking" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="thinking-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Atomic writes for task files</span>
@@ -582,9 +582,9 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">review<span>1</span></h2><button type="button" class="ic" aria-label="review options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in review" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">review<span>1</span></h2><button type="button" class="ic" aria-label="review options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in review" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="pane-layout" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="pane-layout" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot waiting" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="waiting-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Persist pane layout per task</span>
@@ -597,9 +597,9 @@ body{width:1522px}
 </section>
 
 <section style="position: relative">
-<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #1d1e24"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: #8b8d98">done<span>3</span></h2><button type="button" class="ic" aria-label="done options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: #8b8d98"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in done" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
+<div style="display: flex; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--hairline)"><h2 style="margin: 0; display: flex; gap: 8px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-secondary)">done<span>3</span></h2><button type="button" class="ic" aria-label="done options" aria-haspopup="menu" aria-expanded="false" style="margin: -5px 0 -5px auto; color: var(--text-secondary)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1"></circle><circle cx="8" cy="8" r="1"></circle><circle cx="12.5" cy="8" r="1"></circle></svg></button><button type="button" class="ic" aria-label="New task in done" style="margin: -5px -6px -5px 0"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg></button></div>
 
-<article id="pty-resize" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="pty-resize" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Resize the PTY on pane split</span>
@@ -608,7 +608,7 @@ body{width:1522px}
 
 </article>
 
-<article id="sidebar-order" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="sidebar-order" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Reorder boards in the sidebar</span>
@@ -617,7 +617,7 @@ body{width:1522px}
 
 </article>
 
-<article id="exit-codes" style="padding: 12px 0; border-bottom: 1px solid #1d1e24; display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
+<article id="exit-codes" style="padding: 12px 0; border-bottom: 1px solid var(--hairline); display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px; align-items: center; font-size: 12px">
 <span class="dot done" style="grid-column: 1; grid-row: 1"></span>
 
 <span class="done-t" style="grid-column: 2; grid-row: 1; font-weight: 600">Show exit codes in pane titles</span>
@@ -631,29 +631,29 @@ body{width:1522px}
 </div>
 </main>
 
-<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid #1d1e24; font-size: 12px">
+<footer style="display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 48px; border-top: 1px solid var(--hairline); font-size: 12px">
 <span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span>
-<span aria-hidden="true" style="color: #4a4c55">·</span>
+<span aria-hidden="true" style="color: var(--quiet)">·</span>
 <a href="#pane-layout" style="display: inline-flex; align-items: center; gap: 8px"><span class="dot waiting"></span>4 waiting on you</a>
-<span style="margin-left: auto"><a href="#" style="color: #7c9cff">conflict in pane-layout.md · resolve</a></span></footer>
+<span style="margin-left: auto"><a href="#" style="color: var(--you)">conflict in pane-layout.md · resolve</a></span></footer>
 </div>
 </div>
 </div>
 <div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(10, 11, 14, 0.62)"></div>
-<div role="dialog" aria-label="Sync conflict in pane-layout.md" style="position: absolute; top: 96px; left: 50%; width: 700px; max-width: calc(100% - 32px); transform: translateX(-50%); box-sizing: border-box; background: #121318; border: 1px solid #1d1e24; border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.5); color: #e6e6ea; font-size: 14px; line-height: 1.5">
-<div style="display: flex; align-items: center; height: 40px; padding: 0 16px; border-bottom: 1px solid #1d1e24; font-size: 12px; color: #8b8d98">sync conflict<span style="margin: 0 8px; color: #4a4c55">·</span><span style="color: #e6e6ea">pane-layout.md</span><span style="margin-left: auto; color: #e6e6ea">2 of 3</span></div>
+<div role="dialog" aria-label="Sync conflict in pane-layout.md" style="position: absolute; top: 96px; left: 50%; width: 700px; max-width: calc(100% - 32px); transform: translateX(-50%); box-sizing: border-box; background: var(--sheet); border: 1px solid var(--hairline); border-radius: 8px; box-shadow: 0 24px 64px rgba(0,0,0,.5); color: var(--text); font-size: 14px; line-height: 1.5">
+<div style="display: flex; align-items: center; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--hairline); font-size: 12px; color: var(--text-secondary)">sync conflict<span style="margin: 0 8px; color: var(--quiet)">·</span><span style="color: var(--text)">pane-layout.md</span><span style="margin-left: auto; color: var(--text)">2 of 3</span></div>
 <div style="padding: 20px 16px; display: flex; flex-direction: column; gap: 24px">
 <div style="font-size: 12px; color: #c4c5cc">You and Marie both changed this task. Pick one side for each piece.</div>
 <div role="radiogroup" aria-label="assignee" style="display: flex; flex-direction: column; gap: 10px">
-<div style="font-size: 12px; color: #8b8d98">assignee</div>
+<div style="font-size: 12px; color: var(--text-secondary)">assignee</div>
 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px"><button type="button" role="radio" aria-checked="true" class="opt"><span class="who"><span class="ring"></span>yours · 9m ago</span><div class="val">david</div></button><button type="button" role="radio" aria-checked="false" class="opt"><span class="who"><span class="ring"></span>Marie · 3m ago</span><div class="val">marie</div></button></div></div><div role="radiogroup" aria-label="# title" style="display: flex; flex-direction: column; gap: 10px">
-<div style="font-size: 12px; color: #8b8d98"># title</div>
+<div style="font-size: 12px; color: var(--text-secondary)"># title</div>
 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px"><button type="button" role="radio" aria-checked="false" class="opt"><span class="who"><span class="ring"></span>yours · 9m ago</span><div class="val">Persist pane layout per task</div></button><button type="button" role="radio" aria-checked="false" class="opt focus"><span class="who"><span class="ring"></span>Marie · 3m ago</span><div class="val">Save the pane layout per task</div></button></div></div>
 </div>
-<div style="display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid #1d1e24">
-<span style="font-size: 12px; color: #8b8d98">1 settled · ← → pick a side · ↑ ↓ next piece</span>
-<span style="margin-left: auto; display: flex; align-items: center; gap: 16px"><button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 4px; color: #8b8d98">Later<span style="margin-left: 8px; font-size: 12px">esc</span></button>
-<button type="button" aria-disabled="true" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: #1d1e24; color: #5c5f6b; cursor: default; display: inline-flex; align-items: center; gap: 12px; white-space: nowrap">Keep these, next file<span style="font-size: 12px; opacity: .7">⌘↵</span></button></span>
+<div style="display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid var(--hairline)">
+<span style="font-size: 12px; color: var(--text-secondary)">1 settled · ← → pick a side · ↑ ↓ next piece</span>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 16px"><button type="button" style="all: unset; cursor: pointer; height: 32px; padding: 0 4px; color: var(--text-secondary)">Later<span style="margin-left: 8px; font-size: 12px">esc</span></button>
+<button type="button" aria-disabled="true" style="all: unset; cursor: pointer; height: 32px; padding: 0 16px; border-radius: 4px; background: var(--hairline); color: var(--idle-ring); cursor: default; display: inline-flex; align-items: center; gap: 12px; white-space: nowrap">Keep these, next file<span style="font-size: 12px; opacity: .7">⌘↵</span></button></span>
 </div></div>
 </div>
 </div></section>

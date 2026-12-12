@@ -1,0 +1,91 @@
+/*
+ * The theme module (crates/app/src/theme.rs) as CSS: each token under its name there, so
+ * `var(--text-secondary)` in a mockup is `colour::TEXT_SECONDARY` in a view. A test fails when
+ * the two disagree. The app's own JetBrains Mono, from its assets: offline, the same render every
+ * time, from Finder or from `cargo xtask mockups`.
+ */
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  font-style: normal;
+  src: url("../crates/app/assets/fonts/JetBrainsMono-Regular.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  font-style: italic;
+  src: url("../crates/app/assets/fonts/JetBrainsMono-Italic.ttf") format("truetype");
+}
+
+/* The app's two weights and no other: a mockup asking for 500 is drawn as the app would draw it. */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 600;
+  font-style: normal;
+  src: url("../crates/app/assets/fonts/JetBrainsMono-SemiBold.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 600;
+  font-style: italic;
+  src: url("../crates/app/assets/fonts/JetBrainsMono-SemiBoldItalic.ttf") format("truetype");
+}
+
+:root {
+  /* colour */
+  --ground: #0e0f13;
+  --hairline: #1d1e24;
+  --text: #e6e6ea;
+  --text-secondary: #8b8d98;
+  --agent: #c9ff3b;
+  --you: #7c9cff;
+  --you-hover: #a3b8ff;
+  --failed: #ff7a6b;
+  --automation: #ae88ba;
+  --idle-ring: #5c5f6b;
+  --quiet: #4a4c55;
+  --border: #2a2b32;
+  --hover: #1a1b21;
+  --code: #1d1e24;
+  --syntax-value: #b8bac2;
+  --syntax-literal: #74aeae;
+  --selected: #16171c;
+  --sheet: #121318;
+  --diff-added: #131c16;
+  --diff-removed: #1e1517;
+  --diff-removed-text: #a9abb4;
+  --diff-hunk: #111217;
+  --strip: #0b0c0f;
+  --tab-hover: #121318;
+  --backdrop: rgba(10, 11, 14, 0.62);
+  --on-you: #0e0f13;
+
+  /* text */
+  --family: "JetBrains Mono";
+  --body: 14px;
+  --meta: 12px;
+  --regular: 400;
+  --semibold: 600;
+  --line-height: 1.5;
+  --preview-title: 20px;
+  --preview-title-line-height: 1.3;
+
+  /* space */
+  --s4: 4px;
+  --s8: 8px;
+  --s16: 16px;
+  --s24: 24px;
+  --s32: 32px;
+  --s48: 48px;
+
+  /* layout */
+  --radius: 4px;
+  --dot: 6px;
+
+  /* motion */
+  --breath: 2.4s;
+  --breath-floor: 0.3;
+}

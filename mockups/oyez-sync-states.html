@@ -4,47 +4,47 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>oyez · sync states</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<link rel="stylesheet" href="tokens.css">
 <style>
-body{margin:0;background:#0e0f13;font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
-a{color:#7c9cff;text-decoration:none}a:hover{color:#a3b8ff}
+body{margin:0;background:var(--ground);font-family:'JetBrains Mono',ui-monospace,monospace;-webkit-font-smoothing:antialiased}
+a{color:var(--you);text-decoration:none}a:hover{color:var(--you-hover)}
 @keyframes breathe{0%,100%{opacity:.3}50%{opacity:1}}
 .dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
-.thinking{background:#c9ff3b;animation:breathe 2.4s ease-in-out infinite}
-.waiting{background:#7c9cff}
+.thinking{background:var(--agent);animation:breathe 2.4s ease-in-out infinite}
+.waiting{background:var(--you)}
 @media (prefers-reduced-motion:reduce){.thinking{animation:none}}
 </style>
 </head>
 <body>
-<div style="width: 1440px; height: 760px; box-sizing: border-box; padding: 80px 96px; background: #0e0f13; color: #e6e6ea; font-size: 14px; line-height: 1.5; display: flex; flex-direction: column; gap: 40px">
+<div style="width: 1440px; height: 760px; box-sizing: border-box; padding: 80px 96px; background: var(--ground); color: var(--text); font-size: 14px; line-height: 1.5; display: flex; flex-direction: column; gap: 40px">
 <div style="display: flex; align-items: baseline; gap: 24px">
 <div>Sync states</div>
-<div style="font-size: 12px; color: #8b8d98">the app owns git for boards · the status bar speaks only when something is off</div>
+<div style="font-size: 12px; color: var(--text-secondary)">the app owns git for boards · the status bar speaks only when something is off</div>
 </div>
 <div style="display: flex; flex-direction: column; gap: 24px">
 <div style="display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; align-items: center">
-<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>in sync</span><span style="font-size: 12px; color: #8b8d98">Nothing to say, so nothing is shown.</span></div>
-<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid #1d1e24; border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: #4a4c55">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: #7c9cff"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"></span></div>
+<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>in sync</span><span style="font-size: 12px; color: var(--text-secondary)">Nothing to say, so nothing is shown.</span></div>
+<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid var(--hairline); border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: var(--quiet)">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: var(--you)"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"></span></div>
 </div>
 <div style="display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; align-items: center">
-<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>syncing</span><span style="font-size: 12px; color: #8b8d98">Shown only while it takes longer than a second.</span></div>
-<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid #1d1e24; border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: #4a4c55">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: #7c9cff"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"><span style="color: #8b8d98">pushing 2 changes…</span></span></div>
+<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>syncing</span><span style="font-size: 12px; color: var(--text-secondary)">Shown only while it takes longer than a second.</span></div>
+<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid var(--hairline); border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: var(--quiet)">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: var(--you)"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"><span style="color: var(--text-secondary)">pushing 2 changes…</span></span></div>
 </div>
 <div style="display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; align-items: center">
-<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>offline</span><span style="font-size: 12px; color: #8b8d98">Work carries on; commits wait locally.</span></div>
-<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid #1d1e24; border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: #4a4c55">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: #7c9cff"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"><span style="color: #8b8d98">3 changes not pushed · offline</span></span></div>
+<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>offline</span><span style="font-size: 12px; color: var(--text-secondary)">Work carries on; commits wait locally.</span></div>
+<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid var(--hairline); border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: var(--quiet)">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: var(--you)"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"><span style="color: var(--text-secondary)">3 changes not pushed · offline</span></span></div>
 </div>
 <div style="display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; align-items: center">
-<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>pulled</span><span style="font-size: 12px; color: #8b8d98">A teammate’s changes arrived. Fades after 10s.</span></div>
-<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid #1d1e24; border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: #4a4c55">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: #7c9cff"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"><span style="color: #8b8d98">pulled 2 changes</span><span aria-hidden="true" style="color: #4a4c55">·</span><a href="#">1 task assigned to you</a></span></div>
+<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>pulled</span><span style="font-size: 12px; color: var(--text-secondary)">A teammate’s changes arrived. Fades after 10s.</span></div>
+<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid var(--hairline); border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: var(--quiet)">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: var(--you)"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"><span style="color: var(--text-secondary)">pulled 2 changes</span><span aria-hidden="true" style="color: var(--quiet)">·</span><a href="#">1 task assigned to you</a></span></div>
 </div>
 <div style="display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; align-items: center">
-<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>conflict</span><span style="font-size: 12px; color: #8b8d98">The merge driver could not settle it. Blue: your move.</span></div>
-<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid #1d1e24; border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: #4a4c55">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: #7c9cff"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"><a href="#">conflict in drag-cards.md · resolve</a></span></div>
+<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>conflict</span><span style="font-size: 12px; color: var(--text-secondary)">The merge driver could not settle it. Blue: your move.</span></div>
+<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid var(--hairline); border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: var(--quiet)">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: var(--you)"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"><a href="#">conflict in drag-cards.md · resolve</a></span></div>
 </div>
 <div style="display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; align-items: center">
-<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>code, in a space</span><span style="font-size: 12px; color: #8b8d98">The task’s worktree, read from git.</span></div>
-<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid #1d1e24; border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: #4a4c55">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: #7c9cff"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"><span style="color: #8b8d98">task/drag-cards · 2 ahead · 1 behind main</span></span></div>
+<div style="grid-column: span 3; display: flex; flex-direction: column; gap: 2px"><span>code, in a space</span><span style="font-size: 12px; color: var(--text-secondary)">The task’s worktree, read from git.</span></div>
+<div style="grid-column: span 9; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; border: 1px solid var(--hairline); border-radius: 4px; font-size: 12px"><span style="display: inline-flex; align-items: center; gap: 8px"><span class="dot thinking"></span>3 agents working</span><span aria-hidden="true" style="color: var(--quiet)">·</span><span style="display: inline-flex; align-items: center; gap: 8px; color: var(--you)"><span class="dot waiting"></span>4 waiting on you</span><span style="margin-left: auto; display: inline-flex; gap: 16px"><span style="color: var(--text-secondary)">task/drag-cards · 2 ahead · 1 behind main</span></span></div>
 </div>
 </div>
 </div>
