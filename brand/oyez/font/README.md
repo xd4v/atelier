@@ -24,8 +24,9 @@ sentence case.
    ±), the edges facing it grow less, so it keeps at least 5 units (`KEEP_WHITE`). The figures grow
    half as much (`FIGURE_GROWTH`): narrow and mostly horizontals, at full growth they came out 6%
    darker than the capitals, where Archivo's are a little lighter. S grows three quarters of the
-   way, $ and § half (`GROWTH`): more horizontals than the rest, they came out dark, and the bays
-   of $ and § closed. Small forms (superiors, the fractions' figures, ª º ™) grow in proportion to
+   way, and $ and § with it (`GROWTH`): more horizontals than the rest, they came out dark. In S, s,
+   $ and § a bay's end counts as white to keep (`ROUND_BAYS`), so it stays round as Archivo's,
+   where thickening only up and down pinched it to a point. Small forms (superiors, the fractions' figures, ª º ™) grow in proportion to
    their size and are scaled back into their own height. The accents are Archivo's own, unthickened, where Archivo puts them: swept
    with their letter they grew onto it (a gap of one unit over the cap) and turned heavy.
 3. **The wordmark's letters:** O Y E Z and the full stop are read from
@@ -33,8 +34,8 @@ sentence case.
 4. **What follows from them:** C is the O's ring opened by a level slit as tall as F's gap (16);
    G is Archivo's (its bar, its straight side down to the spur, its slit, its width) around a bowl a
    little rounder than Archivo's, to recall the O (`G_ROUND`, 0.64: a circle is 0.55, Archivo about
-   0.70); Q is the O with a diagonal tail cut level on the baseline (only the comma goes under
-   it; `Q_TAIL`); F is the E without its bottom bar, its middle bar a little lower than E's (32 against 37);
+   0.70); Q is the O with a tail on a line from its centre, from the counter's edge to a
+   level cut on the baseline (only the comma goes under it; `Q_FOOT`); F is the E without its bottom bar, its middle bar a little lower than E's (32 against 37);
    Ø and Œ are built from the O and the E; the accented capitals carry the new letters.
    ⌘, which Archivo lacks ("⌘-click everything"), is drawn here: a square whose sides curl into four
    loops, lighter than the letters (`COMMAND_T`, 16) so its counters stay open, spaced as the O.
