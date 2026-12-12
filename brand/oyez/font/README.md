@@ -2,7 +2,8 @@
 
 The brand's display face: Archivo, made monoline like the wordmark, with the wordmark's own O Y E Z
 and its round full stop. `OYEZ.` typed in it at the brand's tracking (-4.5%) is the wordmark, within
-a tenth of a unit on a cap of 100. Capitals only, like every brand title.
+a tenth of a unit on a cap of 100. Titles are set in its capitals; its lowercase is for a statement in
+sentence case.
 
 ![specimen](specimen.png)
 
@@ -36,10 +37,15 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
    Ø and Œ are built from the O and the E; the accented capitals carry the new letters.
    ⌘, which Archivo lacks ("⌘-click everything"), is drawn here: a square whose sides curl into four
    loops, lighter than the letters (`COMMAND_T`, 16) so its counters stay open, spaced as the O.
+   **The lowercase** is Archivo's, made monoline as the capitals are, but half the way
+   (`LOWERCASE_GROWTH`): its counters are small, and thickening only up and down pinches them first.
+   o is a true ring on the baseline and the x-height, as the O is, its stroke the lowercase stem's; c
+   is that ring opened by C's slit; ø (its slash lighter, `SLASH_LC`) and œ follow. The dots of i
+   and j keep Archivo's gap to their stems, as the accents keep theirs to their letters.
 5. **Round dots everywhere:** every square dot (full stop, colon, ! ? ¡ ¿, the ellipsis, ·, the
    accents' dots) becomes a circle, sized by the same ratio as the full stop. The comma is the full
    stop with a tail (two tangents to a level cut), and the quotes, the semicolon and the comma
-   accents below (Ģ Ķ Ļ Ņ Ŗ) are made from it.
+   accents below (Ģ Ķ Ļ Ņ Ŗ Ș Ț, and their lowercase) are made from it.
 6. **Spacing:** Archivo's. Every glyph keeps the room Archivo's leaves: its side bearing moves by
    the difference in white each holds inside that side (averaged over the cap height, up to 15 units
    deep, `WHITE_DEPTH`), so the round O sits closer than Archivo's squarish one, the dense E further, and a round
@@ -48,9 +54,10 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
    Archivo's widths.
    Four pairs (OY, YE, EZ, Z.) land `OYEZ.` on the mark. The brand's -4.5% tracking closes some pairs
    up entirely (Archivo 900's too: TT's bars, AA's feet, LX), so a last pass kerns every pair of
-   capitals and digits apart: edges facing each other in parallel (two bars, two diagonals) at least
-   4 units, anything else at least 1, so rounds keep their tight optical spacing. The word space is
-   a third of the O.
+   letters and digits apart, at the tracking it is set at (-4.5%, or a statement's -2% once a
+   lowercase letter is in the pair): edges facing each other in parallel (two bars, two diagonals)
+   at least 4 units, anything else at least 1, so rounds keep their tight optical spacing. The word
+   space is a third of the O.
    Hyphens and dashes sit on the capitals' height.
 
 Every outline is stored clean: overlaps merged, wound as PostScript wants, a point at each curve's
@@ -78,10 +85,11 @@ its width, and the white each side and each pair holds against Archivo's. Then f
 
 ## What it holds
 
-Capitals (Latin-1 and Latin Extended-A), digits, punctuation, € £ $ © ® ™, arrows and ⌘: 249 glyphs,
-18 KB as woff2. No lowercase: the brand sets capitals only, so lowercase is left out to make misuse
-impossible. `ss01` ("Archivo's C G Q F") switches C G Q F back to Archivo's own (made monoline), for
-comparing.
+Capitals and lowercase (Latin-1, Latin Extended-A, and the rest of Google Fonts' Latin Core but its
+combining accents), digits, punctuation, € £ $ © ® ™, arrows and ⌘: 396 glyphs, 29 KB as woff2.
+Titles are set in capitals; the lowercase is for a statement in sentence case, at -2% (David,
+12 December 2026: it was left out until then, to make misuse impossible). `ss01` ("Archivo's C G Q F")
+switches C G Q F back to Archivo's own (made monoline), for comparing.
 
 ## Licence
 

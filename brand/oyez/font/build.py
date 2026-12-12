@@ -86,8 +86,11 @@ DOT = 15  # the full stop's radius
 KEEP_WHITE = 5
 
 # The brand sets titles at -4.5% tracking: at that tracking, OYEZ. set in the
-# font lands on the wordmark's positions.
+# font lands on the wordmark's positions. A statement in sentence case is
+# set at -2% (oyez-site, .statement).
 TRACKING = -0.045
+STATEMENT_TRACKING = -0.02
+UPM = 1000  # Archivo's units per em
 
 # A word space: a third of the O. Archivo's (25 units) lets words run
 # together at the brand's tracking.
@@ -98,12 +101,19 @@ WORDMARK_GAPS = {("O", "Y"): -4, ("Y", "E"): 12, ("E", "Z"): 12, ("Z", "period")
 
 KAPPA = 4 * (math.sqrt(2) - 1) / 3
 
-# What the font holds: capitals (Latin-1 and Latin Extended-A), digits and
-# punctuation. Lowercase is left out: the brand sets capitals only.
+# What the font holds: capitals and lowercase (Latin-1 and Latin Extended-A),
+# digits and punctuation. Titles are set in capitals; the lowercase is for a
+# statement in sentence case (David, 12 December 2026).
 UNICODES = (
-    [*range(0x20, 0x61), *range(0x7B, 0x7F)]
-    + [c for c in range(0xA0, 0xDF) if c not in (0xAD, 0xD7)] + [0xD7]
-    + [c for c in range(0x100, 0x17F) if chr(c).isupper() or c == 0x130]
+    [*range(0x20, 0x7F)]
+    + [c for c in range(0xA0, 0x100) if c not in (0xAD,)]
+    + [*range(0x100, 0x17F), 0x237]
+    # Google Fonts' Latin Core besides: Romanian's comma below, Welsh's W and
+    # Y, the capital sharp s, the minus, and the accents on their own. Not
+    # its combining accents: they need mark positioning the font does not
+    # carry, and every accented letter is there whole.
+    + [0x218, 0x219, 0x21A, 0x21B, 0x1E80, 0x1E81, 0x1E82, 0x1E83, 0x1E84, 0x1E85, 0x1E9E, 0x1EF2, 0x1EF3]
+    + [0x2212, 0x2C6, 0x2C7, 0x2C9, *range(0x2D8, 0x2DE)]
     + [0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E]
     + [0x2022, 0x2026, 0x2039, 0x203A, 0x20AC, 0x2122, 0x2190, 0x2192]
     + [0x2318]  # ⌘, which Archivo has not: "⌘-click everything"
@@ -629,6 +639,8 @@ class Font:
         self.cmap = self.src.getBestCmap()
         kept = kept_glyphs(self.src)
         self.order = [g for g in self.src.getGlyphOrder() if g in kept]
+        self.lowercase = {name for code, name in self.cmap.items() if chr(code).islower()}
+        self.accents = {self.cmap[c] for c in ACCENTS if c in self.cmap}
         # How far each horizontal grows before scaling back: (b + 2d) / (100 + 2d)
         # = T / 100 for Archivo's bar b, in font units.
         b = self.bar_thickness()
@@ -670,6 +682,13 @@ class Font:
         _, s0, _, s1 = bounds(swept)
         k = (y1 - y0) / (s1 - s0)
         return moved(swept, dy=y0 - s0 * k, sy=k)
+
+    def growth(self, name: str) -> float:
+        """How much of the capitals' growth a glyph takes: the figures and
+        the lowercase less (FIGURE_GROWTH, LOWERCASE_GROWTH)."""
+        if name.split(".")[0] in FIGURES:
+            return FIGURE_GROWTH
+        return LOWERCASE_GROWTH if name in self.lowercase else 1.0
 
     def y_of(self, y: float) -> float:
         """Where a height in Archivo lands after ysweep."""
@@ -725,6 +744,12 @@ class Font:
         for cx, cy, side, bottom in dots:
             r = DOT * U * side / self.period_side
             y = r if abs(bottom) < 1 else self.y_of(cy) if sweep else cy
+            under = [c.bounds[3] for c in kept if c.bounds[3] < bottom and c.bounds[0] < cx < c.bounds[2]]
+            if sweep and under and abs(bottom) >= 1:
+                # a dot over a stem (i, j, ¡) keeps Archivo's gap to it: the
+                # stem grows up, and the dot would sit on it
+                top = bounds(clip(shape, rect(cx - 1, -1000, cx + 1, bottom)))[3]
+                y = top + (bottom - max(under)) + r
             circles.append(disk(cx, y, r))
         return union(shape, *circles) if circles else shape
 
@@ -887,7 +912,11 @@ SMALL_FORMS = [
 ]
 
 # Letters Archivo draws with a comma below (Latvian, Romanian).
-COMMA_BELOW = [0x122, 0x136, 0x13B, 0x145, 0x156]
+COMMA_BELOW = [0x122, 0x136, 0x137, 0x13B, 0x13C, 0x145, 0x146, 0x156, 0x157, 0x218, 0x219, 0x21A, 0x21B]
+
+# The accents on their own: Archivo's, unthickened,
+# as they are over the letters.
+ACCENTS = [0x60, 0xA8, 0xAF, 0xB4, 0xB8, 0x2C6, 0x2C7, 0x2C9, *range(0x2D8, 0x2DE)]
 
 
 def new_letters(font: Font):
@@ -914,6 +943,37 @@ def new_letters(font: Font):
         "Oslash": (wm(letter_Oslash()), "O"),
         "OE": (wm(letter_OE(e)), "OE"),
         **comma_family(font),
+        **lowercase_rounds(font),
+    }
+
+
+SLASH_LC = 0.55  # ø's slash, across, against the lowercase stem
+
+
+def lowercase_rounds(font: Font):
+    """o drawn as the wordmark's O is, a true ring on the baseline and the
+    x-height, its stroke the lowercase stem's; c that ring opened by a level
+    slit, as C is; ø and œ from it, as Ø and Œ. In font units."""
+    h = bounds(font.ysweep(path_of(font.gs, "x"), LOWERCASE_GROWTH))[3]
+    n = path_of(font.gs, "n")
+    left, _ = ink_across(n, bounds(n)[3] / 3)[:2]
+    t = left[1] - left[0]  # a lowercase stem
+    o = ring(h / 2, h / 2, h / 2, h / 2 - t)
+    gap = F_GAP / 100 * h
+    c = minus(o, rect(h / 2, h / 2 - gap / 2, h + 1, h / 2 + gap / 2))
+    # ø: a slash as Ø's, its ends cut level beyond the ring, lighter: the
+    # stem's would leave the counter two slivers
+    over = 6 * U * h / CAP_FU
+    w = across(SLASH_LC * t, h + 2 * over, h + 2 * over)
+    slash = poly((-over, -over), (-over + w, -over), (h + over, h + over), (h + over - w, h + over))
+    # œ: the ring, and the e sharing its right stroke
+    e = font.rounded(path_of(font.gs, "e"), growth=LOWERCASE_GROWTH)
+    e = moved(e, dx=h - t - bounds(e)[0])
+    return {
+        "o": (o, "o"),
+        "c": (c, "c"),
+        "oslash": (union(o, slash), "o"),
+        "oe": (union(o, e), "oe"),
     }
 
 
@@ -1059,13 +1119,16 @@ def placed(shape: pathops.Path, lsb: float, rsb: float):
 
 
 def accented_bases(font: Font) -> dict[str, str]:
-    """The accented capitals the font holds: {glyph: base glyph}."""
+    """The accented letters the font holds: {glyph: base glyph}. An accent
+    over i or j sits on the dotless one."""
+    dotless = {"i": font.cmap[0x131], "j": font.cmap[0x237]}
     out = {}
     for code in UNICODES:
         name = font.cmap.get(code)
         decomposed = unicodedata.normalize("NFD", chr(code))
         if name and len(decomposed) > 1 and ord(decomposed[0]) in font.cmap:
-            out[name] = font.cmap[ord(decomposed[0])]
+            base = font.cmap[ord(decomposed[0])]
+            out[name] = dotless.get(base, base) if code != 0x130 else base
     return out
 
 
@@ -1102,9 +1165,9 @@ def accented(
         nx0, _, nx1, _ = bounds(new_base)
         shift = (nx0 + nx1) / 2 - (ox0 + ox1) / 2
         if touching.points:
-            touching = marks_of(font, touching, name)
+            touching = marks_of(font, touching, name, growth=font.growth(name))
     elif touching.points:  # Archivo's own base: thickened with its mark, as one
-        new_base = moved(marks_of(font, union(old_base, touching), name), dx=shift)
+        new_base = moved(marks_of(font, union(old_base, touching), name, growth=font.growth(name)), dx=shift)
         touching = pathops.Path()
     parts = [new_base, moved(touching, dx=shift)] if touching.points else [new_base]
     if above.points:
@@ -1134,9 +1197,11 @@ def build_glyphs(font: Font):
     for name in font.order:
         if name in out or name in marked:
             continue
+        if name in font.accents:
+            out[name] = (font.rounded(path_of(font.gs, name), sweep=False), font.advance(name))
+            continue
         small = name.endswith((".numr", ".dnom")) or name in SMALL_FORMS
-        growth = FIGURE_GROWTH if name.split(".")[0] in FIGURES else 1.0
-        shape = font.rounded(path_of(font.gs, name), small=small, growth=growth)
+        shape = font.rounded(path_of(font.gs, name), small=small, growth=font.growth(name))
         if not shape.points or name.endswith(KEEP_WIDTH) or name in MATH:
             out[name] = (shape, font.advance(name))
             continue
@@ -1165,6 +1230,12 @@ def build_glyphs(font: Font):
 FIGURES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
 FIGURE_GROWTH = 0.5
 
+# The lowercase grows half the capitals' way: its counters are small, and
+# thickening only up and down pinches them into lenses first (e's eye all
+# but shut at full growth). At half, its horizontals are about 21 against
+# its stems' 23, and it sits against the capitals as Archivo's does.
+LOWERCASE_GROWTH = 0.5
+
 # Glyphs that keep Archivo's advance: the tabular figures, the fractions'
 # figures, which Archivo spaces around its fraction slash, and the math
 # signs, which share one width.
@@ -1176,14 +1247,14 @@ def comma_below_names(font: Font) -> set[str]:
     return {font.cmap[c] for c in COMMA_BELOW}
 
 
-def marks_of(font: Font, shape: pathops.Path, name: str, sweep: bool = True) -> pathops.Path:
+def marks_of(font: Font, shape: pathops.Path, name: str, sweep: bool = True, growth: float = 1.0) -> pathops.Path:
     """Archivo's outline made ours (monoline unless not `sweep`), and for a
     letter with a comma below (Latvian, Romanian), that comma made ours:
     the same height, its dot centred where Archivo's head was."""
     if not shape.points:
         return shape
     if name not in comma_below_names(font):
-        return font.rounded(shape, sweep)
+        return font.rounded(shape, sweep, growth=growth)
     above, below = pathops.Path(), pathops.Path()
     for c in contours(shape):
         (above if c.bounds[3] > 1 else below).addPath(c)
@@ -1267,17 +1338,19 @@ def _profile(shape: pathops.Path, side: int, step: float) -> dict[int, float]:
 
 
 def collision_kerns(font: Font, glyphs, kerns) -> dict[tuple[str, str], int]:
-    """Pairs of capitals and digits that would come closer than MIN_GAP at
-    the brand's tracking, and what to add so they do not."""
-    tracking = TRACKING * font.src["head"].unitsPerEm
+    """Pairs of letters and digits that would come closer than MIN_GAP at
+    the tracking they are set at (the brand's for capitals and digits, a
+    statement's once a lowercase letter is in the pair), and what to add so
+    they do not."""
     step = 2 * U
     names = sorted(
         {
             font.cmap[c]
             for c in UNICODES
-            if c in font.cmap and (chr(c).isupper() or chr(c).isdigit()) and chr(c).isalnum()
+            if c in font.cmap and chr(c).isalnum()
         }
     )
+    lower = font.lowercase
     left = {n: _profile(glyphs[n][0], -1, step) for n in names}
     right = {n: _profile(glyphs[n][0], 1, step) for n in names}
     gpos = font.src["GPOS"]
@@ -1287,7 +1360,8 @@ def collision_kerns(font: Font, glyphs, kerns) -> dict[tuple[str, str], int]:
             shared = right[a].keys() & left[b].keys()
             if not shared:
                 continue
-            offset = glyphs[a][1] + tracking + pair_kern(gpos, a, b) + kerns.get((a, b), 0)
+            tracking = STATEMENT_TRACKING if a in lower or b in lower else TRACKING
+            offset = glyphs[a][1] + tracking * UPM + pair_kern(gpos, a, b) + kerns.get((a, b), 0)
             gaps = {y: left[b][y] + offset - right[a][y] for y in shared}
             need = MIN_TOUCH * U - min(gaps.values())
             span = round(GAP_SPAN * U / step)
@@ -1404,7 +1478,7 @@ def write_font(font: Font, glyphs, kerns, out_dir: Path):
         usWinAscent=os2.usWinAscent,
         usWinDescent=os2.usWinDescent,
         sCapHeight=CAP_FU,
-        sxHeight=CAP_FU,
+        sxHeight=round(bounds(glyphs["x"][0])[3]),
         usWeightClass=400,
         fsSelection=0x40 | 0x80 | 0x100,  # regular, typo metrics, WWS names
         fsType=0,  # installable: the OFL allows any embedding

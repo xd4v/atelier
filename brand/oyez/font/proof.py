@@ -61,7 +61,10 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 WIDTH = 2000
 
 TRACKING = -0.045
+# A statement in sentence case, as the site sets it (oyez-site, .statement).
+STATEMENT_TRACKING = -0.02
 CAPITALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+LOWERCASE = "abcdefghijklmnopqrstuvwxyz"
 DIGITS = "0123456789"
 
 # The window the site is read at: wider than every display size's clamp, so
@@ -112,7 +115,21 @@ PUNCT_TITLES = [
     "$9 €9 £9 ¥9 · © ® ™ · ← → · « » ‹ ›",
     "AGENTS… „DONE“ ‚JA‘ • 3 + 4 = 7",
 ]
+# The lowercase, set as a statement is: sentence case, at STATEMENT_TRACKING.
+LC_TROUBLE = "Ta Te To Tr Ty Va Ve Vo Wa We Wo Ya Ye Yo Fa Fe Fo Pa Po Ka Ko Lu Av Aw Ay".split()
+LC_PAIRS = "av aw ay ov ow oy rv ry yo vo kc rt f. r, y. v, f’ r’".split()
+LC_WORDS = [
+    "Terminals have no idea what they are for.",
+    "Nothing lives in our database, because there isn’t one.",
+    "Hamburgefonstiv. Your agents work. You decide.",
+    "The quick brown fox jumps over the lazy dog.",
+    "Sphinx of black quartz, judge my vow.",
+    "Pack my box with five dozen liquor jugs.",
+    "a task, a board, a pane: working, waiting on you, done.",
+    "office affluent coffee jiffy quixotic rhythm syzygy",
+]
 WATERFALL = "2 AGENTS WORKING · 1 WAITING ON YOU."
+WATERFALL_LC = "Terminals have no idea what they are for."
 WATERFALL_SIZES = [156, 128, 108, 96, 80, 68, 56, 48, 40, 32, 28, 24, 20, 18, 16, 14, 13, 12]
 
 # A glyph's measured colour is flagged when it is this much darker or lighter
@@ -199,16 +216,17 @@ RHYTHM_FLAG = 0.07
 
 
 class Rhythm:
-    """The white between pairs of capitals and digits in one face, at the
-    brand's tracking, with its kerning."""
+    """The white between pairs of letters and digits in one face, at a
+    tracking (the brand's for capitals, a statement's for the lowercase),
+    with its kerning, against a control pair's (H-H, n-n)."""
 
-    def __init__(self, font: TTFont):
+    def __init__(self, font: TTFont, tracking: float = TRACKING, control: str = "HH"):
         self.font = font
         self.cap = cap_height(font)
-        self.tracking = TRACKING * font["head"].unitsPerEm
+        self.tracking = tracking * font["head"].unitsPerEm
         gs, cmap = font.getGlyphSet(), font.getBestCmap()
         self.glyphs = {}
-        for c in CAPITALS + DIGITS:
+        for c in CAPITALS + DIGITS + LOWERCASE:
             name = cmap[ord(c)]
             shape = path_of(gs, name)
             left, right = [], []
@@ -218,7 +236,7 @@ class Rhythm:
                 left.append(hit.bounds[0] if hit.points else None)
                 right.append(hit.bounds[2] if hit.points else None)
             self.glyphs[c] = (name, font["hmtx"][name][0], left, right)
-        self.hh = self.white("H", "H")
+        self.hh = self.white(*control)
 
     def offset(self, a: str, b: str) -> float:
         name_a, advance, _, _ = self.glyphs[a]
@@ -280,7 +298,9 @@ document.fonts.ready.then(() => {
     for (const el of [root, ...root.querySelectorAll("*")]) {
       if (!oyez(el) || (el.parentElement && oyez(el.parentElement)) || !el.getClientRects().length) continue;
       const text = words(el).split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
-      if (text) found.push({ text, size: parseFloat(getComputedStyle(el).fontSize), where: where(el) });
+      const cs = getComputedStyle(el), size = parseFloat(cs.fontSize);
+      const tracking = Math.round((parseFloat(cs.letterSpacing) || 0) / size * 1000) / 1000;
+      if (text) found.push({ text, size, tracking, where: where(el) });
     }
   }
   const pre = document.createElement("pre");
@@ -408,11 +428,12 @@ def titles(site: Path | None) -> tuple[list[dict], str]:
 esc = html.escape
 
 
-def pair(text: str, size: float, cls: str = "") -> str:
+def pair(text: str, size: float, cls: str = "", tracking: float | None = None) -> str:
     """One line in both faces, side by side, at the same cap height."""
     t = esc(text)
+    ls = f";--ls:{tracking}em" if tracking is not None else ""
     return (
-        f'<div class="pr" style="--s:{size}"><p class="o {cls}">{t}</p><p class="a {cls}">{t}</p></div>'
+        f'<div class="pr" style="--s:{size}{ls}"><p class="o {cls}">{t}</p><p class="a {cls}">{t}</p></div>'
     )
 
 
@@ -443,9 +464,10 @@ def titles_section(found: list[dict], source: str, oyez: TTFont) -> str:
         else ""
     )
     rows = "".join(
-        caption(f"{t['page']} {t['where']} · {t['size']:g} px") + pair(t["text"], t["size"]) for t in found
+        caption(f"{t['page']} {t['where']} · {t['size']:g} px") + pair(t["text"], t["size"], tracking=t.get("tracking"))
+        for t in found
     )
-    small = "".join(pair(t["text"].replace("\n", " "), 16) for t in found)
+    small = "".join(pair(t["text"].replace("\n", " "), 16, tracking=t.get("tracking")) for t in found)
     return section(
         "titles",
         "1. Every title on the site",
@@ -459,28 +481,9 @@ def titles_section(found: list[dict], source: str, oyez: TTFont) -> str:
 def spacing_section(rhythm: dict[str, Rhythm]) -> str:
     rows = "".join(pair(f"HH{c}HH OO{c}OO HO{c}OH", 44, "sp") for c in CAPITALS)
     rows += "".join(pair(f"HH{c}HH OO{c}OO 00{c}00 11{c}11", 44, "sp") for c in DIGITS)
-    oyez, source, black = rhythm["oyez"], rhythm["source"], rhythm["900"]
-    sides = [("H|x", "H", None), ("x|H", None, "H"), ("O|x", "O", None), ("x|O", None, "O")]
-    head = "".join(f"<th>{esc(label)}</th>" for label, _, _ in sides)
-    body, flagged = [], []
-    for c in CAPITALS + DIGITS:
-        cells = []
-        for label, a, b in sides:
-            pr = (a or c, b or c)
-            o, src, blk = oyez.rel(*pr), source.rel(*pr), black.rel(*pr)
-            off = abs(o - src) > RHYTHM_FLAG
-            if off:
-                flagged.append(f"{label.replace('x', c)} {o - src:+.2f}")
-            cells.append(f'<td class="{"flag" if off else ""}"><b>{o:.2f}</b> {src:.2f} {blk:.2f}</td>')
-        body.append(f'<tr><td class="o g">{esc(c)}</td>{"".join(cells)}</tr>')
-    oo = (
-        f"O-O against H-H: Oyez Display {oyez.rel('O', 'O'):.2f}, Archivo {WGHT}/{WDTH} "
-        f"{source.rel('O', 'O'):.2f}, Archivo 900 {black.rel('O', 'O'):.2f}."
-    )
-    summary = f"{oo} Off by {RHYTHM_FLAG:.2f} or more: " + (", ".join(flagged) if flagged else "none") + "."
-    table = (
-        f'<p class="note">{esc(summary)}</p><table class="rh"><tr><th></th>{head}</tr>{"".join(body)}</table>'
-    )
+    lc_rows = "".join(pair(f"nn{c}nn oo{c}oo no{c}on", 44, "sp lc") for c in LOWERCASE)
+    caps = side_table(rhythm["oyez"], rhythm["source"], rhythm["900"], CAPITALS + DIGITS, "H", "O")
+    lower = side_table(rhythm["oyez lc"], rhythm["source lc"], rhythm["900 lc"], LOWERCASE, "n", "o")
     return section(
         "spacing",
         "2. Spacing strings",
@@ -490,42 +493,85 @@ def spacing_section(rhythm: dict[str, Rhythm]) -> str:
         "leaves against H and against O (the mean gap line by line over the cap height, at most "
         f"{DEPTH:.0%} of it deep, at the brand's tracking), against H-H's, in bold for Oyez Display, then "
         f"Archivo as the build starts from it (weight {WGHT}, width {WDTH}), then Archivo 900. Outlined: "
-        f"{RHYTHM_FLAG:.2f} or more off Archivo's own.",
-        grounds(rows) + table,
+        f"{RHYTHM_FLAG:.2f} or more off Archivo's own. Then the lowercase the same way, between n and o, "
+        f"at a statement's tracking ({STATEMENT_TRACKING:.0%}), against n-n's.",
+        grounds(rows) + caps + grounds(lc_rows) + lower,
     )
+
+
+def side_table(oyez: Rhythm, source: Rhythm, black: Rhythm, chars: str, straight: str, round_: str) -> str:
+    """Each glyph's white against a straight and a round control, both sides,
+    Oyez Display against Archivo's."""
+    sides = [(f"{straight}|x", straight, None), (f"x|{straight}", None, straight)]
+    sides += [(f"{round_}|x", round_, None), (f"x|{round_}", None, round_)]
+    head = "".join(f"<th>{esc(label)}</th>" for label, _, _ in sides)
+    body, flagged = [], []
+    for c in chars:
+        cells = []
+        for label, a, b in sides:
+            pr = (a or c, b or c)
+            o, src, blk = oyez.rel(*pr), source.rel(*pr), black.rel(*pr)
+            off = abs(o - src) > RHYTHM_FLAG
+            if off:
+                flagged.append(f"{label.replace('x', c)} {o - src:+.2f}")
+            cells.append(f'<td class="{"flag" if off else ""}"><b>{o:.2f}</b> {src:.2f} {blk:.2f}</td>')
+        body.append(f'<tr><td class="o g">{esc(c)}</td>{"".join(cells)}</tr>')
+    r, s_ = round_, straight
+    oo = (
+        f"{r}-{r} against {s_}-{s_}: Oyez Display {oyez.rel(r, r):.2f}, Archivo {WGHT}/{WDTH} "
+        f"{source.rel(r, r):.2f}, Archivo 900 {black.rel(r, r):.2f}."
+    )
+    summary = f"{oo} Off by {RHYTHM_FLAG:.2f} or more: " + (", ".join(flagged) if flagged else "none") + "."
+    return f'<p class="note">{esc(summary)}</p><table class="rh"><tr><th></th>{head}</tr>{"".join(body)}</table>'
 
 
 def kerning_section(rhythm: dict[str, Rhythm]) -> str:
     every = "".join(pair(" ".join(f"H{a}{b}H" for b in CAPITALS), 30, "kn") for a in CAPITALS)
     trouble = pair(" ".join(TROUBLE), 84) + pair(" ".join(f"H{p}H" for p in TROUBLE), 56)
     punct = pair(" ".join(PUNCT_PAIRS), 84)
-    oyez, source = rhythm["oyez"], rhythm["source"]
-    every_pair = [a + b for a in CAPITALS for b in CAPITALS]
-    # Where Archivo's own letters meet at this tracking (A's feet, L under
-    # X), its white is no measure: Oyez Display keeps them apart.
-    meet = [p for p in every_pair if source.touches(*p)]
-    pairs = sorted((oyez.rel(*p) - source.rel(*p), p) for p in every_pair if p not in meet)
-    off = [p for p in pairs if abs(p[0]) > RHYTHM_FLAG]
-
-    def strip(found):
-        return "".join(
-            f'<span class="pk"><span class="o">H{esc(p)}H</span><small>{d:+.2f}</small></span>' for d, p in found
-        )
-
-    measured = (
-        f'<p class="note">{len(off)} of {len(pairs)} pairs hold {RHYTHM_FLAG:.2f} or more of H-H\'s white more '
-        f"or less than Archivo {WGHT}/{WDTH} gives them (the same measure as the spacing table). The "
-        f"tightest against it, then the loosest. Left out: the {len(meet)} pairs whose letters meet in "
-        f"Archivo at this tracking ({' '.join(meet)}), which Oyez Display keeps apart.</p>"
-        f'<div class="pks">{strip(pairs[:24])}</div><div class="pks">{strip(pairs[::-1][:24])}</div>'
-    )
+    lc_trouble = pair(" ".join(LC_TROUBLE), 72, "lc") + pair(" ".join(LC_PAIRS), 72, "lc")
+    lc_every = "".join(pair(" ".join(f"n{a}{b}n" for b in LOWERCASE), 30, "kn lc") for a in LOWERCASE)
+    caps = measured_pairs(rhythm["oyez"], rhythm["source"], CAPITALS, "H")
+    lower = measured_pairs(rhythm["oyez lc"], rhythm["source lc"], LOWERCASE, "n")
     return section(
         "kerning",
         "3. Kerning strings",
         "The pairs that need kerning most often, then punctuation against capitals, then every pair of "
         "capitals between H's (a row for each first letter): a pair that clots or gapes stands out of "
-        "its row. Then every pair measured.",
-        grounds(trouble + punct) + grounds(every) + measured,
+        "its row. Then every pair measured. Then the lowercase the same way, as a statement sets it: "
+        "capitals against lowercase, the lowercase pairs that need kerning, every pair between n's.",
+        grounds(trouble + punct) + grounds(every) + caps + grounds(lc_trouble) + grounds(lc_every) + lower,
+    )
+
+
+def measured_pairs(oyez: Rhythm, source: Rhythm, chars: str, control: str) -> str:
+    """Every pair's white against Archivo's: the tightest and the loosest."""
+    every_pair = [a + b for a in chars for b in chars]
+    # Where Archivo's own letters meet at this tracking (A's feet, L under
+    # X), its white is no measure: Oyez Display keeps them apart.
+    meet = [p for p in every_pair if source.touches(*p)]
+    pairs = sorted((oyez.rel(*p) - source.rel(*p), p) for p in every_pair if p not in meet)
+    off = [p for p in pairs if abs(p[0]) > RHYTHM_FLAG]
+    c = control
+
+    def strip(found):
+        cls = "o lc" if chars == LOWERCASE else "o"
+        return "".join(
+            f'<span class="pk"><span class="{cls}">{c}{esc(p)}{c}</span><small>{d:+.2f}</small></span>'
+            for d, p in found
+        )
+
+    left_out = (
+        f" Left out: the {len(meet)} pairs whose letters meet in Archivo at this tracking ({' '.join(meet)}), "
+        "which Oyez Display keeps apart."
+        if meet
+        else ""
+    )
+    return (
+        f'<p class="note">{len(off)} of {len(pairs)} pairs hold {RHYTHM_FLAG:.2f} or more of {c}-{c}\'s white '
+        f"more or less than Archivo {WGHT}/{WDTH} gives them (the same measure as the spacing table). The "
+        f"tightest against it, then the loosest.{left_out}</p>"
+        f'<div class="pks">{strip(pairs[:24])}</div><div class="pks">{strip(pairs[::-1][:24])}</div>'
     )
 
 
@@ -535,20 +581,23 @@ def words_section() -> str:
     body += caption("Hamburgefonstiv") + "".join(pair(w, 84) for w in HAMBURG)
     body += caption("pangrams") + "".join(pair(w, 56) for w in PANGRAMS)
     body += caption("the brand's words") + "".join(pair(w, 56) for w in BRAND_WORDS)
+    lower = caption("in sentence case, as a statement") + "".join(pair(w, 56, "lc") for w in LC_WORDS)
+    lower += "".join(pair(w, 28, "lc") for w in LC_WORDS[:3])
     return section(
         "words",
         "4. Words",
         "The most frequent English bigrams and trigrams set in real words, Hamburgefonstiv (a string "
-        "of the letters that show a face's shapes and spacing), pangrams, and the brand's own words.",
-        grounds(body),
+        "of the letters that show a face's shapes and spacing), pangrams, and the brand's own words. Then "
+        "the same in sentence case, at a statement's tracking.",
+        grounds(body) + grounds(lower),
     )
 
 
 def colour_section(found: list[dict], oyez: TTFont, archivo: TTFont) -> str:
     lines = [t["text"].replace("\n", " ") for t in found if t["page"] == "/"][:8] + PANGRAMS[:3]
-    blur = "".join(pair(t, 48, "squint") for t in lines)
-    flip = "".join(pair(t, 48, "flip") for t in lines)
-    chars = CAPITALS + DIGITS
+    blur = "".join(pair(t, 48, "squint") for t in lines) + "".join(pair(t, 48, "squint lc") for t in LC_WORDS[:3])
+    flip = "".join(pair(t, 48, "flip") for t in lines) + "".join(pair(t, 48, "flip lc") for t in LC_WORDS[:3])
+    chars = CAPITALS + DIGITS + LOWERCASE
     co, ca = colour(oyez, chars), colour(archivo, chars)
     cells = []
     flagged = []
@@ -586,6 +635,7 @@ def colour_section(found: list[dict], oyez: TTFont, archivo: TTFont) -> str:
 
 def waterfall_section() -> str:
     rows = "".join(caption(f"{s} px") + pair(WATERFALL, s, "wf") for s in WATERFALL_SIZES)
+    rows += "".join(caption(f"{s} px") + pair(WATERFALL_LC, s, "wf lc") for s in WATERFALL_SIZES)
     return section(
         "waterfall",
         "6. Waterfall",
@@ -601,12 +651,18 @@ def accents_section(oyez: TTFont) -> str:
         for c in sorted(oyez.getBestCmap())
         if chr(c).isupper() and len(unicodedata.normalize("NFD", chr(c))) > 1
     )
+    lower = "".join(
+        chr(c)
+        for c in sorted(oyez.getBestCmap())
+        if chr(c).islower() and len(unicodedata.normalize("NFD", chr(c))) > 1
+    )
     body = caption("every accented capital") + pair(accented, 64, "acc") + pair(accented, 28, "acc")
+    body += caption("every accented lowercase letter") + pair(lower, 64, "acc lc") + pair(lower, 28, "acc lc")
     body += caption("punctuation in titles") + "".join(pair(t, 64) for t in PUNCT_TITLES)
     return section(
         "accents",
         "7. Accents and punctuation",
-        "Every accented capital the font holds, then the punctuation as titles set it.",
+        "Every accented letter the font holds, then the punctuation as titles set it.",
         grounds(body),
     )
 
@@ -626,8 +682,8 @@ def checks_section(checks: list[tuple[str, str, str, str | None]], notes: list[s
         "8. Font checks",
         "fontspector (the Rust port of Font Bakery), its Google Fonts profile with the network off: outlines "
         "(direction, overlaps, jaggy and colinear segments), metrics, names and licence fields. Each check "
-        "that does not pass, and whether it is ours to fix or why it does not apply to a self-hosted face "
-        "in capitals. Then the woff2 against the OTF, and every curve's extremes.",
+        "that does not pass, and whether it is ours to fix or why it does not apply to a self-hosted face. "
+        "Then the woff2 against the OTF, and every curve's extremes.",
         body,
     )
 
@@ -652,11 +708,12 @@ h1, h2 {{ font: 700 14px/1.4 "JetBrains Mono", ui-monospace, Menlo, monospace; m
 .pr {{ display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: start; }}
 .heads p {{ font-size: 12px; color: var(--muted); padding-bottom: 6px; }}
 .cap {{ font-size: 11px; color: var(--muted); margin-top: 18px; }}
-.o, .a {{ letter-spacing: {TRACKING}em; line-height: 0.92; white-space: pre-line; margin-top: 6px; overflow-wrap: anywhere; }}
+.o, .a {{ letter-spacing: var(--ls, {TRACKING}em); line-height: 0.92; white-space: pre-line; margin-top: 6px; overflow-wrap: anywhere; }}
 .o {{ font-family: "Oyez Display"; font-size: calc(var(--s) * 1px); }}
 .a {{ font-family: "Archivo 900"; font-size: calc(var(--s) * var(--k) * 1px); }}
 .sp {{ white-space: nowrap; }}
-.kn, .acc {{ line-height: 1.3; }}
+.o.lc, .a.lc {{ letter-spacing: {STATEMENT_TRACKING}em; line-height: 1.1; }}
+.kn, .acc, .o.kn, .a.kn, .o.acc, .a.acc {{ line-height: 1.3; }}
 .wf {{ white-space: nowrap; overflow: hidden; }}
 .squint {{ filter: blur(calc(var(--s) * 0.688 * 0.26 * 0.5px)); }}
 .flip {{ transform: rotate(180deg); }}
@@ -722,10 +779,13 @@ def chrome(*args: str, makes: Path | None = None) -> str:
 # What fontspector's Google Fonts profile asks that a self-hosted face in
 # capitals does not owe, and why.
 NOT_OURS = {
-    "googlefonts/glyph_coverage": "Capitals only, by design (README): no lowercase to misuse.",
-    "case_mapping": "Capitals only, by design: no lowercase to map them to.",
-    "googlefonts/render_own_name": "Its name has lowercase, which the font leaves out.",
-    "googlefonts/glyphsets/shape_languages": "Google Fonts' glyph sets all need lowercase.",
+    "googlefonts/glyph_coverage": (
+        "Only Latin Core's combining accents are missing: they need mark positioning the font does not "
+        "carry, and every accented letter is in it whole."
+    ),
+    "googlefonts/glyphsets/shape_languages": (
+        "Its language tests type accents as combining marks, which the font leaves out (see glyph coverage)."
+    ),
     "googlefonts/canonical_filename": "Google Fonts' file names; the site and the brand load OyezDisplay.*.",
     "googlefonts/metadata/unreachable_subsetting": "Google Fonts' METADATA.pb, which a self-hosted face has none of.",
     "googlefonts/meta/script_lang_tags": "Google Fonts' language tags, for its catalogue.",
@@ -849,7 +909,10 @@ def main():
     archivo = archivo_900()
     k = cap_height(oyez) / cap_height(archivo)
     found, source = titles(find_site(opts.site))
-    rhythm = {"oyez": Rhythm(oyez), "source": Rhythm(archivo_source()), "900": Rhythm(archivo)}
+    base = archivo_source()
+    rhythm = {"oyez": Rhythm(oyez), "source": Rhythm(base), "900": Rhythm(archivo)}
+    for key, font in (("oyez", oyez), ("source", base), ("900", archivo)):
+        rhythm[f"{key} lc"] = Rhythm(font, STATEMENT_TRACKING, "nn")
     sections = [
         titles_section(found, source, oyez),
         spacing_section(rhythm),
