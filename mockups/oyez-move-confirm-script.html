@@ -124,19 +124,22 @@ Done. Summary is in the task file.
 </div>
 </div>
 <div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(10, 11, 14, 0.62)"></div>
-<div role="dialog" aria-label="Moved to done" style="position: absolute; top: 160px; left: 50%; width: 520px; transform: translateX(-50%); box-sizing: border-box; background: var(--sheet); border: 1px solid var(--hairline); border-radius: 8px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5); color: var(--text); font-size: 14px; line-height: 1.5">
+<div role="dialog" aria-label="Moved to done" style="position: absolute; top: 160px; left: 50%; width: 720px; transform: translateX(-50%); box-sizing: border-box; background: var(--sheet); border: 1px solid var(--hairline); border-radius: 8px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5); color: var(--text); font-size: 14px; line-height: 1.5">
 <div style="padding: 20px 20px 4px; display: flex; flex-direction: column; gap: 4px"><span>Moved to done</span><span style="font-size: 12px; color: var(--text-secondary)">Persist pane layout per task · pane-layout</span></div>
 <div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 4px; font-size: 12px">
 <div style="color: var(--text-secondary); padding-bottom: 8px; border-bottom: 1px solid var(--hairline); margin-bottom: 4px">hook 2 of 3 · from board.yml</div>
-<!-- A command of several lines (`cmd: |`): every line, as written, its indentation kept; a long line wraps, never cut, as this is what you trust. A long script scrolls within 320px. With no name, the script itself is the hook's line, in the primary tone. -->
-<div style="display: flex; gap: 16px; padding: 4px 0"><span style="color: var(--text-secondary); width: 2ch; flex: none">2</span><span style="display: flex; flex-direction: column; min-width: 0"><span>land on main</span><span style="color: var(--text-secondary); white-space: pre-wrap; max-height: 320px; overflow-y: auto">m="$(git worktree list | head -1 | cut -d' ' -f1)"
-for i in 1 2 3; do
-  git -C "$m" merge --ff-only -q "$TASK_BRANCH" 2>/dev/null &amp;&amp; exit 0
-  echo "main moved on while this was checked, bringing it in again" &gt;&amp;2
-  git merge --no-edit main || { git merge --abort; echo "conflicts with main" &gt;&amp;2; exit 1; }
-  cargo xtask check --since main || exit 1
-done
-echo "main kept moving: sign off again" &gt;&amp;2; exit 1</span></span></div>
+<!-- A command of several lines (`cmd: |`): every line, as written, its indentation kept, in a well a step below the sheet (the strip's tone, as a terminal's), in the primary tone, as this is what you trust. Each line has its number in the quiet tone; a long line wraps, never cut, and its wrapped part has no number, so where a line starts is never in doubt. A long script scrolls within 320px. The sheet is 720px wide: 80 columns of a command. -->
+<div style="display: flex; gap: 16px; padding: 4px 0"><span style="color: var(--text-secondary); width: 2ch; flex: none">2</span><span style="flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0"><span>land on main</span>
+<div style="max-height: 320px; overflow-y: auto; padding: 8px 0; background: var(--strip); border: 1px solid var(--hairline); border-radius: var(--radius); line-height: 20px; color: var(--text)">
+<div style="display: flex"><span style="flex: none; width: 2ch; padding: 0 12px; text-align: right; color: var(--quiet)">1</span><span style="min-width: 0; padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere">m="$(git worktree list | head -1 | cut -d' ' -f1)"</span></div>
+<div style="display: flex"><span style="flex: none; width: 2ch; padding: 0 12px; text-align: right; color: var(--quiet)">2</span><span style="min-width: 0; padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere">for i in 1 2 3; do</span></div>
+<div style="display: flex"><span style="flex: none; width: 2ch; padding: 0 12px; text-align: right; color: var(--quiet)">3</span><span style="min-width: 0; padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere">  git -C "$m" merge --ff-only -q "$TASK_BRANCH" 2&gt;/dev/null &amp;&amp; exit 0</span></div>
+<div style="display: flex"><span style="flex: none; width: 2ch; padding: 0 12px; text-align: right; color: var(--quiet)">4</span><span style="min-width: 0; padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere">  echo "main moved on while this was checked, bringing it in again" &gt;&amp;2</span></div>
+<div style="display: flex"><span style="flex: none; width: 2ch; padding: 0 12px; text-align: right; color: var(--quiet)">5</span><span style="min-width: 0; padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere">  git merge --no-edit main || { git merge --abort; echo "conflicts with main" &gt;&amp;2; exit 1; }</span></div>
+<div style="display: flex"><span style="flex: none; width: 2ch; padding: 0 12px; text-align: right; color: var(--quiet)">6</span><span style="min-width: 0; padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere">  cargo xtask check --since main || exit 1</span></div>
+<div style="display: flex"><span style="flex: none; width: 2ch; padding: 0 12px; text-align: right; color: var(--quiet)">7</span><span style="min-width: 0; padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere">done</span></div>
+<div style="display: flex"><span style="flex: none; width: 2ch; padding: 0 12px; text-align: right; color: var(--quiet)">8</span><span style="min-width: 0; padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere">echo "main kept moving: sign off again" &gt;&amp;2; exit 1</span></div>
+</div></span></div>
 <div style="color: var(--text-secondary); padding-top: 8px">If it fails, the task goes back to review and the rest don’t run.</div>
 </div>
 <div style="display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-top: 1px solid var(--hairline)">
