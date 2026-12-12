@@ -37,8 +37,8 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
    stop with a tail (two tangents to a level cut), and the quotes, the semicolon and the comma
    accents below (Ģ Ķ Ļ Ņ Ŗ) are made from it.
 6. **Spacing:** Archivo's. Every glyph keeps the room Archivo's leaves: its side bearing moves by
-   the difference in white each holds inside that side (averaged over the cap height, up to 20 units
-   deep), so the round O sits closer than Archivo's squarish one, the dense E further, and a round
+   the difference in white each holds inside that side (averaged over the cap height, up to 15 units
+   deep, `WHITE_DEPTH`), so the round O sits closer than Archivo's squarish one, the dense E further, and a round
    whose shoulders thickening filled (B, S, the figures) or a diagonal whose feet it spread (K, X)
    no closer than Archivo's. Tabular figures, the fractions' figures and the math signs keep
    Archivo's widths.

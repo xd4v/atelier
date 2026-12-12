@@ -240,20 +240,20 @@ def _at_extremes(seg):
 
 def _tidy(segs):
     """Segments on whole units without the rounding's debris: no segment of
-    no length, no curve too small to curve, no line under two units (the
+    no length, no curve too small to curve (under 5 units), no line under three units (the
     next segment starts where it started), no point off a straight line by
     half a unit or less, no short step back on itself."""
     out = []
     for seg in segs:
         if all(pt == seg[0] for pt in seg[1:]):
             continue
-        if len(seg) == 4 and max(math.dist(seg[0], pt) for pt in seg[1:]) < 2:
+        if len(seg) == 4 and max(math.dist(seg[0], pt) for pt in seg[1:]) < 5:
             seg = (seg[0], seg[-1])
         out.append(seg)
     i = 0
     while len(out) > 2 and i < len(out):
         a, b = out[i - 1], out[i]
-        if len(b) == 2 and math.dist(*b) < 2:
+        if len(b) == 2 and math.dist(*b) < 3:
             nxt = (i + 1) % len(out)
             out[nxt] = (b[0], *out[nxt][1:])
             del out[i]
@@ -262,12 +262,38 @@ def _tidy(segs):
         if len(a) == 2 and len(b) == 2:
             u = (a[1][0] - a[0][0], a[1][1] - a[0][1])
             v = (b[1][0] - b[0][0], b[1][1] - b[0][1])
+            lu, lv = math.hypot(*u), math.hypot(*v)
+            cos = (u[0] * v[0] + u[1] * v[1]) / (lu * lv)
             chord = math.dist(a[0], b[1])
-            dot = u[0] * v[0] + u[1] * v[1]
             off = abs(u[0] * v[1] - u[1] * v[0]) / chord if chord else 0.0
-            short = min(math.hypot(*u), math.hypot(*v)) < 12
-            step_back = dot < 0 and short and off < 0.3 * -dot / max(math.hypot(*v), 1)
-            if (dot > 0 and off <= 0.5) or step_back:
+            # a level or upright line (longer than a step) stays so: it does
+            # not absorb a slanted one
+            square = ((0 in u and lu >= 12) or (0 in v and lv >= 12)) and 0 not in (
+                b[1][0] - a[0][0],
+                b[1][1] - a[0][1],
+            )
+            on_line = cos > 0 and off <= 0.5 and not square
+            step_back = cos < -0.85 and min(lu, lv) < 12
+            if step_back and square:
+                # the short step goes; the level or upright line ends (or
+                # starts) square with where the step went
+                if 0 in u and lu >= 12:
+                    end = (a[0][0], b[1][1]) if u[0] == 0 else (b[1][0], a[0][1])
+                    out[i - 1] = (a[0], end)
+                    nxt = (i + 1) % len(out)
+                    out[nxt] = (end, *out[nxt][1:])
+                else:
+                    start = (b[1][0], a[0][1]) if v[0] == 0 else (a[0][0], b[1][1])
+                    out[i] = (start, b[1])
+                    prev = (i - 2) % len(out)
+                    out[prev] = (*out[prev][:-1], start)
+                    del out[i - 1]
+                    i = max(i - 1, 0)
+                    continue
+                del out[i]
+                i = max(i - 1, 0)
+                continue
+            if on_line or step_back:
                 out[i - 1] = (a[0], b[1])
                 del out[i]
                 i = max(i - 1, 0)
@@ -949,7 +975,13 @@ def letter_G(font: Font) -> pathops.Path:
     return union(bowl, rect(bar_left, bar_bottom, w, bar_top), rect(side_left, 0, w, bar_top))
 
 
-def white(shape: pathops.Path, side: int, depth: float = 20 * U, step: float = U) -> float:
+# How deep into a side its white counts, in wordmark units: deeper, a
+# round's shoulders count for more and it sits closer (20 left two O's 11
+# units apart at the brand's tracking; David, 12 December 2026: 15).
+WHITE_DEPTH = 15
+
+
+def white(shape: pathops.Path, side: int, depth: float = WHITE_DEPTH * U, step: float = U) -> float:
     """How much room a side leaves, on average over the cap height: at each
     height, the distance from the glyph's outermost ink on that side (-1
     left, 1 right) in to its outline, up to a depth, so an open side (C, L)
