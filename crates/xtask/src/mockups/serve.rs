@@ -146,7 +146,10 @@ impl Shared {
         let body = String::from_utf8_lossy(&body);
         let response = match route {
             Route::Events => return self.follow(stream),
-            Route::Index => Response::ok("text/html; charset=utf-8", super::index(&self.mockups_listed())),
+            Route::Index => Response::ok("text/html; charset=utf-8", {
+                let (mockups, problems) = self.mockups_listed();
+                super::index(&mockups, &problems)
+            }),
             Route::Page(path) => match std::fs::read_to_string(self.mockups.join(&path)) {
                 Ok(page) => Response::ok("text/html; charset=utf-8", super::inject(&page)),
                 Err(_) => Response::not_found(),
@@ -187,11 +190,22 @@ impl Shared {
         Ok(())
     }
 
-    /// Each mockup at the top of `mockups/`, with its title and open notes.
-    fn mockups_listed(&self) -> Vec<Mockup> {
-        let notes = self.notes().unwrap_or_default();
-        let Ok(entries) = std::fs::read_dir(&self.mockups) else { return Vec::new() };
-        entries
+    /// Each mockup at the top of `mockups/`, with its title and open notes, and what could not be
+    /// read: never a list or a count left empty without saying why.
+    fn mockups_listed(&self) -> (Vec<Mockup>, Vec<String>) {
+        let mut problems = Vec::new();
+        let notes = self.notes().unwrap_or_else(|why| {
+            problems.push(format!("notes not counted, {why}"));
+            Notes::default()
+        });
+        let entries = match std::fs::read_dir(&self.mockups) {
+            Ok(entries) => entries,
+            Err(e) => {
+                problems.push(format!("mockups/: {e}"));
+                return (Vec::new(), problems);
+            }
+        };
+        let mockups = entries
             .flatten()
             .filter_map(|entry| {
                 let file = entry.file_name().into_string().ok()?;
@@ -201,7 +215,8 @@ impl Shared {
                 let title = std::fs::read_to_string(entry.path()).ok().as_deref().and_then(super::title_of);
                 Some(Mockup { notes: notes.on(&file), file, title })
             })
-            .collect()
+            .collect();
+        (mockups, problems)
     }
 
     fn notes_path(&self) -> PathBuf {

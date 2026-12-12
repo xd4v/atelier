@@ -128,16 +128,23 @@ fn make_shot(name: &str) -> Result<(), String> {
         Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
     };
     let (width, least) = shot::WINDOW;
-    let measured = run(&[format!("--window-size={width},{least}"), "--dump-dom".into()]);
-    let height = shot::height_of(&measured?).unwrap_or(least).max(least);
     let png = out.join(format!("{stem}.png"));
-    let drawn = run(&[
-        format!("--window-size={width},{height}"),
-        "--force-device-scale-factor=2".into(),
-        format!("--screenshot={}", png.display()),
-    ]);
+    let drawn = run(&[format!("--window-size={width},{least}"), "--dump-dom".into()]).and_then(|measured| {
+        let height = shot::height_of(&measured);
+        if height.is_none() {
+            println!("shot: the page did not say its height in time; drawn {least} px tall, the least");
+        }
+        let height = height.unwrap_or(least).max(least);
+        let args = [
+            format!("--window-size={width},{height}"),
+            "--force-device-scale-factor=2".into(),
+            format!("--screenshot={}", png.display()),
+        ];
+        run(&args).map(|_| height)
+    });
+    // The copy goes whatever happened; one left behind is only a file in `target/`.
     let _ = std::fs::remove_file(&copy);
-    drawn?;
+    let height = drawn?;
     println!("{} ({width}×{height}, at 2x)", png.display());
     Ok(())
 }

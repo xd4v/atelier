@@ -112,8 +112,9 @@ pub fn title_of(page: &str) -> Option<String> {
 }
 
 /// The page at `/`: each mockup by its title (its file, without one), in the order of their files,
-/// with its open notes counted. It follows the changes as the mockups do.
-pub fn index(mockups: &[Mockup]) -> String {
+/// with its open notes counted, and each of `problems` (what could not be read) said above them.
+/// It follows the changes as the mockups do.
+pub fn index(mockups: &[Mockup], problems: &[String]) -> String {
     let mut mockups: Vec<&Mockup> = mockups.iter().collect();
     mockups.sort_by(|a, b| a.file.cmp(&b.file));
     let rows: String = mockups
@@ -128,6 +129,8 @@ pub fn index(mockups: &[Mockup]) -> String {
             format!("<li><a href=\"/{}\">{}</a>{notes}</li>\n", escape_path(&mockup.file), escape_html(title))
         })
         .collect();
+    let problems: String =
+        problems.iter().map(|problem| format!("<p class=\"failed\">{}</p>\n", escape_html(problem))).collect();
     format!(
         r#"<!doctype html>
 <html lang="en">
@@ -143,11 +146,12 @@ ul{{margin:0;padding:0;list-style:none}}
 li{{display:flex;gap:var(--s16);padding:var(--s8) 0;border-bottom:1px solid var(--hairline)}}
 a{{color:var(--text);text-decoration:none}}a:hover{{color:var(--you)}}
 li span{{margin-left:auto;font-size:var(--meta);color:var(--text-secondary)}}
+.failed{{margin:0 0 var(--s16);font-size:var(--meta);color:var(--failed)}}
 </style>
 </head>
 <body data-mockups="index">
 <main>
-<h1>mockups<span>{}</span></h1>
+{problems}<h1>mockups<span>{}</span></h1>
 <ul>
 {rows}</ul>
 </main>
@@ -345,7 +349,7 @@ mod tests {
 
     #[test]
     fn the_index_links_each_mockup_by_its_title_in_order() {
-        let page = index(&[mockup("oyez-tabs.html", Some("oyez · tabs"), 0), mockup("oyez-board.html", None, 0)]);
+        let page = index(&[mockup("oyez-tabs.html", Some("oyez · tabs"), 0), mockup("oyez-board.html", None, 0)], &[]);
         let board = page
             .find(r#"<a href="/oyez-board.html">oyez-board.html</a>"#)
             .expect("a mockup without a title, by its file");
@@ -356,16 +360,25 @@ mod tests {
 
     #[test]
     fn the_index_counts_each_mockup_s_open_notes() {
-        let page =
-            index(&[mockup("a.html", Some("a"), 1), mockup("b.html", Some("b"), 3), mockup("c.html", Some("c"), 0)]);
+        let page = index(
+            &[mockup("a.html", Some("a"), 1), mockup("b.html", Some("b"), 3), mockup("c.html", Some("c"), 0)],
+            &[],
+        );
         assert!(page.contains("1 note<"), "{page}");
         assert!(page.contains("3 notes<"), "{page}");
         assert_eq!(page.matches(" note").count(), 2, "none said for a mockup without: {page}");
     }
 
     #[test]
+    fn the_index_says_what_it_could_not_read() {
+        let page = index(&[], &["mockups/.comments.json: not a list of notes".into()]);
+        assert!(page.contains(r#"<p class="failed">mockups/.comments.json: not a list of notes</p>"#), "{page}");
+        assert!(!index(&[], &[]).contains(r#"<p class="failed">"#));
+    }
+
+    #[test]
     fn the_index_escapes_what_it_writes() {
-        let page = index(&[mockup("a b&.html", Some("<b>&"), 0)]);
+        let page = index(&[mockup("a b&.html", Some("<b>&"), 0)], &[]);
         assert!(page.contains(r#"<a href="/a%20b%26.html">&lt;b&gt;&amp;</a>"#), "{page}");
     }
 
