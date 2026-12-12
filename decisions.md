@@ -154,7 +154,7 @@ oyez reads frontmatter with its own small reader, not a YAML library (fewer depe
 
 ## 6. Screens and UI: Decided
 
-Source of truth: the mockups in `mockups/` and `screenshots/` (§20).
+Source of truth: the mockups in `mockups/` (§20).
 
 ### Window
 - **Title bar:** sidebar toggle, `+` (new task), then a breadcrumb: `board / view ▾ · 9 tasks` on a board, `board / task title` in a space.
@@ -690,7 +690,7 @@ Still to draw:
 
 ## 20. Mockups
 
-All in this folder. Each HTML file has a matching PNG in `screenshots/`. The HTML loads JetBrains Mono from Google Fonts; avatars are in `mockups/avatars/`.
+All in this folder, as HTML, and nothing else: no image of a mockup is committed (David, 12 December 2026: exported PNGs drifted from their HTML, nothing exporting them again). `cargo xtask shot <mockup>` draws one to `target/mockups/` when it is needed, and `cargo xtask mockups` serves them, each page reloaded as its file changes, with notes left on their elements for an agent to act on (CLAUDE.md, "Comments on the mockups"). Their colours, type and spacing are `tokens.css`, the theme module's tokens under their names, a test keeping the two the same; their font is the app's own JetBrains Mono, from its assets, in its two weights; avatars are in `mockups/avatars/`.
 
 | File | Screen |
 |---|---|

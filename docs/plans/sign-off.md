@@ -9,8 +9,7 @@
 - **Spec:**
   - decisions.md §9 (the screen and its failed state), §8 (the command log and `## Commands`),
     §3 (the task file);
-  - `mockups/oyez-sign-off.html` and `oyez-sign-off-failed.html` (their PNGs in
-    `screenshots/`);
+  - `mockups/oyez-sign-off.html` and `oyez-sign-off-failed.html`;
   - execution plan M3.8.
 - **Built on:**
   - the command log (M3.6);

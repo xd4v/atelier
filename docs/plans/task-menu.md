@@ -5,7 +5,7 @@
   folder to the Trash with the task and its branch deleted; where this plan says its folder stays,
   decisions.md §6 Board now says otherwise.
 - **Spec:** `mockups/oyez-task-menu.html`, `oyez-task-delete.html`,
-  `oyez-task-delete-failed.html` (their PNGs in `screenshots/`), decisions.md §6 Board (the
+  `oyez-task-delete-failed.html`, decisions.md §6 Board (the
   task menu, deleting a task), execution plan M2.7, §18 item 13.
 - **New since M2.7 was written (David):** a task can be *selected* on the board, moved with the
   arrow keys, so ↵ opens it and ⌘⌫ deletes it without the pointer.

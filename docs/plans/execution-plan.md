@@ -24,60 +24,60 @@ colours and states. David launches the build and confirms.
 
 ## Screens: every mockup and the milestone that builds it
 
-Open the HTML for exact values (colours, sizes, spacing: map each to a theme token), the PNG to see
-it. Every screen with a sidebar draws the vault switcher at its top (M4.5); until M4.5 is built, a
+Open the HTML for exact values (colours, sizes, spacing: map each to a theme token), and
+`cargo xtask mockups` or `cargo xtask shot <mockup>` to see it. Every screen with a sidebar draws the vault switcher at its top (M4.5); until M4.5 is built, a
 milestone builds the rest of its screen and leaves that slot to M4.5.
 
-| Mockup | Picture | Screen | Milestone |
-|---|---|---|---|
-| [`oyez-type-and-colour`](../../mockups/oyez-type-and-colour.html) | [png](../../screenshots/oyez-type-and-colour.png) | the type and colour sheet | M1.1 |
-| [`oyez-task-states`](../../mockups/oyez-task-states.html) | [png](../../screenshots/oyez-task-states.png) | the six dots, and a card as its hooks run | M1.1 |
-| [`oyez-tabs`](../../mockups/oyez-tabs.html) | [png](../../screenshots/oyez-tabs.png) | tabs in a pane: the strip, its menu, dragging | M1.8 |
-| [`oyez-board`](../../mockups/oyez-board.html) | [png](../../screenshots/oyez-board.png) | the board, the vault switcher on top of the sidebar | M2.1, M4.5 |
-| [`oyez-space`](../../mockups/oyez-space.html) | [png](../../screenshots/oyez-space.png) | a space: panes of tabs, agents, the task file, a file | M2.3, M1.8 |
-| [`oyez-new-task`](../../mockups/oyez-new-task.html) | [png](../../screenshots/oyez-new-task.png) | the new task sheet | M2.5 |
-| [`oyez-new-board`](../../mockups/oyez-new-board.html), [`-taken`](../../mockups/oyez-new-board-taken.html) | [png](../../screenshots/oyez-new-board.png) | the new board sheet | M5.7 |
-| [`oyez-new-hover`](../../mockups/oyez-new-hover.html), [`oyez-new-menu`](../../mockups/oyez-new-menu.html) | [png](../../screenshots/oyez-new-menu.png) | the title bar's `+` and its menu | M5.7 |
-| [`oyez-empty-first-run`](../../mockups/oyez-empty-first-run.html), [`oyez-empty-board`](../../mockups/oyez-empty-board.html) | [png](../../screenshots/oyez-empty-board.png) | a board with no task | M5.7 |
-| [`oyez-empty-vault`](../../mockups/oyez-empty-vault.html) | [png](../../screenshots/oyez-empty-vault.png) | a vault with no board | M5.7 |
-| [`oyez-agents-none`](../../mockups/oyez-agents-none.html) | [png](../../screenshots/oyez-agents-none.png) | Settings › Agents, no agent found | M5.7 |
-| [`oyez-find`](../../mockups/oyez-find.html) | [png](../../screenshots/oyez-find.png) | find in a terminal pane | §6 Open |
-| [`oyez-done-timeline`](../../mockups/oyez-done-timeline.html), [`-range`](../../mockups/oyez-done-range.html) | [png](../../screenshots/oyez-done-timeline.png) | the done timeline | §6 Board |
-| [`oyez-tip-rules`](../../mockups/oyez-tip-rules.html) | [png](../../screenshots/oyez-tip-rules.png) | shortcut hints | §6 |
-| [`oyez-setup`](../../mockups/oyez-setup.html) | [png](../../screenshots/oyez-setup.png) | a new task's first pane: its setup, what its copies lack | §5 |
-| [`oyez-first-run`](../../mockups/oyez-first-run.html) | [png](../../screenshots/oyez-first-run.png) | choosing or cloning the first vault | M2.5 |
-| [`oyez-file-reader`](../../mockups/oyez-file-reader.html) | [png](../../screenshots/oyez-file-reader.png) | a file opened with ⌘-click | M2.6 |
-| [`oyez-task-menu`](../../mockups/oyez-task-menu.html) | [png](../../screenshots/oyez-task-menu.png) | a task row's right-click menu | M2.7 |
-| [`oyez-task-delete`](../../mockups/oyez-task-delete.html) | [png](../../screenshots/oyez-task-delete.png) | deleting a task with live agents | M2.7 |
-| [`oyez-task-delete-failed`](../../mockups/oyez-task-delete-failed.html) | [png](../../screenshots/oyez-task-delete-failed.png) | a delete that could not finish | M2.7 |
-| [`oyez-settings-agents`](../../mockups/oyez-settings-agents.html) | [png](../../screenshots/oyez-settings-agents.png) | connecting agents | M3.3 |
-| [`oyez-settings-boards`](../../mockups/oyez-settings-boards.html) | [png](../../screenshots/oyez-settings-boards.png) | settings, boards | revamp item 12 |
-| [`oyez-space-run`](../../mockups/oyez-space-run.html) | [png](../../screenshots/oyez-space-run.png) | a long run popped into view | M3.5 |
-| ~~`oyez-sign-off`~~ | | removed by the simplify revamp, item 3 ([plan](simplify-revamp.md)) | M3.8 |
-| ~~`oyez-sign-off-failed`~~ | | removed by the simplify revamp, item 3 | M3.8 |
-| [`oyez-board-calm`](../../mockups/oyez-board-calm.html) | [png](../../screenshots/oyez-board-calm.png) | the board, calmer: one-line meta, the last column quiet | M5.8 |
-| [`oyez-review`](../../mockups/oyez-review.html) | [png](../../screenshots/oyez-review.png) | review: the task file, the agent, the diff pane | revamp 4, 5 |
-| [`oyez-review-comment`](../../mockups/oyez-review-comment.html) | [png](../../screenshots/oyez-review-comment.png) | a note to the agent from lines of the diff (⌘L) | revamp 5 |
-| [`oyez-move-confirm`](../../mockups/oyez-move-confirm.html) | [png](../../screenshots/oyez-move-confirm.png) | before a hook runs, one hook at a time | revamp 6 |
-| [`oyez-check-failed`](../../mockups/oyez-check-failed.html) | [png](../../screenshots/oyez-check-failed.png) | a hook that failed after a move: the task back where it was, its output, retry, move anyway | revamp 6 |
-| ~~`oyez-diff-all`, `-file`, `-split`, `-palette`~~ | | replaced by the diff pane (revamp item 5, [plan](simplify-revamp.md)) | M5.8 |
-| [`oyez-sync-states`](../../mockups/oyez-sync-states.html) | [png](../../screenshots/oyez-sync-states.png) | the status bar's sync states | M4.2 |
-| [`oyez-sync-resolve`](../../mockups/oyez-sync-resolve.html) | [png](../../screenshots/oyez-sync-resolve.png) | settling a sync conflict, piece by piece | Later: multiplayer |
-| [`oyez-vault-menu`](../../mockups/oyez-vault-menu.html) | [png](../../screenshots/oyez-vault-menu.png) | the vault switcher open; a vault dragged to reorder it | M4.5 |
-| [`oyez-vault-add`](../../mockups/oyez-vault-add.html) | [png](../../screenshots/oyez-vault-add.png) | adding a vault | M4.5 |
-| [`oyez-vault-remove-menu`](../../mockups/oyez-vault-remove-menu.html) | [png](../../screenshots/oyez-vault-remove-menu.png) | a vault's right-click menu | M4.5 |
-| [`oyez-vault-remove`](../../mockups/oyez-vault-remove.html) | [png](../../screenshots/oyez-vault-remove.png) | removing a vault | M4.5 |
-| [`oyez-go-to`](../../mockups/oyez-go-to.html) | [png](../../screenshots/oyez-go-to.png) | ⌘P go to | M5.1 |
-| [`oyez-commands`](../../mockups/oyez-commands.html) | [png](../../screenshots/oyez-commands.png) | ⇧⌘P commands | M5.1 |
-| ~~`oyez-board-views-menu`~~ | | removed (revamp item 11) | |
-| ~~`oyez-new-view`~~ | | removed (revamp item 11) | |
-| [`oyez-search`](../../mockups/oyez-search.html) | [png](../../screenshots/oyez-search.png) | ⇧⌘F search | M5.3 |
-| [`oyez-board-column-menu`](../../mockups/oyez-board-column-menu.html) | [png](../../screenshots/oyez-board-column-menu.png) | a column's `···` menu | M5.4 |
-| [`oyez-board-app-menu`](../../mockups/oyez-board-app-menu.html) | [png](../../screenshots/oyez-board-app-menu.png) | the app menu | M5.5 |
-| [`oyez-settings-shortcuts`](../../mockups/oyez-settings-shortcuts.html) | [png](../../screenshots/oyez-settings-shortcuts.png) | settings, shortcuts | M5.5 |
-| [`oyez-settings-theme`](../../mockups/oyez-settings-theme.html) | [png](../../screenshots/oyez-settings-theme.png) | settings, theme | M5.5 |
-| [`oyez-notifications`](../../mockups/oyez-notifications.html) | [png](../../screenshots/oyez-notifications.png) | banners, light and dark, and their rules | M5.6 |
-| [`oyez-notification-desktop`](../../mockups/oyez-notification-desktop.html) | [png](../../screenshots/oyez-notification-desktop.png) | a banner while you are in another app, with the Dock | M5.6 |
+| Mockup | Screen | Milestone |
+|---|---|---|
+| [`oyez-type-and-colour`](../../mockups/oyez-type-and-colour.html) | the type and colour sheet | M1.1 |
+| [`oyez-task-states`](../../mockups/oyez-task-states.html) | the six dots, and a card as its hooks run | M1.1 |
+| [`oyez-tabs`](../../mockups/oyez-tabs.html) | tabs in a pane: the strip, its menu, dragging | M1.8 |
+| [`oyez-board`](../../mockups/oyez-board.html) | the board, the vault switcher on top of the sidebar | M2.1, M4.5 |
+| [`oyez-space`](../../mockups/oyez-space.html) | a space: panes of tabs, agents, the task file, a file | M2.3, M1.8 |
+| [`oyez-new-task`](../../mockups/oyez-new-task.html) | the new task sheet | M2.5 |
+| [`oyez-new-board`](../../mockups/oyez-new-board.html), [`-taken`](../../mockups/oyez-new-board-taken.html) | the new board sheet | M5.7 |
+| [`oyez-new-hover`](../../mockups/oyez-new-hover.html), [`oyez-new-menu`](../../mockups/oyez-new-menu.html) | the title bar's `+` and its menu | M5.7 |
+| [`oyez-empty-first-run`](../../mockups/oyez-empty-first-run.html), [`oyez-empty-board`](../../mockups/oyez-empty-board.html) | a board with no task | M5.7 |
+| [`oyez-empty-vault`](../../mockups/oyez-empty-vault.html) | a vault with no board | M5.7 |
+| [`oyez-agents-none`](../../mockups/oyez-agents-none.html) | Settings › Agents, no agent found | M5.7 |
+| [`oyez-find`](../../mockups/oyez-find.html) | find in a terminal pane | §6 Open |
+| [`oyez-done-timeline`](../../mockups/oyez-done-timeline.html), [`-range`](../../mockups/oyez-done-range.html) | the done timeline | §6 Board |
+| [`oyez-tip-rules`](../../mockups/oyez-tip-rules.html) | shortcut hints | §6 |
+| [`oyez-setup`](../../mockups/oyez-setup.html) | a new task's first pane: its setup, what its copies lack | §5 |
+| [`oyez-first-run`](../../mockups/oyez-first-run.html) | choosing or cloning the first vault | M2.5 |
+| [`oyez-file-reader`](../../mockups/oyez-file-reader.html) | a file opened with ⌘-click | M2.6 |
+| [`oyez-task-menu`](../../mockups/oyez-task-menu.html) | a task row's right-click menu | M2.7 |
+| [`oyez-task-delete`](../../mockups/oyez-task-delete.html) | deleting a task with live agents | M2.7 |
+| [`oyez-task-delete-failed`](../../mockups/oyez-task-delete-failed.html) | a delete that could not finish | M2.7 |
+| [`oyez-settings-agents`](../../mockups/oyez-settings-agents.html) | connecting agents | M3.3 |
+| [`oyez-settings-boards`](../../mockups/oyez-settings-boards.html) | settings, boards | revamp item 12 |
+| [`oyez-space-run`](../../mockups/oyez-space-run.html) | a long run popped into view | M3.5 |
+| ~~`oyez-sign-off`~~ | removed by the simplify revamp, item 3 ([plan](simplify-revamp.md)) | M3.8 |
+| ~~`oyez-sign-off-failed`~~ | removed by the simplify revamp, item 3 | M3.8 |
+| [`oyez-board-calm`](../../mockups/oyez-board-calm.html) | the board, calmer: one-line meta, the last column quiet | M5.8 |
+| [`oyez-review`](../../mockups/oyez-review.html) | review: the task file, the agent, the diff pane | revamp 4, 5 |
+| [`oyez-review-comment`](../../mockups/oyez-review-comment.html) | a note to the agent from lines of the diff (⌘L) | revamp 5 |
+| [`oyez-move-confirm`](../../mockups/oyez-move-confirm.html) | before a hook runs, one hook at a time | revamp 6 |
+| [`oyez-check-failed`](../../mockups/oyez-check-failed.html) | a hook that failed after a move: the task back where it was, its output, retry, move anyway | revamp 6 |
+| ~~`oyez-diff-all`, `-file`, `-split`, `-palette`~~ | replaced by the diff pane (revamp item 5, [plan](simplify-revamp.md)) | M5.8 |
+| [`oyez-sync-states`](../../mockups/oyez-sync-states.html) | the status bar's sync states | M4.2 |
+| [`oyez-sync-resolve`](../../mockups/oyez-sync-resolve.html) | settling a sync conflict, piece by piece | Later: multiplayer |
+| [`oyez-vault-menu`](../../mockups/oyez-vault-menu.html) | the vault switcher open; a vault dragged to reorder it | M4.5 |
+| [`oyez-vault-add`](../../mockups/oyez-vault-add.html) | adding a vault | M4.5 |
+| [`oyez-vault-remove-menu`](../../mockups/oyez-vault-remove-menu.html) | a vault's right-click menu | M4.5 |
+| [`oyez-vault-remove`](../../mockups/oyez-vault-remove.html) | removing a vault | M4.5 |
+| [`oyez-go-to`](../../mockups/oyez-go-to.html) | ⌘P go to | M5.1 |
+| [`oyez-commands`](../../mockups/oyez-commands.html) | ⇧⌘P commands | M5.1 |
+| ~~`oyez-board-views-menu`~~ | removed (revamp item 11) | |
+| ~~`oyez-new-view`~~ | removed (revamp item 11) | |
+| [`oyez-search`](../../mockups/oyez-search.html) | ⇧⌘F search | M5.3 |
+| [`oyez-board-column-menu`](../../mockups/oyez-board-column-menu.html) | a column's `···` menu | M5.4 |
+| [`oyez-board-app-menu`](../../mockups/oyez-board-app-menu.html) | the app menu | M5.5 |
+| [`oyez-settings-shortcuts`](../../mockups/oyez-settings-shortcuts.html) | settings, shortcuts | M5.5 |
+| [`oyez-settings-theme`](../../mockups/oyez-settings-theme.html) | settings, theme | M5.5 |
+| [`oyez-notifications`](../../mockups/oyez-notifications.html) | banners, light and dark, and their rules | M5.6 |
+| [`oyez-notification-desktop`](../../mockups/oyez-notification-desktop.html) | a banner while you are in another app, with the Dock | M5.6 |
 
 ## What changed from §17's build order, and why
 
@@ -170,7 +170,7 @@ regression is a number, not a feeling.
 - The 6 px dot in its four states; breathing honours macOS reduce motion.
 - Window chrome: title bar with the breadcrumb slot, sidebar slot, status bar slot. Empty, but
   pixel-faithful to `oyez-board`.
-- **Done when:** David confirms the chrome is loyal to `screenshots/oyez-board.png` in spacing
+- **Done when:** David confirms the chrome is loyal to `oyez-board` in spacing
   and colour.
 - *Shifted:* the chrome's measures are also checked by headless layout tests (GPUI's
   `test-support`), and `OYEZ_GALLERY=1` shows the type, colour and task-state sheets drawn with
@@ -490,16 +490,11 @@ regression is a number, not a feeling.
   and each known clone's `.git`; a clone's base moving reads only that clone's tasks again.
 
 ### M4.5 Several vaults · built · §4 Several vaults · [plan](multi-vault.md)
-- Screens: [`oyez-vault-menu`](../../mockups/oyez-vault-menu.html)
-  ([png](../../screenshots/oyez-vault-menu.png)), the switcher open;
-  [`oyez-vault-add`](../../mockups/oyez-vault-add.html)
-  ([png](../../screenshots/oyez-vault-add.png)), adding a vault;
-  [`oyez-vault-remove-menu`](../../mockups/oyez-vault-remove-menu.html)
-  ([png](../../screenshots/oyez-vault-remove-menu.png)), a vault's right-click menu;
-  [`oyez-vault-remove`](../../mockups/oyez-vault-remove.html)
-  ([png](../../screenshots/oyez-vault-remove.png)), removing one;
-  [`oyez-board`](../../mockups/oyez-board.html)
-  ([png](../../screenshots/oyez-board.png)), the switcher closed on top of the sidebar, as on
+- Screens: [`oyez-vault-menu`](../../mockups/oyez-vault-menu.html), the switcher open;
+  [`oyez-vault-add`](../../mockups/oyez-vault-add.html), adding a vault;
+  [`oyez-vault-remove-menu`](../../mockups/oyez-vault-remove-menu.html), a vault's right-click menu;
+  [`oyez-vault-remove`](../../mockups/oyez-vault-remove.html), removing one;
+  [`oyez-board`](../../mockups/oyez-board.html), the switcher closed on top of the sidebar, as on
   every screen with one.
 - This Mac's vaults in `core::settings` (a list; a schema 1 file is one vault); one `VaultModel`
   per vault, all live from launch; the rollup stops at the vault (M3.2); windows remember their
@@ -583,9 +578,8 @@ Not before the solo product is lived in. Drawn and planned already, for when it 
 - **The frontmatter merge driver** (was M4.3): field-level merge of task files, registered in the
   vault's `.gitattributes` and its own git config. [Plan](merge-driver.md), parked.
 - **Settling a conflict** in a sheet, piece by piece, yours or theirs, who and when:
-  [`oyez-sync-resolve`](../../mockups/oyez-sync-resolve.html)
-  ([png](../../screenshots/oyez-sync-resolve.png)), four states: one field, a field and a spec
-  passage, deleted against edited, the second of several files. Its "Later" leaves the conflict
+  [`oyez-sync-resolve`](../../mockups/oyez-sync-resolve.html), four states: one field, a field and
+  a spec passage, deleted against edited, the second of several files. Its "Later" leaves the conflict
   said in the status bar (`conflict in drag-cards.md · resolve`).
 
 ---

@@ -104,7 +104,7 @@ the item that builds them; each item amends `decisions.md` in its own commit.
 
 (oyez: simplifying the flow)
 
-Handover for the agent implementing this. The screens in `html/` (and `screenshots/`) are the reference; this file explains what changed and why.
+Handover for the agent implementing this. The screens in `html/` are the reference; this file explains what changed and why.
 
 ## The principle
 

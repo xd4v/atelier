@@ -3,7 +3,7 @@
 oyez is a fast, native desktop workspace for developers running coding agents. The task is the
 unit of work; opening a task opens its space, where agents work visibly in terminal panes. The
 spec is [`decisions.md`](decisions.md) (**Decided** is fixed, **Open** needs a call) and the
-screens are [`mockups/`](mockups/) with their PNGs in [`screenshots/`](screenshots/). The build
+screens are [`mockups/`](mockups/), HTML served live by `cargo xtask mockups`. The build
 order is [`docs/plans/execution-plan.md`](docs/plans/execution-plan.md). Read the milestone you
 are on, and the spec sections it cites, before writing code. What oyez says and how it sounds
 (who it is for, the pillars, the voice and its words, the brand) is
@@ -90,6 +90,29 @@ open, Stop agents and delete).
 map each to a token, and keep layout, spacing and states. If a token cannot match, flag the
 deviation; never silently drift. A screen not in `mockups/` (see §18) gets designed before it gets
 built.
+
+**Draw mockups with what GPUI draws**, so none asks for what cannot be built: flexbox, a grid of
+equal columns, borders, radius, opacity, shadows. Colours, type and spacing come from
+`mockups/tokens.css`, the theme module's tokens under their names (`var(--text-secondary)` is
+`colour::TEXT_SECONDARY`, a test keeps them the same); a mockup drawn or changed uses them. No
+image of a mockup is committed: `cargo xtask shot <mockup>` draws one to `target/mockups/` with
+headless Chrome when you need to see it.
+
+## Comments on the mockups
+
+`cargo xtask mockups` serves `mockups/` (it prints its address, `127.0.0.1:4300` or the next free
+port) with the comment tool in each page, and reloads a page when its file changes. David leaves
+notes on its elements (C, then a click). They are in `mockups/.comments.json`, each with its
+mockup, a CSS path, the element's words and its thread. When he says he has commented: read the
+file, act on each note, then answer each on its thread, what changed or what you need from him:
+
+```sh
+curl -s -X POST 127.0.0.1:<port>/__feedback/reply -H 'content-type: application/json' \
+  -d '{"id":"<note id>","by":"agent","text":"<answer>"}'
+```
+
+Never resolve a note: resolving is his, from the page. A proposal drawn for him to judge in place
+carries `class="draft" data-draft="<what it is>"` (outlined by the tool) until he keeps it.
 
 ## Hard rules
 

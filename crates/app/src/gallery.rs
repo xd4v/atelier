@@ -1,7 +1,7 @@
 //! A development gallery, shown in the main area with `OYEZ_GALLERY=1`: the type and colour sheet
 //! and the five task states, drawn with the real tokens, font and dot. Not part of the product; it
-//! lets the visual system be judged against `screenshots/oyez-type-and-colour.png` and
-//! `screenshots/oyez-task-states.png` before any screen uses all of it.
+//! lets the visual system be judged against `mockups/oyez-type-and-colour.html` and
+//! `mockups/oyez-task-states.html` before any screen uses all of it.
 
 use gpui::{AnyElement, App, IntoElement, ParentElement, Rgba, Styled, Window, div, px};
 

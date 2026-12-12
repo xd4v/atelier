@@ -1,22 +1,16 @@
 # Several vaults (M4.5): plan
 
 - **Status:** built (M4.5), as decisions.md §4 says under "As built".
-- **Spec:** decisions.md §4 "Several vaults". Screens, each with its PNG in `screenshots/`:
-  - [`oyez-vault-menu`](../../mockups/oyez-vault-menu.html)
-    ([png](../../screenshots/oyez-vault-menu.png)): the switcher open.
-  - [`oyez-vault-add`](../../mockups/oyez-vault-add.html)
-    ([png](../../screenshots/oyez-vault-add.png)): adding a vault.
-  - [`oyez-vault-remove-menu`](../../mockups/oyez-vault-remove-menu.html)
-    ([png](../../screenshots/oyez-vault-remove-menu.png)): a vault's right-click menu.
-  - [`oyez-vault-remove`](../../mockups/oyez-vault-remove.html)
-    ([png](../../screenshots/oyez-vault-remove.png)): removing a vault.
-  - [`oyez-board`](../../mockups/oyez-board.html)
-    ([png](../../screenshots/oyez-board.png)): the switcher closed, at the top of the sidebar,
+- **Spec:** decisions.md §4 "Several vaults". Screens:
+  - [`oyez-vault-menu`](../../mockups/oyez-vault-menu.html): the switcher open.
+  - [`oyez-vault-add`](../../mockups/oyez-vault-add.html): adding a vault.
+  - [`oyez-vault-remove-menu`](../../mockups/oyez-vault-remove-menu.html): a vault's right-click menu.
+  - [`oyez-vault-remove`](../../mockups/oyez-vault-remove.html): removing a vault.
+  - [`oyez-board`](../../mockups/oyez-board.html): the switcher closed, at the top of the sidebar,
     as on every screen with a sidebar (the board and its menus, new task, go to, search,
     commands, space, sign-off, the task menu and delete).
-  - [`oyez-notification-desktop`](../../mockups/oyez-notification-desktop.html)
-    ([png](../../screenshots/oyez-notification-desktop.png)): a banner while you are in
-    another app, with the Dock.
+  - [`oyez-notification-desktop`](../../mockups/oyez-notification-desktop.html): a banner while you
+    are in another app, with the Dock.
 
 ## What the mockups decide
 

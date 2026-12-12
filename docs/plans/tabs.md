@@ -2,7 +2,7 @@
 
 - **Status:** built (M1.8, M1.7), as decisions.md §6 Space says under "As built (M1.8, M1.7)":
   the strip, its menu, the keys, dragging, ⇧⌘T, and files as editable tabs.
-- **Spec:** `mockups/oyez-tabs.html` (`screenshots/oyez-tabs.png`), decisions.md §6 Space,
+- **Spec:** `mockups/oyez-tabs.html`, decisions.md §6 Space,
   execution plan M1.7 and M1.8.
 
 ## The model
