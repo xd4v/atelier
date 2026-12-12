@@ -20,7 +20,9 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
    its two moved edges meet (FreeType's emboldening, vertical only). A diagonal keeps its corner on
    the baseline and the cap, and rounds and counters stay smooth. Where that would close white
    Archivo leaves open (a 6's terminal over its bowl, the bars of ¥ and €, the plus over the bar of
-   ±), the edges facing it grow less, so it keeps at least 5 units (`KEEP_WHITE`). Small forms
+   ±), the edges facing it grow less, so it keeps at least 5 units (`KEEP_WHITE`). The figures grow
+   half as much (`FIGURE_GROWTH`): narrow and mostly horizontals, at full growth they came out 6%
+   darker than the capitals, where Archivo's are a little lighter. Small forms
    (superiors, the fractions' figures, ª º ™) grow in proportion to their size and are scaled back
    into their own height. The accents are Archivo's own, unthickened, where Archivo puts them: swept
    with their letter they grew onto it (a gap of one unit over the cap) and turned heavy.

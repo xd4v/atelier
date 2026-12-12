@@ -645,17 +645,19 @@ class Font:
         ys = sorted({round(p[1], 2) for p in path_of(self.gs, "E").points})
         return CAP_FU - ys[-2]
 
-    def ysweep(self, shape: pathops.Path) -> pathops.Path:
+    def ysweep(self, shape: pathops.Path, growth: float = 1.0) -> pathops.Path:
         """Archivo's outline made monoline: thickened, then back to the cap.
         Where thickening would close white Archivo leaves open (a 6's
         terminal meeting its bowl), the edges facing it grow less, so it
-        keeps KEEP_WHITE."""
+        keeps KEEP_WHITE. `growth` thickens it that much of the way."""
         if not shape.points:
             return shape
-        swept = thicken_y(shape, self.d, keep=KEEP_WHITE * U)
+        d = self.d * growth
+        sy = CAP_FU / (CAP_FU + 2 * d)
+        swept = thicken_y(shape, d, keep=KEEP_WHITE * U)
         if len(solid(swept)) > len(solid(shape)):
             swept = filled(swept, len(solid(swept)) - len(solid(shape)))
-        return moved(swept, dy=self.d * self.sy, sy=self.sy)
+        return moved(swept, dy=d * sy, sy=sy)
 
     def fitted(self, shape: pathops.Path) -> pathops.Path:
         """A small form made monoline: Archivo draws its strokes thinner, in
@@ -700,7 +702,9 @@ class Font:
             found.append(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, w, min(ys)))
         return found
 
-    def rounded(self, source: pathops.Path, sweep: bool = True, small: bool = False) -> pathops.Path:
+    def rounded(
+        self, source: pathops.Path, sweep: bool = True, small: bool = False, growth: float = 1.0
+    ) -> pathops.Path:
         """An Archivo outline made monoline, its square dots made round: each
         circle sized as the full stop's change, a dot on the baseline kept
         on it. Without `sweep` (an accent), only its dots change; `small`
@@ -716,7 +720,7 @@ class Font:
         shape = pathops.Path()
         for c in kept:
             shape.addPath(c)  # as they were: a union would fill the counters
-        shape = self.fitted(shape) if small else self.ysweep(shape) if sweep else shape
+        shape = self.fitted(shape) if small else self.ysweep(shape, growth) if sweep else shape
         circles = []
         for cx, cy, side, bottom in dots:
             r = DOT * U * side / self.period_side
@@ -1131,7 +1135,8 @@ def build_glyphs(font: Font):
         if name in out or name in marked:
             continue
         small = name.endswith((".numr", ".dnom")) or name in SMALL_FORMS
-        shape = font.rounded(path_of(font.gs, name), small=small)
+        growth = FIGURE_GROWTH if name.split(".")[0] in FIGURES else 1.0
+        shape = font.rounded(path_of(font.gs, name), small=small, growth=growth)
         if not shape.points or name.endswith(KEEP_WIDTH) or name in MATH:
             out[name] = (shape, font.advance(name))
             continue
@@ -1151,6 +1156,14 @@ def build_glyphs(font: Font):
         out[f"{name}.ss01"] = placed(shape, *optical_sides(font, shape, name))
     return out
 
+
+# The figures (and their tabular forms) thicken half the way: narrow and
+# mostly horizontals (2 3 5 6 8 9 have three), at full growth they were 6%
+# darker than the capitals, where Archivo's are 1% lighter. At half, their
+# horizontals are about 23 against the stems' 26, read as monoline, and
+# they are 2% darker (David, 12 December 2026, the proof's round 3).
+FIGURES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+FIGURE_GROWTH = 0.5
 
 # Glyphs that keep Archivo's advance: the tabular figures, the fractions'
 # figures, which Archivo spaces around its fraction slash, and the math
