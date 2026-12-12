@@ -353,6 +353,20 @@ def contours(shape: pathops.Path) -> list[pathops.Path]:
     return list(shape.contours)
 
 
+def offset_grown(shape: pathops.Path, delta: float) -> pathops.Path:
+    """An outline grown by delta every way (its edges moved out along their
+    normals, its corners mitred), then scaled back into the box it had."""
+    x0, y0, x1, y1 = bounds(shape)
+    edge = pathops.Path()
+    union(shape).draw(edge.getPen())
+    edge.stroke(2 * delta, pathops.LineCap.BUTT_CAP, pathops.LineJoin.MITER_JOIN, 4)
+    edge.convertConicsToQuads()
+    grown = union(shape, union(edge))
+    gx0, gy0, gx1, gy1 = bounds(grown)
+    sx, sy = (x1 - x0) / (gx1 - gx0), (y1 - y0) / (gy1 - gy0)
+    return moved(grown, dx=x0 - gx0 * sx, dy=y0 - gy0 * sy, sx=sx, sy=sy)
+
+
 def filled(shape: pathops.Path, n: int) -> pathops.Path:
     """An outline with up to n of its smallest counters filled, if they are
     pinholes (under KEEP_WHITE square): what thickening leaves where a mark
@@ -382,7 +396,7 @@ def across(thickness, dx, dy) -> float:
 # ------------------------------------------------ the monoline transformation
 
 
-def thicken_y(shape: pathops.Path, d: float, keep: float | None = None, tip_arc: float = None) -> pathops.Path:
+def thicken_y(shape: pathops.Path, d: float, keep: float | None = None) -> pathops.Path:
     """Every edge of the outline moved d up or down, away from the ink, and
     every point to where its two moved edges meet: a level stroke grows by
     2d, a vertical one not at all, a diagonal keeps its corners on the
@@ -404,8 +418,7 @@ def thicken_y(shape: pathops.Path, d: float, keep: float | None = None, tip_arc:
             found.append([(op, args)])
         elif op not in ("closePath", "endPath"):
             found[-1].append((op, args))
-    tip_arc = TIP_ARC if tip_arc is None else tip_arc
-    growths = _growths(found, d, ink_left, keep, tip_arc) if keep is not None else [None] * len(found)
+    growths = _growths(found, d, ink_left, keep) if keep is not None else [None] * len(found)
     out = pathops.Path()
     pen = out.getPen()
     for contour, growth in zip(found, growths):
@@ -441,7 +454,7 @@ def _bezier(seg, t):
     return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), (b[0] - a[0], b[1] - a[1])
 
 
-def _growths(found, d, ink_left, keep, tip_arc, samples=8):
+def _growths(found, d, ink_left, keep, samples=8):
     """For each contour, each segment's growth: d, or less where a vertical
     ray from it, away from the ink, meets the outline within 2d + keep, so
     the white between keeps at least `keep`. A hit on the same contour close
@@ -484,7 +497,7 @@ def _growths(found, d, ink_left, keep, tip_arc, samples=8):
         dist, cj, hit = best
         if cj == ci:
             along = abs(hit - arc)
-            if min(along, perimeters[ci] - along) < tip_arc * dist:
+            if min(along, perimeters[ci] - along) < TIP_ARC * dist:
                 return math.inf
         return dist
 
@@ -662,19 +675,16 @@ class Font:
         ys = sorted({round(p[1], 2) for p in path_of(self.gs, "E").points})
         return CAP_FU - ys[-2]
 
-    def ysweep(self, shape: pathops.Path, growth: float = 1.0, bays: bool = False) -> pathops.Path:
+    def ysweep(self, shape: pathops.Path, growth: float = 1.0) -> pathops.Path:
         """Archivo's outline made monoline: thickened, then back to the cap.
         Where thickening would close white Archivo leaves open (a 6's
         terminal meeting its bowl), the edges facing it grow less, so it
-        keeps KEEP_WHITE. `growth` thickens it that much of the way. With
-        `bays` (S, $, §), a bay's end counts as such white too: it keeps
-        Archivo's round end, where thickening only up and down would pinch
-        it to a point."""
+        keeps KEEP_WHITE. `growth` thickens it that much of the way."""
         if not shape.points:
             return shape
         d = self.d * growth
         sy = CAP_FU / (CAP_FU + 2 * d)
-        swept = thicken_y(shape, d, keep=KEEP_WHITE * U, tip_arc=0 if bays else None)
+        swept = thicken_y(shape, d, keep=KEEP_WHITE * U)
         if len(solid(swept)) > len(solid(shape)):
             swept = filled(swept, len(solid(swept)) - len(solid(shape)))
         return moved(swept, dy=d * sy, sy=sy)
@@ -692,12 +702,9 @@ class Font:
         return moved(swept, dy=y0 - s0 * k, sy=k)
 
     def growth(self, name: str) -> float:
-        """How much of the capitals' growth a glyph takes: the figures, the
-        lowercase and a few dense glyphs less (FIGURE_GROWTH,
-        LOWERCASE_GROWTH, GROWTH)."""
+        """How much of the capitals' growth a glyph takes: the figures and
+        the lowercase less (FIGURE_GROWTH, LOWERCASE_GROWTH)."""
         base = name.split(".")[0]
-        if base in GROWTH:
-            return GROWTH[base]
         if base in FIGURES:
             return FIGURE_GROWTH
         return LOWERCASE_GROWTH if name in self.lowercase else 1.0
@@ -740,7 +747,6 @@ class Font:
         small: bool = False,
         growth: float = 1.0,
         dot_size: float | None = None,
-        bays: bool = False,
     ) -> pathops.Path:
         """An Archivo outline made monoline, its square dots made round: each
         circle sized as the full stop's change, a dot on the baseline kept
@@ -758,7 +764,7 @@ class Font:
         shape = pathops.Path()
         for c in kept:
             shape.addPath(c)  # as they were: a union would fill the counters
-        shape = self.fitted(shape) if small else self.ysweep(shape, growth, bays) if sweep else shape
+        shape = self.fitted(shape) if small else self.ysweep(shape, growth) if sweep else shape
         circles = []
         for cx, cy, side, bottom in dots:
             r = DOT * U * side / self.period_side if dot_size is None else dot_size * side / 2
@@ -1184,7 +1190,10 @@ def accented(
         if touching.points:
             touching = marks_of(font, touching, name, growth=font.growth(base))
     elif touching.points:  # Archivo's own base: thickened with its mark, as one
-        swept = marks_of(font, union(old_base, touching), name, growth=font.growth(base), bays=base in ROUND_BAYS)
+        if base in OFFSET:
+            swept = offset_grown(union(old_base, touching), OFFSET[base])
+        else:
+            swept = marks_of(font, union(old_base, touching), name, growth=font.growth(base))
         new_base = moved(swept, dx=shift)
         touching = pathops.Path()
     parts = [new_base, moved(touching, dx=shift)] if touching.points else [new_base]
@@ -1220,10 +1229,10 @@ def build_glyphs(font: Font):
             continue
         small = name.endswith((".numr", ".dnom")) or name in SMALL_FORMS
         dot_size = LOWERCASE_DOT if name in font.lowercase else None
-        bays = name.split(".")[0] in ROUND_BAYS
-        shape = font.rounded(
-            path_of(font.gs, name), small=small, growth=font.growth(name), dot_size=dot_size, bays=bays
-        )
+        if name in OFFSET:
+            shape = offset_grown(path_of(font.gs, name), OFFSET[name])
+        else:
+            shape = font.rounded(path_of(font.gs, name), small=small, growth=font.growth(name), dot_size=dot_size)
         if not shape.points or name.endswith(KEEP_WIDTH) or name in MATH:
             out[name] = (shape, font.advance(name))
             continue
@@ -1257,16 +1266,14 @@ FIGURE_GROWTH = 0.5
 # Archivo's i and j (David, 12 December 2026, round 5).
 LOWERCASE_DOT = 1.0
 
-# Glyphs with more horizontals than the rest grow less, as the figures do:
-# S, three of them, measured 8% darker than Archivo's against the
-# capitals; $ (an S round a bar) and § (two S's) follow it (David, 12
-# December 2026, rounds 5 and 6).
-GROWTH = {"S": 0.75, "dollar": 0.75, "section": 0.75}
-
-# Glyphs whose bays (the white between a terminal and the spine) end round,
-# as Archivo's do: thickening only up and down pinched them to points
-# (David, 12 December 2026, round 6).
-ROUND_BAYS = ["S", "s", "dollar", "section"]
+# Glyphs made heavier by growing every way at once, rather than only up and
+# down, then scaled back into Archivo's box: S, s, $ and §, whose diagonal
+# spine and narrow bays the vertical sweep turned into flat slots, lumps
+# and points (David, 12 December 2026, round 7: "it looks nasty"). An
+# offset keeps a bay's round end round and every curve Archivo's; the
+# corners stay square (mitred). Their growth, in font units: 8, David's
+# pick of 8, 12 and 16.
+OFFSET = {"S": 8, "s": 8, "dollar": 8, "section": 8}
 
 # The lowercase grows half the capitals' way: its counters are small, and
 # thickening only up and down pinches them into lenses first (e's eye all
@@ -1285,16 +1292,14 @@ def comma_below_names(font: Font) -> set[str]:
     return {font.cmap[c] for c in COMMA_BELOW}
 
 
-def marks_of(
-    font: Font, shape: pathops.Path, name: str, sweep: bool = True, growth: float = 1.0, bays: bool = False
-) -> pathops.Path:
+def marks_of(font: Font, shape: pathops.Path, name: str, sweep: bool = True, growth: float = 1.0) -> pathops.Path:
     """Archivo's outline made ours (monoline unless not `sweep`), and for a
     letter with a comma below (Latvian, Romanian), that comma made ours:
     the same height, its dot centred where Archivo's head was."""
     if not shape.points:
         return shape
     if name not in comma_below_names(font):
-        return font.rounded(shape, sweep, growth=growth, bays=bays)
+        return font.rounded(shape, sweep, growth=growth)
     above, below = pathops.Path(), pathops.Path()
     for c in contours(shape):
         (above if c.bounds[3] > 1 else below).addPath(c)

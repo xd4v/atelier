@@ -23,12 +23,14 @@ sentence case.
    Archivo leaves open (a 6's terminal over its bowl, the bars of ¥ and €, the plus over the bar of
    ±), the edges facing it grow less, so it keeps at least 5 units (`KEEP_WHITE`). The figures grow
    half as much (`FIGURE_GROWTH`): narrow and mostly horizontals, at full growth they came out 6%
-   darker than the capitals, where Archivo's are a little lighter. S grows three quarters of the
-   way, and $ and § with it (`GROWTH`): more horizontals than the rest, they came out dark. In S, s,
-   $ and § a bay's end counts as white to keep (`ROUND_BAYS`), so it stays round as Archivo's,
-   where thickening only up and down pinched it to a point. Small forms (superiors, the fractions' figures, ª º ™) grow in proportion to
-   their size and are scaled back into their own height. The accents are Archivo's own, unthickened, where Archivo puts them: swept
-   with their letter they grew onto it (a gap of one unit over the cap) and turned heavy.
+   darker than the capitals, where Archivo's are a little lighter. S, s, $ and § are grown every
+   way at once instead (`OFFSET`, 8 units: each edge pushed out along its normal, corners kept
+   square), then scaled back into Archivo's box: thickening only up and down flattened their
+   diagonal spines and narrow bays into slots and points, an offset keeps Archivo's curves. Small
+   forms (superiors, the fractions' figures, ª º ™) grow in proportion to their size and are
+   scaled back into their own height. The accents are Archivo's own, unthickened, where Archivo
+   puts them: swept with their letter they grew onto it (a gap of one unit over the cap) and turned
+   heavy.
 3. **The wordmark's letters:** O Y E Z and the full stop are read from
    `assets/Logos/oyez-wordmark-night.svg` itself.
 4. **What follows from them:** C is the O's ring opened by a level slit as tall as F's gap (16);
