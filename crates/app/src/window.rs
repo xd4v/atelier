@@ -780,6 +780,50 @@ mod tests {
         cx
     }
 
+    /// The spike of docs/plans/offscreen-shots.md: a whole window, on a board as `oyez-board`
+    /// draws it, drawn by Metal offscreen (no window shown, nothing on the screen) to a PNG in
+    /// `target/app-shots/`, to set beside the mockup's. Ignored: it needs a Metal device, which a
+    /// CI machine may lack; run by name with `-- --ignored`.
+    #[test]
+    #[ignore]
+    fn a_window_draws_offscreen_to_a_png() {
+        let text_system = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
+        let mut cx = gpui::HeadlessAppContext::with_platform(
+            text_system,
+            std::sync::Arc::new(crate::assets::Assets),
+            gpui_platform::current_headless_renderer,
+        );
+        cx.allow_parking();
+        cx.update(|cx| {
+            gpui_base::init(cx);
+            cx.text_system().add_fonts(crate::assets::FONTS.map(std::borrow::Cow::Borrowed).to_vec()).unwrap();
+        });
+        let vault = TempDir::vault(&[
+            ("boards/monom-core/shortcuts.md", "---\nstatus: todo\n---\n# Keyboard shortcuts for moving tasks\n"),
+            ("boards/monom-core/empty-board.md", "---\nstatus: todo\n---\n# Empty state for a new board\n"),
+            ("boards/monom-core/drag-cards.md", "---\nstatus: ongoing\n---\n# Drag tasks between columns\n"),
+            ("boards/monom-core/pane-layout.md", "---\nstatus: review\n---\n# Persist pane layout per task\n"),
+            ("boards/monom-core/pty-resize.md", "---\nstatus: done\n---\n# Resize the PTY on pane split\n"),
+            ("boards/website/hero.md", "---\nstatus: todo\n---\n# Hero\n"),
+        ]);
+        // A vault is a git repository: without one, the status bar says so.
+        let init = std::process::Command::new("git").arg("-C").arg(&vault.0).args(["init", "-q"]).run();
+        assert!(init.status.success());
+        let root = vault.0.clone();
+        let (width, height) = crate::theme::layout::WINDOW_SIZE;
+        let window = cx
+            .open_window(gpui::size(gpui::px(width), gpui::px(height)), move |window, cx| {
+                cx.new(|cx| board_window(&root, None, window, cx))
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let image = cx.capture_screenshot(window.into()).unwrap();
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/app-shots");
+        std::fs::create_dir_all(&out).unwrap();
+        image.save(out.join("board.png")).unwrap();
+        assert_eq!((image.width(), image.height()), ((width * 2.) as u32, (height * 2.) as u32), "at 2x");
+    }
+
     fn redraw(cx: &mut VisualTestContext) {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
