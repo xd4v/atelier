@@ -1,0 +1,228 @@
+/*
+ * The comment tool's look (feedback.js), in the product's: its type and colours, from the
+ * mockups' tokens. Blue, as everywhere you act. Only served pages have it.
+ */
+
+@import url("/tokens.css");
+
+.fb-ui {
+  font-family: var(--family), ui-monospace, monospace;
+  font-size: var(--meta);
+  font-weight: var(--regular);
+  line-height: var(--line-height);
+  letter-spacing: normal;
+  text-align: left;
+  -webkit-font-smoothing: antialiased;
+}
+
+.fb-toggle {
+  position: fixed;
+  right: var(--s16);
+  bottom: var(--s16);
+  z-index: 2147483000;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s8);
+  padding: var(--s4) 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.fb-toggle:hover {
+  color: var(--text);
+}
+
+.fb-toggle[aria-pressed="true"] {
+  border-color: var(--you);
+  color: var(--you);
+}
+
+.fb-toggle kbd {
+  padding: 0 5px;
+  border: 1px solid currentcolor;
+  border-radius: var(--radius);
+  font: inherit;
+}
+
+.fb-on,
+.fb-on * {
+  cursor: crosshair !important;
+}
+
+.fb-outline {
+  position: absolute;
+  z-index: 2147482998;
+  display: none;
+  outline: 2px solid var(--you);
+  background: color-mix(in srgb, var(--you) 8%, transparent);
+  pointer-events: none;
+}
+
+.fb-pins {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2147482999;
+}
+
+.fb-pin {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--you);
+  color: var(--on-you);
+  font: var(--semibold) var(--meta) var(--family), monospace;
+  cursor: pointer !important;
+}
+
+/* An answer from the agent waits on you. */
+.fb-pin.answered {
+  border: 2px solid var(--you);
+  background: var(--ground);
+  color: var(--you);
+}
+
+.fb-pop {
+  position: absolute;
+  z-index: 2147483001;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 340px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--sheet);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+  color: var(--text);
+  cursor: auto !important;
+}
+
+.fb-pop * {
+  cursor: auto !important;
+}
+
+.fb-pop p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.fb-where {
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fb-pop textarea {
+  padding: var(--s8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--ground);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.fb-pop textarea:focus {
+  border-color: var(--you);
+  outline: none;
+}
+
+.fb-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s8);
+}
+
+.fb-hint {
+  margin-right: auto;
+  color: var(--text-secondary);
+}
+
+.fb-actions button {
+  padding: var(--s4) 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer !important;
+}
+
+.fb-actions button:hover {
+  background: var(--hover);
+}
+
+.fb-actions button:last-child {
+  border-color: var(--you);
+  background: var(--you);
+  color: var(--on-you);
+}
+
+.fb-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.fb-said span {
+  color: var(--text-secondary);
+}
+
+.fb-said p {
+  margin: 2px 0 0;
+}
+
+.fb-said.fb-agent {
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+}
+
+.fb-failed {
+  position: fixed;
+  bottom: var(--s16);
+  left: var(--s16);
+  z-index: 2147483000;
+  max-width: 480px;
+  padding: var(--s4) 12px;
+  border: 1px solid var(--failed);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  color: var(--failed);
+}
+
+/*
+ * A proposal an agent drew for David to judge in place (`class="draft" data-draft="<what>"`):
+ * outlined, its colours left as they are, until he keeps it and the class goes; one he drops goes
+ * with it.
+ */
+.draft {
+  position: relative;
+  outline: 1px dashed var(--you);
+  outline-offset: 6px;
+}
+
+.draft::after {
+  position: absolute;
+  top: -28px;
+  right: -6px;
+  color: var(--you);
+  font: var(--regular) var(--meta) var(--family), monospace;
+  white-space: nowrap;
+  content: "draft · " attr(data-draft);
+  pointer-events: none;
+}

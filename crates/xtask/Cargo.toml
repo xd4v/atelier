@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "oyez's own build tasks: `cargo xtask bundle` makes a development oyez.app."
+description = "oyez's own build tasks: `cargo xtask bundle` makes a development oyez.app, `cargo xtask mockups` serves the mockups."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -8,3 +8,8 @@ publish.workspace = true
 [[bin]]
 name = "xtask"
 path = "src/main.rs"
+
+[dependencies]
+# Our own crate, itself without a dependency: its file watcher, JSON and atomic writes serve the
+# mockups (`cargo xtask mockups`), so xtask still takes nothing from outside.
+oyez-core = { workspace = true, features = ["watch"] }

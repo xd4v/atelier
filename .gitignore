@@ -2,3 +2,4 @@
 .oyez/
 .DS_Store
 .claude/settings.local.json
+/mockups/.comments.json
