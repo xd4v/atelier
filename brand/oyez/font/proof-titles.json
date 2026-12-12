@@ -1,0 +1,179 @@
+{
+  "read": "2026-12-12",
+  "commit": "e9fad48",
+  "titles": [
+    {
+      "text": "NEVER LEAVE\nAN AGENT\nWAITING.",
+      "size": 156,
+      "tracking": -0.045,
+      "where": "download h1",
+      "page": "/"
+    },
+    {
+      "text": "WHICH TAB WAS IT?",
+      "size": 68,
+      "tracking": -0.045,
+      "where": "how h2.h",
+      "page": "/"
+    },
+    {
+      "text": "Terminals have no idea what they are for.",
+      "size": 28,
+      "tracking": -0.02,
+      "where": "how p.statement",
+      "page": "/"
+    },
+    {
+      "text": "EVERY AGENT. ONE GLANCE.",
+      "size": 68,
+      "tracking": -0.045,
+      "where": "s h2.h",
+      "page": "/"
+    },
+    {
+      "text": "EVERY TASK GETS ITS OWN DESK.",
+      "size": 68,
+      "tracking": -0.045,
+      "where": "s h2.h",
+      "page": "/"
+    },
+    {
+      "text": "LONG COMMANDS GET THEIR OWN PANE.",
+      "size": 32,
+      "tracking": -0.045,
+      "where": "s b",
+      "page": "/"
+    },
+    {
+      "text": "EVERY TASK GETS ITS OWN BRANCH.",
+      "size": 32,
+      "tracking": -0.045,
+      "where": "s b",
+      "page": "/"
+    },
+    {
+      "text": "NOTHING IS LOST.",
+      "size": 32,
+      "tracking": -0.045,
+      "where": "s b",
+      "page": "/"
+    },
+    {
+      "text": "⌘-CLICK EVERYTHING.",
+      "size": 32,
+      "tracking": -0.045,
+      "where": "s b",
+      "page": "/"
+    },
+    {
+      "text": "PUSH WITHOUT THE FLINCH.",
+      "size": 68,
+      "tracking": -0.045,
+      "where": "s h2.h",
+      "page": "/"
+    },
+    {
+      "text": "YOUR BOARD IS A FOLDER. YOUR WORKFLOW IS A FILE.",
+      "size": 68,
+      "tracking": -0.045,
+      "where": "files h2.h",
+      "page": "/"
+    },
+    {
+      "text": "Nothing lives in our database, because there isn’t one.",
+      "size": 28,
+      "tracking": -0.02,
+      "where": "files p.statement",
+      "page": "/"
+    },
+    {
+      "text": "LOOK AT WHAT YOU SHIPPED.",
+      "size": 68,
+      "tracking": -0.045,
+      "where": "s h2.h",
+      "page": "/"
+    },
+    {
+      "text": "BRING YOUR OWN AGENT.",
+      "size": 68,
+      "tracking": -0.045,
+      "where": "pricing h2.t",
+      "page": "/"
+    },
+    {
+      "text": "CLAUDE CODE/CODEX/PI/ANY CLI AGENT",
+      "size": 32,
+      "tracking": -0.045,
+      "where": "pricing p.names",
+      "page": "/"
+    },
+    {
+      "text": "NATIVE, AND MEASURED.",
+      "size": 68,
+      "tracking": -0.045,
+      "where": "pricing h2.t",
+      "page": "/"
+    },
+    {
+      "text": "1",
+      "size": 32,
+      "tracking": -0.045,
+      "where": "pricing dt",
+      "page": "/"
+    },
+    {
+      "text": "3",
+      "size": 32,
+      "tracking": -0.045,
+      "where": "pricing dt",
+      "page": "/"
+    },
+    {
+      "text": "2",
+      "size": 32,
+      "tracking": -0.045,
+      "where": "pricing dt",
+      "page": "/"
+    },
+    {
+      "text": "WHAT IT DOESN’T DO.",
+      "size": 68,
+      "tracking": -0.045,
+      "where": "pricing h2.t",
+      "page": "/"
+    },
+    {
+      "text": "FREE FOR INDIVIDUALS.",
+      "size": 68,
+      "tracking": -0.045,
+      "where": "pricing h2.t",
+      "page": "/"
+    },
+    {
+      "text": "QUESTIONS? ANSWERS.",
+      "size": 68,
+      "tracking": -0.045,
+      "where": "faq h2.h",
+      "page": "/"
+    },
+    {
+      "text": "YOUR AGENTS WORK.\nYOU DECIDE.",
+      "size": 128,
+      "tracking": -0.045,
+      "where": "close h2",
+      "page": "/"
+    },
+    {
+      "text": "NEVER LEAVE AN AGENT WAITING.",
+      "size": 36.0,
+      "where": "Stickers div.line",
+      "page": "(on no page)"
+    },
+    {
+      "text": "YOUR AGENTS WORK.\nYOU DECIDE.",
+      "size": 36.0,
+      "where": "Stickers div.close",
+      "page": "(on no page)"
+    }
+  ]
+}
