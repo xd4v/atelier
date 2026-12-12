@@ -23,10 +23,11 @@ sentence case.
    Archivo leaves open (a 6's terminal over its bowl, the bars of ¥ and €, the plus over the bar of
    ±), the edges facing it grow less, so it keeps at least 5 units (`KEEP_WHITE`). The figures grow
    half as much (`FIGURE_GROWTH`): narrow and mostly horizontals, at full growth they came out 6%
-   darker than the capitals, where Archivo's are a little lighter. S, s, $ and § are grown every
-   way at once instead (`OFFSET`, 8 units: each edge pushed out along its normal, corners kept
-   square), then scaled back into Archivo's box: thickening only up and down flattened their
-   diagonal spines and narrow bays into slots and points, an offset keeps Archivo's curves. $'s bar
+   darker than the capitals, where Archivo's are a little lighter. S, s, $, §, & % ° @ ¤, 3 6 8 9,
+   a e g, ß and ẞ are grown every way at once instead (`OFFSET`, 8 units: each edge pushed out
+   along its normal, corners kept square), then scaled back into Archivo's box: thickening only up
+   and down flattened their diagonal spines and narrow bays into slots and points and squeezed
+   their small counters into lenses; an offset keeps Archivo's curves. $'s bar
    stops at its S, above and below, as Archivo 900 draws it, rather than crossing its bays. Small
    forms (superiors, the fractions' figures, ª º ™) grow in proportion to their size and are
    scaled back into their own height. The accents are Archivo's own, unthickened, where Archivo

@@ -1292,8 +1292,16 @@ LOWERCASE_DOT = 1.0
 # and points (David, 12 December 2026, round 7: "it looks nasty"). An
 # offset keeps a bay's round end round and every curve Archivo's; the
 # corners stay square (mitred). Their growth, in font units: 8, David's
-# pick of 8, 12 and 16.
-OFFSET = {"S": 8, "s": 8, "dollar": 8, "section": 8}
+# pick of 8, 12 and 16. Then the glyphs whose small counters it squeezed
+# into lenses the same way: & % ° @ ¤, 3 6 8 9, a e g, ß ẞ (round 8).
+OFFSET = {
+    name: 8
+    for name in (
+        *("S", "s", "dollar", "section"),
+        *("ampersand", "percent", "degree", "at", "currency"),
+        *("three", "six", "eight", "nine", "a", "e", "g", "germandbls", "uni1E9E"),
+    )
+}
 
 # The lowercase grows half the capitals' way: its counters are small, and
 # thickening only up and down pinches them into lenses first (e's eye all
