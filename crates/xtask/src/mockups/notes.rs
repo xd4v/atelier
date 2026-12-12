@@ -71,7 +71,7 @@ impl Notes {
     /// Adds the note `body` asks for (`{mockup, selector, text, comment}`), left `at`, as `id`.
     pub fn add(&mut self, body: &str, at: &str, id: String) -> Result<&Note, Refused> {
         let body = parse(body)?;
-        let field = |key: &str| body.get(key).and_then(Json::as_str).unwrap_or_default().trim().to_string();
+        let field = |key: &str| text(&body, key).trim().to_string();
         let (mockup, comment) = (field("mockup"), field("comment"));
         if mockup.is_empty() || comment.is_empty() {
             return Err(Refused::Bad("a note needs its mockup and a comment".into()));
@@ -92,7 +92,7 @@ impl Notes {
     /// note's thread.
     pub fn reply(&mut self, body: &str, at: &str) -> Result<&Note, Refused> {
         let body = parse(body)?;
-        let field = |key: &str| body.get(key).and_then(Json::as_str).unwrap_or_default();
+        let field = |key: &str| text(&body, key);
         let by = match field("by") {
             "agent" => By::Agent,
             "you" => By::You,
@@ -129,7 +129,7 @@ impl Notes {
 
 impl Note {
     fn from_json(json: &Json) -> Note {
-        let field = |key: &str| json.get(key).and_then(Json::as_str).unwrap_or_default().to_string();
+        let field = |key: &str| text(json, key).to_string();
         let replies = json.get("replies").and_then(Json::as_array).unwrap_or_default();
         Note {
             id: field("id"),
@@ -141,9 +141,8 @@ impl Note {
             replies: replies
                 .iter()
                 .map(|reply| {
-                    let field = |key: &str| reply.get(key).and_then(Json::as_str).unwrap_or_default().to_string();
-                    let by = if field("by") == "agent" { By::Agent } else { By::You };
-                    Reply { by, at: field("at"), text: field("text") }
+                    let by = if text(reply, "by") == "agent" { By::Agent } else { By::You };
+                    Reply { by, at: text(reply, "at").into(), text: text(reply, "text").into() }
                 })
                 .collect(),
         }
@@ -168,6 +167,11 @@ impl Note {
             ("replies", Json::Array(replies.collect())),
         ])
     }
+}
+
+/// The text of an object's `key`, empty when it has none.
+fn text<'a>(json: &'a Json, key: &str) -> &'a str {
+    json.get(key).and_then(Json::as_str).unwrap_or_default()
 }
 
 fn parse(body: &str) -> Result<Json, Refused> {

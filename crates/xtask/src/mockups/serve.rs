@@ -17,6 +17,8 @@ use super::{Change, FONTS, Mockup, NOTES, Route};
 
 /// The largest request body read: a note is a few hundred bytes.
 const MAX_BODY: usize = 1 << 20;
+/// The most read of a request's line and headers: a browser's are a few kilobytes.
+const MAX_HEAD: u64 = 64 << 10;
 /// How many events a page may fall behind before it is let go (it reconnects, and reloads).
 const EVENTS_BEHIND: usize = 64;
 /// How long a request may take to arrive: a connection that never sends one is let go.
@@ -46,26 +48,25 @@ pub fn start(root: &Path, listener: TcpListener) -> io::Result<Server> {
     let shared = Arc::new(Shared { root, mockups: mockups.clone(), notes: Mutex::new(()), pages: Mutex::default() });
     let watched = Arc::clone(&shared);
     let watcher = Watcher::new(&mockups, move |events| {
-        for event in events {
-            let change = if event.rescan {
-                Some(Change::Reload(String::new()))
-            } else {
-                event
-                    .path
-                    .strip_prefix(&watched.mockups)
-                    .ok()
-                    .and_then(|path| super::change_of(&path.to_string_lossy()))
-            };
-            if let Some(change) = change {
-                watched.tell(&super::event(&change));
-            }
+        // The system lost track: every page reloads (a change to no page in particular).
+        if events.iter().any(|event| event.rescan) {
+            return watched.tell(&super::event(&Change::Reload(String::new())));
+        }
+        let paths: Vec<String> = events
+            .iter()
+            .filter_map(|event| event.path.strip_prefix(&watched.mockups).ok())
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        for change in super::batch(&paths.iter().map(String::as_str).collect::<Vec<_>>()) {
+            watched.tell(&super::event(&change));
         }
     })?;
     let addr = listener.local_addr()?;
     std::thread::Builder::new().name("mockups".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
             let shared = Arc::clone(&shared);
-            // A connection that cannot get a thread is dropped: the browser asks again.
+            // A connection that cannot get a thread is dropped: the browser asks again. One that
+            // fails on the way is the page gone (a reload, a tab closed): no one to tell.
             let _ = std::thread::Builder::new().name("mockups-connection".into()).spawn(move || {
                 let _ = shared.answer(stream);
             });
@@ -121,7 +122,7 @@ impl Shared {
 
     fn answer(&self, stream: TcpStream) -> io::Result<()> {
         stream.set_read_timeout(Some(READ_TIMEOUT))?;
-        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut reader = BufReader::new(stream.try_clone()?.take(MAX_HEAD + MAX_BODY as u64));
         let mut line = String::new();
         reader.read_line(&mut line)?;
         let route = super::route(line.trim_end());
@@ -153,7 +154,8 @@ impl Shared {
             Route::File(path) => file(&self.mockups.join(&path)),
             Route::Font(name) => file(&self.root.join(FONTS).join(name)),
             Route::Tool("feedback.js") => Response::ok("text/javascript; charset=utf-8", include_str!("feedback.js")),
-            Route::Tool(_) => Response::ok("text/css; charset=utf-8", include_str!("feedback.css")),
+            Route::Tool("feedback.css") => Response::ok("text/css; charset=utf-8", include_str!("feedback.css")),
+            Route::Tool(_) => Response::not_found(),
             Route::Notes => match self.notes() {
                 Ok(notes) => Response::json(Json::Array(notes.notes.iter().map(notes::Note::json).collect())),
                 Err(why) => Response::error("500 Internal Server Error", why),

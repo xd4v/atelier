@@ -59,8 +59,7 @@ fn make(release: bool) -> Result<PathBuf, String> {
     if !built.success() {
         return Err("cargo build failed".into());
     }
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    let out = target.join(if release { "release" } else { "debug" });
+    let out = target(&root).join(if release { "release" } else { "debug" });
     let (app, oyez) = (out.join(bundle::EXECUTABLE), out.join("oyez"));
     let icon = root.join("crates/app/icon/AppIcon.icns");
     let bundled = out.join(format!("{}.app", bundle::NAME));
@@ -103,8 +102,7 @@ fn make_shot(name: &str) -> Result<(), String> {
     let chrome = shot::chrome(Path::exists).ok_or_else(|| {
         format!("headless Chrome is needed and was not found; looked for:\n  {}", shot::CHROMES.join("\n  "))
     })?;
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    let out = target.join("mockups");
+    let out = target(&root).join("mockups");
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let stem = file.trim_end_matches(".html");
     let copy = out.join(format!("{stem}.measure.html"));
@@ -152,6 +150,11 @@ fn said(done: Result<(), String>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Where cargo builds: `CARGO_TARGET_DIR`, else the workspace's `target/`.
+fn target(root: &Path) -> PathBuf {
+    std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from)
 }
 
 fn root() -> Result<PathBuf, String> {

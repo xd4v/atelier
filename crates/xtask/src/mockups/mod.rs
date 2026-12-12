@@ -195,6 +195,18 @@ pub fn change_of(path: &str) -> Option<Change> {
     (!hidden).then(|| Change::Reload(path.to_string()))
 }
 
+/// What a batch of changed `paths` tells the pages, each change once: the system tells a file
+/// renamed over another (the notes, written whole) more than once in a batch.
+pub fn batch(paths: &[&str]) -> Vec<Change> {
+    let mut changes = Vec::new();
+    for change in paths.iter().filter_map(|path| change_of(path)) {
+        if !changes.contains(&change) {
+            changes.push(change);
+        }
+    }
+    changes
+}
+
 /// `change` as the pages are sent it (a server-sent event).
 pub fn event(change: &Change) -> String {
     match change {
@@ -370,6 +382,13 @@ mod tests {
         assert_eq!(change_of(".DS_Store"), None);
         assert_eq!(change_of("avatars/.x.swp"), None);
         assert_eq!(change_of(""), None, "the folder itself");
+    }
+
+    #[test]
+    fn a_batch_tells_each_change_once() {
+        // The notes written: their temp file, then the rename, told twice by the system.
+        let paths = [".comments.json.4242-1.oyez-tmp", NOTES, NOTES, "a.html", "a.html", "b.html"];
+        assert_eq!(batch(&paths), [Change::Notes, Change::Reload("a.html".into()), Change::Reload("b.html".into())]);
     }
 
     #[test]
