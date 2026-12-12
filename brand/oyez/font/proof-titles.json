@@ -1,6 +1,6 @@
 {
   "read": "2026-12-12",
-  "commit": "696e6eb",
+  "commit": "3615af3",
   "titles": [
     {
       "text": "NEVER LEAVE\nAN AGENT\nWAITING.",
@@ -105,7 +105,7 @@
       "page": "/"
     },
     {
-      "text": "WHAT IT DOESN'T DO.",
+      "text": "WHAT IT DOESN’T DO.",
       "size": 68,
       "where": "pricing h2.t",
       "page": "/"
