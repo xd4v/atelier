@@ -32,6 +32,8 @@ a tenth of a unit on a cap of 100. Capitals only, like every brand title.
    0.70); Q is the O with a diagonal tail cut level on the baseline (only the comma goes under
    it); F is the E without its bottom bar, its middle bar a little lower than E's (32 against 37);
    Ø and Œ are built from the O and the E; the accented capitals carry the new letters.
+   ⌘, which Archivo lacks ("⌘-click everything"), is drawn here: a square whose sides curl into four
+   loops, lighter than the letters (`COMMAND_T`, 16) so its counters stay open, spaced as the O.
 5. **Round dots everywhere:** every square dot (full stop, colon, ! ? ¡ ¿, the ellipsis, ·, the
    accents' dots) becomes a circle, sized by the same ratio as the full stop. The comma is the full
    stop with a tail (two tangents to a level cut), and the quotes, the semicolon and the comma
@@ -74,7 +76,7 @@ its width, and the white each side and each pair holds against Archivo's. Then f
 
 ## What it holds
 
-Capitals (Latin-1 and Latin Extended-A), digits, punctuation, € £ $ © ® ™ and arrows: 248 glyphs,
+Capitals (Latin-1 and Latin Extended-A), digits, punctuation, € £ $ © ® ™, arrows and ⌘: 249 glyphs,
 18 KB as woff2. No lowercase: the brand sets capitals only, so lowercase is left out to make misuse
 impossible. `ss01` ("Archivo's C G Q F") switches C G Q F back to Archivo's own (made monoline), for
 comparing.

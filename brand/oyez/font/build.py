@@ -106,6 +106,7 @@ UNICODES = (
     + [c for c in range(0x100, 0x17F) if chr(c).isupper() or c == 0x130]
     + [0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E]
     + [0x2022, 0x2026, 0x2039, 0x203A, 0x20AC, 0x2122, 0x2190, 0x2192]
+    + [0x2318]  # ⌘, which Archivo has not: "⌘-click everything"
 )
 
 
@@ -830,6 +831,39 @@ def letter_OE(e: pathops.Path):
     return union(half, moved(e, dx=R_OUT))
 
 
+# ⌘'s stroke: the letters' 26 would fill its loops at the cap's height, so
+# it is drawn lighter, as every face draws it, its loops' and its square's
+# counters alike.
+COMMAND_T = 16
+
+
+def letter_command():
+    """⌘, as tall as a capital: a square whose sides run on past its corners
+    and curl into four loops, three quarters of a circle each, tangent to
+    the sides they continue. One stroke, COMMAND_T, its centre line inside
+    the cap: the loops' and the square's counters as wide."""
+    t = COMMAND_T
+    # centre line: half the square's side a, the loops' radius r;
+    # a + 4r + t = 100, and the loops' counter (2r - t) is the square's (2a - t)
+    r = (100 - t) / 6
+    a = r
+    c = a + r  # a loop's centre, from the middle
+    parts = []
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            cx, cy = 50 + sx * c, 50 + sy * c
+            loop = ring(cx, cy, r + t / 2, r - t / 2)
+            # the quarter facing the middle is where the sides cross instead
+            fx, fy = cx - sx * (r + t), cy - sy * (r + t)
+            facing = rect(min(cx, fx), min(cy, fy), max(cx, fx), max(cy, fy))
+            parts.append(minus(loop, facing))
+    for s in (-1, 1):
+        x = 50 + s * a
+        parts.append(rect(x - t / 2, 50 - c, x + t / 2, 50 + c))
+        parts.append(rect(50 - c, x - t / 2, 50 + c, x + t / 2))
+    return moved(union(*parts), dx=-(50 - c - r - t / 2))
+
+
 # ------------------------------------------------------------------- the build
 
 # Punctuation set on the capitals' height by default, since the font is
@@ -1083,6 +1117,9 @@ def build_glyphs(font: Font):
     new = new_letters(font)
     for name, (shape, like) in new.items():
         out[name] = placed(shape, *optical_sides(font, shape, like))
+    # ⌘, round on both sides, keeps the O's room
+    o, advance = out["O"]
+    out["uni2318"] = placed(wm(letter_command()), bounds(o)[0], advance - bounds(o)[2])
 
     # Archivo's own glyphs, made monoline, each keeping the room Archivo's
     # leaves (as the new letters do): thickening fills a round's shoulders
@@ -1306,6 +1343,7 @@ def write_font(font: Font, glyphs, kerns, out_dir: Path):
         metrics[name] = (advance, round(bounds(shape)[0]) if shape.points else 0)
 
     cmap = {code: name for code, name in font.cmap.items() if name in glyphs}
+    cmap[0x2318] = "uni2318"
     for name in CASE_DEFAULTS:
         case = f"{name}.case"
         for code, glyph in font.cmap.items():
